@@ -526,6 +526,7 @@ pub const StorageEngine = struct {
     // ─── Write path ──────────────────────────────────────────────────────
 
     /// shortcut: counts ops, not bytes (worst case ops × maxMessageSize); switch to byte accounting if large-payload workloads appear
+    /// Checked outside the work lock, so it may overshoot by one per concurrent producer; an exact bound is not required.
     /// Session resolutions and checkpoints count toward it but are never refused.
     pub const max_pending_writes: usize = 16_384;
 
