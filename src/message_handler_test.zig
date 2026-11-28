@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const helpers = @import("app_test_helpers.zig");
+const message_handler = @import("message_handler.zig");
 const msgpack_helpers = @import("msgpack_test_helpers.zig");
 const msgpack = @import("msgpack_utils.zig");
 const schema_system = @import("schema/system.zig");
@@ -8,6 +9,7 @@ const schema_types = @import("schema/types.zig");
 const sth = @import("storage_engine_test_helpers.zig");
 const store_helpers = @import("store_test_helpers.zig");
 const typed_doc_id = @import("typed/doc_id.zig");
+const ServerMetrics = @import("observability/metrics.zig").ServerMetrics;
 const WebSocket = @import("uwebsockets_wrapper.zig").WebSocket;
 const MessageType = @import("wire/message_type.zig").MessageType;
 
@@ -1102,6 +1104,54 @@ test "MessageHandler: action register, call, and reply route through the service
     defer if (parsed_forward.code) |code| allocator.free(code);
     try testing.expectEqual(MessageType.@"error", parsed_forward.resp_type);
     try testing.expectEqualStrings("INVALID_MESSAGE_TYPE", parsed_forward.code.?);
+}
+
+test "StoreSubscribe: per-connection and server caps answer RESOURCE_EXHAUSTED" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.init(allocator, "subscribe-caps", &.{.{ .name = "tasks", .fields = &.{"title"} }});
+    defer app.deinit();
+
+    const sc = try app.setupMockConnection();
+    defer sc.deinit();
+
+    var metrics = ServerMetrics.init(0);
+    app.handler.setMetrics(&metrics);
+    defer app.handler.setMetrics(null);
+
+    var captured: [256]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&captured);
+    sc.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    sc.conn.ws.test_send_observer_ctx = &recorder;
+
+    var filter = msgpack.Payload.mapPayload(allocator);
+    defer filter.free(allocator);
+    const tasks = try app.tableMetadata("tasks");
+    const first = try store_helpers.createStoreSubscribeMessage(allocator, 1, 0, tasks.index, filter, 0);
+    defer allocator.free(first);
+    const second = try store_helpers.createStoreSubscribeMessage(allocator, 2, 0, tasks.index, filter, 0);
+    defer allocator.free(second);
+
+    // Server cap: the second subscription anywhere is one too many.
+    app.handler.security_config.max_subscriptions = 1;
+    try app.handler.handleMessage(sc.conn, first);
+    try testing.expectEqual(@as(usize, 1), sc.conn.subscription_ids.items.len);
+    try app.handler.handleMessage(sc.conn, second);
+    try expectErrorCode(allocator, recorder.bytes(), "RESOURCE_EXHAUSTED");
+    try testing.expectEqual(@as(usize, 1), sc.conn.subscription_ids.items.len);
+
+    // Connection cap: placeholder ids fill the list without registering subscriptions.
+    app.handler.security_config.max_subscriptions = 1_000_000;
+    const real_ids = sc.conn.subscription_ids.items.len;
+    while (sc.conn.subscription_ids.items.len < message_handler.max_subscriptions_per_connection) {
+        try sc.conn.addSubscription(1_000_000 + sc.conn.subscription_ids.items.len);
+    }
+    defer sc.conn.subscription_ids.shrinkRetainingCapacity(real_ids);
+    recorder.reset();
+    try app.handler.handleMessage(sc.conn, second);
+    try expectErrorCode(allocator, recorder.bytes(), "RESOURCE_EXHAUSTED");
+    try testing.expectEqual(@as(usize, 1), app.subscription_engine.active_count.load(.acquire));
+    try testing.expectEqual(@as(u64, 2), metrics.subscription_rejections_total.load(.monotonic));
 }
 
 test "StoreSubscribe: non-namespaced collection registers under the global namespace" {

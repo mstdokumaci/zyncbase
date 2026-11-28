@@ -449,6 +449,61 @@ test "StorageEngine: writes rejected when engine unhealthy" {
     const err2 = (try ctx.table("items")).deleteDocument(1, 1);
     try testing.expectError(sth.StorageError.EngineUnhealthy, err2);
 }
+test "StorageEngine: writes are refused while the writer holds max_pending_writes ops" {
+    const allocator = std.heap.smp_allocator;
+    var fields_arr = [_]sth.Field{schema_helpers.makeField("val", .text)};
+    const table = schema_helpers.makeTable("items", &fields_arr);
+    var ctx: sth.EngineTestContext = undefined;
+    try sth.setupEngine(&ctx, allocator, "engine-write-admission", table);
+    defer ctx.deinit();
+    const engine = &ctx.engine;
+
+    // Pretend the queue is full; the writer never sees these phantom ops.
+    engine.write_worker.flush_wg.add(StorageEngine.max_pending_writes);
+    const refused = ctx.insertField("items", 1, 1, "val", tth.valText("a"));
+    engine.write_worker.flush_wg.done(StorageEngine.max_pending_writes);
+    try testing.expectError(sth.StorageError.WriteQueueFull, refused);
+
+    try ctx.insertField("items", 1, 1, "val", tth.valText("a"));
+    try engine.flushPendingWrites();
+    const record = try sth.readDoc(allocator, engine, ctx.tableIndex("items"), 1, 1);
+    defer if (record) |r| r.deinit(allocator);
+    try testing.expect(record != null);
+}
+
+test "StorageEngine: reads are refused while the reader queue holds max_pending_reads requests" {
+    const allocator = std.heap.smp_allocator;
+    var fields_arr = [_]sth.Field{schema_helpers.makeField("val", .text)};
+    const table = schema_helpers.makeTable("items", &fields_arr);
+    var ctx: sth.EngineTestContext = undefined;
+    try sth.setupEngine(&ctx, allocator, "engine-read-admission", table);
+    defer ctx.deinit();
+    const engine = &ctx.engine;
+
+    // Same phantom-count trick: the reader pool never pops these.
+    const queue = &engine.read_request_queue;
+    queue.mutex.lockUncancelable(queue.io);
+    const before = queue.count.load(.monotonic);
+    queue.count.store(before + StorageEngine.max_pending_reads, .monotonic);
+    queue.mutex.unlock(queue.io);
+    defer {
+        queue.mutex.lockUncancelable(queue.io);
+        queue.count.store(queue.count.load(.monotonic) - StorageEngine.max_pending_reads, .monotonic);
+        queue.mutex.unlock(queue.io);
+    }
+
+    // Refused requests stay owned by the caller, so an empty filter needs no cleanup.
+    const request: storage_mod.ReadRequest = .{
+        .conn_id = 1,
+        .loop_id = 0,
+        .msg_id = 1,
+        .table_index = ctx.tableIndex("items"),
+        .namespace_id = 1,
+        .filter = .{ .order_by = &.{} },
+    };
+    try testing.expectError(sth.StorageError.ReadQueueFull, engine.enqueueRead(request));
+}
+
 test "StorageEngine: ensureHealthy returns error when unhealthy" {
     const allocator = std.heap.smp_allocator;
     var fields_arr = [_]sth.Field{schema_helpers.makeField("val", .text)};

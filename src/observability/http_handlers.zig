@@ -12,6 +12,7 @@ pub const HttpContext = struct {
     active_connection_count: *std.atomic.Value(usize),
     checkpoint_worker: *CheckpointWorker,
     storage_engine: *const StorageEngine,
+    active_subscriptions: *const std.atomic.Value(usize),
 };
 
 /// GET /health — liveness probe, unauthenticated.
@@ -44,9 +45,9 @@ pub fn handleStats(res: ?*c.uws_res_t, _: ?*c.uws_req_t, user_data: ?*anyopaque)
     const ckpt = ctx.checkpoint_worker.getMetrics();
 
     // Fixed-size stack buffer — no allocation, no failure path.
-    var buf: [1024]u8 = undefined;
+    var buf: [2048]u8 = undefined;
     const body = std.fmt.bufPrint(&buf,
-        \\{{"uptime_seconds":{d},"connections":{{"active":{d},"total":{d}}},"messages":{{"received_total":{d},"sent_total":{d}}},"errors":{{"sent_total":{d},"rate_limit_rejections_total":{d}}},"storage":{{"last_checkpoint_time":{d},"wal_size_bytes":{d},"checkpoint_count":{d},"failed_checkpoint_count":{d},"last_checkpoint_duration_ms":{d}}}}}
+        \\{{"uptime_seconds":{d},"connections":{{"active":{d},"total":{d}}},"messages":{{"received_total":{d},"sent_total":{d}}},"errors":{{"sent_total":{d},"rate_limit_rejections_total":{d},"write_rejections_total":{d},"read_rejections_total":{d},"subscription_rejections_total":{d}}},"queues":{{"write_pending":{d},"read_pending":{d}}},"subscriptions":{{"active":{d}}},"storage":{{"last_checkpoint_time":{d},"wal_size_bytes":{d},"checkpoint_count":{d},"failed_checkpoint_count":{d},"last_checkpoint_duration_ms":{d}}}}}
     , .{
         uptime,
         active,
@@ -55,6 +56,12 @@ pub fn handleStats(res: ?*c.uws_res_t, _: ?*c.uws_req_t, user_data: ?*anyopaque)
         metrics.messages_sent_total.load(.monotonic),
         metrics.errors_sent_total.load(.monotonic),
         metrics.rate_limit_rejections_total.load(.monotonic),
+        metrics.write_rejections_total.load(.monotonic),
+        metrics.read_rejections_total.load(.monotonic),
+        metrics.subscription_rejections_total.load(.monotonic),
+        ctx.storage_engine.write_worker.pendingOpCount(),
+        ctx.storage_engine.read_request_queue.len(),
+        ctx.active_subscriptions.load(.monotonic),
         ckpt.last_checkpoint_time,
         ckpt.wal_size_bytes,
         ckpt.checkpoint_count,

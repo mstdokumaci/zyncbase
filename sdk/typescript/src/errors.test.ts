@@ -38,6 +38,16 @@ describe("ZyncBaseError", () => {
 		expect(error.retryable).toBe(false);
 	});
 
+	test("RESOURCE_EXHAUSTED derives server category and is non-retryable", () => {
+		const error = ZyncBaseError.fromServerResponse({
+			code: ErrorCodes.RESOURCE_EXHAUSTED,
+			message: "Subscription limit reached",
+		});
+		expect(error.code).toBe("RESOURCE_EXHAUSTED");
+		expect(error.category).toBe("server");
+		expect(error.retryable).toBe(false);
+	});
+
 	test("PRECONDITION_FAILED derives state category and is non-retryable", () => {
 		const error = ZyncBaseError.fromServerResponse({
 			code: ErrorCodes.PRECONDITION_FAILED,

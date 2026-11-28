@@ -19,6 +19,7 @@ export const ErrorCodes = {
 	INVALID_ARRAY_ELEMENT: "INVALID_ARRAY_ELEMENT",
 	INVALID_MESSAGE: "INVALID_MESSAGE",
 	RATE_LIMITED: "RATE_LIMITED",
+	RESOURCE_EXHAUSTED: "RESOURCE_EXHAUSTED",
 	MESSAGE_TOO_LARGE: "MESSAGE_TOO_LARGE",
 	CONNECTION_FAILED: "CONNECTION_FAILED",
 	CLIENT_DISCONNECT: "CLIENT_DISCONNECT",
@@ -86,6 +87,10 @@ function deriveCategory(code: string): {
 		case ErrorCodes.ACTION_TIMEOUT:
 		case ErrorCodes.WORKER_DISCONNECTED:
 			// Server category, but action calls are never auto-retried.
+			return { category: "server", retryable: false };
+
+		case ErrorCodes.RESOURCE_EXHAUSTED:
+			// A subscription cap stays reached until others are released.
 			return { category: "server", retryable: false };
 
 		case ErrorCodes.INTERNAL_ERROR:

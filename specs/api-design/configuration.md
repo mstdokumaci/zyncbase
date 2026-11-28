@@ -107,6 +107,7 @@ Main server configuration file.
     "allowLocalhost": true,
     "maxMessagesPerSecond": 100,
     "maxConnections": 100000,
+    "maxSubscriptions": 1000000,
     "maxMessageSize": 1048576,
     "violationThreshold": 10
   },
@@ -295,11 +296,14 @@ Security settings.
     "allowLocalhost": true,
     "maxMessagesPerSecond": 100,
     "maxConnections": 100000,
+    "maxSubscriptions": 1000000,
     "maxMessageSize": 1048576,
     "violationThreshold": 10
   }
 }
 ```
+
+`maxSubscriptions` caps store subscriptions across all connections (must be greater than 0); each connection is also capped at 4,096. A subscribe over either cap fails with `RESOURCE_EXHAUSTED`.
 
 #### `logging`
 
