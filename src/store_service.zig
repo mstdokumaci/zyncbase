@@ -260,6 +260,7 @@ pub const StoreService = struct {
             .namespace_id = ctx.request.store_namespace_id,
             .filter = filter,
             .sub_id = sub_id,
+            .is_subscribe = sub_id != null,
         };
     }
 

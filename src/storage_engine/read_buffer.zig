@@ -16,6 +16,9 @@ pub const ReadRequest = struct {
     namespace_id: i64,
     filter: query_ast.QueryFilter,
     sub_id: ?u64 = null,
+    /// The initial snapshot of a new subscription. A loadMore also carries
+    /// `sub_id` but must keep its subscription when it fails.
+    is_subscribe: bool = false,
 
     pub fn deinit(self: *ReadRequest, alloc: Allocator) void {
         self.filter.deinit(alloc);

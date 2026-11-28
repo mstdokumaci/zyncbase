@@ -19,6 +19,7 @@ const SessionResolver = @import("authorization/session_resolver.zig").SessionRes
 const SendQueueType = @import("connection/send_queue.zig").SendQueue;
 const MemoryStrategy = @import("memory/strategy.zig").MemoryStrategy;
 const ChangeQueue = @import("subscription/change_queue.zig").ChangeQueue;
+const SubscriptionEngine = @import("subscription/engine.zig").SubscriptionEngine;
 const managedThread = @import("threading/managed_thread.zig").managedThread;
 
 const Allocator = std.mem.Allocator;
@@ -71,6 +72,8 @@ pub const StorageEngine = struct {
     options: Options,
     write_worker: WriteWorker,
     last_created_at: []i64,
+    /// Set before `start`; readers unregister subscriptions whose snapshot failed.
+    subscription_engine: ?*SubscriptionEngine = null,
 
     pub fn init(
         self: *StorageEngine,
@@ -415,6 +418,7 @@ pub const StorageEngine = struct {
             self.write_worker.notifier.callback,
             self.write_worker.notifier.ctx,
             self.options.max_query_response_size,
+            self.subscription_engine,
         );
         errdefer {
             rp.stop();

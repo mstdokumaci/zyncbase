@@ -66,4 +66,5 @@ test "getWireError: unique constraint violation maps to its public code" {
     try check(error.WriteQueueFull, "RATE_LIMITED", "Server write queue is full; the write was not applied");
     try check(error.ReadQueueFull, "RATE_LIMITED", "Server read queue is full");
     try check(error.TooManySubscriptions, "RESOURCE_EXHAUSTED", "Subscription limit reached");
+    try check(error.FilterTooLarge, "MESSAGE_TOO_LARGE", "Filter exceeds 64 conditions or 1024 in/notIn items");
 }
