@@ -652,6 +652,7 @@ pub const ZyncBaseServer = struct {
         // Lock the engine and start the runtime thread. The writer reads the
         // subscription count to order outcomes after deltas.
         self.storage_engine.write_worker.subscription_count = &self.subscription_engine.active_count;
+        self.storage_engine.subscription_engine = &self.subscription_engine;
         try self.storage_engine.start(&self.send_queue, &self.change_queue, &self.session_resolver);
     }
 

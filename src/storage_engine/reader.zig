@@ -58,11 +58,11 @@ pub fn buildSelectQuery(
     // 3.. ORDER BY
     try sql_build.appendOrderBySql(allocator, &buf, table_metadata, filter.order_by);
 
-    // 4.. LIMIT (+1 overfetch for accurate hasMore detection; parser caps l)
-    if (filter.limit) |l| {
-        try buf.appendSlice(allocator, " LIMIT ?");
-        try values.append(allocator, Value{ .scalar = .{ .integer = @as(i64, l) + 1 } });
-    }
+    // 4.. LIMIT (+1 overfetch for accurate hasMore detection; parser caps l).
+    // A query without a limit is capped too, so SQLite stops one row past the cap.
+    const l = filter.limit orelse query_parser.max_query_limit;
+    try buf.appendSlice(allocator, " LIMIT ?");
+    try values.append(allocator, Value{ .scalar = .{ .integer = @as(i64, l) + 1 } });
 
     const sql_owned = try buf.toOwnedSlice(allocator);
     errdefer allocator.free(sql_owned);
@@ -133,6 +133,27 @@ pub fn execSelectDocument(
     return try sql.fetchRecord(allocator, db, stmt, table_metadata);
 }
 
+/// Text and binary bytes in `record`. Every one of them is encoded verbatim, so
+/// the sum never exceeds the encoded response and never rejects one that fits.
+fn variableBytes(record: Record) usize {
+    var total: usize = 0;
+    for (record.values) |value| switch (value) {
+        .scalar => |scalar| total += scalarBytes(scalar),
+        .array => |items| for (items) |item| {
+            total += scalarBytes(item);
+        },
+        .nil => {},
+    };
+    return total;
+}
+
+fn scalarBytes(scalar: typed.ScalarValue) usize {
+    return switch (scalar) {
+        .text, .binary => |bytes| bytes.len,
+        else => 0,
+    };
+}
+
 pub fn execQuery(
     allocator: Allocator,
     db: *sqlite.Db,
@@ -143,6 +164,9 @@ pub fn execQuery(
     requested_limit: ?u32,
     descriptors: []const query_ast.SortDescriptor,
     json_buf: *sql.JsonBuf,
+    /// Response size budget; 0 disables it. Stops reading early once the
+    /// rows cannot fit, so an oversized result is never fully materialized.
+    max_bytes: usize,
 ) !struct { records: []Record, next_cursor_str: ?[]const u8 } {
     for (descriptors) |d| {
         if (d.field_index >= table_metadata.fields.len) return error.InvalidMessageFormat;
@@ -158,22 +182,23 @@ pub fn execQuery(
         records_list.deinit(allocator);
     }
 
-    const limit: ?usize = if (requested_limit) |l| @intCast(l) else null;
+    const limit: usize = requested_limit orelse query_parser.max_query_limit;
     var has_more: bool = false;
+    var bytes: usize = 0;
 
-    while (true) {
-        if (limit) |lim| {
-            if (records_list.items.len == lim) {
-                has_more = try sql.stepHasMore(db, stmt);
-                break;
-            }
-        }
-        if (try sql.fetchRecord(allocator, db, stmt, table_metadata)) |rec| {
-            try records_list.append(allocator, rec);
-        } else {
-            break;
-        }
+    while (records_list.items.len < limit) {
+        const rec = (try sql.fetchRecord(allocator, db, stmt, table_metadata)) orelse break;
+        records_list.append(allocator, rec) catch |err| {
+            rec.deinit(allocator);
+            return err;
+        };
+        bytes += variableBytes(rec);
+        if (max_bytes != 0 and bytes > max_bytes) return error.ResponseTooLarge;
+    } else {
+        has_more = try sql.stepHasMore(db, stmt);
     }
+    // Without a client limit there is no cursor to page with.
+    if (has_more and requested_limit == null) return error.ResponseTooLarge;
 
     const owned_records = try records_list.toOwnedSlice(allocator);
     errdefer {
@@ -182,27 +207,26 @@ pub fn execQuery(
     }
 
     var next_cursor_str: ?[]const u8 = null;
-    if (limit) |lim| {
-        if (has_more and lim > 0 and owned_records.len >= lim) {
-            // Select each canonical sort value from the last returned record.
-            const last_record = owned_records[lim - 1];
-            const cursor_values = try allocator.alloc(Value, descriptors.len);
-            var initialized: usize = 0;
-            defer {
-                for (cursor_values[0..initialized]) |value| value.deinit(allocator);
-                allocator.free(cursor_values);
-            }
-            for (descriptors) |d| {
-                cursor_values[initialized] = try last_record.values[d.field_index].clone(allocator);
-                initialized += 1;
-            }
-            next_cursor_str = try query_parser.encodeCursorToken(
-                allocator,
-                table_index,
-                descriptors,
-                cursor_values,
-            );
+    // has_more implies a client limit (checked above) and a full page of `limit` rows.
+    if (has_more and limit > 0) {
+        // Select each canonical sort value from the last returned record.
+        const last_record = owned_records[limit - 1];
+        const cursor_values = try allocator.alloc(Value, descriptors.len);
+        var initialized: usize = 0;
+        defer {
+            for (cursor_values[0..initialized]) |value| value.deinit(allocator);
+            allocator.free(cursor_values);
         }
+        for (descriptors) |d| {
+            cursor_values[initialized] = try last_record.values[d.field_index].clone(allocator);
+            initialized += 1;
+        }
+        next_cursor_str = try query_parser.encodeCursorToken(
+            allocator,
+            table_index,
+            descriptors,
+            cursor_values,
+        );
     }
 
     return .{

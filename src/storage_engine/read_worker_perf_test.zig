@@ -195,6 +195,7 @@ fn runSelectQuerySweep(
             filter.limit,
             filter.order_by,
             &worker.json_buf,
+            0,
         );
 
         try testing.expectEqual(expected_rows, exec_res.records.len);
@@ -238,6 +239,7 @@ fn runSelectQuerySweep(
                 filter.limit,
                 filter.order_by,
                 &worker.json_buf,
+                0,
             );
             mstmt.release();
             worker.node.mutex.unlock(worker.node.io);
