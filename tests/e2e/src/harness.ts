@@ -77,6 +77,10 @@ export type ServerOptions = {
 	maxMessagesPerSecond?: number;
 	/** Override `security.maxConnections` for load tests. */
 	maxConnections?: number;
+	/** Override `security.allowedOrigins`. */
+	allowedOrigins?: string[];
+	/** Override `security.allowLocalhost`. */
+	allowLocalhost?: boolean;
 	/** Override `performance.*` values for stress scenarios. */
 	performance?: Record<string, number>;
 };
@@ -569,7 +573,11 @@ function writeServerConfig(
 	if (options.authPath) {
 		config.authorization = options.authPath;
 	}
-	const security: Record<string, number> = {};
+	const security: Record<string, number | boolean | string[]> = {};
+	if (options.allowedOrigins !== undefined)
+		security.allowedOrigins = options.allowedOrigins;
+	if (options.allowLocalhost !== undefined)
+		security.allowLocalhost = options.allowLocalhost;
 	if (options.maxQueryResponseSize !== undefined)
 		security.maxQueryResponseSize = options.maxQueryResponseSize;
 	if (options.maxMessagesPerSecond !== undefined)

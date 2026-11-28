@@ -99,8 +99,8 @@ Loader (`src/config/loader.zig`) requires both keys together, both non-empty; ot
 
 | Key | Type | Default | Description |
 |:---|:---:|:---|:---|
-| `allowedOrigins` | `array<string>` | `[]` | CORS `Access-Control-Allow-Origin` permitted patterns. |
-| `allowLocalhost` | `boolean` | `true` | Explicitly permits client connections from `localhost` / `127.0.0.1`. |
+| `allowedOrigins` | `array<string>` | `[]` | Exact browser origins (`http(s)://host[:port]`) allowed to request tickets and open WebSockets; matched case-insensitively. No path, trailing slash or `*`: a malformed entry fails startup with `error.InvalidAllowedOrigin`. Requests without an `Origin` header are always allowed. |
+| `allowLocalhost` | `boolean` | `true` | Also allows `http`/`https` origins on `localhost`, `127.0.0.1` and `[::1]`, on any port. |
 | `maxMessagesPerSecond` | `number` | `100` | Hard cap on messages allowed per connection per second. |
 | `maxConnections` | `number` | `100000` | Hard cap on global simultaneous active connections. |
 | `maxSubscriptions` | `number` | `1000000` | Cap on store subscriptions across all connections. Must be greater than 0. Over-limit subscribes fail with `RESOURCE_EXHAUSTED`. |

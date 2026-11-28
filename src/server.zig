@@ -21,6 +21,7 @@ const ActionsService = @import("actions/service.zig").ActionsService;
 const Jwks = @import("authentication/jwt_validator.zig").Jwks;
 const JwtValidationConfig = @import("authentication/jwt_validator.zig").JwtValidationConfig;
 const JwtValidator = @import("authentication/jwt_validator.zig").JwtValidator;
+const OriginPolicy = @import("authentication/origin_policy.zig").OriginPolicy;
 const CheckpointWorker = @import("checkpoint_worker.zig").CheckpointWorker;
 const ConfigLoader = @import("config/loader.zig").ConfigLoader;
 const Config = @import("config/state.zig").Config;
@@ -85,6 +86,8 @@ pub const ZyncBaseServer = struct {
     environ: std.process.Environ,
     allocator: std.mem.Allocator,
     config: Config,
+    /// Browser origins allowed to upgrade and request tickets; borrows `config`.
+    origin_policy: OriginPolicy,
     data_lock: ?DataLock = null,
     memory_strategy: MemoryStrategy,
     thread_budget: ThreadBudget,
@@ -160,6 +163,10 @@ pub const ZyncBaseServer = struct {
         // Auth consumers retain pointers into this configuration after init returns.
         const config = &self.config;
         errdefer config.deinit();
+        self.origin_policy = .{
+            .allowed = config.security.allowed_origins,
+            .allow_localhost = config.security.allow_localhost,
+        };
 
         // Apply logging before any subsystem logs or spawns worker threads.
         observability_log.init(switch (config.logging.level) {
@@ -281,6 +288,7 @@ pub const ZyncBaseServer = struct {
             self.ticket_exchange = null;
         };
         self.event_loops[0].websocket_server.verify_ticket_cb = verifyTicketCallback;
+        self.event_loops[0].websocket_server.origin_policy = &self.origin_policy;
 
         self.http_context = .{
             .ssl = self.event_loops[0].websocket_server.ssl,
@@ -556,6 +564,7 @@ pub const ZyncBaseServer = struct {
             auth_cfg.anonymous_subject_prefix,
             self.event_loops[0].websocket_server.ssl,
             &auth_cfg.session.claims,
+            &self.origin_policy,
         );
     }
 
@@ -701,6 +710,7 @@ pub const ZyncBaseServer = struct {
         server_ws.on_loop_ready_ctx = &self.event_loops[index];
         if (self.ticket_exchange) |te| {
             server_ws.post("/auth/ticket", te, ticket_exchange.handleAuthTicket);
+            server_ws.options("/auth/ticket", te, ticket_exchange.handleAuthTicketPreflight);
         }
         server_ws.get("/health", &self.http_context, http_handlers.handleHealth);
         server_ws.get("/stats", &self.http_context, http_handlers.handleStats);
@@ -723,6 +733,7 @@ pub const ZyncBaseServer = struct {
         loop.websocket_server.post_handler = notifyPostHandler;
         loop.websocket_server.post_handler_ctx = loop;
         loop.websocket_server.verify_ticket_cb = verifyTicketCallback;
+        loop.websocket_server.origin_policy = &self.origin_policy;
         self.registerLoopRoutes(1) catch |err| {
             std.log.err("Failed to register event loop 1 routes: {}", .{err});
             std.process.exit(1);

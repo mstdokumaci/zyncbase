@@ -215,6 +215,15 @@ static void uws_app_post_impl(uws_app_t *app, const char *pattern, size_t patter
 }
 
 template<bool SSL>
+static void uws_app_options_impl(uws_app_t *app, const char *pattern, size_t pattern_length, uws_http_handler handler, void *user_data) {
+    std::string pat = pattern ? std::string(pattern, pattern_length) : std::string();
+    auto *uwsApp = (uWS::TemplatedApp<SSL> *)app;
+    uwsApp->options(pat, [handler, user_data](auto *res, auto *req) {
+        handler((uws_res_t *)res, (uws_req_t *)req, user_data);
+    });
+}
+
+template<bool SSL>
 static void uws_res_write_status_impl(uws_res_t *res, const char *status, size_t status_length) {
     ((uWS::HttpResponse<SSL> *)res)->writeStatus(stringViewFromC(status, status_length));
 }
@@ -359,6 +368,12 @@ extern "C"
     {
         if (ssl) uws_app_post_impl<true>(app, pattern, pattern_length, handler, user_data);
         else     uws_app_post_impl<false>(app, pattern, pattern_length, handler, user_data);
+    }
+
+    void uws_app_options(int ssl, uws_app_t *app, const char *pattern, size_t pattern_length, uws_http_handler handler, void *user_data)
+    {
+        if (ssl) uws_app_options_impl<true>(app, pattern, pattern_length, handler, user_data);
+        else     uws_app_options_impl<false>(app, pattern, pattern_length, handler, user_data);
     }
 
     void uws_res_write_status(int ssl, uws_res_t *res, const char *status, size_t status_length)

@@ -303,6 +303,8 @@ Security settings.
 }
 ```
 
+`allowedOrigins` lists the exact browser origins (`https://app.example.com`, optionally with a port) that may request tickets and open WebSockets. Matching ignores case; a path, trailing slash or `*` fails startup. `allowLocalhost` additionally allows `localhost`, `127.0.0.1` and `[::1]` on any port. A browser on any other origin gets `403`; clients that send no `Origin` header (servers, scripts, mobile apps) are always allowed. `/auth/ticket` answers CORS preflights for allowed origins.
+
 `maxSubscriptions` caps store subscriptions across all connections (must be greater than 0); each connection is also capped at 4,096. A subscribe over either cap fails with `RESOURCE_EXHAUSTED`.
 
 #### `logging`
@@ -1307,7 +1309,7 @@ TICKET_SECRET=your-ticket-signing-secret-here
 DATA_DIR=./data
 
 # Security
-ALLOWED_ORIGINS=https://yourdomain.com,https://app.yourdomain.com
+APP_ORIGIN=https://app.yourdomain.com
 ```
 
 ### Using in config
@@ -1328,10 +1330,12 @@ ALLOWED_ORIGINS=https://yourdomain.com,https://app.yourdomain.com
   },
   "dataDir": "${DATA_DIR}",
   "security": {
-    "allowedOrigins": "${ALLOWED_ORIGINS}"
+    "allowedOrigins": ["${APP_ORIGIN}"]
   }
 }
 ```
+
+Variables are substituted inside string values, so `allowedOrigins` stays an array with one variable per origin.
 
 ---
 

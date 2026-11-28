@@ -10,7 +10,8 @@ ZyncBase acts as a **resource server**, not an identity provider. It validates i
 
 | File | Responsibility |
 |------|----------------|
-| `src/authentication/ticket_exchange.zig` | Handles HTTP auth requests, generates tickets, validates ticket redemption, and projects sessions. |
+| `src/authentication/ticket_exchange.zig` | Handles HTTP auth requests and their CORS preflight, generates tickets, validates ticket redemption, and projects sessions. |
+| `src/authentication/origin_policy.zig` | Decides which browser origins may request tickets and upgrade; validates configured origins. |
 | `src/authentication/jwt_validator.zig` | JWT validation, signature verification, JWKS loading/refresh, and claim projection. |
 | `src/authentication/session.zig` | Runtime base session type shared by ticket exchange, connections, and authorization. |
 | `src/authentication/base64_utils.zig` | Base64url helpers used by JWT and ticket parsing. |
@@ -62,6 +63,20 @@ To rotate sessions without WebSocket disconnection, the client updates security 
 
 ---
 
+## Origin Policy
+
+`/auth/ticket` and the WebSocket upgrade check the request's `Origin` against `security.allowedOrigins` (exact, case-insensitive) and, when `security.allowLocalhost` is on, any `http`/`https` origin on `localhost`, `127.0.0.1` or `[::1]`. A request without `Origin` is allowed: non-browser clients do not send one, and browsers always do on these requests.
+
+Browsers on another origin call `/auth/ticket` through CORS. The SDK sends either a JSON `Content-Type` or an `Authorization` header, so the browser preflights:
+
+- `OPTIONS /auth/ticket` from an allowed origin answers `204` with `Access-Control-Allow-Origin: <origin>`, `Vary: Origin`, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: authorization, content-type` and `Access-Control-Max-Age: 600`.
+- Every `POST /auth/ticket` response to an allowed origin carries `Access-Control-Allow-Origin: <origin>` and `Vary: Origin`.
+- No credentials are involved, so there is no `Access-Control-Allow-Credentials`.
+
+Single-use redemption keeps redeemed ticket ids in two generations of one ticket lifetime each. Rotating drops the older generation whole, so each id is kept for at least one lifetime, past its ticket's expiry, with no per-ticket cleanup.
+
+---
+
 ## Handshake Error Mapping
 
 During the connection lifecycle and handshake upgrade, authentication and validation errors are mapped to specific HTTP and WebSocket protocol responses:
@@ -73,9 +88,11 @@ During the connection lifecycle and handshake upgrade, authentication and valida
 | Ticket Request | Anonymous auth disabled | HTTP 401 `AUTH_FAILED` |
 | Ticket Request | Anonymous subject invalid | HTTP 400 `INVALID_MESSAGE` |
 | Ticket Request | Request body larger than 4 KiB | HTTP 413 `MESSAGE_TOO_LARGE`, answered after the body is read |
+| Ticket Request | `Origin` present and not allowed | HTTP 403 `PERMISSION_DENIED`, before the body is read |
+| Ticket Preflight (`OPTIONS`) | `Origin` missing or not allowed | HTTP 403 |
+| WebSocket Upgrade | `Origin` present and not allowed | HTTP 403 `PERMISSION_DENIED`, checked before the ticket so it is not spent |
 | WebSocket Upgrade | Ticket expired | HTTP 401 `AUTH_FAILED` |
 | WebSocket Upgrade | Ticket already used | HTTP 401 `AUTH_FAILED` |
-| WebSocket Upgrade | Origin not in `allowedOrigins` | HTTP 403 `FORBIDDEN` |
 | `AuthRefresh` | New JWT invalid or expired | `ServerDisconnect` `AUTH_FAILED`, connection closed |
 | `AuthRefresh` | Subject mismatch (different user) | `ServerDisconnect` `AUTH_FAILED`, connection closed |
 

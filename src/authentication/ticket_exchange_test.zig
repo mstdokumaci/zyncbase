@@ -2,12 +2,15 @@ const std = @import("std");
 
 const typed = @import("../typed/types.zig");
 const ticket_exchange = @import("ticket_exchange.zig");
+const OriginPolicy = @import("origin_policy.zig").OriginPolicy;
 
 const testing = std.testing;
+const ReplayGuard = ticket_exchange.ReplayGuard;
 const TicketExchange = ticket_exchange.TicketExchange;
 
 const empty_claims: std.StringHashMapUnmanaged(typed.Value) = .{};
 const empty_claims_mapping: std.StringHashMapUnmanaged([]const u8) = .{};
+const any_origin: OriginPolicy = .{ .allowed = &.{}, .allow_localhost = true };
 
 test "TicketExchange: generate and verify ticket" {
     const allocator = std.testing.allocator;
@@ -22,6 +25,7 @@ test "TicketExchange: generate and verify ticket" {
         null,
         false,
         &empty_claims_mapping,
+        &any_origin,
     );
     defer exchange.deinit();
 
@@ -53,6 +57,7 @@ test "TicketExchange: verify ticket round-trips session claims" {
         null,
         false,
         &empty_claims_mapping,
+        &any_origin,
     );
     defer exchange.deinit();
 
@@ -88,6 +93,7 @@ test "TicketExchange: expired ticket verification fails" {
         null,
         false,
         &empty_claims_mapping,
+        &any_origin,
     );
     defer exchange.deinit();
 
@@ -112,6 +118,7 @@ test "TicketExchange: validate anonymous subject" {
         "anon:",
         false,
         &empty_claims_mapping,
+        &any_origin,
     );
     defer exchange_enabled.deinit();
 
@@ -134,8 +141,82 @@ test "TicketExchange: validate anonymous subject" {
         "anon:",
         false,
         &empty_claims_mapping,
+        &any_origin,
     );
     defer exchange_disabled.deinit();
 
     try testing.expectError(error.AnonymousDisabled, exchange_disabled.validateAnonymousSubject("anon:0123456789abcdef0123456789abcdef"));
+}
+
+fn jtiOf(byte: u8) [16]u8 {
+    return @splat(byte);
+}
+
+test "ReplayGuard: a redeemed ticket id is refused for at least one lifetime" {
+    const allocator = std.testing.allocator;
+    var guard: ReplayGuard = .{ .ttl = 60, .rotated_at = 1000 };
+    defer guard.deinit(allocator);
+
+    try guard.redeem(allocator, jtiOf(1), 1000);
+    try testing.expectError(error.AuthFailed, guard.redeem(allocator, jtiOf(1), 1030));
+
+    // Inserted just before a rotation: still refused right after it.
+    try guard.redeem(allocator, jtiOf(2), 1059);
+    try testing.expectError(error.AuthFailed, guard.redeem(allocator, jtiOf(2), 1060)); // rotates
+    try testing.expectError(error.AuthFailed, guard.redeem(allocator, jtiOf(1), 1061));
+    try guard.redeem(allocator, jtiOf(3), 1100);
+    try testing.expectError(error.AuthFailed, guard.redeem(allocator, jtiOf(2), 1119));
+
+    // The next rotation clears the generation holding ids from before 1060;
+    // those tickets expired at least one lifetime ago. Id 3 survives it.
+    try guard.redeem(allocator, jtiOf(1), 1120); // rotates
+    try testing.expectError(error.AuthFailed, guard.redeem(allocator, jtiOf(3), 1121));
+}
+
+test "ReplayGuard: an idle guard clears both generations after two lifetimes" {
+    const allocator = std.testing.allocator;
+    var guard: ReplayGuard = .{ .ttl = 60, .rotated_at = 1000 };
+    defer guard.deinit(allocator);
+
+    try guard.redeem(allocator, jtiOf(1), 1000);
+    try guard.redeem(allocator, jtiOf(2), 1060); // rotates: 1 is in the previous generation
+    try testing.expectError(error.AuthFailed, guard.redeem(allocator, jtiOf(1), 1061));
+
+    // Nothing redeemed for two lifetimes since the last rotation.
+    try guard.redeem(allocator, jtiOf(1), 1180);
+    try guard.redeem(allocator, jtiOf(2), 1181);
+    try testing.expectEqual(@as(usize, 2), guard.generations[0].count() + guard.generations[1].count());
+}
+
+test "TicketExchange: a ticket id that is not 32 hex digits is invalid" {
+    const allocator = std.testing.allocator;
+    const exchange = try TicketExchange.init(
+        testing.io,
+        allocator,
+        "test-ticket-signing-secret-key-32b",
+        60,
+        null,
+        false,
+        null,
+        false,
+        &empty_claims_mapping,
+        &any_origin,
+    );
+    defer exchange.deinit();
+
+    // A correctly signed ticket whose payload carries a malformed jti.
+    const base64_utils = @import("base64_utils.zig");
+    const exp = std.Io.Clock.real.now(testing.io).toSeconds() + 60;
+    const payload = try std.fmt.allocPrint(allocator, "{{\"sub\":\"u\",\"exp\":{d},\"jti\":\"not-hex\",\"session\":{{\"tokenExpiresAt\":{d}}}}}", .{ exp, exp });
+    defer allocator.free(payload);
+    const payload_b64 = try base64_utils.urlEncodeAlloc(allocator, payload);
+    defer allocator.free(payload_b64);
+    var sig: [32]u8 = undefined;
+    std.crypto.auth.hmac.sha2.HmacSha256.create(&sig, payload_b64, &exchange.ticket_secret);
+    var sig_b64: [43]u8 = undefined;
+    _ = std.base64.url_safe_no_pad.Encoder.encode(&sig_b64, &sig);
+    const ticket = try std.fmt.allocPrint(allocator, "zyc_tk_{s}.{s}", .{ payload_b64, sig_b64 });
+    defer allocator.free(ticket);
+
+    try testing.expectError(error.InvalidTicket, exchange.verifyTicket(allocator, ticket));
 }
