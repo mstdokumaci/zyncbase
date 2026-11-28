@@ -7,6 +7,7 @@ const std = @import("std");
 const sqlite = @import("sqlite");
 
 const schema_constraints = @import("../schema/constraints.zig");
+const schema_system = @import("../schema/system.zig");
 const schema_types = @import("../schema/types.zig");
 const typed_codec = @import("../typed/codec.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
@@ -37,6 +38,46 @@ pub fn validateTable(
         total += try validateField(arena, db, table, field, diag);
     }
     return total;
+}
+
+/// Counts stored references that point into another namespace. Global parents
+/// are skipped: every namespace may reference them. Missing parents are left to
+/// `verifyForeignKeys`, which runs first.
+pub fn validateReferenceNamespaces(
+    arena: Allocator,
+    db: *sqlite.Db,
+    schema: *const schema_types.Schema,
+    diag: *Diagnostics,
+) !u64 {
+    var violations: u64 = 0;
+    for (schema.tables) |table| {
+        if (!table.namespaced) continue;
+        for (table.userFields()) |field| {
+            const target = field.references orelse continue;
+            const parent = schema.table(target) orelse continue;
+            if (!parent.namespaced) continue;
+
+            const sql = try std.fmt.allocPrint(
+                arena,
+                "SELECT COUNT(*) FROM {s} AS child WHERE child.{s} IS NOT NULL AND NOT EXISTS (" ++
+                    "SELECT 1 FROM {s} AS parent WHERE parent.{s} = child.{s} AND parent.{s} = child.{s})",
+                .{
+                    table.name_quoted,
+                    field.name_quoted,
+                    parent.name_quoted,
+                    schema_system.quoted_id,
+                    field.name_quoted,
+                    schema_system.quoted_namespace_id,
+                    schema_system.quoted_namespace_id,
+                },
+            );
+            const count = (try db.oneDynamic(i64, sql, .{}, .{})) orelse 0;
+            if (count == 0) continue;
+            violations += @intCast(count);
+            diag.add("  {s}.{s}: {d} row(s) reference a row in another namespace", .{ table.name, field.name, count });
+        }
+    }
+    return violations;
 }
 
 fn containsName(names: []const []const u8, name: []const u8) bool {

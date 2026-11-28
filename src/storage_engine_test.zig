@@ -814,6 +814,18 @@ fn drainOutcomes(sq: *send_queue_mod.SendQueue) ![]SendQueueEntry {
     return try entries.toOwnedSlice(std.heap.smp_allocator);
 }
 
+fn expectSingleWriteError(ctx: *sth.EngineTestContext, code: []const u8) !void {
+    const allocator = std.heap.smp_allocator;
+    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    defer {
+        for (entries) |entry| entry.deinit();
+        allocator.free(entries);
+    }
+    try testing.expectEqual(@as(usize, 1), entries.len);
+    try testing.expect(std.mem.indexOf(u8, entries[0].data, &typeMarker(.write_error)) != null);
+    try testing.expect(std.mem.indexOf(u8, entries[0].data, code) != null);
+}
+
 fn makeOpPredicate(
     allocator: std.mem.Allocator,
     field_index: usize,
@@ -1147,6 +1159,78 @@ test "StorageEngine: a reference to a parent in another namespace fails like a m
     const child = try sth.readDoc(allocator, &ctx.engine, children.index, 12, 2);
     defer if (child) |r| r.deinit(allocator);
     try testing.expectEqual(@as(u128, 2), child.?.values[parent_idx].scalar.doc_id);
+}
+
+test "StorageEngine: reference namespace failures do not preempt update outcomes" {
+    const allocator = std.heap.smp_allocator;
+    const schema_json =
+        \\{"version":"1.0.0","store":{
+        \\  "parents":{"fields":{}},
+        \\  "children":{"fields":{
+        \\    "parent_id":{"type":"string","references":"parents"},
+        \\    "val":{"type":"string"}
+        \\  }}
+        \\}}
+    ;
+    var ctx: sth.EngineTestContext = undefined;
+    try ctx.initFromJsonWithPerformance(allocator, "fk-namespace-update-order", schema_json, .{}, .{ .in_memory = true, .reader_pool_size = 1 });
+    defer ctx.deinit();
+
+    const parents = try ctx.tableMetadata("parents");
+    const children = try ctx.tableMetadata("children");
+    const parent_idx = children.fieldIndex("parent_id").?;
+    const val_idx = children.fieldIndex("val").?;
+    const ns: i64 = 1;
+    const child_id: typed_doc_id.DocId = 10;
+
+    const seed = [_]sth.ColumnValue{
+        .{ .index = parent_idx, .value = fkDocId(1) },
+        .{ .index = val_idx, .value = .{ .scalar = .{ .text = "original" } } },
+    };
+    try sth.flushUpsertsNow(&ctx.engine, ns, &.{
+        .{ .table_index = parents.index, .id = 1, .columns = &.{} },
+        .{ .table_index = children.index, .id = child_id, .columns = &seed },
+    });
+    try sth.flushUpsertsNow(&ctx.engine, 2, &.{.{ .table_index = parents.index, .id = 2, .columns = &.{} }});
+    _ = drainChangeCount(&ctx);
+
+    const update = [_]sth.ColumnValue{
+        .{ .index = parent_idx, .value = fkDocId(2) },
+        .{ .index = val_idx, .value = .{ .scalar = .{ .text = "updated" } } },
+    };
+
+    // Row-existence outcome: the row is missing, so PRECONDITION_FAILED wins.
+    var precondition = try makeGuardPredicate(allocator, val_idx, .text, try tth.valTextOwned(allocator, "original"));
+    defer precondition.deinit(allocator);
+    try sth.enqueueUpdateConditional(&ctx.engine, children.index, 99, ns, &update, null, precondition, .{ .conn_id = 4001, .loop_id = 0, .msg_id = 1 });
+    try ctx.engine.flushPendingWrites();
+    try expectSingleWriteError(&ctx, "PRECONDITION_FAILED");
+
+    // Auth/guard outcome: the failing guard wins over the bad reference.
+    var guard = try makeGuardPredicate(allocator, val_idx, .text, try tth.valTextOwned(allocator, "different"));
+    defer guard.deinit(allocator);
+    try sth.enqueueUpdateConditional(&ctx.engine, children.index, child_id, ns, &update, guard, null, .{ .conn_id = 4002, .loop_id = 0, .msg_id = 2 });
+    try ctx.engine.flushPendingWrites();
+    try expectSingleWriteError(&ctx, "PERMISSION_DENIED");
+
+    // Client-precondition outcome: the false precondition wins too.
+    var failed_precondition = try makeGuardPredicate(allocator, val_idx, .text, try tth.valTextOwned(allocator, "different"));
+    defer failed_precondition.deinit(allocator);
+    try sth.enqueueUpdateConditional(&ctx.engine, children.index, child_id, ns, &update, null, failed_precondition, .{ .conn_id = 4003, .loop_id = 0, .msg_id = 3 });
+    try ctx.engine.flushPendingWrites();
+    try expectSingleWriteError(&ctx, "PRECONDITION_FAILED");
+
+    // With every earlier outcome passing, the namespace constraint still fails.
+    var passing_guard = try makeGuardPredicate(allocator, val_idx, .text, try tth.valTextOwned(allocator, "original"));
+    defer passing_guard.deinit(allocator);
+    try sth.enqueueUpdateConditional(&ctx.engine, children.index, child_id, ns, &update, passing_guard, null, .{ .conn_id = 4004, .loop_id = 0, .msg_id = 4 });
+    try ctx.engine.flushPendingWrites();
+    try expectSingleWriteError(&ctx, "SCHEMA_VALIDATION_FAILED");
+
+    const record = try sth.readDoc(allocator, &ctx.engine, children.index, child_id, ns);
+    defer if (record) |r| r.deinit(allocator);
+    try testing.expectEqual(@as(u128, 1), record.?.values[parent_idx].scalar.doc_id);
+    try testing.expectEqualStrings("original", record.?.values[val_idx].scalar.text);
 }
 
 fn makeSlugUpsertOp(allocator: std.mem.Allocator, table: *const sth.TableMetadata, id: typed_doc_id.DocId, slug: []const u8) !storage_mod.WriteOp {
