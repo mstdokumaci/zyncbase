@@ -21,6 +21,12 @@ pub const ServerMetrics = struct {
     rate_limit_rejections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
     /// Error responses sent (wire errors).
     errors_sent_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    /// Writes refused because the writer queue was full.
+    write_rejections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    /// Reads refused because the reader queue was full.
+    read_rejections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    /// Subscriptions refused by the per-connection or server cap.
+    subscription_rejections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
 
     pub fn init(started_at: i64) ServerMetrics {
         return .{
@@ -50,5 +56,16 @@ pub const ServerMetrics = struct {
 
     pub fn recordErrorSent(self: *ServerMetrics) void {
         _ = self.errors_sent_total.fetchAdd(1, .monotonic);
+    }
+
+    /// Counts an admission rejection; any other error is ignored.
+    pub fn recordRejection(self: *ServerMetrics, err: anyerror) void {
+        const counter = switch (err) {
+            error.WriteQueueFull => &self.write_rejections_total,
+            error.ReadQueueFull => &self.read_rejections_total,
+            error.TooManySubscriptions => &self.subscription_rejections_total,
+            else => return,
+        };
+        _ = counter.fetchAdd(1, .monotonic);
     }
 };

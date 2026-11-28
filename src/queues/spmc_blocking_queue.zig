@@ -17,7 +17,8 @@ pub fn spmcBlockingQueue(comptime T: type) type {
         io: std.Io,
         mutex: std.Io.Mutex,
         condition: std.Io.Condition,
-        count: usize,
+        /// Mutated only under `mutex`; atomic so `len` can read it lock-free.
+        count: std.atomic.Value(usize),
         shutdown_requested: std.atomic.Value(bool),
         allocator: Allocator,
 
@@ -28,13 +29,19 @@ pub fn spmcBlockingQueue(comptime T: type) type {
                 .io = io,
                 .mutex = .init,
                 .condition = .init,
-                .count = 0,
+                .count = .init(0),
                 .shutdown_requested = std.atomic.Value(bool).init(false),
                 .allocator = allocator,
             };
         }
 
         pub fn push(self: *Self, item: T) !void {
+            return self.pushBounded(item, std.math.maxInt(usize));
+        }
+
+        /// Like `push`, but fails with `error.QueueFull` when `max` items are
+        /// already queued. The caller keeps ownership of `item` on failure.
+        pub fn pushBounded(self: *Self, item: T, max: usize) !void {
             const node = try self.allocator.create(Node);
             node.* = .{
                 .data = item,
@@ -44,14 +51,24 @@ pub fn spmcBlockingQueue(comptime T: type) type {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
 
+            const count = self.count.load(.monotonic);
+            if (count >= max) {
+                self.allocator.destroy(node);
+                return error.QueueFull;
+            }
             if (self.tail) |t| {
                 t.next = node;
             } else {
                 self.head = node;
             }
             self.tail = node;
-            self.count += 1;
+            self.count.store(count + 1, .monotonic);
             self.condition.signal(self.io);
+        }
+
+        /// Queued item count; a snapshot that may be stale by the time it returns.
+        pub fn len(self: *const Self) usize {
+            return self.count.load(.monotonic);
         }
 
         pub fn pop(self: *Self) ?T {
@@ -68,7 +85,7 @@ pub fn spmcBlockingQueue(comptime T: type) type {
                 if (self.head == null) {
                     self.tail = null;
                 }
-                self.count -= 1;
+                self.count.store(self.count.load(.monotonic) - 1, .monotonic);
                 self.allocator.destroy(node);
                 return data;
             }
@@ -97,7 +114,7 @@ pub fn spmcBlockingQueue(comptime T: type) type {
                 if (self.head == null) {
                     self.tail = null;
                 }
-                self.count -= 1;
+                self.count.store(self.count.load(.monotonic) - 1, .monotonic);
                 self.allocator.destroy(node);
                 return data;
             }
@@ -128,7 +145,7 @@ pub fn spmcBlockingQueue(comptime T: type) type {
             }
             self.head = null;
             self.tail = null;
-            self.count = 0;
+            self.count.store(0, .monotonic);
         }
     };
 }

@@ -72,6 +72,10 @@ pub const StorageError = error{
     EmptyPrecondition,
     /// Write precondition simplifies to always true
     InvalidPrecondition,
+    /// The writer already holds `max_pending_writes` operations
+    WriteQueueFull,
+    /// The reader pool already holds `max_pending_reads` requests
+    ReadQueueFull,
 };
 
 pub fn classifyError(err: anyerror) anyerror {

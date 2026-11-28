@@ -451,8 +451,15 @@ pub const StorageEngine = struct {
         }
     }
 
+    /// Sized above a 50k-client reconnect storm, where every client resubscribes at once.
+    pub const max_pending_reads: usize = 65_536;
+
+    /// The caller keeps ownership of `request` on failure.
     pub fn enqueueRead(self: *StorageEngine, request: ReadRequest) !void {
-        try self.read_request_queue.push(request);
+        self.read_request_queue.pushBounded(request, max_pending_reads) catch |err| return switch (err) {
+            error.QueueFull => StorageError.ReadQueueFull,
+            else => err,
+        };
     }
 
     pub fn stopReaderPool(self: *StorageEngine) void {
@@ -518,8 +525,15 @@ pub const StorageEngine = struct {
 
     // ─── Write path ──────────────────────────────────────────────────────
 
+    /// shortcut: counts ops, not bytes (worst case ops × maxMessageSize); switch to byte accounting if large-payload workloads appear
+    /// Checked outside the work lock, so it may overshoot by one per concurrent producer; an exact bound is not required.
+    /// Session resolutions and checkpoints count toward it but are never refused.
+    pub const max_pending_writes: usize = 16_384;
+
+    /// The caller keeps ownership of `op` on failure.
     pub fn enqueueWriteOp(self: *StorageEngine, op: WriteOp) !void {
         try self.ensureMutationAllowed();
+        if (self.write_worker.pendingOpCount() >= max_pending_writes) return StorageError.WriteQueueFull;
         try self.write_worker.enqueueOp(op);
     }
 };

@@ -473,7 +473,9 @@ Record deltas describe committed state transitions, not individual mutation even
 
 ### Eviction and Resource Limits
 
-Collection state is evicted when the last subscriber unsubscribes. Disconnect triggers automatic unsubscription. A configurable `subscriptionEngine.maxMemoryMB` limit causes new subscriptions to be rejected with `RESOURCE_EXHAUSTED` when approached.
+Collection state is evicted when the last subscriber unsubscribes. Disconnect triggers automatic unsubscription. Subscriptions are capped by count, not memory: 4,096 per connection, and `security.maxSubscriptions` (default 1,000,000) across the server. A subscribe over either cap is rejected with `RESOURCE_EXHAUSTED` before it registers. The server cap is checked by each reactor before registering, so it may overshoot by one per reactor.
+
+Reads and writes are admitted the same way: the reader queue holds at most 65,536 requests and the writer at most 16,384 operations. Over either, the request is refused with `RATE_LIMITED` and is never queued; reads retry with backoff, writes are not retried (ADR-018).
 
 `loadMore` always hits SQLite.
 
