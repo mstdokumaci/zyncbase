@@ -62,4 +62,8 @@ test "getWireError: unique constraint violation maps to its public code" {
     // Generic constraint violations keep the existing public code.
     try check(error.ConstraintViolation, "SCHEMA_VALIDATION_FAILED", "Schema constraint violation");
     try check(error.NullNotAllowed, "SCHEMA_VALIDATION_FAILED", "Required field cannot be null");
+    // Admission rejections: full queues are transient, a subscription cap is not.
+    try check(error.WriteQueueFull, "RATE_LIMITED", "Server write queue is full; the write was not applied");
+    try check(error.ReadQueueFull, "RATE_LIMITED", "Server read queue is full");
+    try check(error.TooManySubscriptions, "RESOURCE_EXHAUSTED", "Subscription limit reached");
 }

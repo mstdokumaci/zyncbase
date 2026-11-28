@@ -5,7 +5,15 @@ type Stats = {
 	uptime_seconds: number;
 	connections: { active: number; total: number };
 	messages: { received_total: number; sent_total: number };
-	errors: { sent_total: number; rate_limit_rejections_total: number };
+	errors: {
+		sent_total: number;
+		rate_limit_rejections_total: number;
+		write_rejections_total: number;
+		read_rejections_total: number;
+		subscription_rejections_total: number;
+	};
+	queues: { write_pending: number; read_pending: number };
+	subscriptions: { active: number };
 	storage: {
 		last_checkpoint_time: number;
 		wal_size_bytes: number;
@@ -44,6 +52,12 @@ export async function run(port: number): Promise<void> {
 	expect(typeof stats1.messages.sent_total).toBe("number");
 	expect(typeof stats1.errors.sent_total).toBe("number");
 	expect(typeof stats1.errors.rate_limit_rejections_total).toBe("number");
+	expect(stats1.errors.write_rejections_total).toBe(0);
+	expect(stats1.errors.read_rejections_total).toBe(0);
+	expect(stats1.errors.subscription_rejections_total).toBe(0);
+	expect(typeof stats1.queues.write_pending).toBe("number");
+	expect(typeof stats1.queues.read_pending).toBe("number");
+	expect(typeof stats1.subscriptions.active).toBe("number");
 	expect(typeof stats1.storage.last_checkpoint_time).toBe("number");
 	expect(typeof stats1.storage.wal_size_bytes).toBe("number");
 	expect(typeof stats1.storage.checkpoint_count).toBe("number");

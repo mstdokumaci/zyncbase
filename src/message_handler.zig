@@ -25,6 +25,9 @@ const Allocator = std.mem.Allocator;
 const Connection = connection_mod.Connection;
 const SubscriptionEngine = subscription_mod.SubscriptionEngine;
 
+/// Store subscriptions one connection may hold at once.
+pub const max_subscriptions_per_connection: usize = 4096;
+
 /// Message handler for WebSocket events
 /// Manages connection lifecycle, message parsing, routing, and response handling
 pub const MessageHandler = struct {
@@ -107,6 +110,7 @@ pub const MessageHandler = struct {
         message_id: u64,
         err: anyerror,
     ) !void {
+        if (self.metrics) |m| m.recordRejection(err);
         if (try self.closeForSecurityViolation(conn, err)) return;
         const response = try wire_encode.encodeError(arena_allocator, message_id, wire_errors.getWireError(err));
         conn.send(response) catch {
@@ -562,6 +566,13 @@ pub const MessageHandler = struct {
         };
 
         const table_index = try extractTableIndex(parsed);
+
+        // Each reactor checks before registering, so the server cap can overshoot by one per reactor.
+        if (conn.subscription_ids.items.len >= max_subscriptions_per_connection or
+            self.subscription_engine.active_count.load(.acquire) >= self.security_config.max_subscriptions)
+        {
+            return error.TooManySubscriptions;
+        }
 
         const sub_id = generateSubscriptionId(conn) catch return error.SubscriptionIdGenerationFailed;
         const ctx = try requireStoreCtx(conn);

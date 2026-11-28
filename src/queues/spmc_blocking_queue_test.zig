@@ -60,3 +60,21 @@ test "SpmcBlockingQueue: deinit frees remaining items" {
 
     q.deinit();
 }
+
+test "SpmcBlockingQueue: pushBounded rejects at the cap and frees its node" {
+    // testing.allocator fails the test if the rejected node leaks.
+    var q = spmcBlockingQueue(TestItem).init(testing.io, testing.allocator);
+    defer q.deinit();
+
+    try q.pushBounded(.{ .id = 1, .value = 10 }, 2);
+    try q.pushBounded(.{ .id = 2, .value = 20 }, 2);
+    try testing.expectEqual(@as(usize, 2), q.len());
+    try testing.expectError(error.QueueFull, q.pushBounded(.{ .id = 3, .value = 30 }, 2));
+    try testing.expectEqual(@as(usize, 2), q.len());
+
+    _ = q.popTimed(0) orelse return error.TestExpectedValue;
+    try q.pushBounded(.{ .id = 3, .value = 30 }, 2);
+    try testing.expectEqual(@as(u64, 2), (q.popTimed(0) orelse return error.TestExpectedValue).id);
+    try testing.expectEqual(@as(u64, 3), (q.popTimed(0) orelse return error.TestExpectedValue).id);
+    try testing.expectEqual(@as(usize, 0), q.len());
+}

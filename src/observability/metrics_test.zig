@@ -20,3 +20,15 @@ test "ServerMetrics increments are independent" {
     try testing.expectEqual(@as(u64, 1), m.errors_sent_total.load(.monotonic));
     try testing.expectEqual(@as(i64, 1000), m.started_at);
 }
+
+test "ServerMetrics counts admission rejections by error" {
+    var m = ServerMetrics.init(1000);
+    m.recordRejection(error.WriteQueueFull);
+    m.recordRejection(error.ReadQueueFull);
+    m.recordRejection(error.ReadQueueFull);
+    m.recordRejection(error.TooManySubscriptions);
+    m.recordRejection(error.AccessDenied);
+    try testing.expectEqual(@as(u64, 1), m.write_rejections_total.load(.monotonic));
+    try testing.expectEqual(@as(u64, 2), m.read_rejections_total.load(.monotonic));
+    try testing.expectEqual(@as(u64, 1), m.subscription_rejections_total.load(.monotonic));
+}

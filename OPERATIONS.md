@@ -227,8 +227,10 @@ Start a server against `/tmp/zyncbase-drill` on a non-public port and verify a f
 ## Monitoring
 
 - Alert on a non-zero exit from the backup script or systemd unit.
-- `/health` is the liveness probe; it returns `503` once the write engine has degraded (every mutation is rejected in that state, so restart the process). `/stats` exposes WAL size, checkpoint count, checkpoint failures, connections, and message counters.
+- `/health` is the liveness probe; it returns `503` once the write engine has degraded (every mutation is rejected in that state, so restart the process). `/stats` exposes WAL size, checkpoint count, checkpoint failures, connections, message counters, queue depths, active subscriptions, and admission rejections.
 - Watch `failed_checkpoint_count` and a growing WAL file.
+- Alert when `queues.write_pending` stays near 16,384 or `queues.read_pending` near 65,536. At those caps new writes and reads are refused with `RATE_LIMITED`, counted in `errors.write_rejections_total` and `errors.read_rejections_total`.
+- Alert on a rising `errors.subscription_rejections_total`. It means a connection hit 4,096 subscriptions or the server hit `security.maxSubscriptions` (compare with `subscriptions.active`).
 
 ## Upgrades and schema migrations
 

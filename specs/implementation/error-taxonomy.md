@@ -33,7 +33,7 @@ SDK errors are surfaced as `ZyncBaseError` with `code`, `message`, `category`, `
 | `validation` | No | Server + SDK | Request payload, path, schema, query, or message format is invalid. |
 | `client` | No | SDK + server limits | Client-side path/batch/size issues. |
 | `rate_limit` | Yes | Server + SDK | SDK may retry after `retryAfter`; callers can opt out. |
-| `server` | Yes | Server + SDK | Bounded retry only; persistent failures are operational issues. |
+| `server` | Yes | Server + SDK | Bounded retry only; persistent failures are operational issues. `RESOURCE_EXHAUSTED` is not retryable, and action results (`ACTION_TIMEOUT`, `WORKER_DISCONNECTED`) are never auto-retried. |
 | `network` | Yes | SDK | Local WebSocket/connectivity failures before a server error exists. |
 | `unknown` | No | SDK | Fallback for unrecognized codes. Treat as non-retryable until classified. |
 
@@ -65,7 +65,8 @@ SDK errors are surfaced as `ZyncBaseError` with `code`, `message`, `category`, `
 | `BATCH_TOO_LARGE` | `client` | Server + SDK | Batch exceeds the configured maximum operation count. |
 | `MESSAGE_TOO_LARGE` | `client` | Server + SDK | Payload exceeded configured parser or message-size limits. |
 | `RESPONSE_TOO_LARGE` | `client` | Server | Store read response exceeded `security.maxQueryResponseSize`. Narrow the query or page it with `limit` and a cursor. |
-| `RATE_LIMITED` | `rate_limit` | Server | A per-connection request or Ping limit rejected the message. |
+| `RATE_LIMITED` | `rate_limit` | Server | A per-connection request or Ping limit rejected the message, or the server's write or read queue was full. A refused write was not applied. |
+| `RESOURCE_EXHAUSTED` | `server` | Server | A subscribe exceeded the per-connection cap (4,096) or `security.maxSubscriptions`. Not retryable. Release subscriptions on this connection: that is required if the connection is at 4,096, and it also frees server-wide capacity. Server-wide capacity also returns when subscriptions on other connections are released or an operator raises `security.maxSubscriptions`. |
 | `MAX_CONNECTIONS` | `rate_limit` | Server | Server connection cap reached; the connection was not accepted. |
 | `ACTION_TIMEOUT` | `server` | Server | Sync action worker failed to reply before the server deadline. The action may still execute; action calls are never auto-retried. |
 | `WORKER_DISCONNECTED` | `server` | Server | Worker disconnected while processing a sync action. The action may have partially executed; action calls are never auto-retried. |
@@ -116,7 +117,7 @@ Any other `ServerDisconnect` code is treated as `INTERNAL_ERROR`: not retryable,
 |----------|----------------|-------------|
 | `network` | Yes | None unless reconnect keeps failing. |
 | `rate_limit` | Yes, honoring `retryAfter` when available | Reduce request rate if sustained. |
-| `server` | Bounded retry | Inspect server health if persistent. |
+| `server` | Bounded retry, except `RESOURCE_EXHAUSTED` and action results (not retried) | Inspect server health if persistent. |
 | `authentication` | No | Refresh credentials or reconnect. |
 | `authorization` | No | Fix rules, namespace, or caller identity. |
 | `state` | No | Wait for scope readiness, resubscribe, or reconnect depending on the code. |
