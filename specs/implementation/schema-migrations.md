@@ -258,7 +258,7 @@ Validated tables are:
 | Storage type, `NOT NULL`, 16-byte id length | Every write | STRICT tables and DDL `CHECK`s. |
 | Row carry-over | Prev tables | `NOT EXISTS` against the target primary key; count plus up to five ids. |
 | Unique constraints, `created_at`, users identity | Created and rebuilt tables, and tables with index changes | Managed index creation. |
-| Foreign keys | Whole database | `PRAGMA foreign_key_check`. |
+| Foreign keys and reference namespaces | Whole database | `PRAGMA foreign_key_check`, then a namespace probe: a global parent is accepted, a parent in another namespace fails like a missing parent. |
 | Booleans are 0 or 1 | Validated tables | SQL predicate. |
 | Arrays canonical, item types correct | Validated tables | Decode `json(col)` and compare with the runtime encoding. |
 | `enum`, `pattern`, `format`, lengths, ranges | Validated tables | `schema/constraints.zig` scalar validation. |

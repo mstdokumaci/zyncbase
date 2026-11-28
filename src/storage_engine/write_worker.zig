@@ -294,6 +294,93 @@ pub const WriteWorker = struct {
         return try sql.stepHasMore(&self.conn, stmt);
     }
 
+    fn hasNamespacedReferences(
+        self: *WriteWorker,
+        table_metadata: *const schema_types.Table,
+        columns: []const sql.ColumnValue,
+    ) bool {
+        if (!table_metadata.namespaced) return false;
+        for (columns) |col| {
+            if (col.index >= table_metadata.fields.len) continue;
+            const target = table_metadata.fields[col.index].references orelse continue;
+            const parent = self.schema.table(target) orelse continue;
+            if (parent.namespaced) return true;
+        }
+        return false;
+    }
+
+    /// References never cross tenants: a namespaced row may point to a global
+    /// row or to one in its own namespace. The SQLite foreign key matches by id
+    /// only, so this checks the namespace before the statement runs. A miss
+    /// fails like a missing parent, revealing nothing about other namespaces.
+    fn checkReferenceNamespaces(
+        self: *WriteWorker,
+        table_metadata: *const schema_types.Table,
+        namespace_id: i64,
+        id: DocId,
+        columns: []const sql.ColumnValue,
+    ) !void {
+        if (!table_metadata.namespaced) return;
+        for (columns) |col| {
+            if (col.index >= table_metadata.fields.len) return StorageError.UnknownField;
+            const target = table_metadata.fields[col.index].references orelse continue;
+            const parent = self.schema.table(target) orelse return StorageError.UnknownTable;
+            if (!parent.namespaced) continue;
+            const parent_id = switch (col.value) {
+                .scalar => |scalar| switch (scalar) {
+                    .doc_id => |doc_id| doc_id,
+                    else => continue,
+                },
+                else => continue, // null clears the reference
+            };
+            // A row may reference itself; it does not exist until this statement runs.
+            if (parent.index == table_metadata.index and parent_id == id) continue;
+
+            const sql_str = try std.mem.concat(self.batch_arena.allocator(), u8, &.{
+                "SELECT 1 FROM ",
+                parent.name_quoted,
+                " WHERE ",
+                schema_system.quoted_id,
+                "=? AND ",
+                schema_system.quoted_namespace_id,
+                "=?",
+            });
+            var mstmt = try self.stmt_cache.acquire(self.allocator, &self.conn, std.hash.Wyhash.hash(0, sql_str), sql_str);
+            defer mstmt.release();
+            try sql.bindDocIdNamespace(mstmt.stmt, &self.conn, 1, parent_id, namespace_id);
+            if (!try sql.stepHasMore(&self.conn, mstmt.stmt)) return StorageError.ConstraintViolation;
+        }
+    }
+
+    /// The reference namespace probe is a constraint check, so it must not
+    /// preempt the row-existence, auth, and client-precondition outcomes.
+    /// `old_record` is the prefetched row, when the caller has one.
+    fn checkReferenceNamespacesForUpdate(
+        self: *WriteWorker,
+        entry: anytype,
+        namespace_id: i64,
+        table_metadata: *const schema_types.Table,
+        old_record: ?Record,
+    ) !void {
+        if (!self.hasNamespacedReferences(table_metadata, entry.columns)) return;
+
+        var fetched: ?Record = null;
+        defer if (fetched) |record| record.deinit(self.allocator);
+        const existing = old_record orelse blk: {
+            fetched = try self.getDocumentHelper(table_metadata.index, namespace_id, entry.id);
+            break :blk fetched;
+        };
+        if (existing == null) return;
+
+        if (entry.guard_predicate) |*guard| {
+            if (!try self.matchesPredicate(table_metadata, namespace_id, entry.id, guard)) return;
+        }
+        if (entry.precondition_predicate) |*precondition| {
+            if (!try self.matchesPredicate(table_metadata, namespace_id, entry.id, precondition)) return;
+        }
+        try self.checkReferenceNamespaces(table_metadata, namespace_id, entry.id, entry.columns);
+    }
+
     /// Classify a zero-row write. Returns null for an idempotent no-op (an
     /// auth-only guard on a missing row), otherwise the rejection error.
     ///
@@ -670,6 +757,10 @@ pub const WriteWorker = struct {
         old_record: ?Record,
     ) !?anyerror {
         const self = ctx.self;
+
+        self.checkReferenceNamespacesForUpdate(entry, namespace_id, table_metadata, old_record) catch |err| {
+            return mapAndLogError("updateEntry", err, table_metadata.name, self.allocator, old_record);
+        };
 
         const maybe_new_record = executeUpdate(self, entry, namespace_id, table_metadata) catch |err| {
             return mapAndLogError("updateEntry", err, table_metadata.name, self.allocator, old_record);
@@ -1476,6 +1567,7 @@ pub const WriteWorker = struct {
         table_metadata: *const schema_types.Table,
     ) !?Record {
         const arena_alloc = self.batch_arena.allocator();
+        try self.checkReferenceNamespaces(table_metadata, namespace_id, op.id, op.columns);
 
         const guard_ptr: ?*const query_ast.FilterPredicate = if (op.guard_predicate) |*p| p else null;
         const rendered_guard = try filter_sql.renderAndClause(arena_alloc, table_metadata, guard_ptr);
