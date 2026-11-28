@@ -1,5 +1,6 @@
 const std = @import("std");
 
+const origin_policy = @import("../authentication/origin_policy.zig");
 const fs_utils = @import("../fs_utils.zig");
 const json_read = @import("../json/read.zig");
 const Config = @import("state.zig").Config;
@@ -248,11 +249,14 @@ pub const ConfigLoader = struct {
                 origin_list.deinit(allocator);
             }
             for (origins.items) |origin| {
-                if (origin == .string) {
-                    const duped = try allocator.dupe(u8, origin.string);
-                    errdefer allocator.free(duped);
-                    try origin_list.append(allocator, duped);
+                if (origin != .string or !origin_policy.isValidOrigin(origin.string)) {
+                    std.log.warn("security.allowedOrigins: each entry must be an exact origin like \"https://app.example.com\"", .{});
+                    return error.InvalidAllowedOrigin;
                 }
+                // Lowercase once here so matching is a plain comparison.
+                const lowered = try std.ascii.allocLowerString(allocator, origin.string);
+                errdefer allocator.free(lowered);
+                try origin_list.append(allocator, lowered);
             }
             config.security.allowed_origins = try origin_list.toOwnedSlice(allocator);
         }

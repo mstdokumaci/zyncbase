@@ -1,7 +1,87 @@
 import { expect } from "bun:test";
+import { connect } from "node:net";
 import { ZyncBaseClient } from "./client";
 
 const MAX_TICKET_BODY_BYTES = 4 * 1024;
+/** Must match the server's `security.allowedOrigins` in e2e.test.ts. */
+export const ALLOWED_ORIGIN = "https://app.example.test";
+const FORBIDDEN_ORIGIN = "https://evil.example.test";
+
+/** Status of a raw WebSocket upgrade, read before any handshake completes. */
+function upgradeStatus(port: number, origin: string): Promise<number> {
+	return new Promise((resolve, reject) => {
+		const socket = connect(port, "127.0.0.1", () => {
+			socket.write(
+				[
+					"GET /?ticket=zyc_tk_invalid.ticket HTTP/1.1",
+					`Host: 127.0.0.1:${port}`,
+					"Connection: Upgrade",
+					"Upgrade: websocket",
+					"Sec-WebSocket-Version: 13",
+					"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+					`Origin: ${origin}`,
+					"",
+					"",
+				].join("\r\n"),
+			);
+		});
+		socket.once("data", (chunk) => {
+			resolve(Number(chunk.toString().split(" ")[1]));
+			socket.destroy();
+		});
+		socket.once("error", reject);
+	});
+}
+
+async function checkOrigins(port: number, endpoint: string): Promise<void> {
+	// Preflight: allowed origins get the CORS grant, others and no-Origin get 403.
+	const preflight = await fetch(endpoint, {
+		method: "OPTIONS",
+		headers: {
+			Origin: ALLOWED_ORIGIN,
+			"Access-Control-Request-Method": "POST",
+			"Access-Control-Request-Headers": "content-type",
+		},
+	});
+	expect(preflight.status).toBe(204);
+	expect(preflight.headers.get("access-control-allow-origin")).toBe(
+		ALLOWED_ORIGIN,
+	);
+	expect(preflight.headers.get("vary")).toBe("Origin");
+	expect(preflight.headers.get("access-control-allow-methods")).toBe("POST");
+	expect(preflight.headers.get("access-control-allow-headers")).toContain(
+		"content-type",
+	);
+	for (const headers of [{ Origin: FORBIDDEN_ORIGIN }, {}]) {
+		const denied = await fetch(endpoint, { method: "OPTIONS", headers });
+		expect(denied.status).toBe(403);
+		await denied.body?.cancel();
+	}
+
+	// POST: an allowed origin (any case) can read the ticket; another cannot get one.
+	const upper = ALLOWED_ORIGIN.toUpperCase();
+	const allowed = await fetch(endpoint, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", Origin: upper },
+		body: anonymousBody(),
+	});
+	expect(allowed.status).toBe(200);
+	expect(allowed.headers.get("access-control-allow-origin")).toBe(upper);
+	await allowed.body?.cancel();
+	const forbidden = await fetch(endpoint, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", Origin: FORBIDDEN_ORIGIN },
+		body: anonymousBody(),
+	});
+	expect(forbidden.status).toBe(403);
+	expect(await forbidden.json()).toMatchObject({ code: "PERMISSION_DENIED" });
+
+	// Upgrade: the origin is checked before the ticket, so a forbidden origin
+	// is 403 even with a bad ticket, and an allowed one reaches the ticket check.
+	expect(await upgradeStatus(port, FORBIDDEN_ORIGIN)).toBe(403);
+	expect(await upgradeStatus(port, ALLOWED_ORIGIN)).toBe(401);
+	expect(await upgradeStatus(port, "http://localhost:5173")).toBe(401);
+}
 
 function anonymousBody(): string {
 	const hex = crypto.randomUUID().replaceAll("-", "");
@@ -39,9 +119,14 @@ export async function run(port: number): Promise<void> {
 		body: anonymousBody(),
 	});
 	expect(ok.status).toBe(200);
+	// No Origin header (a non-browser client): no CORS grant is needed.
+	expect(ok.headers.get("access-control-allow-origin")).toBeNull();
 	const ticket = (await ok.json()) as { ticket?: string };
 	expect(typeof ticket.ticket).toBe("string");
 
+	await checkOrigins(port, endpoint);
+
+	// The SDK sends no Origin, so it still connects.
 	const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
 	try {
 		await client.connect();
