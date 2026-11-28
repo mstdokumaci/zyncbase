@@ -304,6 +304,45 @@ test "ConfigLoader parses security config" {
     try std.testing.expectEqual(@as(usize, 2097152), config.security.max_message_size);
 }
 
+test "config: allowedOrigins are lowercased and malformed entries are rejected" {
+    const allocator = std.testing.allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-allowed-origins");
+    defer context.deinit();
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "schema.json" });
+    defer allocator.free(schema_file_path);
+
+    {
+        const content = try std.fmt.allocPrint(allocator,
+            \\{{"security": {{"allowedOrigins": ["HTTPS://App.Example.com", "http://localhost:5173"]}}, "schema": "{s}"}}
+        , .{schema_file_path});
+        defer allocator.free(content);
+        const path = try writeConfigWithSchema(allocator, context.test_dir, "valid.json", schema_file_path, content);
+        defer allocator.free(path);
+
+        var config = try loadConfig(allocator, path);
+        defer config.deinit();
+        try std.testing.expectEqual(@as(usize, 2), config.security.allowed_origins.len);
+        try std.testing.expectEqualStrings("https://app.example.com", config.security.allowed_origins[0]);
+        try std.testing.expectEqualStrings("http://localhost:5173", config.security.allowed_origins[1]);
+    }
+
+    for ([_][]const u8{
+        "\"https://app.example.com/\"",
+        "\"https://*.example.com\"",
+        "\"app.example.com\"",
+        "42",
+    }) |entry| {
+        const content = try std.fmt.allocPrint(allocator,
+            \\{{"security": {{"allowedOrigins": ["https://ok.example.com", {s}]}}, "schema": "{s}"}}
+        , .{ entry, schema_file_path });
+        defer allocator.free(content);
+        const path = try writeConfigWithSchema(allocator, context.test_dir, "invalid.json", schema_file_path, content);
+        defer allocator.free(path);
+        try std.testing.expectError(error.InvalidAllowedOrigin, loadConfig(allocator, path));
+    }
+}
+
 test "ConfigLoader parses inline schema configuration" {
     const allocator = std.heap.smp_allocator;
 

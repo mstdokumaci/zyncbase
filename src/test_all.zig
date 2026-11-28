@@ -60,6 +60,7 @@ test {
     _ = @import("query/eval_test.zig");
     _ = @import("authentication/jwt_validator_test.zig");
     _ = @import("authentication/ticket_exchange_test.zig");
+    _ = @import("authentication/origin_policy_test.zig");
     _ = @import("storage_engine/write_worker_test.zig");
     _ = @import("storage_engine/outcome_fence_test.zig");
     _ = @import("storage_engine/write_worker_perf_test.zig");

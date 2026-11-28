@@ -3,12 +3,15 @@ const std = @import("std");
 const json_write = @import("../json/write.zig");
 const typed_codec = @import("../typed/codec.zig");
 const typed = @import("../typed/types.zig");
+const uws = @import("../uwebsockets_wrapper.zig");
 const base64_utils = @import("base64_utils.zig");
-const c = @import("../uwebsockets_wrapper.zig").c;
 const JwtValidator = @import("jwt_validator.zig").JwtValidator;
+const OriginPolicy = @import("origin_policy.zig").OriginPolicy;
 const Session = @import("session.zig").Session;
 
 const Allocator = std.mem.Allocator;
+const c = uws.c;
+const originHeader = uws.originHeader;
 
 pub const TicketExchange = struct {
     io: std.Io,
@@ -20,11 +23,11 @@ pub const TicketExchange = struct {
     anonymous_prefix: []const u8,
     ssl: bool,
     claims_mapping: *const std.StringHashMapUnmanaged([]const u8),
+    origin_policy: *const OriginPolicy,
 
-    redeemed_tickets: std.StringHashMap(i64),
+    /// Redeemed ticket ids, guarded by `mutex`.
+    replay_guard: ReplayGuard,
     mutex: std.Io.Mutex = .init,
-    verifications_since_cleanup: u32 = 0,
-    cleanup_interval: u32 = 100,
 
     pub fn init(
         io: std.Io,
@@ -36,6 +39,7 @@ pub const TicketExchange = struct {
         anonymous_prefix: ?[]const u8,
         ssl: bool,
         claims_mapping: *const std.StringHashMapUnmanaged([]const u8),
+        origin_policy: *const OriginPolicy,
     ) !*TicketExchange {
         const self = try allocator.create(TicketExchange);
         errdefer allocator.destroy(self);
@@ -65,7 +69,11 @@ pub const TicketExchange = struct {
             .anonymous_prefix = prefix,
             .ssl = ssl,
             .claims_mapping = claims_mapping,
-            .redeemed_tickets = std.StringHashMap(i64).init(allocator),
+            .origin_policy = origin_policy,
+            .replay_guard = .{
+                .ttl = ttl_seconds,
+                .rotated_at = std.Io.Clock.real.now(io).toSeconds(),
+            },
             .mutex = .init,
         };
 
@@ -74,11 +82,7 @@ pub const TicketExchange = struct {
 
     pub fn deinit(self: *TicketExchange) void {
         self.allocator.free(self.anonymous_prefix);
-        var it = self.redeemed_tickets.iterator();
-        while (it.next()) |entry| {
-            self.allocator.free(entry.key_ptr.*);
-        }
-        self.redeemed_tickets.deinit();
+        self.replay_guard.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -104,7 +108,15 @@ pub const TicketExchange = struct {
             return error.TokenExpired;
         }
 
-        try self.redeemTicket(extracted.jti, extracted.exp, now);
+        // SAFETY: fully written by hexToBytes; the length is checked first
+        var jti: [16]u8 = undefined;
+        if (extracted.jti.len != jti.len * 2) return error.InvalidTicket;
+        _ = std.fmt.hexToBytes(&jti, extracted.jti) catch return error.InvalidTicket;
+        {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            try self.replay_guard.redeem(self.allocator, jti, now);
+        }
 
         const external_id_slice = (if (sess) |s| s.externalId else null) orelse extracted.sub;
         const external_id = try allocator.dupe(u8, external_id_slice);
@@ -136,27 +148,6 @@ pub const TicketExchange = struct {
             .token_expires_at = token_expires_at orelse return error.InvalidTicket,
             .claims = claims,
         };
-    }
-
-    fn redeemTicket(self: *TicketExchange, jti: []const u8, exp: i64, now: i64) !void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-
-        self.verifications_since_cleanup += 1;
-        if (self.verifications_since_cleanup >= self.cleanup_interval) {
-            self.cleanupExpiredTicketsLocked(now);
-            self.verifications_since_cleanup = 0;
-        }
-
-        if (self.redeemed_tickets.contains(jti)) {
-            return error.AuthFailed;
-        }
-
-        const jti_owned = try self.allocator.dupe(u8, jti);
-        var jti_owned_transferred = false;
-        errdefer if (!jti_owned_transferred) self.allocator.free(jti_owned);
-        try self.redeemed_tickets.put(jti_owned, exp);
-        jti_owned_transferred = true;
     }
 
     /// Generates a signed ticket string.
@@ -266,6 +257,7 @@ pub const TicketExchange = struct {
 
         const ssl_val: c_int = if (ctx.ssl) 1 else 0;
         c.uws_res_write_status(ssl_val, ctx.res, "200 OK", "200 OK".len);
+        writeCorsHeaders(ssl_val, ctx.res, ctx.origin);
         c.uws_res_write_header(ssl_val, ctx.res, "Content-Type", "Content-Type".len, "application/json", "application/json".len);
         c.uws_res_end(ssl_val, ctx.res, response_body.ptr, response_body.len, 0);
     }
@@ -282,22 +274,40 @@ pub const TicketExchange = struct {
             }
         }
     }
+};
 
-    fn cleanupExpiredTicketsLocked(self: *TicketExchange, now: i64) void {
-        var expired_keys = std.ArrayListUnmanaged([]const u8).empty;
-        defer expired_keys.deinit(self.allocator);
-        var cleanup_it = self.redeemed_tickets.iterator();
-        while (cleanup_it.next()) |entry| {
-            if (now >= entry.value_ptr.*) {
-                expired_keys.append(self.allocator, entry.key_ptr.*) catch |err| {
-                    std.log.warn("Failed to collect expired ticket key: {}", .{err});
-                };
-            }
+/// Remembers redeemed ticket ids for at least one ticket lifetime in two
+/// generations, so expiry is a whole-map clear instead of a scan. A ticket is
+/// redeemed within `ttl` seconds of issue; its id survives until its
+/// generation is cleared on the second rotation after it was inserted, at
+/// least `ttl` seconds later, by which time the ticket has expired.
+pub const ReplayGuard = struct {
+    generations: [2]std.AutoHashMapUnmanaged([16]u8, void) = .{ .empty, .empty },
+    current: u1 = 0,
+    rotated_at: i64,
+    /// Ticket lifetime in seconds.
+    ttl: i64,
+
+    /// Fails with `AuthFailed` when `jti` was already redeemed.
+    pub fn redeem(self: *ReplayGuard, allocator: Allocator, jti: [16]u8, now: i64) !void {
+        const age = now - self.rotated_at;
+        if (age >= 2 * self.ttl) {
+            // No redeem ran for a whole lifetime, so every stored id has expired.
+            for (&self.generations) |*generation| generation.clearRetainingCapacity();
+            self.rotated_at = now;
+        } else if (age >= self.ttl) {
+            self.current +%= 1;
+            self.generations[self.current].clearRetainingCapacity();
+            self.rotated_at = now;
         }
-        for (expired_keys.items) |key| {
-            _ = self.redeemed_tickets.remove(key);
-            self.allocator.free(key);
+        for (&self.generations) |*generation| {
+            if (generation.contains(jti)) return error.AuthFailed;
         }
+        try self.generations[self.current].put(allocator, jti, {});
+    }
+
+    pub fn deinit(self: *ReplayGuard, allocator: Allocator) void {
+        for (&self.generations) |*generation| generation.deinit(allocator);
     }
 };
 
@@ -315,6 +325,8 @@ pub const RequestContext = struct {
     ssl: bool,
     body: std.ArrayListUnmanaged(u8),
     auth_header: ?[]const u8,
+    /// The allowed request Origin, echoed in CORS headers; null without one.
+    origin: ?[]const u8 = null,
     /// Set when the body overflows or cannot be buffered; answered on the last chunk.
     failure: ?anyerror = null,
 };
@@ -322,7 +334,22 @@ pub const RequestContext = struct {
 fn destroyRequestContext(ctx: *RequestContext) void {
     ctx.body.deinit(ctx.allocator);
     if (ctx.auth_header) |header| ctx.allocator.free(header);
+    if (ctx.origin) |origin| ctx.allocator.free(origin);
     ctx.allocator.destroy(ctx);
+}
+
+/// Lets a browser on `origin` read the response. Call right after the status.
+fn writeCorsHeaders(ssl: c_int, res: *c.uws_res_t, origin: ?[]const u8) void {
+    const value = origin orelse return;
+    c.uws_res_write_header(ssl, res, "Access-Control-Allow-Origin", "Access-Control-Allow-Origin".len, value.ptr, value.len);
+    c.uws_res_write_header(ssl, res, "Vary", "Vary".len, "Origin", "Origin".len);
+}
+
+fn sendForbiddenOrigin(ssl: c_int, res: *c.uws_res_t) void {
+    c.uws_res_write_status(ssl, res, "403 Forbidden", "403 Forbidden".len);
+    c.uws_res_write_header(ssl, res, "Content-Type", "Content-Type".len, "application/json", "application/json".len);
+    const body = "{\"code\":\"PERMISSION_DENIED\",\"message\":\"Origin not allowed\"}";
+    c.uws_res_end(ssl, res, body.ptr, body.len, 0);
 }
 
 const TicketErrorResponse = struct {
@@ -370,6 +397,7 @@ fn sendTicketError(ctx: *RequestContext, err: anyerror) void {
     const response = ticketErrorResponse(err);
     const ssl: c_int = if (ctx.ssl) 1 else 0;
     c.uws_res_write_status(ssl, ctx.res, response.status.ptr, response.status.len);
+    writeCorsHeaders(ssl, ctx.res, ctx.origin);
     c.uws_res_write_header(ssl, ctx.res, "Content-Type", "Content-Type".len, "application/json", "application/json".len);
 
     var response_buf: [256]u8 = undefined;
@@ -425,6 +453,13 @@ pub fn handleAuthTicket(res: ?*c.uws_res_t, req: ?*c.uws_req_t, user_data: ?*any
     const allocator = exchange.allocator;
     const ssl_val: c_int = if (exchange.ssl) 1 else 0;
 
+    // Answering without registering onData makes uWS discard the body.
+    const origin = originHeader(req_nn);
+    if (!exchange.origin_policy.allows(origin)) {
+        sendForbiddenOrigin(ssl_val, res_nn);
+        return;
+    }
+
     // SAFETY: auth_ptr is written by uws_req_get_header before auth_len is checked
     var auth_ptr: [*c]const u8 = undefined;
     const auth_len = c.uws_req_get_header(@ptrCast(req_nn), "authorization", "authorization".len, &auth_ptr);
@@ -436,9 +471,16 @@ pub fn handleAuthTicket(res: ?*c.uws_res_t, req: ?*c.uws_req_t, user_data: ?*any
             return;
         };
     }
+    const origin_dup: ?[]const u8 = if (origin) |value| allocator.dupe(u8, value) catch {
+        if (auth_header_dup) |hdr| allocator.free(hdr);
+        c.uws_res_write_status(ssl_val, res_nn, "500 Internal Server Error", "500 Internal Server Error".len);
+        c.uws_res_end(ssl_val, res_nn, "Internal Server Error", "Internal Server Error".len, 0);
+        return;
+    } else null;
 
     const ctx = allocator.create(RequestContext) catch {
         if (auth_header_dup) |hdr| allocator.free(hdr);
+        if (origin_dup) |value| allocator.free(value);
         c.uws_res_write_status(ssl_val, res_nn, "500 Internal Server Error", "500 Internal Server Error".len);
         c.uws_res_end(ssl_val, res_nn, "Internal Server Error", "Internal Server Error".len, 0);
         return;
@@ -451,10 +493,32 @@ pub fn handleAuthTicket(res: ?*c.uws_res_t, req: ?*c.uws_req_t, user_data: ?*any
         .ssl = exchange.ssl,
         .body = std.ArrayListUnmanaged(u8).empty,
         .auth_header = auth_header_dup,
+        .origin = origin_dup,
     };
 
     c.uws_res_on_aborted(ssl_val, res_nn, onAbortedCallback, ctx);
     c.uws_res_on_data(ssl_val, res_nn, onDataCallback, ctx);
+}
+
+/// CORS preflight for `POST /auth/ticket`. uWS terminates the process if an
+/// OPTIONS handler returns without responding, so every path ends the response.
+pub fn handleAuthTicketPreflight(res: ?*c.uws_res_t, req: ?*c.uws_req_t, user_data: ?*anyopaque) callconv(.c) void {
+    const res_nn = res orelse return;
+    // Registered only with a TicketExchange; without it the SSL flag is unknown.
+    const exchange: *TicketExchange = @ptrCast(@alignCast(user_data orelse unreachable));
+    const ssl_val: c_int = if (exchange.ssl) 1 else 0;
+
+    // Only browsers preflight, and they always send Origin.
+    const origin = originHeader(req) orelse return sendForbiddenOrigin(ssl_val, res_nn);
+    if (!exchange.origin_policy.allows(origin)) return sendForbiddenOrigin(ssl_val, res_nn);
+
+    c.uws_res_write_status(ssl_val, res_nn, "204 No Content", "204 No Content".len);
+    writeCorsHeaders(ssl_val, res_nn, origin);
+    c.uws_res_write_header(ssl_val, res_nn, "Access-Control-Allow-Methods", "Access-Control-Allow-Methods".len, "POST", "POST".len);
+    // The SDK sends JSON for anonymous tickets and Authorization for JWTs.
+    c.uws_res_write_header(ssl_val, res_nn, "Access-Control-Allow-Headers", "Access-Control-Allow-Headers".len, "authorization, content-type", "authorization, content-type".len);
+    c.uws_res_write_header(ssl_val, res_nn, "Access-Control-Max-Age", "Access-Control-Max-Age".len, "600", "600".len);
+    c.uws_res_end(ssl_val, res_nn, "", 0, 0);
 }
 
 fn extractAnonymousSubject(allocator: Allocator, json_body: []const u8) !?[]const u8 {

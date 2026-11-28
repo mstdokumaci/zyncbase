@@ -6,6 +6,7 @@ pub const c = @cImport({
 });
 
 const authentication_session = @import("authentication/session.zig");
+const OriginPolicy = @import("authentication/origin_policy.zig").OriginPolicy;
 
 const Allocator = std.mem.Allocator;
 const Session = authentication_session.Session;
@@ -42,6 +43,8 @@ pub const WebSocketServer = struct {
     post_handler: ?*const fn (?*anyopaque) void = null,
     post_handler_ctx: ?*anyopaque = null,
     verify_ticket_cb: ?*const fn (user_data: ?*anyopaque, ticket: []const u8, allocator: Allocator) anyerror!Session = null,
+    /// Browser origins allowed to upgrade; null allows any.
+    origin_policy: ?*const OriginPolicy = null,
     on_loop_ready: ?*const fn (?*anyopaque, ?*c.struct_us_loop_t) void = null,
     on_loop_ready_ctx: ?*anyopaque = null,
     loop_ready_fired: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -122,6 +125,7 @@ pub const WebSocketServer = struct {
         self.post_handler = null;
         self.post_handler_ctx = null;
         self.verify_ticket_cb = null;
+        self.origin_policy = null;
         self.on_loop_ready = null;
         self.on_loop_ready_ctx = null;
         self.loop_ready_fired = std.atomic.Value(bool).init(false);
@@ -189,6 +193,18 @@ pub const WebSocketServer = struct {
     /// Register an HTTP POST handler
     pub fn post(self: *WebSocketServer, pattern: []const u8, user_data: ?*anyopaque, handler: c.uws_http_handler) void {
         c.uws_app_post(
+            if (self.ssl) 1 else 0,
+            self.app,
+            pattern.ptr,
+            pattern.len,
+            handler,
+            user_data,
+        );
+    }
+
+    /// Register an HTTP OPTIONS handler. It must respond before returning.
+    pub fn options(self: *WebSocketServer, pattern: []const u8, user_data: ?*anyopaque, handler: c.uws_http_handler) void {
+        c.uws_app_options(
             if (self.ssl) 1 else 0,
             self.app,
             pattern.ptr,
@@ -431,6 +447,14 @@ fn onCloseCallbackSSL(ws: ?*c.uws_websocket_t, code: c_int, msg: [*c]const u8, l
     onClose(ws, code, msg, len, true);
 }
 
+/// The request's Origin header; null when absent.
+pub fn originHeader(req: ?*c.uws_req_t) ?[]const u8 {
+    // SAFETY: written by uws_req_get_header before its length is used
+    var ptr: [*c]const u8 = undefined;
+    const len = c.uws_req_get_header(@ptrCast(req), "origin", "origin".len, &ptr);
+    return if (len == 0) null else ptr[0..len];
+}
+
 fn onUpgradeCallback(upgrade_context: ?*anyopaque, res: ?*c.uws_res_t, req: ?*c.uws_req_t, context: ?*c.uws_socket_context_t, _: usize) callconv(.c) void {
     if (upgrade_context == null) return;
     const server: *WebSocketServer = @ptrCast(@alignCast(upgrade_context.?));
@@ -451,6 +475,18 @@ fn onUpgradeCallback(upgrade_context: ?*anyopaque, res: ?*c.uws_res_t, req: ?*c.
     // SAFETY: ticket_ptr is written by uws_req_get_query before ticket_len is checked
     var ticket_ptr: [*c]const u8 = undefined;
     const ticket_len = c.uws_req_get_query(@ptrCast(req), "ticket", "ticket".len, &ticket_ptr);
+    // Checked before the ticket, so a forbidden origin cannot burn a single-use ticket.
+    if (server.origin_policy) |policy| {
+        if (!policy.allows(originHeader(req))) {
+            std.log.warn("Rejecting connection: origin not allowed", .{});
+            c.uws_res_write_status(ssl, res, "403 Forbidden", "403 Forbidden".len);
+            c.uws_res_write_header(ssl, res, "Content-Type", "Content-Type".len, "application/json", "application/json".len);
+            const body = "{\"code\":\"PERMISSION_DENIED\",\"message\":\"Origin not allowed\"}";
+            c.uws_res_end(ssl, res, body.ptr, body.len, 0);
+            return;
+        }
+    }
+
     if (ticket_len == 0) {
         std.log.warn("Rejecting connection: missing ticket", .{});
         c.uws_res_write_status(ssl, res, "401 Unauthorized", "401 Unauthorized".len);
