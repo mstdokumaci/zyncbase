@@ -305,5 +305,5 @@ A database created by a build from before schema migrations has no schema record
 - Use `umask 077`, disk encryption, and bucket-side encryption.
 - Do not commit snapshots to source control.
 - Backups bypass authorization rules; anyone with the file has the data.
-- Set `security.allowedOrigins` to your app's origins. Browsers on any other origin are refused tickets and WebSocket upgrades; clients without an `Origin` header (servers, scripts) are not affected.
+- Set `security.allowedOrigins` to your app's origins. Browsers on any other origin are refused tickets and WebSocket upgrades; clients without an `Origin` header (servers, scripts) are not affected. `security.allowLocalhost` (on by default) also admits `localhost`, `127.0.0.1` and `[::1]` origins on any port even when they are not listed, so set it to `false` when only configured origins should be admitted.
 - ZyncBase has no per-IP limiter. Rate-limit `POST /auth/ticket` and WebSocket upgrades per client IP at your proxy or load balancer.

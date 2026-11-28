@@ -32,9 +32,12 @@ pub fn isValidOrigin(origin: []const u8) bool {
     const ipv6 = host.len > 2 and host[0] == '[';
     const name = if (ipv6) host[1 .. host.len - 1] else host;
     if (name.len == 0) return false;
+    if (ipv6) {
+        _ = std.Io.net.IpAddress.parseIp6(name, 0) catch return false;
+        return true;
+    }
     for (name) |char| switch (char) {
         'a'...'z', 'A'...'Z', '0'...'9', '-', '.' => {},
-        ':' => if (!ipv6) return false,
         else => return false,
     };
     return true;
@@ -57,8 +60,8 @@ fn stripScheme(origin: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The host of `host[:port]`, or null when the port is not 1-5 digits. An
-/// IPv6 host keeps its brackets.
+/// The host of `host[:port]`, or null when the port is not a number in
+/// 0-65535. An IPv6 host keeps its brackets.
 fn hostOf(authority: []const u8) ?[]const u8 {
     const host_end = if (std.mem.startsWith(u8, authority, "["))
         (std.mem.indexOfScalar(u8, authority, ']') orelse return null) + 1
@@ -71,5 +74,6 @@ fn hostOf(authority: []const u8) ?[]const u8 {
     for (rest[1..]) |char| {
         if (!std.ascii.isDigit(char)) return null;
     }
+    _ = std.fmt.parseInt(u16, rest[1..], 10) catch return null;
     return host;
 }

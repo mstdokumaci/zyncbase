@@ -25,8 +25,12 @@ function upgradeStatus(port: number, origin: string): Promise<number> {
 				].join("\r\n"),
 			);
 		});
-		socket.once("data", (chunk) => {
-			resolve(Number(chunk.toString().split(" ")[1]));
+		let statusLine = "";
+		socket.on("data", (chunk) => {
+			statusLine += chunk.toString();
+			const lineEnd = statusLine.indexOf("\r\n");
+			if (lineEnd === -1) return;
+			resolve(Number(statusLine.slice(0, lineEnd).split(" ")[1]));
 			socket.destroy();
 		});
 		socket.once("error", reject);
@@ -52,7 +56,9 @@ async function checkOrigins(port: number, endpoint: string): Promise<void> {
 	expect(preflight.headers.get("access-control-allow-headers")).toContain(
 		"content-type",
 	);
-	for (const headers of [{ Origin: FORBIDDEN_ORIGIN }, {}]) {
+	for (const headers of [{ Origin: FORBIDDEN_ORIGIN }, {}] as Array<
+		Record<string, string>
+	>) {
 		const denied = await fetch(endpoint, { method: "OPTIONS", headers });
 		expect(denied.status).toBe(403);
 		await denied.body?.cancel();

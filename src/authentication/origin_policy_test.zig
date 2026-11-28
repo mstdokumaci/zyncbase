@@ -86,9 +86,11 @@ test "isValidOrigin: accepts scheme, host and port only" {
         "https://example.com?x=1",
         "https://example.com:",
         "https://example.com:99999999",
+        "https://example.com:65536",
         "https://exa mple.com",
         "https://a:b.example.com",
         "https://[]",
+        "https://[gg]",
     }) |origin| {
         try testing.expect(!origin_policy.isValidOrigin(origin));
     }
