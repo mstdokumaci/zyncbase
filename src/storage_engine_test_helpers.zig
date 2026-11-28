@@ -315,6 +315,7 @@ pub fn queryDocs(
         filter.limit,
         filter.order_by,
         &json_buf,
+        engine.options.max_query_response_size,
     );
 
     return .{

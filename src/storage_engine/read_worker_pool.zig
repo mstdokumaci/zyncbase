@@ -13,6 +13,7 @@ const read_mod = @import("reader.zig");
 const sql = @import("sql.zig");
 const SendQueueType = @import("../connection/send_queue.zig").SendQueue;
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
+const SubscriptionEngine = @import("../subscription/engine.zig").SubscriptionEngine;
 const managedThread = @import("../threading/managed_thread.zig").managedThread;
 const Notifier = @import("../threading/notifier.zig").Notifier;
 const workerPool = @import("../threading/worker_pool.zig").workerPool;
@@ -58,6 +59,9 @@ pub const ReadWorker = struct {
     read_arena: *std.heap.ArenaAllocator,
     json_buf: sql.JsonBuf,
     max_query_response_size: usize,
+    /// Unregisters subscriptions whose initial snapshot failed. Null when no
+    /// subscriptions exist (storage-only setups).
+    subscription_engine: ?*SubscriptionEngine,
 
     pub fn init(
         allocator: Allocator,
@@ -69,6 +73,7 @@ pub const ReadWorker = struct {
         notifier_fn: ?*const fn (?*anyopaque) void,
         notifier_ctx: ?*anyopaque,
         max_query_response_size: usize,
+        subscription_engine: ?*SubscriptionEngine,
     ) !ReadWorker {
         return .{
             .thread = managedThread(ReadWorker).init(node.io),
@@ -82,6 +87,7 @@ pub const ReadWorker = struct {
             .read_arena = try memory_strategy.acquireArena(),
             .json_buf = sql.JsonBuf.init(allocator),
             .max_query_response_size = max_query_response_size,
+            .subscription_engine = subscription_engine,
         };
     }
 
@@ -100,6 +106,8 @@ pub const ReadWorker = struct {
 
             const request = self.request_queue.pop() orelse break;
             const response = self.executeRead(request);
+            // executeRead freed the filter; the scalar fields read below are still valid.
+            if (response.err != null) self.dropFailedSubscribe(request);
 
             const handle = self.memory_strategy.acquireArenaDeferred() catch |acq_err| {
                 std.log.err("ReadWorker: failed to acquire arena: {}", .{acq_err});
@@ -109,7 +117,10 @@ pub const ReadWorker = struct {
 
             if (response.err) |err| {
                 const msg_id: ?u64 = response.msg_id;
-                const encoded = wire_encode.encodeErrorWithStrings(handle.allocator(), msg_id, "STORE_QUERY", @errorName(err)) catch {
+                const encoded = (if (err == error.ResponseTooLarge)
+                    wire_encode.encodeError(handle.allocator(), response.msg_id, wire_errors.response_too_large)
+                else
+                    wire_encode.encodeErrorWithStrings(handle.allocator(), msg_id, "STORE_QUERY", @errorName(err))) catch {
                     std.log.err("ReadWorker: failed to encode error", .{});
                     continue;
                 };
@@ -137,6 +148,7 @@ pub const ReadWorker = struct {
                         self.max_query_response_size,
                         response.conn_id,
                     });
+                    self.dropFailedSubscribe(request);
                     const too_large = wire_encode.encodeError(
                         handle.allocator(),
                         response.msg_id,
@@ -187,6 +199,16 @@ pub const ReadWorker = struct {
             cleanupRequest(request, self.allocator);
             self.notifier.notify();
         }
+    }
+
+    /// A subscription whose initial snapshot failed is dead for the client, so
+    /// drop its registration. Safe only because `(conn_id, sub_id)` is never
+    /// reused: a later connection cannot own the same pair.
+    /// shortcut: the reactor's conn.subscription_ids keeps the stale id until unsubscribe/teardown (counts toward the per-connection cap); prune if clients hit the cap
+    fn dropFailedSubscribe(self: *ReadWorker, request: ReadRequest) void {
+        if (!request.is_subscribe) return;
+        const engine = self.subscription_engine orelse return;
+        engine.unsubscribe(request.conn_id, request.sub_id orelse return);
     }
 
     fn executeRead(self: *ReadWorker, request: ReadRequest) ReadResponse {
@@ -328,6 +350,7 @@ pub const ReadWorker = struct {
             filter.limit,
             filter.order_by,
             &self.json_buf,
+            self.max_query_response_size,
         );
 
         return .{
@@ -392,6 +415,7 @@ pub const ReadWorkerPool = struct {
         notifier_fn: ?*const fn (?*anyopaque) void,
         notifier_ctx: ?*anyopaque,
         max_query_response_size: usize,
+        subscription_engine: ?*SubscriptionEngine,
     ) !ReadWorkerPool {
         var pool = try workerPool(ReadWorker).init(allocator, reader_nodes.len);
         var initialized: usize = 0;
@@ -413,6 +437,7 @@ pub const ReadWorkerPool = struct {
                 notifier_fn,
                 notifier_ctx,
                 max_query_response_size,
+                subscription_engine,
             );
             initialized += 1;
         }

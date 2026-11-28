@@ -42,6 +42,7 @@ pub const ParserError = error{
     PreconditionTooLarge,
     InvalidPrecondition,
     QueryLimitTooLarge,
+    FilterTooLarge,
     OutOfMemory,
 };
 
@@ -52,7 +53,15 @@ pub const max_sort_clauses: usize = 8;
 pub const max_write_predicate_conditions: usize = 32;
 
 /// Maximum client-supplied query `limit`. Larger result sets page with `after`.
+/// Also the row cap for a query without `limit`.
 pub const max_query_limit: u32 = 10_000;
+
+/// Maximum client conditions in a read filter (AND + OR combined). Authorization
+/// guards are merged after parsing and do not count.
+pub const max_filter_conditions: usize = 64;
+
+/// Maximum items in one `in` / `notIn` operand.
+pub const max_in_operand_items: usize = 1024;
 
 /// Decodes a Base64-encoded MessagePack cursor token into a Cursor.
 /// Decoded shape: [table_index, [[field_index, desc], ...], [value_0, ..., unique_value]]
@@ -230,6 +239,12 @@ pub fn parseQueryFilter(
         order_by = try canonicalizeOrderBy(allocator, order_by, created_at_index);
     }
 
+    var condition_count: usize = if (predicate.conditions) |conds| conds.len else 0;
+    if (predicate.or_clauses) |clauses| {
+        for (clauses) |clause| condition_count += clause.len;
+    }
+    if (condition_count > max_filter_conditions) return error.FilterTooLarge;
+
     var after: ?Cursor = null;
     errdefer if (after) |*a| a.deinit(allocator);
     if (after_token) |token| {
@@ -348,8 +363,11 @@ const FilterParseCtx = struct {
 
     fn handleFilterKey(self: *FilterParseCtx, key: []const u8, value: msgpack.Payload) ParserError!void {
         if (std.mem.eql(u8, key, "conditions") and value == .arr) {
+            // Reject before allocating; the combined total is checked after parsing.
+            if (value.arr.len > max_filter_conditions) return error.FilterTooLarge;
             try self.replaceConditions(self.predicate.conditions, value, &self.predicate.conditions);
         } else if (std.mem.eql(u8, key, "orConditions") and value == .arr) {
+            if (value.arr.len > max_filter_conditions) return error.FilterTooLarge;
             try self.replaceOrConditions(value);
         } else if (std.mem.eql(u8, key, "orderBy")) {
             const new_order = try parseSortDescriptors(self.allocator, self.table_metadata, value);
@@ -496,6 +514,7 @@ fn parseInOperand(
     if (payload == .nil) return error.NullOperandUnsupported;
     if (payload != .arr) return error.InvalidInOperand;
     if (field_type == .array) return error.UnsupportedOperatorForFieldType;
+    if (payload.arr.len > max_in_operand_items) return error.FilterTooLarge;
 
     const items = try allocator.alloc(ScalarValue, payload.arr.len);
     var count: usize = 0;

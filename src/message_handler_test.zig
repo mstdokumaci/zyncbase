@@ -1154,6 +1154,59 @@ test "StoreSubscribe: per-connection and server caps answer RESOURCE_EXHAUSTED" 
     try testing.expectEqual(@as(u64, 2), metrics.subscription_rejections_total.load(.monotonic));
 }
 
+/// Waits for the read worker's next response and checks its error code.
+fn expectQueuedErrorCode(allocator: std.mem.Allocator, app: *AppTestContext, expected: []const u8) !void {
+    const send_queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    for (0..2000) |_| {
+        if (send_queue.popFrom(0)) |entry| {
+            defer entry.deinit();
+            return expectErrorCode(allocator, entry.data, expected);
+        }
+        try testing.io.sleep(.fromNanoseconds(std.time.ns_per_ms), .awake);
+    }
+    return error.TestExpectedValue;
+}
+
+test "StoreSubscribe: a failed snapshot unregisters the subscription" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    // 16 bytes: an empty snapshot fits the reader's byte budget but not the encoded limit.
+    try app.initWithOptions(allocator, "subscribe-failed-snapshot", &.{
+        .{ .name = "tasks", .fields = &.{"title"} },
+    }, .{ .in_memory = true, .reader_pool_size = 1, .max_query_response_size = 16 });
+    defer app.deinit();
+
+    const sc = try app.setupMockConnection();
+    defer sc.deinit();
+
+    var filter = msgpack.Payload.mapPayload(allocator);
+    defer filter.free(allocator);
+    const tasks = try app.tableMetadata("tasks");
+
+    // Empty table: rejected after encoding.
+    const first = try store_helpers.createStoreSubscribeMessage(allocator, 1, 0, tasks.index, filter, 0);
+    defer allocator.free(first);
+    try app.handler.handleMessage(sc.conn, first);
+    try expectQueuedErrorCode(allocator, &app, "RESPONSE_TOO_LARGE");
+    try testing.expectEqual(@as(usize, 0), app.subscription_engine.active_count.load(.acquire));
+
+    // A row whose text alone exceeds the budget: rejected while reading.
+    const ns = app.storage_engine.cachedNamespaceId("public") orelse return error.TestExpectedValue;
+    const title_idx = tasks.fieldIndex("title") orelse return error.TestExpectedValue;
+    const columns = [_]sth.ColumnValue{.{ .index = title_idx, .value = .{ .scalar = .{ .text = "longer than sixteen bytes" } } }};
+    try sth.flushUpsertsNow(&app.storage_engine, ns, &.{.{ .table_index = tasks.index, .id = 1, .columns = &columns }});
+    while (app.test_context.change_queue.?.shards[0].popTimed(0)) |job| {
+        var owned = job;
+        owned.deinit(app.storage_engine.allocator);
+    }
+
+    const second = try store_helpers.createStoreSubscribeMessage(allocator, 2, 0, tasks.index, filter, 0);
+    defer allocator.free(second);
+    try app.handler.handleMessage(sc.conn, second);
+    try expectQueuedErrorCode(allocator, &app, "RESPONSE_TOO_LARGE");
+    try testing.expectEqual(@as(usize, 0), app.subscription_engine.active_count.load(.acquire));
+}
+
 test "StoreSubscribe: non-namespaced collection registers under the global namespace" {
     const allocator = std.heap.smp_allocator;
     const schema_json =

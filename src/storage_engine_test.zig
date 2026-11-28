@@ -504,6 +504,81 @@ test "StorageEngine: reads are refused while the reader queue holds max_pending_
     try testing.expectError(sth.StorageError.ReadQueueFull, engine.enqueueRead(request));
 }
 
+test "StorageEngine: a query without a limit is capped at max_query_limit rows" {
+    const allocator = std.heap.smp_allocator;
+    var fields_arr = [_]sth.Field{schema_helpers.makeField("val", .text)};
+    const table = schema_helpers.makeTable("items", &fields_arr);
+    var ctx: sth.EngineTestContext = undefined;
+    try sth.setupEngine(&ctx, allocator, "engine-no-limit-cap", table);
+    defer ctx.deinit();
+    const items = try ctx.table("items");
+    const cap = query_parser.max_query_limit;
+
+    const pending = try allocator.alloc(sth.PendingUpsert, cap + 1);
+    defer allocator.free(pending);
+    for (pending, 0..) |*p, i| p.* = .{ .table_index = items.metadata.index, .id = @intCast(i + 1), .columns = &.{} };
+
+    var filter = try qth.makeDefaultFilter(allocator);
+    defer filter.deinit(allocator);
+
+    // Exactly at the cap: every row, and no cursor.
+    try sth.flushUpsertsNow(&ctx.engine, 1, pending[0..cap]);
+    {
+        const all = try items.queryDocs(allocator, 1, &filter);
+        defer all.deinit(allocator);
+        try testing.expectEqual(@as(usize, cap), all.records.len);
+        try testing.expect(all.next_cursor == null);
+    }
+
+    // One past the cap: no cursor to page with, so the read fails instead.
+    try sth.flushUpsertsNow(&ctx.engine, 1, pending[cap..]);
+    try testing.expectError(error.ResponseTooLarge, items.queryDocs(allocator, 1, &filter));
+
+    // A client limit still pages.
+    filter.limit = cap;
+    const page = try items.queryDocs(allocator, 1, &filter);
+    defer page.deinit(allocator);
+    try testing.expectEqual(@as(usize, cap), page.records.len);
+    try testing.expect(page.next_cursor != null);
+}
+
+test "StorageEngine: a query stops reading once its rows exceed the response budget" {
+    const allocator = std.heap.smp_allocator;
+    var fields_arr = [_]sth.Field{schema_helpers.makeField("val", .text)};
+    const table = schema_helpers.makeTable("items", &fields_arr);
+    var ctx: sth.EngineTestContext = undefined;
+    try sth.setupEngineWithOptions(&ctx, allocator, "engine-byte-budget", table, .{
+        .in_memory = true,
+        .reader_pool_size = 1,
+        .max_query_response_size = 4096,
+    });
+    defer ctx.deinit();
+    const items = try ctx.table("items");
+    const val_idx = items.metadata.fieldIndex("val").?;
+
+    const text = try allocator.alloc(u8, 1000);
+    defer allocator.free(text);
+    @memset(text, 'x');
+    const columns = [_]sth.ColumnValue{.{ .index = val_idx, .value = tth.valText(text) }};
+    var pending: [5]sth.PendingUpsert = undefined;
+    for (&pending, 0..) |*p, i| p.* = .{ .table_index = items.metadata.index, .id = @intCast(i + 1), .columns = &columns };
+
+    var filter = try qth.makeDefaultFilter(allocator);
+    defer filter.deinit(allocator);
+
+    // 3,000 text bytes fit the 4 KiB budget.
+    try sth.flushUpsertsNow(&ctx.engine, 1, pending[0..3]);
+    {
+        const fits = try items.queryDocs(allocator, 1, &filter);
+        defer fits.deinit(allocator);
+        try testing.expectEqual(@as(usize, 3), fits.records.len);
+    }
+
+    // 5,000 do not, whatever the row count.
+    try sth.flushUpsertsNow(&ctx.engine, 1, pending[3..]);
+    try testing.expectError(error.ResponseTooLarge, items.queryDocs(allocator, 1, &filter));
+}
+
 test "StorageEngine: ensureHealthy returns error when unhealthy" {
     const allocator = std.heap.smp_allocator;
     var fields_arr = [_]sth.Field{schema_helpers.makeField("val", .text)};

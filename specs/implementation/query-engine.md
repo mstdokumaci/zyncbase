@@ -95,11 +95,15 @@ The vectors in `sdk/typescript/src/filter_eval.vectors.ts` are the conformance s
 | Batch write ops limit | 500 | Maximum operations in a single `StoreBatch` call. |
 | Cursor overfetch | +1 row | `LIMIT` is overfetched by 1 for accurate `hasMore` detection. |
 | Subscription condition matching | Predicate trie + residual evaluation | AND equality branches are indexed; OR/range/residual conditions are evaluated through the query evaluator. |
-| Default query limit | None (unbounded) | Client must supply `limit` for bounded queries. |
+| Default query limit | None, capped at 10000 rows | A query without `limit` that matches more than 10000 rows returns `RESPONSE_TOO_LARGE`; it has no cursor to page with. |
 | Max query `limit` | 10000 | `limit` must be an integer in 1..10000; `null` means no limit. Out of range is `INVALID_MESSAGE`; page larger sets with `after`. |
+| Max filter conditions | 64 | Client `conditions` plus `orConditions`. Authorization guards are merged after parsing and do not count. Over the cap is `MESSAGE_TOO_LARGE`. |
+| Max `in` / `notIn` items | 1024 | Per operand, for read filters and write preconditions. Over the cap is `MESSAGE_TOO_LARGE`. |
 | Max query response size | 8 MiB (`security.maxQueryResponseSize`) | Applies to the encoded response frame for query, subscribe snapshot, and load-more. |
 
-**Overflow policy**: Batch operations exceeding 500 ops return `BATCH_TOO_LARGE`. Queries without a `limit` are unbounded; clients should always supply a limit for predictable performance. A response whose encoded frame exceeds `security.maxQueryResponseSize` returns `RESPONSE_TOO_LARGE` instead of the records; the connection stays open so the client can retry with a smaller `limit`.
+**Overflow policy**: Batch operations exceeding 500 ops return `BATCH_TOO_LARGE`. Every query runs with a SQL `LIMIT` (the client's, or 10000 without one) plus one row of overfetch, so SQLite stops early. While reading, the reader sums the text and binary bytes of the rows; once that sum exceeds `security.maxQueryResponseSize` it stops and returns `RESPONSE_TOO_LARGE` without materializing the rest. Those bytes are always part of the encoded frame, so this never rejects a response that would fit; the check on the encoded frame stays authoritative. In every case the connection stays open so the client can retry with a smaller `limit`.
+
+A subscribe whose initial snapshot fails (`RESPONSE_TOO_LARGE` or a query error) is unregistered on the reader thread, so it sends no further deltas. A failed load-more keeps its subscription.
 
 ## Related Specifications
 

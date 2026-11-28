@@ -63,8 +63,8 @@ SDK errors are surfaced as `ZyncBaseError` with `code`, `message`, `category`, `
 | `INVALID_MESSAGE_TYPE` | `validation` | Server | Transport frame or message type is unsupported. |
 | `INVALID_PATH` | `client` | SDK | Client path parsing failed before the request was sent. |
 | `BATCH_TOO_LARGE` | `client` | Server + SDK | Batch exceeds the configured maximum operation count. |
-| `MESSAGE_TOO_LARGE` | `client` | Server + SDK | Payload exceeded configured parser or message-size limits. |
-| `RESPONSE_TOO_LARGE` | `client` | Server | Store read response exceeded `security.maxQueryResponseSize`. Narrow the query or page it with `limit` and a cursor. |
+| `MESSAGE_TOO_LARGE` | `client` | Server + SDK | Payload exceeded configured parser or message-size limits, or a filter exceeded 64 conditions or 1024 `in`/`notIn` items. |
+| `RESPONSE_TOO_LARGE` | `client` | Server | Store read response exceeded `security.maxQueryResponseSize`, or a query without `limit` matched more than 10000 rows. Narrow the query or page it with `limit` and a cursor. A failed subscribe is unregistered. |
 | `RATE_LIMITED` | `rate_limit` | Server | A per-connection request or Ping limit rejected the message, or the server's write or read queue was full. A refused write was not applied. |
 | `RESOURCE_EXHAUSTED` | `server` | Server | A subscribe exceeded the per-connection cap (4,096) or `security.maxSubscriptions`. Not retryable. Release subscriptions on this connection: that is required if the connection is at 4,096, and it also frees server-wide capacity. Server-wide capacity also returns when subscriptions on other connections are released or an operator raises `security.maxSubscriptions`. |
 | `MAX_CONNECTIONS` | `rate_limit` | Server | Server connection cap reached; the connection was not accepted. |

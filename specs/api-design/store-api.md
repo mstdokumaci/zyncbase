@@ -200,9 +200,9 @@ if (users.nextCursor) {
 **Parameters:**
 - `collection` (string) - Name of the collection to query (e.g., 'users', 'events')
 - `options` (object) - Query options:
-  - `where` (object) - Filter conditions
+  - `where` (object) - Filter conditions, at most 64, each `in`/`notIn` list at most 1024 items
   - `orderBy` (array) - Ordered sort clauses, e.g. `[{ created_at: 'desc' }]`; each clause has exactly one field and direction
-  - `limit` (number) - Max results to return (1 to 10000)
+  - `limit` (number) - Max results to return (1 to 10000). Without it, a query matching more than 10000 rows fails with `RESPONSE_TOO_LARGE`; page with `limit` and `after` instead.
   - `after` (string) - Opaque token for the next page (cursor)
 
 **Returns**: `Promise<Array & { nextCursor: string | null }>` - A standard JavaScript Array with an additional `nextCursor` property.

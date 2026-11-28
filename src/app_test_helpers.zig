@@ -226,6 +226,10 @@ pub const AppTestContext = struct {
         // 5. Initialize Subscription Engine
         self.subscription_engine = SubscriptionEngine.init(std.testing.io, gpa);
         errdefer self.subscription_engine.deinit();
+        // The readers already run; the read queue's mutex orders this before any request they pop.
+        if (self.storage_engine.read_worker_pool) |*pool| {
+            for (pool.pool.workers) |*worker| worker.subscription_engine = &self.subscription_engine;
+        }
 
         // 6. Initialize Auth Config
         self.auth_config = try authorization_test_helpers.permissiveTestConfig(gpa, &self.schema);

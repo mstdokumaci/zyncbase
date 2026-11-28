@@ -1348,3 +1348,87 @@ test "parseQueryFilter: limit is range-checked before narrowing" {
         }
     }
 }
+
+/// A filter with `and_count` eq conditions and `or_count` OR conditions on `field_index`.
+fn conditionFilter(allocator: std.mem.Allocator, field_index: usize, and_count: usize, or_count: usize) !msgpack.Payload {
+    var root = msgpack.Payload.mapPayload(allocator);
+    errdefer root.free(allocator);
+    for ([_]struct { key: []const u8, count: usize }{ .{ .key = "conditions", .count = and_count }, .{ .key = "orConditions", .count = or_count } }) |list| {
+        if (list.count == 0) continue;
+        const conds = try allocator.alloc(msgpack.Payload, list.count);
+        for (conds, 0..) |*cond, i| {
+            const tuple = try allocator.alloc(msgpack.Payload, 3);
+            tuple[0] = msgpack.Payload.uintToPayload(field_index);
+            tuple[1] = msgpack.Payload.uintToPayload(@intFromEnum(query_ast.Operator.eq));
+            tuple[2] = msgpack.Payload.intToPayload(@intCast(i));
+            cond.* = .{ .arr = tuple };
+        }
+        try root.mapPut(list.key, .{ .arr = conds });
+    }
+    return root;
+}
+
+/// A filter with one `in` condition holding `item_count` integers.
+fn inFilter(allocator: std.mem.Allocator, field_index: usize, item_count: usize) !msgpack.Payload {
+    var root = msgpack.Payload.mapPayload(allocator);
+    errdefer root.free(allocator);
+    const items = try allocator.alloc(msgpack.Payload, item_count);
+    for (items, 0..) |*item, i| item.* = msgpack.Payload.intToPayload(@intCast(i));
+    const tuple = try allocator.alloc(msgpack.Payload, 3);
+    tuple[0] = msgpack.Payload.uintToPayload(field_index);
+    tuple[1] = msgpack.Payload.uintToPayload(@intFromEnum(query_ast.Operator.in));
+    tuple[2] = .{ .arr = items };
+    const conds = try allocator.alloc(msgpack.Payload, 1);
+    conds[0] = .{ .arr = tuple };
+    try root.mapPut("conditions", .{ .arr = conds });
+    return root;
+}
+
+test "parseQueryFilter: caps client conditions and in/notIn operand items" {
+    const allocator = std.testing.allocator;
+    var schema = try schema_helpers.createTestSchema(allocator, &[_]schema_helpers.TableDef{.{
+        .name = "items",
+        .fields = &[_][]const u8{"age"},
+        .types = &[_]schema_types.FieldType{.integer},
+    }});
+    defer schema.deinit();
+    const tbl = schema.table("items") orelse return error.TestExpectedValue;
+    const age_idx = tbl.fieldIndex("age") orelse return error.TestExpectedValue;
+    const max_conditions = query_parser.max_filter_conditions;
+    const max_items = query_parser.max_in_operand_items;
+
+    const Case = struct { and_count: usize, or_count: usize, accepted: bool };
+    for ([_]Case{
+        .{ .and_count = max_conditions, .or_count = 0, .accepted = true },
+        .{ .and_count = max_conditions / 2, .or_count = max_conditions / 2, .accepted = true },
+        .{ .and_count = max_conditions + 1, .or_count = 0, .accepted = false },
+        .{ .and_count = 0, .or_count = max_conditions + 1, .accepted = false },
+        // Each list fits; together they exceed the cap.
+        .{ .and_count = max_conditions / 2, .or_count = max_conditions / 2 + 1, .accepted = false },
+    }) |case| {
+        const root = try conditionFilter(allocator, age_idx, case.and_count, case.or_count);
+        defer root.free(allocator);
+        const result = query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+        if (case.accepted) {
+            var filter = try result;
+            filter.deinit(allocator);
+        } else {
+            try testing.expectError(error.FilterTooLarge, result);
+        }
+    }
+
+    for ([_]struct { count: usize, accepted: bool }{
+        .{ .count = max_items, .accepted = true },
+        .{ .count = max_items + 1, .accepted = false },
+    }) |case| {
+        const root = try inFilter(allocator, age_idx, case.count);
+        defer root.free(allocator);
+        const result = query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+        if (case.accepted) {
+            var filter = try result;
+            filter.deinit(allocator);
+        } else {
+            try testing.expectError(error.FilterTooLarge, result);
+        }
+    }
+}
