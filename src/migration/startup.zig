@@ -20,6 +20,7 @@ const source = @import("source.zig");
 const sql_runner = @import("sql_runner.zig");
 const state = @import("state.zig");
 const step = @import("step.zig");
+const validate = @import("validate.zig");
 const Version = @import("../schema/version.zig").Version;
 const Diagnostics = @import("diagnostics.zig").Diagnostics;
 
@@ -185,7 +186,7 @@ pub fn run(io: std.Io, allocator: Allocator, db: *sqlite.Db, target: Target, opt
         }
     }
 
-    try runTransaction(arena, io, allocator, db, &plan, options, &report, diag);
+    try runTransaction(arena, io, allocator, db, &plan, target.schema, options, &report, diag);
     return report;
 }
 
@@ -410,6 +411,7 @@ fn runTransaction(
     allocator: Allocator,
     db: *sqlite.Db,
     plan: *const Plan,
+    target_schema: *const Schema,
     options: Options,
     report: *Report,
     diag: *Diagnostics,
@@ -494,6 +496,11 @@ fn runTransaction(
             }
             return err;
         };
+        const namespace_violations = try validate.validateReferenceNamespaces(arena, db, target_schema, diag);
+        if (namespace_violations > 0) {
+            diag.add("Reference namespace violations remain after the migration run.", .{});
+            return error.ForeignKeyViolation;
+        }
     }
 
     if (options.dry_run) {

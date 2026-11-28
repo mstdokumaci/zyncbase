@@ -412,6 +412,53 @@ test "migrate: rows written by migration SQL are validated against the schema" {
     try h.expectApplied("1.0.0");
 }
 
+test "migrate: references may be global or in the same namespace but never cross namespaces" {
+    const base =
+        \\{"version":"1.0.0","store":{
+        \\  "parents":{"fields":{}},
+        \\  "labels":{"namespaced":false,"fields":{}},
+        \\  "children":{"fields":{
+        \\    "parent_id":{"type":"string","references":"parents"},
+        \\    "label_id":{"type":"string","references":"labels"}
+        \\  }}
+        \\}}
+    ;
+    const valid =
+        \\INSERT INTO "children" ("id", "namespace_id", "owner_id", "parent_id", "label_id", "created_at", "updated_at") VALUES
+        \\ (X'0000000000000000000000000000000A', 1, zeroblob(16), X'00000000000000000000000000000001', X'00000000000000000000000000000005', 10, 10),
+        \\ (X'0000000000000000000000000000000B', 2, zeroblob(16), X'00000000000000000000000000000002', X'00000000000000000000000000000005', 11, 11);
+    ;
+    const invalid =
+        \\INSERT INTO "children" ("id", "namespace_id", "owner_id", "parent_id", "label_id", "created_at", "updated_at") VALUES
+        \\ (X'0000000000000000000000000000000C', 2, zeroblob(16), X'00000000000000000000000000000001', NULL, 12, 12);
+    ;
+
+    var h = try Harness.init();
+    defer h.deinit();
+    _ = try h.migrateOk(base);
+    try h.exec(
+        \\INSERT INTO "parents" ("id", "namespace_id", "owner_id", "created_at", "updated_at") VALUES
+        \\ (X'00000000000000000000000000000001', 1, zeroblob(16), 1, 1),
+        \\ (X'00000000000000000000000000000002', 2, zeroblob(16), 2, 2);
+    );
+    try h.exec(
+        \\INSERT INTO "labels" ("id", "namespace_id", "owner_id", "created_at", "updated_at") VALUES
+        \\ (X'00000000000000000000000000000005', 0, zeroblob(16), 3, 3);
+    );
+
+    try h.writeMigration("20260101T000000Z_valid_refs", base, base, valid);
+    _ = try h.migrateOk(base);
+    try h.expectApplied("1.0.0");
+    try std.testing.expectEqual(@as(i64, 2), try h.int("SELECT count(*) FROM \"children\""));
+
+    try h.writeMigration("20260102T000000Z_cross_namespace", base, base, invalid);
+    try std.testing.expectError(error.ForeignKeyViolation, h.migrate(base, .{}));
+    try h.expectDiag("children.parent_id");
+    try h.expectDiag("another namespace");
+    try h.expectApplied("1.0.0");
+    try std.testing.expectEqual(@as(i64, 2), try h.int("SELECT count(*) FROM \"children\""));
+}
+
 test "migrate: data-only migrations backfill without schema changes" {
     const with_slug_v1 =
         \\{"version":"1.1.0","store":{"posts":{"fields":{"title":{"type":"string"},"slug":{"type":"string"}}}}}
