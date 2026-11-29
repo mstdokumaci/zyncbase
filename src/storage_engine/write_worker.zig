@@ -102,6 +102,10 @@ pub const WriteWorker = struct {
     last_created_at: []i64,
     schema: *const schema_types.Schema,
     is_healthy: std.atomic.Value(bool),
+    /// Resolution batches taken by the bulk path and the individual fallback.
+    /// Diagnostic counters; the bulk-path test asserts the fallback stays idle.
+    bulk_resolution_batches: usize = 0,
+    individual_resolution_batches: usize = 0,
     queue: write_queue_type,
     performance_config: PerformanceConfig,
     db_path: [:0]const u8,
@@ -1325,13 +1329,11 @@ pub const WriteWorker = struct {
         }
     };
 
-    fn resolveSessionInTx(
+    fn resolveNamespaceIdInTx(
         self: *WriteWorker,
         sop: anytype,
-        users_table: *const schema_types.Table,
         local: *LocalCaches,
         out_namespace_id: *i64,
-        out_user_doc_id: *DocId,
     ) ?anyerror {
         const arena_alloc = self.batch_arena.allocator();
         const ns_key = storage_cache.namespaceCacheKey(sop.namespace);
@@ -1346,7 +1348,22 @@ pub const WriteWorker = struct {
             break :blk resolved;
         };
         out_namespace_id.* = ns_id;
+        return null;
+    }
 
+    fn resolveSessionInTx(
+        self: *WriteWorker,
+        sop: anytype,
+        users_table: *const schema_types.Table,
+        local: *LocalCaches,
+        out_namespace_id: *i64,
+        out_user_doc_id: *DocId,
+    ) ?anyerror {
+        const ns_err = self.resolveNamespaceIdInTx(sop, local, out_namespace_id);
+        if (ns_err) |err| return err;
+
+        const arena_alloc = self.batch_arena.allocator();
+        const ns_id = out_namespace_id.*;
         const identity_namespace_id = if (users_table.namespaced) ns_id else schema_system.global_namespace_id;
         const id_key = storage_cache.identityCacheKey(identity_namespace_id, sop.external_user_id);
         out_user_doc_id.* = self.identity_cache.get(id_key) orelse local.identities.get(id_key) orelse blk: {
@@ -1367,6 +1384,174 @@ pub const WriteWorker = struct {
             };
             break :blk resolved;
         };
+        return null;
+    }
+
+    const min_bulk_resolution = 16;
+
+    /// Resolves a whole batch of sessions with one upsert and one select per
+    /// chunk instead of one RETURNING statement per client. The individual
+    /// path remains the fallback when anything fails.
+    fn resolveSessionsBulkInTx(
+        self: *WriteWorker,
+        resolves: *const std.ArrayListUnmanaged(WriteOp),
+        users_table: *const schema_types.Table,
+        local: *LocalCaches,
+        results: *std.ArrayListUnmanaged(ResolutionResult),
+    ) ?anyerror {
+        const BulkUser = struct {
+            external_id: []const u8,
+            timestamp: i64,
+        };
+        const BulkGroup = struct {
+            identity_namespace_id: i64,
+            users: std.ArrayListUnmanaged(BulkUser) = .empty,
+            seen: std.StringHashMapUnmanaged(void) = .empty,
+            resolved: std.StringHashMapUnmanaged(DocId) = .empty,
+        };
+
+        const arena_alloc = self.batch_arena.allocator();
+        const count = resolves.items.len;
+        self.bulk_resolution_batches += 1;
+        const op_namespace_ids = arena_alloc.alloc(i64, count) catch |err| return errors.classifyError(err);
+        const op_groups = arena_alloc.alloc(*BulkGroup, count) catch |err| return errors.classifyError(err);
+        var groups = std.AutoHashMapUnmanaged(i64, *BulkGroup).empty;
+
+        for (resolves.items, 0..) |op, i| {
+            const sop = op.resolve_session;
+            var namespace_id: i64 = 0;
+            if (self.resolveNamespaceIdInTx(sop, local, &namespace_id)) |err| return err;
+            op_namespace_ids[i] = namespace_id;
+
+            const identity_namespace_id = if (users_table.namespaced) namespace_id else schema_system.global_namespace_id;
+            const gop = groups.getOrPut(arena_alloc, identity_namespace_id) catch |err| return errors.classifyError(err);
+            if (!gop.found_existing) {
+                const group = arena_alloc.create(BulkGroup) catch |err| return errors.classifyError(err);
+                group.* = .{ .identity_namespace_id = identity_namespace_id };
+                gop.value_ptr.* = group;
+            }
+            const group = gop.value_ptr.*;
+            op_groups[i] = group;
+
+            if (group.seen.contains(sop.external_user_id)) continue;
+
+            const cache_key = storage_cache.identityCacheKey(identity_namespace_id, sop.external_user_id);
+            if (self.identity_cache.get(cache_key)) |cached_id| {
+                group.seen.put(arena_alloc, sop.external_user_id, {}) catch |err| return errors.classifyError(err);
+                group.resolved.put(arena_alloc, sop.external_user_id, cached_id) catch |err| return errors.classifyError(err);
+                continue;
+            }
+
+            group.seen.put(arena_alloc, sop.external_user_id, {}) catch |err| return errors.classifyError(err);
+            group.users.append(arena_alloc, .{
+                .external_id = sop.external_user_id,
+                .timestamp = sop.timestamp,
+            }) catch |err| return errors.classifyError(err);
+        }
+
+        var group_it = groups.valueIterator();
+        while (group_it.next()) |group_ptr| {
+            const group = group_ptr.*;
+            var start: usize = 0;
+            while (start < group.users.items.len) {
+                const end = @min(start + sql.max_bulk_user_resolution, group.users.items.len);
+                const chunk = group.users.items[start..end];
+
+                const insert_sql = sql.buildResolveUsersBulkSql(arena_alloc, users_table, chunk.len) catch |err| return errors.classifyError(err);
+                {
+                    var insert_stmt = self.stmt_cache.acquire(self.allocator, &self.conn, std.hash.Wyhash.hash(0, insert_sql), insert_sql) catch |err| return errors.classifyError(err);
+                    defer insert_stmt.release();
+                    const stmt = insert_stmt.stmt;
+
+                    var bind_idx: c_int = 1;
+                    for (chunk) |user| {
+                        const id = typed_doc_id.generateUuidV7(self.io) catch |err| return errors.classifyError(err);
+                        const id_bytes = typed_doc_id.toBytes(id);
+                        if (sql.bindBlobTransient(stmt, bind_idx, &id_bytes) != sqlite.c.SQLITE_OK) return errors.classifyStepError(&self.conn);
+                        bind_idx += 1;
+                        if (sqlite.c.sqlite3_bind_int64(stmt, bind_idx, group.identity_namespace_id) != sqlite.c.SQLITE_OK) return errors.classifyStepError(&self.conn);
+                        bind_idx += 1;
+                        if (sql.bindBlobTransient(stmt, bind_idx, &id_bytes) != sqlite.c.SQLITE_OK) return errors.classifyStepError(&self.conn);
+                        bind_idx += 1;
+                        if (sql.bindTextTransient(stmt, bind_idx, user.external_id) != sqlite.c.SQLITE_OK) return errors.classifyStepError(&self.conn);
+                        bind_idx += 1;
+                        const created_at = self.claimCreatedAt(users_table.index, user.timestamp) catch |err| return errors.classifyError(err);
+                        if (sqlite.c.sqlite3_bind_int64(stmt, bind_idx, created_at) != sqlite.c.SQLITE_OK) return errors.classifyStepError(&self.conn);
+                        bind_idx += 1;
+                        if (sqlite.c.sqlite3_bind_int64(stmt, bind_idx, created_at) != sqlite.c.SQLITE_OK) return errors.classifyStepError(&self.conn);
+                        bind_idx += 1;
+                    }
+
+                    const rc = sqlite.c.sqlite3_step(stmt);
+                    if (rc != sqlite.c.SQLITE_DONE) return errors.classifyStepError(&self.conn);
+                }
+
+                const select_sql = sql.buildSelectUsersByExternalIdsSql(arena_alloc, users_table, chunk.len) catch |err| return errors.classifyError(err);
+                {
+                    var select_stmt = self.stmt_cache.acquire(self.allocator, &self.conn, std.hash.Wyhash.hash(0, select_sql), select_sql) catch |err| return errors.classifyError(err);
+                    defer select_stmt.release();
+                    const stmt = select_stmt.stmt;
+
+                    var bind_idx: c_int = 1;
+                    if (sqlite.c.sqlite3_bind_int64(stmt, bind_idx, group.identity_namespace_id) != sqlite.c.SQLITE_OK) return errors.classifyStepError(&self.conn);
+                    bind_idx += 1;
+                    for (chunk) |user| {
+                        if (sql.bindTextTransient(stmt, bind_idx, user.external_id) != sqlite.c.SQLITE_OK) return errors.classifyStepError(&self.conn);
+                        bind_idx += 1;
+                    }
+
+                    while (true) {
+                        const rc = sqlite.c.sqlite3_step(stmt);
+                        if (rc == sqlite.c.SQLITE_DONE) break;
+                        if (rc != sqlite.c.SQLITE_ROW) return errors.classifyStepError(&self.conn);
+
+                        const ext_ptr = sqlite.c.sqlite3_column_text(stmt, 0);
+                        const ext_len: usize = @intCast(sqlite.c.sqlite3_column_bytes(stmt, 0));
+                        const ext = if (ext_ptr) |ptr| @as([*]const u8, @ptrCast(ptr))[0..ext_len] else &[_]u8{};
+
+                        var matched: ?[]const u8 = null;
+                        for (chunk) |user| {
+                            if (std.mem.eql(u8, user.external_id, ext)) {
+                                matched = user.external_id;
+                                break;
+                            }
+                        }
+                        const key = matched orelse return error.InvalidOperation;
+
+                        const id_ptr = sqlite.c.sqlite3_column_blob(stmt, 1);
+                        const id_len: usize = @intCast(sqlite.c.sqlite3_column_bytes(stmt, 1));
+                        const id_bytes = if (id_ptr) |ptr| @as([*]const u8, @ptrCast(ptr))[0..id_len] else &[_]u8{};
+                        const id = typed_doc_id.fromBytes(id_bytes) catch return error.TypeMismatch;
+                        group.resolved.put(arena_alloc, key, id) catch |err| return errors.classifyError(err);
+                    }
+                }
+
+                for (chunk) |user| {
+                    const id = group.resolved.get(user.external_id) orelse return error.InvalidOperation;
+                    const cache_key = storage_cache.identityCacheKey(group.identity_namespace_id, user.external_id);
+                    local.identities.put(arena_alloc, cache_key, id) catch |err| {
+                        std.log.warn("Failed to buffer identity cache update during session resolution: {}", .{err});
+                    };
+                }
+
+                start = end;
+            }
+        }
+
+        for (resolves.items, 0..) |op, i| {
+            const sop = op.resolve_session;
+            const user_doc_id = op_groups[i].resolved.get(sop.external_user_id) orelse return error.InvalidOperation;
+            results.appendAssumeCapacity(.{
+                .conn_id = sop.conn_id,
+                .loop_id = sop.loop_id,
+                .msg_id = sop.msg_id,
+                .scope_seq = sop.scope_seq,
+                .namespace_id = op_namespace_ids[i],
+                .user_doc_id = user_doc_id,
+                .err = null,
+                .is_presence = sop.is_presence,
+            });
+        }
         return null;
     }
 
@@ -1403,6 +1588,7 @@ pub const WriteWorker = struct {
     }
 
     fn resolveSessionsIndividually(self: *WriteWorker, resolves: *std.ArrayListUnmanaged(WriteOp)) void {
+        self.individual_resolution_batches += 1;
         for (resolves.items) |op| {
             self.executeResolveSessionOp(op.resolve_session);
             op.deinit(self.allocator);
@@ -1449,22 +1635,26 @@ pub const WriteWorker = struct {
                 break :blk err;
             };
             tx_started = true;
-            for (resolves.items) |op| {
-                const sop = op.resolve_session;
-                var namespace_id: i64 = 0;
-                var user_doc_id = typed_doc_id.zero;
-                const resolution_err = self.resolveSessionInTx(sop, users_table, &local, &namespace_id, &user_doc_id);
-                results.appendAssumeCapacity(.{
-                    .conn_id = sop.conn_id,
-                    .loop_id = sop.loop_id,
-                    .msg_id = sop.msg_id,
-                    .scope_seq = sop.scope_seq,
-                    .namespace_id = namespace_id,
-                    .user_doc_id = user_doc_id,
-                    .err = resolution_err,
-                    .is_presence = sop.is_presence,
-                });
-                if (resolution_err) |err| break :blk err;
+            if (count >= min_bulk_resolution) {
+                if (self.resolveSessionsBulkInTx(resolves, users_table, &local, &results)) |err| break :blk err;
+            } else {
+                for (resolves.items) |op| {
+                    const sop = op.resolve_session;
+                    var namespace_id: i64 = 0;
+                    var user_doc_id = typed_doc_id.zero;
+                    const resolution_err = self.resolveSessionInTx(sop, users_table, &local, &namespace_id, &user_doc_id);
+                    results.appendAssumeCapacity(.{
+                        .conn_id = sop.conn_id,
+                        .loop_id = sop.loop_id,
+                        .msg_id = sop.msg_id,
+                        .scope_seq = sop.scope_seq,
+                        .namespace_id = namespace_id,
+                        .user_doc_id = user_doc_id,
+                        .err = resolution_err,
+                        .is_presence = sop.is_presence,
+                    });
+                    if (resolution_err) |err| break :blk err;
+                }
             }
             execTransactionControlChecked(&self.conn, "COMMIT", "flushResolutions COMMIT") catch |err| {
                 break :blk err;

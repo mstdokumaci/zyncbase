@@ -370,6 +370,74 @@ pub const resolve_user_sql =
     \\RETURNING "id"
 ;
 
+/// Bulk form of `resolve_user_sql`. Existing users are left untouched and
+/// resolved by the follow-up select instead of paying a RETURNING round trip.
+pub fn buildResolveUsersBulkSql(
+    allocator: Allocator,
+    table_metadata: *const schema_types.Table,
+    count: usize,
+) ![]u8 {
+    std.debug.assert(count > 0 and count <= max_bulk_user_resolution);
+    var buf = std.ArrayListUnmanaged(u8).empty;
+    errdefer buf.deinit(allocator);
+
+    try buf.appendSlice(allocator, "INSERT INTO ");
+    try buf.appendSlice(allocator, table_metadata.name_quoted);
+    try buf.appendSlice(allocator, " (");
+    try buf.appendSlice(allocator, schema_system.quoted_id);
+    try buf.appendSlice(allocator, ", ");
+    try buf.appendSlice(allocator, schema_system.quoted_namespace_id);
+    try buf.appendSlice(allocator, ", ");
+    try buf.appendSlice(allocator, schema_system.quoted_owner_id);
+    try buf.appendSlice(allocator, ", ");
+    try buf.appendSlice(allocator, schema_system.quoted_external_id);
+    try buf.appendSlice(allocator, ", ");
+    try buf.appendSlice(allocator, schema_system.quoted_created_at);
+    try buf.appendSlice(allocator, ", ");
+    try buf.appendSlice(allocator, schema_system.quoted_updated_at);
+    try buf.appendSlice(allocator, ") VALUES ");
+
+    for (0..count) |i| {
+        if (i > 0) try buf.appendSlice(allocator, ", ");
+        try buf.appendSlice(allocator, "(?, ?, ?, ?, ?, ?)");
+    }
+    try buf.appendSlice(allocator, " ON CONFLICT(\"namespace_id\", \"external_id\") DO NOTHING");
+    return try buf.toOwnedSlice(allocator);
+}
+
+/// Resolves the ids for a chunk of `(namespace_id, external_id)` users in one
+/// read, including users that the bulk insert just created.
+pub fn buildSelectUsersByExternalIdsSql(
+    allocator: Allocator,
+    table_metadata: *const schema_types.Table,
+    count: usize,
+) ![]u8 {
+    std.debug.assert(count > 0 and count <= max_bulk_user_resolution);
+    var buf = std.ArrayListUnmanaged(u8).empty;
+    errdefer buf.deinit(allocator);
+
+    try buf.appendSlice(allocator, "SELECT ");
+    try buf.appendSlice(allocator, schema_system.quoted_external_id);
+    try buf.appendSlice(allocator, ", ");
+    try buf.appendSlice(allocator, schema_system.quoted_id);
+    try buf.appendSlice(allocator, " FROM ");
+    try buf.appendSlice(allocator, table_metadata.name_quoted);
+    try buf.appendSlice(allocator, " WHERE ");
+    try buf.appendSlice(allocator, schema_system.quoted_namespace_id);
+    try buf.appendSlice(allocator, "=? AND ");
+    try buf.appendSlice(allocator, schema_system.quoted_external_id);
+    try buf.appendSlice(allocator, " IN (");
+
+    for (0..count) |i| {
+        if (i > 0) try buf.appendSlice(allocator, ", ");
+        try buf.appendSlice(allocator, "?");
+    }
+    try buf.appendSlice(allocator, ")");
+    return try buf.toOwnedSlice(allocator);
+}
+
+pub const max_bulk_user_resolution: usize = 100;
+
 pub fn resolveNamespaceId(
     db: *sqlite.Db,
     stmt_raw: *sqlite.c.sqlite3_stmt,
