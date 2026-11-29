@@ -11,7 +11,7 @@ owning reactor.
 | `src/thread_budget.zig` | Capped four-reactor budget and variable reader/notification split. |
 | `src/server.zig` | `EventLoopContext`, reactor startup/shutdown, post handlers, per-loop timers, owned `WakeRegistry`. |
 | `src/uwebsockets_wrapper.zig` | App/listen/run/destroy per reactor; loop id on sockets. |
-| `src/connection/send_queue.zig` | Two per-loop send queues; one consumer each. |
+| `src/connection/send_queue.zig` | One send queue per active reactor; one consumer each. |
 | `src/connection/wake_registry.zig` | Cross-thread reactor wake handles with an in-flight count so `clear` waits out wakes before the loop is freed. |
 | `src/connection/manager.zig` | Connection registry, per-loop drains, token sweeps, queued cross-loop control sends, owning-loop drain. |
 | `src/connection/state.zig` | Connection-local state and immutable owning loop id. |
@@ -29,7 +29,7 @@ owning reactor.
 | Type | Fields / role |
 |---|---|
 | `EventLoopContext` | Reactor id, `WebSocketServer`, thread handle, ready/closed state, shutdown timer. |
-| `SendQueue` | Two MPSC queues of `Entry`; one consumer per queue; per-loop arena drain. |
+| `SendQueue` | One MPSC queue per active reactor; one consumer per queue; per-loop arena drain. |
 | `Entry` | `conn_id`, encoded bytes, arena handle, optional batched `Delivery` items, owning loop. |
 | `Delivery` | One subscriber delivery inside a batched fanout entry: `conn_id`, bytes, loop id. |
 | `Connection` | Immutable owning loop, connection-local scope/subscription state. |
@@ -43,9 +43,10 @@ owning reactor.
 
 Thread domains:
 
-- **Event loops (2):** main thread runs loop 0; one spawned thread runs loop 1.
-  Each accepts and owns a shard of connections, runs its own post handler,
-  drains its own send queue, and owns its token/cleanup timers.
+- **Event loops (up to 4, `min(cpu_count, 4)`):** main thread runs loop 0; the
+  remaining reactors run on spawned threads. Each accepts and owns a shard of
+  connections, runs its own post handler, drains its own send queue, and owns
+  its token/cleanup timers.
 - **Writer (1):** serializes SQLite commits and routes outcomes to origin loops.
 - **Checkpoint (1):** background WAL flush.
 - **Presence (1):** serializes presence state and encodes broadcasts.
@@ -53,20 +54,19 @@ Thread domains:
 - **Notification (variable):** sharded subscription evaluation and delta
   encoding.
 
-The server starts both reactors before opening the listening port and stops
-both before final checkpoint/deinit.
+The server starts every reactor before opening the listening port and stops
+all of them before final checkpoint/deinit.
 
 ## Queues and Ownership
 
 | Queue / resource | Producers | Consumer | Notes |
 |---|---|---|---|
-| Send queue 0 | reader, writer, subscription, presence, actions | reactor 0 | MPSC; target loop explicit; per-loop drain arena |
-| Send queue 1 | reader, writer, subscription, presence, actions | reactor 1 | MPSC; target loop explicit; per-loop drain arena |
-| Write queue | reactors 0 and 1 | writer | Producer push is serialized by the writer's work mutex |
-| `read_request_queue` | reactors 0 and 1 | reader pool | SPMC blocking queue; push is mutex-guarded; requests carry target loop |
+| Send queue (one per active reactor) | reader, writer, subscription, presence, actions | that reactor | MPSC; target loop explicit; per-loop drain arena |
+| Write queue | all active reactors | writer | Producer push is serialized by the writer's work mutex |
+| `read_request_queue` | all active reactors | reader pool | SPMC blocking queue; push is mutex-guarded; requests carry target loop |
 | `ChangeQueue` | writer | subscription workers | Sharded SPMC; one worker per shard |
-| Presence input queue | reactors 0 and 1 | presence worker | Producers serialized by the worker's work mutex |
-| Actions state | reactors 0 and 1 | shared | One mutex around external entry points; deliveries go through target send queues |
+| Presence input queue | all active reactors | presence worker | Producers serialized by the worker's work mutex |
+| Actions state | all active reactors | shared | One mutex around external entry points; deliveries go through target send queues |
 
 Subscription fanout:
 
@@ -90,7 +90,7 @@ Subscription fanout:
 | Subscriptions | Thread-safe registration/matching; disconnect detaches all connection-owned subscriptions. |
 | Presence | Presence worker is sole mutator; reactors only enqueue operations. |
 | Actions | External entry points lock the ActionsService mutex; replies/forwards route to target loops. |
-| Shutdown | Loop 0 flushes staged action forwards; each reactor drains its queue, disconnects its connections and closes; the supervisor joins both. |
+| Shutdown | Loop 0 flushes staged action forwards; each reactor drains its queue, disconnects its connections and closes; the main thread joins every spawned reactor. |
 
 ## Invariants
 
@@ -110,8 +110,8 @@ Subscription fanout:
   send.
 - A transaction's deltas for a connection are pushed before that connection's
   write outcome (ADR-018); each connection's queue preserves push order.
-- `SendQueue.deinit()` runs only after both reactors and all producers have
-  stopped and both queues are drained.
+- `SendQueue.deinit()` runs only after every reactor and all producers have
+  stopped and every queue is drained.
 - Threading changes require the loop-routing unit tests, TSAN, and safe-mode coverage.
 - Thread counts are deterministic; the reactor count is capped at four.
 

@@ -108,9 +108,7 @@ spillover make it indicative, not exact.
 
 Latency is measured from the start of the write burst to delivery at a
 subscriber. It is a burst-tail number, not idle or sustained-load latency.
-Deliveries that arrive after the phase's writes are acknowledged are not
-recorded, so p99 and max omit the slowest tail. All 100k p99 values were below
-3 s; observed maxima were 2.47–2.73 s.
+All 100k p99 values were below 3 s; observed maxima were 2.47–2.73 s.
 
 ### Beyond 50k
 

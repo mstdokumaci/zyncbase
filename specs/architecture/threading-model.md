@@ -58,7 +58,7 @@ overrides.
 ```
 if cpu_count < 2 → server refuses to start
 fixed:
-  event_loops = 2
+  event_loops = min(cpu_count, 4)
   writer      = 1
   checkpoint  = 1
   presence    = 1

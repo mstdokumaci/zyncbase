@@ -677,22 +677,17 @@ pub const ZyncBaseServer = struct {
 
         const loop_count = self.thread_budget.event_loops;
         for (1..loop_count) |index| {
-            self.event_loops[index].thread = try std.Thread.spawn(.{}, eventLoopThread, .{ self, index });
+            self.event_loops[index].thread = std.Thread.spawn(.{}, eventLoopThread, .{ self, index }) catch |err| {
+                self.shutdownStartedLoops();
+                return err;
+            };
         }
         for (1..loop_count) |index| {
             while (!self.event_loops[index].ready.load(.acquire)) try std.Thread.yield();
         }
 
         self.ws(0).listen() catch |err| {
-            // The spawned loops are already listening. Drive them through their
-            // own shutdown path so they stop their timers before exiting;
-            // closing the wrappers directly would leave a non-fallthrough timer
-            // and hang the join.
-            self.shutdown_requested.store(true, .release);
-            for (1..loop_count) |index| self.wake_registry.wake(@intCast(index));
-            for (1..loop_count) |index| {
-                if (self.event_loops[index].thread) |thread| thread.join();
-            }
+            self.shutdownStartedLoops();
             return err;
         };
         if (self.ws(0).loop.load(.acquire)) |reactor| {
@@ -715,6 +710,17 @@ pub const ZyncBaseServer = struct {
             if (self.event_loops[index].thread) |thread| thread.join();
         }
         try self.finishShutdown();
+    }
+    /// Stop and join any reactors spawned by `start`. Each loop is driven through
+    /// its own shutdown path so it stops its timers before exiting; closing the
+    /// wrappers directly would leave a non-fallthrough timer and hang the join.
+    fn shutdownStartedLoops(self: *ZyncBaseServer) void {
+        self.shutdown_requested.store(true, .release);
+        const loop_count = self.thread_budget.event_loops;
+        for (1..loop_count) |index| self.wake_registry.wake(@intCast(index));
+        for (1..loop_count) |index| {
+            if (self.event_loops[index].thread) |thread| thread.join();
+        }
     }
     fn registerLoopRoutes(self: *ZyncBaseServer, index: usize) !void {
         const server_ws = self.ws(index);
