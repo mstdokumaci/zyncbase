@@ -36,7 +36,24 @@ export async function run(port: number, jwtSecret: string): Promise<void> {
 
 	try {
 		await client.connect();
-		await client.store.set(["tasks", "before-refresh"], { title: "player" });
+		// Reader access is valid for the player token; the admin-only write is not.
+		const before = await client.store.get(["tasks", "before-refresh"]);
+		if (before !== null) {
+			throw new Error(
+				`Expected an empty document, got ${JSON.stringify(before)}`,
+			);
+		}
+		const denied = await client.store
+			.set(["tasks", "player-denied"], { title: "player" })
+			.then(
+				() => null,
+				(err: { code?: string }) => err.code,
+			);
+		if (denied !== "PERMISSION_DENIED") {
+			throw new Error(
+				`Expected the player token to be denied the admin write, got ${denied}`,
+			);
+		}
 
 		await client.authRefresh(
 			createTestJwt(jwtSecret, subject, { role: "admin" }),
@@ -50,8 +67,8 @@ export async function run(port: number, jwtSecret: string): Promise<void> {
 		}
 		await reconnected;
 
-		// The reconnect must have used the admin token: a stale token would
-		// change claims again and loop. A write proves the session is usable.
+		// Only the admin claim may write. A stale player token would be denied
+		// here even if the reconnect itself succeeded.
 		await client.store.set(["tasks", "after-refresh"], { title: "admin" });
 		const task = (await client.store.get(["tasks", "after-refresh"])) as {
 			title?: unknown;

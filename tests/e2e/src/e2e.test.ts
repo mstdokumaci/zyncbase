@@ -294,7 +294,7 @@ describe("ZyncBase E2E", () => {
 					schemaPath: ctx.schemaPath("schema-sync.json"),
 					dataDir: ctx.dataPath("auth-refresh"),
 					configName: "zyncbase-config-auth-refresh.json",
-					authPath: ctx.schemaPath("auth-allow-all.json"),
+					authPath: ctx.schemaPath("auth-claims.json"),
 					jwtSecret: PRESENCE_E2E_JWT_SECRET,
 				},
 				async ({ port }) => {

@@ -691,13 +691,22 @@ pub const MessageHandler = struct {
         const changed = !claimsEqual(&sess.claims, &claims);
         conn.updateSessionClaims(claims, expires_at);
 
-        const ok = try wire_encode.encodeOkWithSession(arena_allocator, msg_id, conn.getSessionClaimsPtr());
-        if (!changed) return ok;
+        if (!changed) {
+            return try wire_encode.encodeOkWithSession(arena_allocator, msg_id, conn.getSessionClaimsPtr());
+        }
 
-        if (conn.send(ok)) {
-            if (self.metrics) |m| m.recordMessageSent();
-        } else |err| {
-            std.log.warn("Connection {}: dropped while sending refresh ok: {}", .{ conn.id, err });
+        // Changed claims must always end in the 4007 close, even when the
+        // informational `ok` cannot be encoded.
+        const ok = wire_encode.encodeOkWithSession(arena_allocator, msg_id, conn.getSessionClaimsPtr()) catch |err| blk: {
+            std.log.warn("Connection {}: failed to encode refresh ok: {}", .{ conn.id, err });
+            break :blk null;
+        };
+        if (ok) |bytes| {
+            if (conn.send(bytes)) {
+                if (self.metrics) |m| m.recordMessageSent();
+            } else |err| {
+                std.log.warn("Connection {}: dropped while sending refresh ok: {}", .{ conn.id, err });
+            }
         }
         self.sendServerDisconnectAndClose(conn, "SESSION_CLAIMS_CHANGED", "Session claims changed; reconnect to re-authorize.", 4007);
         return null;

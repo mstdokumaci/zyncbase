@@ -274,6 +274,70 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("a replay cancelled by disconnect keeps its registration", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const errors: unknown[] = [];
+		client.on("error", (err) => errors.push(err));
+
+		const subscribes = () =>
+			mockWs.sentMessages
+				.map((message) => decode(message) as { id: number; type: number })
+				.filter((message) => message.type === WireMessageType.StoreSubscribe);
+
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		triggerSchemaSync(mockWs);
+		await connected;
+
+		const pending = client.store.listen(["users", "u1"], () => {});
+		await waitFor(() => subscribes().length === 1);
+		mockWs.triggerMessage(
+			encodeToBuffer({
+				type: "ok",
+				id: subscribes()[0].id,
+				subId: 7,
+				value: [],
+			}),
+		);
+		await pending;
+
+		// The second connection starts a replay; cancel it before it is answered.
+		client.disconnect();
+		const reconnecting = client.connect();
+		reconnecting.catch(() => {});
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await waitFor(() => subscribes().length === 2);
+
+		client.disconnect();
+		await expect(reconnecting).rejects.toMatchObject({
+			code: "CLIENT_DISCONNECT",
+		});
+		await new Promise((r) => setTimeout(r, 20));
+		// Cancellation is not a server rejection: no error, subscription kept.
+		expect(errors).toHaveLength(0);
+
+		const again = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await waitFor(() => subscribes().length === 3);
+		const replay = subscribes()[2];
+		mockWs.triggerMessage(
+			encodeToBuffer({ type: "ok", id: replay.id, subId: 9, value: [] }),
+		);
+		await again;
+
+		client.disconnect();
+		restoreWebSocket();
+	});
+
 	test("connect() rejects when a terminal disconnect precedes synced", async () => {
 		installMockWebSocket();
 		const client = createClient(defaultOptions);

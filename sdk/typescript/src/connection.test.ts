@@ -1457,6 +1457,55 @@ describe("ConnectionManager", () => {
 			manager.disconnect();
 		});
 
+		test("a rejected refresh does not restore over a concurrently accepted one", async () => {
+			const { manager, mockWs } = makeManager({
+				auth: { token: "old-token" },
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			const authHeaders: Array<string | null> = [];
+			installMockFetchTicket({
+				onRequest: (init) =>
+					authHeaders.push(
+						new Headers(init.headers as HeadersInit).get("authorization"),
+					),
+			});
+
+			await connectManager(manager, mockWs);
+
+			const refreshes = () =>
+				mockWs.sentMessages
+					.map((message) => decode(message) as { id: number; type: number })
+					.filter((message) => message.type === WireMessageType.AuthRefresh);
+
+			const first = manager.authRefresh("token-a");
+			const second = manager.authRefresh("token-b");
+			first.catch(() => {});
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(refreshes()).toHaveLength(2);
+			const [refreshA, refreshB] = refreshes();
+
+			// B is accepted, A is rejected; A must not overwrite the accepted B.
+			mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: refreshB.id }));
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "error",
+					id: refreshA.id,
+					code: "AUTH_FAILED",
+					message: "rejected",
+				}),
+			);
+			await expect(second).resolves.toBeUndefined();
+			await expect(first).rejects.toMatchObject({ code: "AUTH_FAILED" });
+
+			mockWs.triggerClose(4007, "claims changed");
+			for (let i = 0; i < 50 && authHeaders.length < 2; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			expect(authHeaders[1]).toBe("Bearer token-b");
+			manager.disconnect();
+		});
+
 		test("uses ServerDisconnect when the transport close code is unavailable", async () => {
 			const { manager, mockWs } = makeManager({ reconnect: false });
 			await connectManager(manager, mockWs);

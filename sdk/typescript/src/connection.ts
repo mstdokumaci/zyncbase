@@ -740,17 +740,11 @@ export class ConnectionManager {
 	}
 
 	authRefresh(token: string): Promise<void> {
-		const previous = this.latestToken;
-		this.latestToken = token;
-		return this.dispatch({ type: "AuthRefresh" as const, token }).then(
-			() => {},
-			(err) => {
-				// A rejected refresh (for example AUTH_FAILED) must not replace
-				// the token the next reconnect would use.
-				this.latestToken = previous;
-				throw err;
-			},
-		);
+		return this.dispatch({ type: "AuthRefresh" as const, token }).then(() => {
+			// Only an accepted token becomes the reconnect credential. A failed
+			// refresh leaves the previous accepted token (or none) untouched.
+			this.latestToken = token;
+		});
 	}
 
 	onDelta(handler: DeltaHandler): void {
