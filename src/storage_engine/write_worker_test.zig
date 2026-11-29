@@ -193,6 +193,63 @@ test "WriteWorker: unsupported ops roll back batches" {
     try ctx.engine.write_worker.conn.exec("ROLLBACK", .{}, .{});
 }
 
+test "WriteWorker: bulk session resolution preserves unique identities" {
+    const allocator = std.heap.smp_allocator;
+    const users_fields = [_]sth.Field{};
+    const users = schema_helpers.makeTable("users", &users_fields);
+    var fields_arr = [_]sth.Field{schema_helpers.makeField("val", .text)};
+    const table = schema_helpers.makeTable("items", &fields_arr);
+
+    var ctx: sth.EngineTestContext = undefined;
+    try ctx.initWithPerformance(
+        allocator,
+        "bulk-resolution",
+        &[_]sth.Table{ users, table },
+        .{ .batch_timeout = 1000 },
+        .{ .in_memory = true, .reader_pool_size = 1 },
+    );
+    defer ctx.deinit();
+
+    const previous_log_level = std.testing.log_level;
+    std.testing.log_level = .err;
+    defer std.testing.log_level = previous_log_level;
+
+    const resolution_count: usize = 32;
+    for (0..resolution_count) |i| {
+        var user_buf: [32]u8 = undefined;
+        const user = try std.fmt.bufPrint(&user_buf, "bulk-user-{d}", .{i});
+        try ctx.engine.enqueueSessionResolution(@intCast(i + 1), @intCast(i + 1), 0, 0, "bulk-resolution", user, false);
+    }
+    try ctx.engine.flushPendingWrites();
+
+    var first_ids: [resolution_count]typed_doc_id.DocId = undefined;
+    var seen: std.AutoHashMapUnmanaged(typed_doc_id.DocId, void) = .empty;
+    defer seen.deinit(allocator);
+    for (0..resolution_count) |i| {
+        var user_buf: [32]u8 = undefined;
+        const user = try std.fmt.bufPrint(&user_buf, "bulk-user-{d}", .{i});
+        const id = ctx.engine.cachedUserId(schema_system.global_namespace_id, user) orelse return error.TestExpectedValue;
+        try testing.expect(!seen.contains(id));
+        try seen.put(allocator, id, {});
+        first_ids[i] = id;
+    }
+
+    // A second bulk batch must resolve the existing rows, not mint new ids.
+    for (0..resolution_count) |i| {
+        var user_buf: [32]u8 = undefined;
+        const user = try std.fmt.bufPrint(&user_buf, "bulk-user-{d}", .{i});
+        try ctx.engine.enqueueSessionResolution(@intCast(10_000 + i), @intCast(10_000 + i), 0, 0, "bulk-resolution", user, false);
+    }
+    try ctx.engine.flushPendingWrites();
+
+    for (0..resolution_count) |i| {
+        var user_buf: [32]u8 = undefined;
+        const user = try std.fmt.bufPrint(&user_buf, "bulk-user-{d}", .{i});
+        const id = ctx.engine.cachedUserId(schema_system.global_namespace_id, user) orelse return error.TestExpectedValue;
+        try testing.expectEqual(first_ids[i], id);
+    }
+}
+
 test "WriteWorker: resolution queued after a write waits for that write" {
     const allocator = std.heap.smp_allocator;
     const users_fields = [_]sth.Field{};
