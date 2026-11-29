@@ -27,7 +27,7 @@ SDK errors are surfaced as `ZyncBaseError` with `code`, `message`, `category`, `
 
 | Category | Retryable | Owner | Notes |
 |----------|-----------|-------|-------|
-| `authentication` | No | Server + SDK | Token/ticket/session identity problems. The caller must refresh or reconnect. |
+| `authentication` | No | Server + SDK | Token/ticket/session identity problems. The caller must refresh or reconnect; `SESSION_CLAIMS_CHANGED` reconnects automatically. |
 | `authorization` | No | Server + SDK | Authorization rules denied access. |
 | `state` | No | Server + SDK | Scope, namespace, subscription, or row state is not valid for the request. |
 | `validation` | No | Server + SDK | Request payload, path, schema, query, or message format is invalid. |
@@ -43,6 +43,7 @@ SDK errors are surfaced as `ZyncBaseError` with `code`, `message`, `category`, `
 |------|----------|--------|---------|
 | `AUTH_FAILED` | `authentication` | Server | Identity verification failed or the connection lacks required external identity. |
 | `TOKEN_EXPIRED` | `authentication` | Server | Session token expired. The client is notified and may replace the token in place before the connection is terminated. |
+| `SESSION_CLAIMS_CHANGED` | `authentication` | Server | Refreshed credentials carry different session claims. The server answers `ok`, closes with `4007`, and the client reconnects to re-authorize. |
 | `NAMESPACE_UNAUTHORIZED` | `authorization` | Server | Namespace-level authorization denied access. |
 | `PERMISSION_DENIED` | `authorization` | Server | Store, presence, or action rule denied the operation. |
 | `SESSION_NOT_READY` | `state` | Server | Store/presence operation arrived before the required scoped session was ready. |
@@ -85,6 +86,7 @@ SDK errors are surfaced as `ZyncBaseError` with `code`, `message`, `category`, `
 |-------------------------|-----------|-----------------|
 | `AUTH_FAILED` | No | Credentials are broken; stop retrying until they change. |
 | `TOKEN_EXPIRED` | No | The refresh window closed without a replacement. Reconnect with a fresh ticket. |
+| `SESSION_CLAIMS_CHANGED` | Yes | Reconnect with the refreshed token; every registration is re-authorized on the new connection. |
 | `SERVER_SHUTDOWN` | Yes | Reconnect on the standard backoff. |
 | `BACKPRESSURE_LIMIT` | Yes | Reconnect; reduce subscription fan-out if it recurs. |
 | `MAX_CONNECTIONS` | Yes | Reconnect on the standard backoff. |
@@ -118,7 +120,7 @@ Any other `ServerDisconnect` code is treated as `INTERNAL_ERROR`: not retryable,
 | `network` | Yes | None unless reconnect keeps failing. |
 | `rate_limit` | Yes, honoring `retryAfter` when available | Reduce request rate if sustained. |
 | `server` | Bounded retry, except `RESOURCE_EXHAUSTED` and action results (not retried) | Inspect server health if persistent. |
-| `authentication` | No | Refresh credentials or reconnect. |
+| `authentication` | No (except `SESSION_CLAIMS_CHANGED`, which reconnects) | Refresh credentials or reconnect. |
 | `authorization` | No | Fix rules, namespace, or caller identity. |
 | `state` | No | Wait for scope readiness, resubscribe, or reconnect depending on the code. |
 | `validation` | No | Fix request shape/schema/query. |

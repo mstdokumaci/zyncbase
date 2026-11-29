@@ -4,6 +4,7 @@ import type { JsonValue } from "./types.js";
 export const ErrorCodes = {
 	AUTH_FAILED: "AUTH_FAILED",
 	TOKEN_EXPIRED: "TOKEN_EXPIRED",
+	SESSION_CLAIMS_CHANGED: "SESSION_CLAIMS_CHANGED",
 	MAX_CONNECTIONS: "MAX_CONNECTIONS",
 	SERVER_SHUTDOWN: "SERVER_SHUTDOWN",
 	BACKPRESSURE_LIMIT: "BACKPRESSURE_LIMIT",
@@ -59,6 +60,11 @@ function deriveCategory(code: string): {
 		case ErrorCodes.AUTH_FAILED:
 		case ErrorCodes.TOKEN_EXPIRED:
 			return { category: "authentication", retryable: false };
+
+		case ErrorCodes.SESSION_CLAIMS_CHANGED:
+			// The server closes after replying so the client reconnects and
+			// re-authorizes every registration with the new claims.
+			return { category: "authentication", retryable: true };
 
 		case ErrorCodes.NAMESPACE_UNAUTHORIZED:
 		case ErrorCodes.PERMISSION_DENIED:

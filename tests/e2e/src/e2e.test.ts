@@ -14,6 +14,7 @@ import {
 	withServer,
 } from "./harness";
 import { run as runActions } from "./test-actions";
+import { run as runAuthRefresh } from "./test-auth-refresh";
 import { ALLOWED_ORIGIN, run as runAuthTicket } from "./test-auth-ticket";
 import { run as runBackup } from "./test-backup";
 import { run as runBatch } from "./test-batch";
@@ -280,6 +281,24 @@ describe("ZyncBase E2E", () => {
 				},
 				async ({ port }) => {
 					await runAuthTicket(port);
+				},
+			);
+		});
+	});
+
+	test("auth refresh with changed claims reconnects and re-authorizes", async () => {
+		await runE2ETest("Claims-change refresh", async (ctx) => {
+			await withServer(
+				ctx,
+				{
+					schemaPath: ctx.schemaPath("schema-sync.json"),
+					dataDir: ctx.dataPath("auth-refresh"),
+					configName: "zyncbase-config-auth-refresh.json",
+					authPath: ctx.schemaPath("auth-claims.json"),
+					jwtSecret: PRESENCE_E2E_JWT_SECRET,
+				},
+				async ({ port }) => {
+					await runAuthRefresh(port, PRESENCE_E2E_JWT_SECRET);
 				},
 			);
 		});

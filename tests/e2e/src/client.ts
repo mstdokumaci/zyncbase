@@ -100,6 +100,11 @@ export class ZyncBaseClient {
 		this.client.on(event, callback);
 	}
 
+	/** Refresh the session token without reconnecting. */
+	authRefresh(token: string): Promise<void> {
+		return this.client.authRefresh(token);
+	}
+
 	close(): void {
 		this.client.disconnect();
 	}
