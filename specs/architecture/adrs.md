@@ -123,14 +123,14 @@ No other storage backends will be added. The Zero-Zig deployment model (ADR-003)
 
 ## ADR-006: Deterministic Thread Budget Architecture
 A single uWebSockets reactor cannot use the network and fanout capacity available on modern server hardware. Configuration-driven thread counts introduce performance cliffs and support burden from misconfiguration.
-**Decision**: The engine runs two uWebSockets network reactors plus five deterministic worker domains computed from CPU core count using a hardcoded formula. The server refuses to start on machines with fewer than 2 CPU cores. There are no configuration overrides for thread counts. Each connection is owned by one reactor; background worker domains may encode outbound messages, but sends are performed only by the connection's owning reactor and cross-thread delivery goes through per-loop `SendQueue` queues.
+**Decision**: The engine runs up to four uWebSockets network reactors (`min(cpu_count, 4)`) plus five deterministic worker domains computed from CPU core count using a hardcoded formula. The server refuses to start on machines with fewer than 2 CPU cores. There are no configuration overrides for thread counts. Each connection is owned by one reactor; background worker domains may encode outbound messages, but sends are performed only by the connection's owning reactor and cross-thread delivery goes through per-loop `SendQueue` queues.
 ### Minimum Hardware Requirement
-The server requires at least 2 CPU cores. This is a hard constraint enforced at startup. Machines with fewer cores cannot run ZyncBase. At 2 cores the logical topology runs seven threads: two reactors, writer, checkpoint, presence, one reader, and one notification worker. Small hosts are oversubscribed; every supported host runs two reactors.
+The server requires at least 2 CPU cores. This is a hard constraint enforced at startup. Machines with fewer cores cannot run ZyncBase. At 2 cores the logical topology runs seven threads: two reactors, writer, checkpoint, presence, one reader, and one notification worker. Small hosts are oversubscribed; every supported host runs `min(cpu_count, 4)` reactors.
 ### Thread Budget Formula
 ```
 if cpu_count < 2 → server refuses to start
 fixed:
-  event_loops = 2
+  event_loops = min(cpu_count, 4)
   writer      = 1
   checkpoint  = 1
   presence    = 1
@@ -144,13 +144,13 @@ variable:
 | CPU Cores | Event Loops | Writer | Checkpoint | Presence | Readers | Notification | Total |
 |-----------|-------------|--------|------------|----------|---------|--------------|-------|
 | 2         | 2           | 1      | 1          | 1        | 1       | 1            | 7     |
-| 3         | 2           | 1      | 1          | 1        | 1       | 1            | 7     |
-| 4         | 2           | 1      | 1          | 1        | 1       | 1            | 7     |
-| 8         | 2           | 1      | 1          | 1        | 1       | 2            | 8     |
-| 12        | 2           | 1      | 1          | 1        | 3       | 4            | 12    |
-| 16        | 2           | 1      | 1          | 1        | 4       | 7            | 16    |
-| 32        | 2           | 1      | 1          | 1        | 4       | 23           | 32    |
-**Event loop threads** — run the uWebSockets reactors, handle WebSocket I/O for their connection shard, dispatch messages, and drain their own `SendQueue` to call `Connection.send()`. Must never block. Main runs loop 0; one spawned thread runs loop 1.
+| 3         | 3           | 1      | 1          | 1        | 1       | 1            | 8     |
+| 4         | 4           | 1      | 1          | 1        | 1       | 1            | 9     |
+| 8         | 4           | 1      | 1          | 1        | 1       | 1            | 9     |
+| 12        | 4           | 1      | 1          | 1        | 2       | 3            | 12    |
+| 16        | 4           | 1      | 1          | 1        | 4       | 5            | 16    |
+| 32        | 4           | 1      | 1          | 1        | 4       | 21           | 32    |
+**Event loop threads** — run the uWebSockets reactors, handle WebSocket I/O for their connection shard, dispatch messages, and drain their own `SendQueue` to call `Connection.send()`. Must never block. Main runs loop 0; spawned threads run loops 1 through `min(cpu_count, 4) - 1`.
 **Writer thread** — receives mutations from the write queue, commits them to SQLite, and publishes durable outcomes/change events for downstream delivery. Serialization is by design: SQLite supports only one concurrent writer, and total write ordering is architecturally valuable (ADR-002).
 **Checkpoint thread** — background WAL→main database flush, decoupled from the write path.
 **Presence thread** — encodes presence broadcasts from batched state and pushes to the owning connection's send sink.

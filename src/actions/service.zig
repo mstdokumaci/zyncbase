@@ -82,7 +82,7 @@ pub const ActionsService = struct {
     outbox: std.AutoHashMapUnmanaged(u64, StagedForwards) = .{},
     next_exec_id: u64 = 1,
     sweep_timer: ?*c.struct_us_timer_t = null,
-    /// Serializes access from the two reactors. The service is low-rate; all
+    /// Serializes access from the reactors. The service is low-rate; all
     /// external entry points take this lock at the call site.
     mutex: std.Io.Mutex = .init,
 

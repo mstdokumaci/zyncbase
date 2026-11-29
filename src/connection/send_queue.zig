@@ -34,15 +34,15 @@ pub const Entry = struct {
 /// Producers pass the owning loop explicitly; there is no conn-id tag or global
 /// lookup on the push path.
 pub const SendQueue = struct {
-    const event_loop_count = thread_budget.event_loop_count;
+    const max_event_loop_count = thread_budget.max_event_loop_count;
     const inner_queue = mpscQueue(Entry, ArenaHandle);
-    queues: [event_loop_count]inner_queue,
+    queues: [max_event_loop_count]inner_queue,
     pub fn init(allocator: std.mem.Allocator) !@This() {
         // SAFETY: every queue is initialized in the loop below before return.
         var self: @This() = undefined;
         var initialized: usize = 0;
         errdefer for (0..initialized) |i| self.queues[i].deinit();
-        for (0..event_loop_count) |i| {
+        for (0..max_event_loop_count) |i| {
             self.queues[i] = try inner_queue.init(allocator);
             initialized += 1;
         }
@@ -52,19 +52,19 @@ pub const SendQueue = struct {
         for (&self.queues) |*queue| queue.deinit();
     }
     pub fn push(self: *@This(), loop_id: u8, item: Entry) !void {
-        std.debug.assert(loop_id < event_loop_count);
+        std.debug.assert(loop_id < max_event_loop_count);
         if (item.items) |items| return self.pushBatch(item, items);
         return self.queues[loop_id].push(item);
     }
     fn pushBatch(self: *@This(), item: Entry, items: []const Delivery) !void {
         std.debug.assert(items.len > 0);
-        var per_loop = [_]usize{0} ** event_loop_count;
+        var per_loop = [_]usize{0} ** max_event_loop_count;
         for (items) |delivery| {
-            std.debug.assert(delivery.loop_id < event_loop_count);
+            std.debug.assert(delivery.loop_id < max_event_loop_count);
             per_loop[delivery.loop_id] += 1;
         }
         var only: ?usize = null;
-        for (0..event_loop_count) |i| {
+        for (0..max_event_loop_count) |i| {
             if (per_loop[i] == 0) continue;
             if (only != null) {
                 only = null;
@@ -81,19 +81,19 @@ pub const SendQueue = struct {
         // batch into one queue entry per loop; all entries share the arena and
         // take their own reference.
         const alloc = item.arena.allocator();
-        var slices = [_]?[]Delivery{null} ** event_loop_count;
-        for (0..event_loop_count) |i| {
+        var slices = [_]?[]Delivery{null} ** max_event_loop_count;
+        for (0..max_event_loop_count) |i| {
             if (per_loop[i] == 0) continue;
             slices[i] = try alloc.alloc(Delivery, per_loop[i]);
         }
-        var positions = [_]usize{0} ** event_loop_count;
+        var positions = [_]usize{0} ** max_event_loop_count;
         for (items) |delivery| {
             const idx = delivery.loop_id;
             (slices[idx] orelse unreachable)[positions[idx]] = delivery;
             positions[idx] += 1;
         }
         var pushed: usize = 0;
-        for (0..event_loop_count) |i| {
+        for (0..max_event_loop_count) |i| {
             const slice = slices[i] orelse continue;
             if (pushed > 0) item.arena.retain();
             const entry = Entry{
@@ -111,7 +111,7 @@ pub const SendQueue = struct {
         }
     }
     pub fn popFrom(self: *@This(), loop_index: usize) ?Entry {
-        std.debug.assert(loop_index < event_loop_count);
+        std.debug.assert(loop_index < max_event_loop_count);
         return self.queues[loop_index].pop();
     }
     pub fn hasItems(self: *const @This()) bool {
