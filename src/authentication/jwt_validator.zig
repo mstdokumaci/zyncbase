@@ -163,8 +163,11 @@ pub const JwksState = struct {
     }
 };
 
-/// Hardcoded 6-hour refresh interval for JWKS background refresh.
-const jwks_refresh_interval_ms: c_int = 6 * 60 * 60 * 1000;
+/// Timer tick for JWKS refresh. An unknown `kid` requests an out-of-cycle
+/// fetch, so key rotation is picked up within one tick.
+const jwks_tick_interval_ms: c_int = 60_000;
+/// Maximum time between fetches when no token requests one.
+const jwks_max_key_age_ms: i64 = 6 * 60 * 60 * 1000;
 /// 5-minute hard timeout for JWKS HTTP fetches so the ephemeral thread always exits.
 const jwks_fetch_timeout_ms: u64 = 5 * 60 * 1000;
 
@@ -178,6 +181,13 @@ pub const Jwks = struct {
     timer_thread_id: ?std.Thread.Id = null,
     refresh_thread: ?std.Thread = null,
     stop_refresh: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// Set by validation when a token names an unknown `kid`; consumed by the
+    /// next timer tick.
+    refresh_requested: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// False while a fetch thread is running. Checked without joining.
+    fetch_done: std.atomic.Value(bool) = std.atomic.Value(bool).init(true),
+    /// Loop-0 only: when the last fetch started.
+    last_fetch_ms: i64 = 0,
 
     pub fn init(io: std.Io, allocator: Allocator, jwks_url: ?[]const u8) !Jwks {
         return Jwks{
@@ -208,11 +218,13 @@ pub const Jwks = struct {
         self.state = new_state;
     }
 
-    /// Start the background refresh timer. Creates a uWS timer on the event
-    /// loop that fires every 6 hours, spawning an ephemeral thread for each fetch.
+    /// Start the background refresh timer. The loop-0 timer fires once a
+    /// minute; a fetch runs only when a token requested one or the keys reach
+    /// their maximum age.
     pub fn startRefreshTimer(self: *Jwks, loop: *c.struct_us_loop_t) !void {
         if (self.jwks_url == null) return;
-        self.timer = try uws_timer.startTimer(Jwks, self, loop, timerCallback, jwks_refresh_interval_ms, jwks_refresh_interval_ms);
+        self.last_fetch_ms = std.Io.Clock.awake.now(self.io).toMilliseconds();
+        self.timer = try uws_timer.startTimer(Jwks, self, loop, timerCallback, jwks_tick_interval_ms, jwks_tick_interval_ms);
         self.timer_thread_id = std.Thread.getCurrentId();
     }
 
@@ -252,28 +264,41 @@ pub const Jwks = struct {
         const timer = t orelse return;
         const self = uws_timer.extractPtr(Jwks, timer);
 
-        // Reap the previous ephemeral thread (it has finished; join is instant).
-        // Done before locking so the (rare, ~instant) join doesn't hold the mutex.
+        // Reap a finished fetch. Never join a running one: it can take up to
+        // the HTTP timeout and this runs on the reactor.
         self.mutex.lockUncancelable(self.io);
-        const stale_thread = self.refresh_thread;
-        self.refresh_thread = null;
+        const thread = self.refresh_thread;
+        const finished = self.fetch_done.load(.acquire);
+        if (thread != null and finished) self.refresh_thread = null;
         self.mutex.unlock(self.io);
-        if (stale_thread) |thread| thread.join();
 
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
+        if (thread) |previous| {
+            if (!finished) return;
+            previous.join();
+        }
 
         if (self.stop_refresh.load(.acquire)) return;
 
-        const thread = std.Thread.spawn(.{}, fetchAndRefresh, .{self}) catch |err| {
+        const now = std.Io.Clock.awake.now(self.io).toMilliseconds();
+        const requested = self.refresh_requested.swap(false, .acq_rel);
+        if (!requested and now - self.last_fetch_ms < jwks_max_key_age_ms) return;
+
+        self.fetch_done.store(false, .release);
+        const spawned = std.Thread.spawn(.{}, fetchAndRefresh, .{self}) catch |err| {
+            self.fetch_done.store(true, .release);
+            if (requested) self.refresh_requested.store(true, .release);
             std.log.warn("Failed to spawn JWKS refresh thread: {}", .{err});
             return;
         };
 
-        self.refresh_thread = thread;
+        self.mutex.lockUncancelable(self.io);
+        self.refresh_thread = spawned;
+        self.mutex.unlock(self.io);
+        self.last_fetch_ms = now;
     }
 
     fn fetchAndRefresh(self: *Jwks) void {
+        defer self.fetch_done.store(true, .release);
         const url = self.jwks_url orelse return;
         const keys = fetchJwks(self.allocator, url) catch |err| {
             std.log.warn("JWKS refresh failed: {}", .{err});
@@ -492,7 +517,10 @@ fn verifyTokenSignature(
     } else {
         const kid = decoded.header_kid orelse return error.KidMissing;
         const jwks = config.jwks orelse return error.JwksNotConfigured;
-        const jwk = jwks.getJwk(kid) orelse return error.KeyNotFound;
+        const jwk = jwks.getJwk(kid) orelse {
+            jwks.refresh_requested.store(true, .release);
+            return error.KeyNotFound;
+        };
         defer jwk.deinit(jwks.allocator);
 
         if (!try verifyAsymmetricSignature(decoded.header_alg, jwk, decoded.msg, decoded.sig_bytes)) {

@@ -198,6 +198,7 @@ pub const ConfigLoader = struct {
 
     fn parseAuthSession(allocator: Allocator, auth: *Config.AuthConfig, auth_obj: std.json.ObjectMap) !void {
         const session_obj = (try json_read.getObject(auth_obj, "session")) orelse return;
+        try json_read.setInt(u32, &auth.session.token_grace_period_seconds, session_obj, "tokenGracePeriodSeconds");
         const claims_obj = (try json_read.getObject(session_obj, "claims")) orelse return;
         var it = claims_obj.iterator();
         while (it.next()) |entry| {

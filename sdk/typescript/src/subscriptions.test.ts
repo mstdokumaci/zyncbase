@@ -168,6 +168,26 @@ describe("SubscriptionTracker - materialized view set ops", () => {
 		expect(snapshots.at(-1)).toEqual([]);
 	});
 
+	test("reconnect drops entries the replay did not remap", () => {
+		const tracker = new SubscriptionTracker();
+		registerView(
+			tracker,
+			301,
+			{ type: "StoreSubscribe", table_index: "items" },
+			() => {},
+		);
+		registerView(
+			tracker,
+			302,
+			{ type: "StoreSubscribe", table_index: "items" },
+			() => {},
+		);
+
+		tracker.reconnect(new Map([[301, 401]]));
+
+		expect(tracker.allSubIds()).toEqual([401]);
+	});
+
 	test("stores the inbound delta value directly", async () => {
 		const tracker = new SubscriptionTracker();
 		const snapshots: JsonValue[][] = [];

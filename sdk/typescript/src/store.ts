@@ -582,6 +582,21 @@ export class StoreImpl {
 	}
 
 	/**
+	 * Drop the registration whose server subId is dead (a replay that failed
+	 * non-retryably on reconnect). No unsubscribe is sent: the server already
+	 * discarded the subscription with the old connection.
+	 */
+	dropRegistration(subId: number): void {
+		for (const state of this.keys.values()) {
+			if (state.subId === subId) {
+				state.subId = null;
+				this.dropKey(state);
+				return;
+			}
+		}
+	}
+
+	/**
 	 * Detaches one consumer. When the last consumer of a key leaves, the
 	 * server-side unsubscribe is scheduled after the grace window.
 	 */

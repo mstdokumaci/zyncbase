@@ -202,6 +202,14 @@ export class ZyncBaseClient<
 				this.emitLocal("synced");
 			})
 			.catch((err: unknown) => {
+				// A replay cancelled by a newer connection is not a restore
+				// failure: the new session runs its own restore.
+				if (
+					generation !== this.restoreGeneration ||
+					this.conn.status !== "connected"
+				) {
+					return;
+				}
 				if (err instanceof ZyncBaseError && err.retryable) {
 					this.retryRestoreLater();
 					return;
@@ -303,8 +311,10 @@ export class ZyncBaseClient<
 	}
 
 	/**
-	 * Refresh the session with a new external JWT without disconnecting.
-	 * Active scopes temporarily become not ready and are re-resolved before the promise resolves.
+	 * Refresh the session with a new external JWT. Unchanged claims update in
+	 * place and the promise resolves on the server's `ok`. Changed claims also
+	 * resolve `ok`, then close with `SESSION_CLAIMS_CHANGED`; the client
+	 * reconnects and re-authorizes automatically.
 	 */
 	authRefresh(token: string): Promise<void> {
 		return this.conn.authRefresh(token);
@@ -411,6 +421,7 @@ export class ZyncBaseClient<
 	 * switch — the flows that invalidate store subscriptions.
 	 */
 	private async _restoreStore(): Promise<void> {
+		const generation = this.restoreGeneration;
 		const oldToNew = new Map<number, number>();
 		const replaySnapshots = new Map<
 			number,
@@ -418,7 +429,13 @@ export class ZyncBaseClient<
 		>();
 
 		await this.tracker.replayAll(async (params, oldId) => {
-			await this._replaySubscription(params, oldId, oldToNew, replaySnapshots);
+			await this._replaySubscription(
+				params,
+				oldId,
+				oldToNew,
+				replaySnapshots,
+				generation,
+			);
 		});
 
 		// Always reconnect: with no subscriptions this still re-enables delta
@@ -438,8 +455,10 @@ export class ZyncBaseClient<
 		oldId: number,
 		oldToNew: Map<number, number>,
 		replaySnapshots: Map<number, { collection: string; value: JsonValue[] }>,
+		generation: number,
 	): Promise<void> {
 		for (;;) {
+			this.throwIfRestoreCancelled(generation);
 			try {
 				const ok = await this.conn.dispatch(params);
 				if (ok.subId !== undefined) {
@@ -454,11 +473,18 @@ export class ZyncBaseClient<
 				}
 				return;
 			} catch (err) {
-				const transient =
-					typeof err === "object" &&
-					err !== null &&
-					(err as { retryable?: unknown }).retryable === true;
-				if (!transient || this.conn.status !== "connected") throw err;
+				// A replay from a dead session is a cancellation, not a server
+				// rejection: keep the registration for the new session's replay.
+				this.throwIfRestoreCancelled(generation);
+				if (!this.isTransientError(err)) {
+					// One denied replay must not abort the restore for every
+					// other subscription. Drop just this registration; the
+					// caller replaces the handle if it re-subscribes.
+					this.tracker.unregister(oldId);
+					this.storeImpl.dropRegistration(oldId);
+					this.emitError(toZyncError(err, "Subscription replay failed", false));
+					return;
+				}
 				console.error(
 					`[ZyncBase SDK] Failed to replay subscription (oldId=${oldId}) on reconnect:`,
 					err,
@@ -466,6 +492,35 @@ export class ZyncBaseClient<
 				await new Promise((resolve) => setTimeout(resolve, 100));
 			}
 		}
+	}
+
+	private isTransientError(err: unknown): boolean {
+		return (
+			typeof err === "object" &&
+			err !== null &&
+			(err as { retryable?: unknown }).retryable === true
+		);
+	}
+
+	private throwIfRestoreCancelled(generation: number): void {
+		if (!this.isCurrentRestore(generation)) {
+			throw this.restoreCancelledError();
+		}
+	}
+
+	/** A restore belongs to the connection generation that scheduled it. */
+	private isCurrentRestore(generation: number): boolean {
+		return (
+			generation === this.restoreGeneration && this.conn.status === "connected"
+		);
+	}
+
+	private restoreCancelledError(): ZyncBaseError {
+		return new ZyncBaseError("Restore superseded by a newer connection", {
+			code: ErrorCodes.CONNECTION_FAILED,
+			category: "network",
+			retryable: true,
+		});
 	}
 
 	// Replayed snapshots must reach every subscription kind: collection views

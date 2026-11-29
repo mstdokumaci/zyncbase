@@ -679,6 +679,56 @@ test "config: validation - zero ticket ttl" {
     try std.testing.expectError(error.InvalidTicketTtl, result);
 }
 
+test "config: parses session token grace period" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-token-grace-period");
+    defer context.deinit();
+
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-schema-token-grace-period.json" });
+    defer allocator.free(schema_file_path);
+
+    // No `claims` block: the loader must still read the grace period.
+    {
+        const config_content = try std.fmt.allocPrint(allocator,
+            \\{{
+            \\  "authentication": {{
+            \\    "session": {{ "tokenGracePeriodSeconds": 5 }}
+            \\  }},
+            \\  "schema": "{s}"
+            \\}}
+        , .{schema_file_path});
+        defer allocator.free(config_content);
+
+        const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, "test-config-token-grace-period.json", schema_file_path, config_content);
+        defer allocator.free(temp_file_path);
+
+        var config = try loadConfig(allocator, temp_file_path);
+        defer config.deinit();
+        try std.testing.expectEqual(@as(u32, 5), config.authentication.session.token_grace_period_seconds);
+    }
+
+    // Zero means "no grace"; it is a legal value.
+    {
+        const config_content = try std.fmt.allocPrint(allocator,
+            \\{{
+            \\  "authentication": {{
+            \\    "session": {{ "tokenGracePeriodSeconds": 0 }}
+            \\  }},
+            \\  "schema": "{s}"
+            \\}}
+        , .{schema_file_path});
+        defer allocator.free(config_content);
+
+        const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, "test-config-token-grace-period-zero.json", schema_file_path, config_content);
+        defer allocator.free(temp_file_path);
+
+        var config = try loadConfig(allocator, temp_file_path);
+        defer config.deinit();
+        try std.testing.expectEqual(@as(u32, 0), config.authentication.session.token_grace_period_seconds);
+    }
+}
+
 test "config: validation - zero max subscriptions" {
     const allocator = std.heap.smp_allocator;
 

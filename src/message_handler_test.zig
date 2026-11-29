@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const helpers = @import("app_test_helpers.zig");
+const jwt_test_helpers = @import("authentication/jwt_test_helpers.zig");
 const message_handler = @import("message_handler.zig");
 const msgpack_helpers = @import("msgpack_test_helpers.zig");
 const msgpack = @import("msgpack_utils.zig");
@@ -9,6 +10,8 @@ const schema_types = @import("schema/types.zig");
 const sth = @import("storage_engine_test_helpers.zig");
 const store_helpers = @import("store_test_helpers.zig");
 const typed_doc_id = @import("typed/doc_id.zig");
+const typed = @import("typed/types.zig");
+const JwtValidator = @import("authentication/jwt_validator.zig").JwtValidator;
 const ServerMetrics = @import("observability/metrics.zig").ServerMetrics;
 const WebSocket = @import("uwebsockets_wrapper.zig").WebSocket;
 const MessageType = @import("wire/message_type.zig").MessageType;
@@ -1258,4 +1261,109 @@ test "StoreSubscribe: non-namespaced collection registers under the global names
     })) orelse return error.TestExpectedValue;
     defer tasks_query.deinit(allocator);
     try testing.expectEqual(session_namespace_id, tasks_query.namespace_id);
+}
+
+fn authRefreshMessage(allocator: std.mem.Allocator, msg_id: u64, token: []const u8) ![]const u8 {
+    var message = msgpack.Payload.mapPayload(allocator);
+    defer message.free(allocator);
+    try message.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.auth_refresh)));
+    try message.mapPut("id", msgpack.Payload.uintToPayload(msg_id));
+    try message.mapPut("token", try msgpack.Payload.strToPayload(token, allocator));
+    return try helpers.encodePayloadToBytes(allocator, message);
+}
+
+fn singleClaimMap(allocator: std.mem.Allocator, name: []const u8, value: []const u8) !std.StringHashMapUnmanaged(typed.Value) {
+    const key = try allocator.dupe(u8, name);
+    errdefer allocator.free(key);
+    const text = try allocator.dupe(u8, value);
+    errdefer allocator.free(text);
+    var claims: std.StringHashMapUnmanaged(typed.Value) = .{};
+    errdefer claims.deinit(allocator);
+    try claims.put(allocator, key, .{ .scalar = .{ .text = text } });
+    return claims;
+}
+
+test "AuthRefresh: equal claims update in place and changed claims reconnect" {
+    const allocator = std.heap.smp_allocator;
+    const secret = "auth-refresh-secret-32-bytes-long!";
+    const now = std.Io.Clock.real.now(std.testing.io).toSeconds();
+
+    var app: AppTestContext = undefined;
+    try app.init(allocator, "auth-refresh-claims", &.{});
+    defer app.deinit();
+
+    const sc = try app.setupMockConnection();
+    defer sc.deinit();
+
+    var mapping: std.StringHashMapUnmanaged([]const u8) = .{};
+    defer {
+        var it = mapping.iterator();
+        while (it.next()) |entry| {
+            allocator.free(entry.key_ptr.*);
+            allocator.free(entry.value_ptr.*);
+        }
+        mapping.deinit(allocator);
+    }
+    const mapping_key = try allocator.dupe(u8, "role");
+    const mapping_value = try allocator.dupe(u8, "role");
+    try mapping.put(allocator, mapping_key, mapping_value);
+
+    var validator = JwtValidator.init(std.testing.io, .{ .secret = secret, .algorithm = "HS256" });
+    app.handler.jwt_validator = &validator;
+    app.handler.session_claims_mapping = &mapping;
+
+    sc.conn.updateSessionClaims(try singleClaimMap(allocator, "role", "player"), now + 3600);
+
+    var captured: [2048]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&captured);
+    sc.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    sc.conn.ws.test_send_observer_ctx = &recorder;
+
+    // Equal claims: in-place update, the connection stays open.
+    {
+        const token = try jwt_test_helpers.createHmacJwt(allocator, secret, helpers.test_external_user_id, now + 7200, null, null, &.{
+            .{ .name = "role", .value = "player" },
+        });
+        defer allocator.free(token);
+        const message = try authRefreshMessage(allocator, 31, token);
+        defer allocator.free(message);
+
+        recorder.reset();
+        try app.handler.handleMessage(sc.conn, message);
+
+        const parsed = try parseResponse(allocator, recorder.bytes());
+        defer if (parsed.code) |code| allocator.free(code);
+        try testing.expectEqual(MessageType.ok, parsed.resp_type);
+        try testing.expectEqual(now + 7200, sc.conn.session.?.token_expires_at);
+    }
+
+    // Changed claims: ok first, then SESSION_CLAIMS_CHANGED.
+    {
+        const token = try jwt_test_helpers.createHmacJwt(allocator, secret, helpers.test_external_user_id, now + 10800, null, null, &.{
+            .{ .name = "role", .value = "admin" },
+        });
+        defer allocator.free(token);
+        const message = try authRefreshMessage(allocator, 32, token);
+        defer allocator.free(message);
+
+        recorder.reset();
+        try app.handler.handleMessage(sc.conn, message);
+
+        var reader: std.Io.Reader = .fixed(recorder.bytes());
+        const first = try msgpack.decode(allocator, &reader);
+        defer first.free(allocator);
+        const second = try msgpack.decode(allocator, &reader);
+        defer second.free(allocator);
+
+        const first_type = (try msgpack_helpers.getMapValue(first, "type")) orelse return error.TestExpectedValue;
+        try testing.expectEqual(@as(u64, @intFromEnum(MessageType.ok)), first_type.uint);
+
+        const second_type = (try msgpack_helpers.getMapValue(second, "type")) orelse return error.TestExpectedValue;
+        try testing.expectEqual(@as(u64, @intFromEnum(MessageType.server_disconnect)), second_type.uint);
+        const code = (try msgpack_helpers.getMapValue(second, "code")) orelse return error.TestExpectedValue;
+        try testing.expectEqualStrings("SESSION_CLAIMS_CHANGED", code.str.value());
+
+        const role = sc.conn.session.?.claims.get("role") orelse return error.TestExpectedValue;
+        try testing.expectEqualStrings("admin", role.scalar.text);
+    }
 }

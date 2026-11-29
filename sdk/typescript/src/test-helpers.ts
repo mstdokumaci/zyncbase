@@ -165,6 +165,8 @@ export interface FetchTicketOptions {
 	expiresAt?: number;
 	status?: number;
 	body?: Record<string, unknown> | string;
+	/** Observe each ticket request (for example its Authorization header). */
+	onRequest?: (init: RequestInit) => void;
 }
 
 /** Install a mock fetch that responds to POST /auth/ticket. */
@@ -180,6 +182,7 @@ export function installMockFetchTicket(options: FetchTicketOptions = {}) {
 	) => {
 		const url = typeof input === "string" ? input : input.toString();
 		if (url.endsWith("/auth/ticket") && init?.method === "POST") {
+			options.onRequest?.(init);
 			return new Response(body, {
 				status,
 				headers: { "Content-Type": "application/json" },

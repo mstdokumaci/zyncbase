@@ -1,11 +1,11 @@
 const std = @import("std");
 
-const json_write = @import("../json/write.zig");
-const base64_utils = @import("base64_utils.zig");
+const jwt_test_helpers = @import("jwt_test_helpers.zig");
 const jwt_validator = @import("jwt_validator.zig");
 
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
+const createHmacJwt = jwt_test_helpers.createHmacJwt;
 const Jwk = jwt_validator.Jwk;
 const Jwks = jwt_validator.Jwks;
 const JwtValidator = jwt_validator.JwtValidator;
@@ -27,56 +27,13 @@ fn validateSubject(validator: JwtValidator, allocator: Allocator, token: []const
     return try allocator.dupe(u8, result.subject);
 }
 
-fn createHmacJwt(
-    allocator: Allocator,
-    secret: []const u8,
-    sub: []const u8,
-    exp: i64,
-    iss: ?[]const u8,
-    aud: ?[]const u8,
-) ![]const u8 {
-    // 1. Header
-    const header_json = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}";
-    const header_b64 = try base64_utils.urlEncodeAlloc(allocator, header_json);
-    defer allocator.free(header_b64);
-
-    // 2. Payload
-    var payload_buf = std.ArrayListUnmanaged(u8).empty;
-    defer payload_buf.deinit(allocator);
-    var w = json_write.Writer{ .buf = &payload_buf, .allocator = allocator };
-    try w.beginObject();
-    try w.field("sub", sub);
-    try w.intField("exp", exp);
-    if (iss) |i| {
-        try w.field("iss", i);
-    }
-    if (aud) |a| {
-        try w.field("aud", a);
-    }
-    try w.endObject();
-    const payload_b64 = try base64_utils.urlEncodeAlloc(allocator, payload_buf.items);
-    defer allocator.free(payload_b64);
-
-    // 3. MSG
-    const msg = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ header_b64, payload_b64 });
-    defer allocator.free(msg);
-
-    // 4. Sign
-    var sig_bytes: [32]u8 = undefined;
-    std.crypto.auth.hmac.sha2.HmacSha256.create(&sig_bytes, msg, secret);
-    const sig_b64 = try base64_utils.urlEncodeAlloc(allocator, &sig_bytes);
-    defer allocator.free(sig_b64);
-
-    return try std.fmt.allocPrint(allocator, "{s}.{s}.{s}", .{ header_b64, payload_b64, sig_b64 });
-}
-
 test "JwtValidator: valid HS256 signature and claims" {
     const allocator = std.heap.smp_allocator;
     const secret = "super-secret-key-1234567890123456";
     const sub = "user_12345";
     const exp = std.Io.Clock.real.now(testing.io).toSeconds() + 3600;
 
-    const token = try createHmacJwt(allocator, secret, sub, exp, "issuer_xyz", "audience_abc");
+    const token = try createHmacJwt(allocator, secret, sub, exp, "issuer_xyz", "audience_abc", &.{});
     defer allocator.free(token);
 
     const validator = JwtValidator.init(testing.io, .{
@@ -98,7 +55,7 @@ test "JwtValidator: expired token" {
     const sub = "user_12345";
     const exp = std.Io.Clock.real.now(testing.io).toSeconds() - 10; // 10 seconds in the past
 
-    const token = try createHmacJwt(allocator, secret, sub, exp, "issuer_xyz", "audience_abc");
+    const token = try createHmacJwt(allocator, secret, sub, exp, "issuer_xyz", "audience_abc", &.{});
     defer allocator.free(token);
 
     const validator = JwtValidator.init(testing.io, .{
@@ -118,7 +75,7 @@ test "JwtValidator: secret mismatch fails validation" {
     const sub = "user_12345";
     const exp = std.Io.Clock.real.now(testing.io).toSeconds() + 3600;
 
-    const token = try createHmacJwt(allocator, secret, sub, exp, "issuer_xyz", "audience_abc");
+    const token = try createHmacJwt(allocator, secret, sub, exp, "issuer_xyz", "audience_abc", &.{});
     defer allocator.free(token);
 
     const validator = JwtValidator.init(testing.io, .{
@@ -137,7 +94,7 @@ test "JwtValidator: issuer mismatch fails validation" {
     const sub = "user_12345";
     const exp = std.Io.Clock.real.now(testing.io).toSeconds() + 3600;
 
-    const token = try createHmacJwt(allocator, secret, sub, exp, "issuer_xyz", "audience_abc");
+    const token = try createHmacJwt(allocator, secret, sub, exp, "issuer_xyz", "audience_abc", &.{});
     defer allocator.free(token);
 
     const validator = JwtValidator.init(testing.io, .{
@@ -156,7 +113,7 @@ test "JwtValidator: audience mismatch fails validation" {
     const sub = "user_12345";
     const exp = std.Io.Clock.real.now(testing.io).toSeconds() + 3600;
 
-    const token = try createHmacJwt(allocator, secret, sub, exp, "issuer_xyz", "audience_abc");
+    const token = try createHmacJwt(allocator, secret, sub, exp, "issuer_xyz", "audience_abc", &.{});
     defer allocator.free(token);
 
     const validator = JwtValidator.init(testing.io, .{
@@ -248,4 +205,20 @@ test "JwtValidator: verify RS256 and PS256 tokens" {
         defer allocator.free(sub);
         try testing.expectEqualStrings("user_12345", sub);
     }
+
+    // 3. An unknown kid schedules an out-of-cycle JWKS refresh.
+    try testing.expectEqual(false, jwks.refresh_requested.load(.acquire));
+    const missing_kid_token = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Im1pc3NpbmcifQ." ++
+        "eyJzdWIiOiJ1c2VyXzEyMzQ1IiwiaXNzIjoiaXNzdWVyX3h5eiIsImF1ZCI6ImF1ZGllbmNlX2FiYyIsImV4cCI6NDAwMDAwMDAwMH0." ++
+        "Rs_fn7LadvhYdkjEiowVbslQybN1DjW7tVzY4teRQzgqClPjcfyAvI30_QgnMOHfQAcy5dXITWw2pv4mnc9vFVIpmO3wLqIsmyHS_IZ563QS0s7ZMnsHECeTeQaXIFhz8Q1xZeKkJ5zXuTi8zTdMpOS_UTObd_RXKP5g8dZQXOaU5xEijixLaGAkxwST1aqWj0C6SjJNleGFgi_s3csUfyW41jBUV6qigt17tM7FzYt9kz-jjJArLiZEgGQLlf8w036UUPWphPBPJjBHc7qOhZLC_YVPeyYAXyRb0BwNSNGfHhzLMqxaYs0QtYTBrEgU0tRIkqYjYNICxyU9LXhCZg";
+    {
+        const validator = JwtValidator.init(testing.io, .{
+            .algorithm = "RS256",
+            .issuer = "issuer_xyz",
+            .audience = "audience_abc",
+            .jwks = &jwks,
+        });
+        try testing.expectError(error.KeyNotFound, validateSubject(validator, allocator, missing_kid_token));
+    }
+    try testing.expectEqual(true, jwks.refresh_requested.load(.acquire));
 }

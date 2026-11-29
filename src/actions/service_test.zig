@@ -354,7 +354,7 @@ test "actions service: register requires authorization and ready scope" {
     try testing.expectError(error.UnknownAction, service.register(workerCtx(10, user_id, null), &.{42}));
 }
 
-test "actions service: scope invalidation and auth refresh revocation" {
+test "actions service: namespace change drops registrations and pending calls" {
     const allocator = std.testing.allocator;
 
     var schema = try schema_parse.initFromJson(allocator, schema_json);
@@ -386,14 +386,6 @@ test "actions service: scope invalidation and auth refresh revocation" {
     try testing.expectEqual(@as(usize, 0), service.pending_counts.get(20) orelse 0);
     // Worker registrations are untouched by the caller's scope change.
     try testing.expectEqual(@as(usize, 1), if (service.registry.getPtr(key)) |bucket| bucket.workers.items.len else 0);
-
-    // A failed re-authorization revokes registrations and in-flight calls.
-    try testing.expectEqual(service_mod.CallOutcome.pending, try service.call(caller, 2, 0, &params, null));
-    var demoted = try makeClaims(allocator, "member");
-    defer demoted.deinit(allocator);
-    service.reauthorizeRegistrations(workerCtx(10, user_id, &demoted));
-    try testing.expectEqual(@as(usize, 0), if (service.registry.getPtr(key)) |bucket| bucket.workers.items.len else 0);
-    try testing.expectEqual(@as(usize, 0), service.pending_counts.get(20) orelse 0);
 }
 
 test "actions service: worker error tuples and return validation settle callers" {

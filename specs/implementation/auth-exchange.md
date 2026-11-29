@@ -95,6 +95,7 @@ During the connection lifecycle and handshake upgrade, authentication and valida
 | WebSocket Upgrade | Ticket already used | HTTP 401 `AUTH_FAILED` |
 | `AuthRefresh` | New JWT invalid or expired | `ServerDisconnect` `AUTH_FAILED`, connection closed |
 | `AuthRefresh` | Subject mismatch (different user) | `ServerDisconnect` `AUTH_FAILED`, connection closed |
+| `AuthRefresh` | Projected claims differ from the session | `ok`, then `ServerDisconnect` `SESSION_CLAIMS_CHANGED`, closed `4007`; the client reconnects |
 
 ---
 
@@ -105,6 +106,8 @@ During the connection lifecycle and handshake upgrade, authentication and valida
 - Ticket expiry only limits redemption. Connected JWT sessions retain the original JWT expiry; anonymous sessions have no JWT expiry.
 - Ticket redemption is always single-use; a redeemed ticket cannot be reused.
 - A submitted `AuthRefresh` that fails validation must immediately terminate the WebSocket connection.
+- An `AuthRefresh` whose projected claims differ from the session updates the token expiry, answers `ok`, and closes with `SESSION_CLAIMS_CHANGED`/`4007`; the client reconnects and every registration is re-authorized. Only an unchanged claim set keeps the connection.
+- A token signed with an unknown `kid` requests an out-of-cycle JWKS refresh, picked up on the next timer tick (at most 60 seconds). The token itself still fails `AUTH_FAILED`.
 - No user profile fields are resolved during authorization evaluation; ZyncBase only resolves the internal `users.id` mapping.
 
 ---

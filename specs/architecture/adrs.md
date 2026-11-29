@@ -531,7 +531,8 @@ Combining namespace + user resolution into a single `resolve_session` WriteOp el
 ### Scope Invalidation
 
 - **Namespace change**: Clears subscriptions for the affected domain.
-- **Auth refresh (success)**: Updates `$session` in-place; active scopes continue without interruption.
+- **Auth refresh, unchanged claims**: Updates `$session` in place; active scopes continue without interruption.
+- **Auth refresh, changed claims**: The server answers `ok`, then closes with `SESSION_CLAIMS_CHANGED`/`4007`. The client reconnects with the new token and re-authorizes every registration on the new connection.
 - **Auth refresh (failure)**: Connection is terminated.
 
 ### Stale Result Guard (`scope_seq`)
@@ -573,7 +574,7 @@ Authorization rules evaluate in RAM against `$session`, `$namespace`, `$path`, `
 
 ### Token Lifecycle and Revocation
 
-Tokens should be short-lived (≤15 minutes recommended). The SDK is expected to refresh tokens before expiry. On successful auth refresh, `$session` is updated in-place — active scopes continue without interruption. On refresh failure, the connection is terminated.
+Tokens should be short-lived (≤15 minutes recommended). The SDK is expected to refresh tokens before expiry. A refresh with unchanged projected claims updates `$session` in place — active scopes continue without interruption. A refresh that changes claims closes the connection with `SESSION_CLAIMS_CHANGED`/`4007`; the client reconnects and re-authorizes. A rejected token terminates the connection.
 
 ZyncBase does not maintain a server-side revocation list by default. Token expiry is the primary revocation mechanism. When a token expires the server notifies the client and holds the connection for a configurable grace period, giving the client the opportunity to replace the token in place; if no valid replacement arrives within that grace period, the connection is terminated.
 
@@ -749,7 +750,7 @@ Errors from a real-time system span connection failures, authorization denials, 
 | Category | Examples | SDK Auto-Behavior |
 | :--- | :--- | :--- |
 | **Connection** | Network drop, server restart | Auto-reconnect with exponential backoff |
-| **Authentication** | Invalid JWT, expired token | Trigger token refresh; reconnect if refresh succeeds |
+| **Authentication** | Invalid JWT, expired token, changed claims | Trigger token refresh; reconnect if refresh succeeds or the claims changed |
 | **Authorization** | Permission denied | Surface to application; do not retry |
 | **State** | Session not ready, namespace switch rejected | Surface to application; do not retry |
 | **Validation** | Schema violation, invalid payload shape | Surface to application; do not retry |
@@ -972,7 +973,7 @@ Sync actions are orchestration, not transaction management. A multi-step action 
 - `invoke` is evaluated pre-enqueue (accept phase) against `$session`, `$namespace`, and `$value` (the params payload). `register` gates `ActionRegister`. Denials return `PERMISSION_DENIED`.
 - Rules are fail-closed. The implicit playground default allows `invoke` for `"*"` and denies `register` when no authorization file is configured; running a worker requires explicit authorization rules.
 - A worker is any authenticated client whose `$session` satisfies the action's `register` rule; it is an ordinary client that additionally handles actions. Worker identity is a mapped claim, not a protocol handshake.
-- When a worker's token is refreshed, `register` is re-evaluated against the new `$session`; registrations that no longer pass are removed and the worker's in-flight sync calls fail with `PERMISSION_DENIED`.
+- A token refresh that changes the worker's projected claims closes the connection with `SESSION_CLAIMS_CHANGED`/`4007`. The worker reconnects and replays its registrations; `register` runs against the new `$session`, and a registration that no longer passes is rejected with `PERMISSION_DENIED`.
 - This keeps authorization RAM-only inside the Zig core. ADR-016's rejection of external authorization processes stands: workers execute business logic, never permission truth.
 
 ### Worker Topology and Routing

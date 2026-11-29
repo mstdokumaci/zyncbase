@@ -125,7 +125,7 @@ Errors flow through four distinct paths depending on when they occur:
 - Per-connection mutable state is guarded by `Connection` methods; cross-connection fanout is handled by dedicated managers.
 - Store writes are serialized by the storage write queue; read/subscription paths must not mutate connection scope.
 - Disconnect teardown clears violation state, detaches subscriptions, resets scope, and removes presence owned by the connection.
-- Pending sync-action entries are per-connection and removed on reply, deadline, worker disconnect, caller disconnect, and bound-scope change; worker registrations are removed on disconnect, bound-scope namespace change, and `AuthRefresh` re-evaluation.
+- Pending sync-action entries are per-connection and removed on reply, deadline, worker disconnect, caller disconnect, and bound-scope change; worker registrations are removed on disconnect and bound-scope namespace change.
 
 ## Related Specifications
 
