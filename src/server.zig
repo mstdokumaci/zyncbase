@@ -41,7 +41,7 @@ const ChangeQueue = @import("subscription/change_queue.zig").ChangeQueue;
 const SubscriptionEngine = @import("subscription/engine.zig").SubscriptionEngine;
 const SubscriptionWorkerPool = @import("subscription/worker_pool.zig").SubscriptionWorkerPool;
 const ThreadBudget = @import("thread_budget.zig").ThreadBudget;
-const event_loop_count = @import("thread_budget.zig").event_loop_count;
+const max_event_loop_count = @import("thread_budget.zig").max_event_loop_count;
 const MessageType = @import("uwebsockets_wrapper.zig").MessageType;
 const WebSocket = @import("uwebsockets_wrapper.zig").WebSocket;
 const WebSocketServer = @import("uwebsockets_wrapper.zig").WebSocketServer;
@@ -98,7 +98,7 @@ pub const ZyncBaseServer = struct {
     change_queue: ChangeQueue,
     subscription_worker_pool: ?SubscriptionWorkerPool,
     session_resolver: SessionResolver,
-    event_loops: [event_loop_count]EventLoopContext,
+    event_loops: [max_event_loop_count]EventLoopContext,
     connection_manager: ConnectionManager,
     store_service: StoreService,
     presence_manager: PresenceManager,
@@ -675,16 +675,19 @@ pub const ZyncBaseServer = struct {
         try self.checkpoint_manager.spawn();
         try self.activateSignalHandling();
 
-        self.event_loops[1].thread = try std.Thread.spawn(.{}, eventLoopThread, .{self});
-        while (!self.event_loops[1].ready.load(.acquire)) try std.Thread.yield();
+        const loop_count = self.thread_budget.event_loops;
+        for (1..loop_count) |index| {
+            self.event_loops[index].thread = std.Thread.spawn(.{}, eventLoopThread, .{ self, index }) catch |err| {
+                self.shutdownStartedLoops();
+                return err;
+            };
+        }
+        for (1..loop_count) |index| {
+            while (!self.event_loops[index].ready.load(.acquire)) try std.Thread.yield();
+        }
 
         self.ws(0).listen() catch |err| {
-            // Loop 1 is already listening. Drive it through its own shutdown
-            // path so it stops its timers before exiting; closing the wrapper
-            // directly would leave a non-fallthrough timer and hang the join.
-            self.shutdown_requested.store(true, .release);
-            self.wake_registry.wake(1);
-            if (self.event_loops[1].thread) |thread| thread.join();
+            self.shutdownStartedLoops();
             return err;
         };
         if (self.ws(0).loop.load(.acquire)) |reactor| {
@@ -700,9 +703,24 @@ pub const ZyncBaseServer = struct {
         self.wake_registry.clear(0);
         self.ws(0).loop.store(null, .release);
 
-        if (!self.shutdown_requested.load(.acquire)) self.ws(1).close();
-        if (self.event_loops[1].thread) |thread| thread.join();
+        if (!self.shutdown_requested.load(.acquire)) {
+            for (1..loop_count) |index| self.ws(index).close();
+        }
+        for (1..loop_count) |index| {
+            if (self.event_loops[index].thread) |thread| thread.join();
+        }
         try self.finishShutdown();
+    }
+    /// Stop and join any reactors spawned by `start`. Each loop is driven through
+    /// its own shutdown path so it stops its timers before exiting; closing the
+    /// wrappers directly would leave a non-fallthrough timer and hang the join.
+    fn shutdownStartedLoops(self: *ZyncBaseServer) void {
+        self.shutdown_requested.store(true, .release);
+        const loop_count = self.thread_budget.event_loops;
+        for (1..loop_count) |index| self.wake_registry.wake(@intCast(index));
+        for (1..loop_count) |index| {
+            if (self.event_loops[index].thread) |thread| thread.join();
+        }
     }
     fn registerLoopRoutes(self: *ZyncBaseServer, index: usize) !void {
         const server_ws = self.ws(index);
@@ -724,35 +742,35 @@ pub const ZyncBaseServer = struct {
             self,
         );
     }
-    fn eventLoopThread(self: *ZyncBaseServer) void {
-        const loop = &self.event_loops[1];
-        self.initLoopWrapper(1, &self.config) catch |err| {
-            std.log.err("Failed to initialize event loop 1: {}", .{err});
+    fn eventLoopThread(self: *ZyncBaseServer, index: usize) void {
+        const loop = &self.event_loops[index];
+        self.initLoopWrapper(index, &self.config) catch |err| {
+            std.log.err("Failed to initialize event loop {}: {}", .{ index, err });
             std.process.exit(1);
         };
         loop.websocket_server.post_handler = notifyPostHandler;
         loop.websocket_server.post_handler_ctx = loop;
         loop.websocket_server.verify_ticket_cb = verifyTicketCallback;
         loop.websocket_server.origin_policy = &self.origin_policy;
-        self.registerLoopRoutes(1) catch |err| {
-            std.log.err("Failed to register event loop 1 routes: {}", .{err});
+        self.registerLoopRoutes(index) catch |err| {
+            std.log.err("Failed to register event loop {} routes: {}", .{ index, err });
             std.process.exit(1);
         };
         loop.websocket_server.listen() catch |err| {
-            std.log.err("Failed to listen on event loop 1: {}", .{err});
+            std.log.err("Failed to listen on event loop {}: {}", .{ index, err });
             std.process.exit(1);
         };
         if (loop.websocket_server.loop.load(.acquire)) |reactor| {
-            self.wake_registry.set(1, reactor);
-            if (self.shutdown_requested.load(.acquire)) self.wake_registry.wake(1);
+            self.wake_registry.set(@intCast(index), reactor);
+            if (self.shutdown_requested.load(.acquire)) self.wake_registry.wake(@intCast(index));
         }
         loop.ready.store(true, .release);
         loop.websocket_server.run();
-        self.wake_registry.clear(1);
+        self.wake_registry.clear(@intCast(index));
         loop.websocket_server.loop.store(null, .release);
         // The app and its socket contexts belong to this thread's loop; destroy
         // them before the loop thread exits.
-        self.deinitLoopWrapper(1);
+        self.deinitLoopWrapper(index);
     }
     fn finishShutdown(self: *ZyncBaseServer) !void {
         self.connection_manager.stopTokenSweepTimer();
@@ -844,7 +862,7 @@ pub const ZyncBaseServer = struct {
         // sendToConnection, and nothing may push into a dead queue.
         std.log.debug("Deinitializing send_queue", .{});
         self.connection_manager.setSendQueue(null);
-        for (0..event_loop_count) |index| {
+        for (0..self.event_loops.len) |index| {
             while (self.send_queue.popFrom(index)) |entry| {
                 entry.deinit();
             }
