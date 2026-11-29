@@ -102,6 +102,10 @@ pub const WriteWorker = struct {
     last_created_at: []i64,
     schema: *const schema_types.Schema,
     is_healthy: std.atomic.Value(bool),
+    /// Resolution batches taken by the bulk path and the individual fallback.
+    /// Diagnostic counters; the bulk-path test asserts the fallback stays idle.
+    bulk_resolution_batches: usize = 0,
+    individual_resolution_batches: usize = 0,
     queue: write_queue_type,
     performance_config: PerformanceConfig,
     db_path: [:0]const u8,
@@ -1408,6 +1412,7 @@ pub const WriteWorker = struct {
 
         const arena_alloc = self.batch_arena.allocator();
         const count = resolves.items.len;
+        self.bulk_resolution_batches += 1;
         const op_namespace_ids = arena_alloc.alloc(i64, count) catch |err| return errors.classifyError(err);
         const op_groups = arena_alloc.alloc(*BulkGroup, count) catch |err| return errors.classifyError(err);
         var groups = std.AutoHashMapUnmanaged(i64, *BulkGroup).empty;
@@ -1428,13 +1433,20 @@ pub const WriteWorker = struct {
             const group = gop.value_ptr.*;
             op_groups[i] = group;
 
-            if (!group.seen.contains(sop.external_user_id)) {
+            if (group.seen.contains(sop.external_user_id)) continue;
+
+            const cache_key = storage_cache.identityCacheKey(identity_namespace_id, sop.external_user_id);
+            if (self.identity_cache.get(cache_key)) |cached_id| {
                 group.seen.put(arena_alloc, sop.external_user_id, {}) catch |err| return errors.classifyError(err);
-                group.users.append(arena_alloc, .{
-                    .external_id = sop.external_user_id,
-                    .timestamp = sop.timestamp,
-                }) catch |err| return errors.classifyError(err);
+                group.resolved.put(arena_alloc, sop.external_user_id, cached_id) catch |err| return errors.classifyError(err);
+                continue;
             }
+
+            group.seen.put(arena_alloc, sop.external_user_id, {}) catch |err| return errors.classifyError(err);
+            group.users.append(arena_alloc, .{
+                .external_id = sop.external_user_id,
+                .timestamp = sop.timestamp,
+            }) catch |err| return errors.classifyError(err);
         }
 
         var group_it = groups.valueIterator();
@@ -1576,6 +1588,7 @@ pub const WriteWorker = struct {
     }
 
     fn resolveSessionsIndividually(self: *WriteWorker, resolves: *std.ArrayListUnmanaged(WriteOp)) void {
+        self.individual_resolution_batches += 1;
         for (resolves.items) |op| {
             self.executeResolveSessionOp(op.resolve_session);
             op.deinit(self.allocator);
