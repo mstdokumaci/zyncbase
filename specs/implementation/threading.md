@@ -1,6 +1,6 @@
 # Threading
 
-ZyncBase runs two uWebSockets reactors. Every connection is owned by exactly one
+ZyncBase runs up to four uWebSockets reactors (`min(cpu_count, 4)`). Every connection is owned by exactly one
 reactor for its lifetime; all WebSocket sends for that connection happen on its
 owning reactor.
 
@@ -8,7 +8,7 @@ owning reactor.
 
 | File | Role |
 |---|---|
-| `src/thread_budget.zig` | Fixed two-reactor budget and variable reader/notification split. |
+| `src/thread_budget.zig` | Capped four-reactor budget and variable reader/notification split. |
 | `src/server.zig` | `EventLoopContext`, reactor startup/shutdown, post handlers, per-loop timers, owned `WakeRegistry`. |
 | `src/uwebsockets_wrapper.zig` | App/listen/run/destroy per reactor; loop id on sockets. |
 | `src/connection/send_queue.zig` | Two per-loop send queues; one consumer each. |
@@ -113,7 +113,7 @@ Subscription fanout:
 - `SendQueue.deinit()` runs only after both reactors and all producers have
   stopped and both queues are drained.
 - Threading changes require the loop-routing unit tests, TSAN, and safe-mode coverage.
-- Thread counts are deterministic; the reactor count is fixed at two.
+- Thread counts are deterministic; the reactor count is capped at four.
 
 ## Related Specifications
 

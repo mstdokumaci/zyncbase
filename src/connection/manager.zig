@@ -8,7 +8,7 @@ const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
 const MessageHandler = @import("../message_handler.zig").MessageHandler;
 const ServerMetrics = @import("../observability/metrics.zig").ServerMetrics;
 const Schema = @import("../schema/types.zig").Schema;
-const event_loop_count = @import("../thread_budget.zig").event_loop_count;
+const max_event_loop_count = @import("../thread_budget.zig").max_event_loop_count;
 const Notifier = @import("../threading/notifier.zig").Notifier;
 const MessageType = @import("../uwebsockets_wrapper.zig").MessageType;
 const WebSocket = @import("../uwebsockets_wrapper.zig").WebSocket;
@@ -89,8 +89,8 @@ pub const ConnectionManager = struct {
     token_grace_period_seconds: u32,
 
     /// uWS timers for periodic token expiry sweeps (one per event loop).
-    token_sweep_timers: [event_loop_count]?*c.struct_us_timer_t = .{null} ** event_loop_count,
-    token_sweep_ctx: [event_loop_count]TokenSweepCtx,
+    token_sweep_timers: [max_event_loop_count]?*c.struct_us_timer_t = .{null} ** max_event_loop_count,
+    token_sweep_ctx: [max_event_loop_count]TokenSweepCtx,
 
     /// Wake handles by loop id, used to kick the owning reactor after a queued
     /// cross-loop send. Owned by the server and initialized before any worker
@@ -103,7 +103,7 @@ pub const ConnectionManager = struct {
     last_conn_notifier: Notifier = .{},
 
     /// Arena for temporary allocations during drainSendQueue grouping.
-    drain_arenas: [event_loop_count]std.heap.ArenaAllocator,
+    drain_arenas: [max_event_loop_count]std.heap.ArenaAllocator,
 
     /// Queue used by sendToConnection to reach a connection owned by another
     /// reactor. Null only before the server wires it.
@@ -147,15 +147,14 @@ pub const ConnectionManager = struct {
             .max_connections = max_connections,
             .schema_sync_msg = schema_sync_msg,
             .token_grace_period_seconds = token_grace_period_seconds,
-            .drain_arenas = .{
-                std.heap.ArenaAllocator.init(allocator),
-                std.heap.ArenaAllocator.init(allocator),
-            },
+            // SAFETY: populated for every loop in the loop below before any drain runs.
+            .drain_arenas = undefined,
             .metrics = null,
             // SAFETY: populated for every loop in the loop below before any timer uses it.
             .token_sweep_ctx = undefined,
         };
-        for (0..event_loop_count) |i| {
+        for (0..max_event_loop_count) |i| {
+            self.drain_arenas[i] = std.heap.ArenaAllocator.init(allocator);
             self.token_sweep_ctx[i] = .{ .manager = self, .loop_id = @intCast(i) };
         }
     }
@@ -601,7 +600,7 @@ pub const ConnectionManager = struct {
     }
 
     pub fn startTokenSweepTimer(self: *ConnectionManager, loop_id: u8, loop: *c.struct_us_loop_t) !void {
-        std.debug.assert(loop_id < event_loop_count);
+        std.debug.assert(loop_id < max_event_loop_count);
         self.token_sweep_timers[loop_id] = try uws_timer.startTimer(TokenSweepCtx, &self.token_sweep_ctx[loop_id], loop, tokenSweepCallback, 15_000, 15_000);
     }
     pub fn stopTokenSweepTimer(self: *ConnectionManager) void {
@@ -609,7 +608,7 @@ pub const ConnectionManager = struct {
     }
     /// Must be called on the owning loop.
     pub fn stopTokenSweepTimerForLoop(self: *ConnectionManager, loop_id: u8) void {
-        std.debug.assert(loop_id < event_loop_count);
+        std.debug.assert(loop_id < max_event_loop_count);
         uws_timer.stopTimer(&self.token_sweep_timers[loop_id]);
     }
     fn tokenSweepCallback(t: ?*c.struct_us_timer_t) callconv(.c) void {

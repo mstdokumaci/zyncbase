@@ -1,8 +1,9 @@
 # Threading Model
 
-ZyncBase runs a **deterministic thread budget** built around two uWebSockets
-network reactors, one serialized SQLite writer, one checkpoint worker, one
-presence worker, a reader pool, and a notification pool. Thread counts are
+ZyncBase runs a **deterministic thread budget** built around up to four
+uWebSockets network reactors (`min(cpu_count, 4)`), one serialized SQLite
+writer, one checkpoint worker, one presence worker, a reader pool, and a
+notification pool. Thread counts are
 computed from the CPU core count with a hardcoded formula; there are no runtime
 overrides.
 
@@ -10,7 +11,8 @@ overrides.
 
 - Every connection is owned by exactly one reactor for its lifetime.
 - All WebSocket I/O and sends for a connection happen on its owning reactor.
-- The two reactors are the main thread (loop 0) and one spawned thread (loop 1).
+- The active reactors are the main thread (loop 0) and spawned threads for
+  loops 1 through `min(cpu_count, 4) - 1`.
 - Cross-thread work is delivered through per-loop send queues.
 - The writer, readers, presence worker, and notification workers never call
   uWebSockets send APIs directly.
@@ -23,8 +25,8 @@ overrides.
 │                       ZyncBase Thread Domains                           │
 │                                                                         │
 │   ┌────────────────┐                 ┌────────────────┐                 │
-│   │  Event Loop 0  │                 │  Event Loop 1  │                 │
-│   │  (main thread) │                 │  (spawned)     │                 │
+│   │  Event Loop 0  │                 │ Event Loops 1–3│                 │
+│   │  (main thread) │                 │ (spawned ×3)   │                 │
 │   └─┬────┬────┬────┘                 └─┬────┬────┬────┘                 │
 │     │    │    │                        │    │    │                      │
 │  presence write read                presence write read                 │
@@ -73,18 +75,18 @@ variable:
 | CPU Cores | Event Loops | Writer | Checkpoint | Presence | Readers | Notification | Total |
 |-----------|-------------|--------|------------|----------|---------|--------------|-------|
 | 2         | 2           | 1      | 1          | 1        | 1       | 1            | 7     |
-| 3         | 2           | 1      | 1          | 1        | 1       | 1            | 7     |
-| 4         | 2           | 1      | 1          | 1        | 1       | 1            | 7     |
-| 8         | 2           | 1      | 1          | 1        | 1       | 2            | 8     |
-| 12        | 2           | 1      | 1          | 1        | 3       | 4            | 12    |
-| 16        | 2           | 1      | 1          | 1        | 4       | 7            | 16    |
-| 32        | 2           | 1      | 1          | 1        | 4       | 23           | 32    |
+| 3         | 3           | 1      | 1          | 1        | 1       | 1            | 8     |
+| 4         | 4           | 1      | 1          | 1        | 1       | 1            | 9     |
+| 8         | 4           | 1      | 1          | 1        | 1       | 1            | 9     |
+| 12        | 4           | 1      | 1          | 1        | 2       | 3            | 12    |
+| 16        | 4           | 1      | 1          | 1        | 4       | 5            | 16    |
+| 32        | 4           | 1      | 1          | 1        | 4       | 21           | 32    |
 
 On 2-4 CPU hosts the minimum worker set oversubscribes the machine.
 
 ## Thread Domain Responsibilities
 
-### Event Loops (2, fixed)
+### Event Loops (min(cpu cores, 4))
 
 - Each reactor accepts and owns a shard of the WebSocket connections.
 - Handles connect, message, and disconnect for its connections.
@@ -109,7 +111,7 @@ On 2-4 CPU hosts the minimum worker set oversubscribes the machine.
 
 ### Presence (1, fixed)
 
-- Accepts presence operations from both reactors through a synchronized input
+- Accepts presence operations from all reactors through a synchronized input
   queue.
 - Processes operations serially, updates in-memory presence state, and encodes
   outbound broadcasts.
@@ -201,8 +203,8 @@ synchronization boundary; cross-loop delivery is explicit.
   - presence: sole mutator is the presence worker;
   - actions: shared state guarded by its mutex and delivered through the
     target loop's queue.
-- Shutdown stops both listeners, has loop 0 flush staged action forwards, has
-  each reactor drain its own queue and send its disconnects, joins both
+- Shutdown stops all listeners, has loop 0 flush staged action forwards, has
+  each reactor drain its own queue and send its disconnects, joins all
   reactors, then stops workers and checkpoints.
 
 **Ordering:**
@@ -210,8 +212,8 @@ synchronization boundary; cross-loop delivery is explicit.
 - Per-connection order is preserved by loop affinity.
 - A transaction's deltas for a connection are pushed before that connection's
   write outcome (ADR-018).
-- The single writer defines the commit order. Global arrival order across the
-  two reactors is not part of the contract.
+- The single writer defines the commit order. Global arrival order across
+  reactors is not part of the contract.
 
 ## Memory Management Strategy
 
@@ -224,8 +226,8 @@ synchronization boundary; cross-loop delivery is explicit.
 ## Performance Characteristics
 
 The network reactor is the only component that cannot be parallelized within a
-single uWebSockets instance. Two reactors shard connections and their outbound
-work; the writer, readers, and notification pool remain shared.
+single uWebSockets instance. The active reactors shard connections and their
+outbound work; the writer, readers, and notification pool remain shared.
 
 - Warm reads evaluate in memory.
 - Cold reads use the parallel SQLite reader pool.
@@ -237,7 +239,7 @@ work; the writer, readers, and notification pool remain shared.
 
 ### Pros
 
-- Uses both reactors for network I/O and fanout delivery.
+- Uses all active reactors for network I/O and fanout delivery.
 - Deterministic thread allocation; no runtime knobs.
 - Warm reads are in-memory.
 - SQLite parallel reads are fully used.
@@ -246,11 +248,11 @@ work; the writer, readers, and notification pool remain shared.
 
 ### Cons
 
-- Minimum 2 cores; small hosts run seven threads with two reactors.
+- Minimum 2 cores; small hosts run seven to nine threads depending on cores.
 - Writes remain serialized by SQLite.
-- Two reactors require strict connection ownership and cross-loop discipline.
+- Multiple reactors require strict connection ownership and cross-loop discipline.
 - Cold queries still hit SQLite.
-- Two reactors are required on every supported host.
+- The reactor count is `min(cpu_count, 4)` on every supported host.
 
 ### Mitigation
 
@@ -274,11 +276,11 @@ connection migration. Connections are sharded by connection, not by namespace.
 ### Configuration-Driven Thread Counts
 
 Rejected: deterministic allocation avoids configuration-induced cliffs and
-support burden. The reactor count is fixed at two.
+support burden. The reactor count is capped at four.
 
-### More Than Two Reactors Now
+### More Than Four Reactors Now
 
-Deferred: two reactors cover the current target; additional reactors add
+Deferred: four reactors cover the current target; additional reactors add
 port-sharing, shutdown, and shared-registry complexity without proven headroom.
 
 ### Thread-per-Namespace (Future)
