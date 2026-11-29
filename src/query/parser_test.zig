@@ -653,7 +653,7 @@ test "canonical order: created_at before another clause is rejected" {
     try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
 }
 
-test "structural hash includes table and ordered SQL shape but not cursor values" {
+test "structural hash includes table, ordered SQL shape, and limit value but not cursor values" {
     const allocator = std.testing.allocator;
 
     var schema = try schema_helpers.createTestSchema(allocator, &[_]schema_helpers.TableDef{
@@ -728,6 +728,16 @@ test "structural hash includes table and ordered SQL shape but not cursor values
     const with_values_hash = query_hasher.computeStructuralHash(items.index, &with_values);
     try testing.expect(without_cursor_hash != with_values_hash);
     try testing.expectEqual(with_values_hash, query_hasher.computeStructuralHash(items.index, &with_null));
+
+    var limit_ten = try priority_score.clone(allocator);
+    defer limit_ten.deinit(allocator);
+    limit_ten.limit = 10;
+    var limit_twenty = try priority_score.clone(allocator);
+    defer limit_twenty.deinit(allocator);
+    limit_twenty.limit = 20;
+    const limit_ten_hash = query_hasher.computeStructuralHash(items.index, &limit_ten);
+    try testing.expect(limit_ten_hash != query_hasher.computeStructuralHash(items.index, &priority_score));
+    try testing.expect(limit_ten_hash != query_hasher.computeStructuralHash(items.index, &limit_twenty));
 }
 
 test "sort rejects: empty array, duplicates, ninth clause, unknown field, array field" {

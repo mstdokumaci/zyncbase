@@ -43,9 +43,10 @@ pub fn computeStructuralHash(table_index: usize, filter: *const QueryFilter) u64
         std.hash.autoHash(&hasher, d.desc);
     }
 
-    // 6. Limit presence (not value)
+    // 6. Limit presence and value — the reader inlines LIMIT into the SQL.
     const has_limit = filter.limit != null;
     std.hash.autoHash(&hasher, has_limit);
+    if (filter.limit) |limit| std.hash.autoHash(&hasher, limit);
 
     // 7. After presence (not values)
     const has_after = filter.after != null;

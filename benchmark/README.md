@@ -8,11 +8,11 @@ client-observed fanout latency.
 The measured claim is:
 
 > On a 12-logical-CPU host, ZyncBase handled 50,000 concurrent clients across
-> five isolated namespaces. The server used about 3.3–3.4 of the host's 12 cores
-> and roughly 1.25–1.38 GB RSS. Store fanout moved 10.5M messages at about
-> 5.2–6.4M messages/s, plus 0.77–0.90M presence messages at 4.4–6.3M messages/s,
+> five isolated namespaces. The server used about 2.8–2.9 of the host's 12 cores
+> and roughly 1.09–1.22 GB RSS. Store fanout moved 10.5M messages at about
+> 5.0–5.1M messages/s, plus 0.79–0.88M presence messages at 4.6–5.3M messages/s,
 > with 1,875 messages per store create and 3,375 per update. Client-observed
-> store p99 during the burst was 0.75–1.17 s. This is a burst profile, not a
+> store p99 during the burst was 0.73–1.06 s. This is a burst profile, not a
 > sustained throughput or sustained latency test.
 
 A 100,000-client stress run also completed; see [Beyond 50k](#beyond-50k).
@@ -78,16 +78,16 @@ network and device time.
 |---|---:|---:|---:|
 | clients | 10,000 | **50,000** | 100,000 |
 | namespaces | 1 | **5** | 10 |
-| server CPU (run avg) | ~2.4–2.6 of 12 cores | **~3.3–3.4** | ~3.7 |
-| server peak RSS | ~0.17–0.22 GB | **~1.25–1.38 GB** | ~2.17–2.43 GB |
-| server RSS per 1k clients | ~16–20 MB | **~25–27 MB** | ~22–24 MB |
+| server CPU (run avg) | ~2.1 of 12 cores | **~2.8–2.9** | ~3.1–3.3 |
+| server peak RSS | ~0.18–0.23 GB | **~1.09–1.22 GB** | ~2.11–2.52 GB |
+| server RSS per 1k clients | ~17–22 MB | **~22–24 MB** | ~21–25 MB |
 | store messages | 2.10 M | **10.5 M** | 20.7–21.0 M |
 | messages per create | 1,875 | **1,875** | 1,875 |
 | messages per update | 3,375 | **3,375** | 3,375 |
-| store fanout rate | ~5.3–5.4 M/s | **~5.2–6.4 M/s** | ~4.2–4.4 M/s |
-| presence messages | 0.105–0.120 M | **0.77–0.90 M** | 1.77–2.31 M |
-| presence fanout rate | ~0.32–0.37 M/s | **~4.4–6.3 M/s** | ~9.4–11.6 M/s |
-| workload messages | ~2.21–2.22 M | **~11.26–11.40 M** | ~22.77–23.06 M |
+| store fanout rate | ~5.1–5.5 M/s | **~5.0–5.1 M/s** | ~4.3–4.9 M/s |
+| presence messages | 0.10–0.11 M | **0.79–0.88 M** | 1.94–2.76 M |
+| presence fanout rate | ~0.30–0.34 M/s | **~4.6–5.3 M/s** | ~9.6–15.4 M/s |
+| workload messages | ~2.20–2.21 M | **~11.3–11.4 M** | ~22.9–23.5 M |
 
 Store and presence counts are fanout messages (`sent - write/set acks`), not
 client callbacks. Presence updates are state broadcasts and the server may
@@ -101,21 +101,21 @@ spillover make it indicative, not exact.
 
 | | 10k | **50k** | 100k |
 |---|---:|---:|---:|
-| store create p50 | 0.11–0.14 s | **0.42–0.44 s** | 1.26–1.36 s |
-| store create p99 | 0.17–0.21 s | **0.75–0.82 s** | 1.99–2.13 s |
-| store update p50 | 0.10–0.14 s | **0.49–0.56 s** | 1.28–1.35 s |
-| store update p99 | 0.16–0.19 s | **0.77–1.17 s** | 2.25–2.68 s |
+| store create p50 | 0.13–0.15 s | **0.52–0.58 s** | 1.20–1.38 s |
+| store create p99 | 0.20–0.21 s | **0.73–0.94 s** | 1.85–2.04 s |
+| store update p50 | 0.10–0.11 s | **0.55–0.58 s** | 1.20–1.41 s |
+| store update p99 | 0.18–0.20 s | **0.93–1.06 s** | 2.20–2.73 s |
 
 Latency is measured from the start of the write burst to delivery at a
 subscriber. It is a burst-tail number, not idle or sustained-load latency.
-All 100k p99 values were below 3 s; observed maxima were 2.47–2.73 s.
+All 100k p99 values were below 3 s; observed maxima were 2.27–2.78 s.
 
 ### Beyond 50k
 
 100k clients completed and stayed isolated across 10 namespaces. Server CPU
-rose to ~3.7 cores, and store fanout rate was 4.2–4.4M messages/s. Client-
-observed store create p99 rose to 1.99–2.13 s and update p99 to 2.25–2.68 s,
-with observed maxima of 2.47–2.73 s. This is the server's single-node ceiling
+rose to ~3.1–3.3 cores, and store fanout rate was 4.3–4.9M messages/s. Client-
+observed store create p99 rose to 1.85–2.04 s and update p99 to 2.20–2.73 s,
+with observed maxima of 2.27–2.78 s. This is the server's single-node ceiling
 for this workload. Treat 50k as the reference operating point and 100k as a
 stress result, not a recommendation.
 
@@ -131,10 +131,10 @@ many more clients and is not measured by this corpus.
   shard 0 saw the fanout, and all other shards saw zero cross-namespace frames.
 - Store fanout scaled linearly with clients: 2.1M messages at 10k, 10.5M at
   50k, and 21.0M at 100k.
-- Presence fanout reached 4.4–6.3M messages/s at 50k.
-- The server averaged about 3.3–3.4 of 12 cores over the run and about 25–27 MB
+- Presence fanout reached 4.6–5.3M messages/s at 50k.
+- The server averaged about 2.8–2.9 of 12 cores over the run and about 22–24 MB
   per 1,000 clients at 50k; compare burst peaks against the host before sizing.
-- The 50k store burst tail stayed under 1.2 s p99.
+- The 50k store burst tail stayed under 1.1 s p99.
 
 ## What this does not show
 
@@ -161,12 +161,12 @@ writes/s × matching subscribers per write
 ```
 
 The 1,875 messages per create and 3,375 per update are specific to this corpus.
-If your expected message rate is near or above the measured 5.2–6.4M messages/s,
+If your expected message rate is near or above the measured 5.0–5.1M messages/s,
 adapt the schema, filters, and rates in this harness and run it on your
 hardware.
 
-For memory, this workload used about 25–27 MB of server RSS per 1,000 connected
-clients, or roughly 1.25–1.38 GB at 50k and 2.17–2.43 GB at 100k. Treat that as
+For memory, this workload used about 22–24 MB of server RSS per 1,000 connected
+clients, or roughly 1.09–1.22 GB at 50k and 2.11–2.52 GB at 100k. Treat that as
 a starting point, not a per-client guarantee: payloads, caches, and retained
 history all add to it.
 
