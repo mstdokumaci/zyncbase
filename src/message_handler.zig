@@ -8,6 +8,7 @@ const msgpack = @import("msgpack_utils.zig");
 const schema_system = @import("schema/system.zig");
 const schema_types = @import("schema/types.zig");
 const subscription_mod = @import("subscription/engine.zig");
+const typed = @import("typed/types.zig");
 const wire_decode = @import("wire/decode.zig");
 const wire_encode = @import("wire/encode.zig");
 const wire_errors = @import("wire/errors.zig");
@@ -27,6 +28,20 @@ const SubscriptionEngine = subscription_mod.SubscriptionEngine;
 
 /// Store subscriptions one connection may hold at once.
 pub const max_subscriptions_per_connection: usize = 4096;
+
+/// True when both session-claim maps carry the same keys and equal values.
+fn claimsEqual(
+    a: *const std.StringHashMapUnmanaged(typed.Value),
+    b: *const std.StringHashMapUnmanaged(typed.Value),
+) bool {
+    if (a.count() != b.count()) return false;
+    var it = a.iterator();
+    while (it.next()) |entry| {
+        const other = b.get(entry.key_ptr.*) orelse return false;
+        if (!entry.value_ptr.eql(other)) return false;
+    }
+    return true;
+}
 
 /// Message handler for WebSocket events
 /// Manages connection lifecycle, message parsing, routing, and response handling
@@ -668,12 +683,24 @@ pub const MessageHandler = struct {
         const expires_at = validated.expires_at;
         validated.claims = .{};
         validated.deinit(conn.allocator);
-        conn.updateSessionClaims(claims, expires_at);
-        self.actions_service.lock();
-        defer self.actions_service.unlock();
-        self.actions_service.reauthorizeRegistrations(try requireActionCtx(conn));
 
-        return try wire_encode.encodeOkWithSession(arena_allocator, msg_id, conn.getSessionClaimsPtr());
+        // Equal claims are the normal token rotation: update in place and keep
+        // the connection. Changed claims alter authorization, so the client
+        // must reconnect; every registration is re-authorized through the
+        // existing paths on the new connection.
+        const changed = !claimsEqual(&sess.claims, &claims);
+        conn.updateSessionClaims(claims, expires_at);
+
+        const ok = try wire_encode.encodeOkWithSession(arena_allocator, msg_id, conn.getSessionClaimsPtr());
+        if (!changed) return ok;
+
+        if (conn.send(ok)) {
+            if (self.metrics) |m| m.recordMessageSent();
+        } else |err| {
+            std.log.warn("Connection {}: dropped while sending refresh ok: {}", .{ conn.id, err });
+        }
+        self.sendServerDisconnectAndClose(conn, "SESSION_CLAIMS_CHANGED", "Session claims changed; reconnect to re-authorize.", 4007);
+        return null;
     }
 
     // === Presence message handlers ===

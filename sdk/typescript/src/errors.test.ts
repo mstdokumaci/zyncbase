@@ -48,6 +48,16 @@ describe("ZyncBaseError", () => {
 		expect(error.retryable).toBe(false);
 	});
 
+	test("SESSION_CLAIMS_CHANGED derives authentication category and reconnects", () => {
+		const error = ZyncBaseError.fromServerResponse({
+			code: ErrorCodes.SESSION_CLAIMS_CHANGED,
+			message: "Session claims changed; reconnect to re-authorize.",
+		});
+		expect(error.code).toBe("SESSION_CLAIMS_CHANGED");
+		expect(error.category).toBe("authentication");
+		expect(error.retryable).toBe(true);
+	});
+
 	test("PRECONDITION_FAILED derives state category and is non-retryable", () => {
 		const error = ZyncBaseError.fromServerResponse({
 			code: ErrorCodes.PRECONDITION_FAILED,

@@ -36,6 +36,7 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const SERVER_DISCONNECT_CODES: Readonly<Record<string, string>> = {
 	AUTH_FAILED: ErrorCodes.AUTH_FAILED,
 	TOKEN_EXPIRED: ErrorCodes.TOKEN_EXPIRED,
+	SESSION_CLAIMS_CHANGED: ErrorCodes.SESSION_CLAIMS_CHANGED,
 	SERVER_SHUTDOWN: ErrorCodes.SERVER_SHUTDOWN,
 	BACKPRESSURE_LIMIT: ErrorCodes.BACKPRESSURE_LIMIT,
 	MAX_CONNECTIONS: ErrorCodes.MAX_CONNECTIONS,
@@ -46,6 +47,7 @@ const SOCKET_CLOSE_CODES: Readonly<Record<number, string>> = {
 	4004: ErrorCodes.BACKPRESSURE_LIMIT,
 	4005: ErrorCodes.MAX_CONNECTIONS,
 	4006: ErrorCodes.TOKEN_EXPIRED,
+	4007: ErrorCodes.SESSION_CLAIMS_CHANGED,
 };
 
 function serverDisconnectError(code: string, message: string): ZyncBaseError {
@@ -160,6 +162,9 @@ export class ConnectionManager {
 	private livenessTimer: ReturnType<typeof setTimeout> | null = null;
 	private livenessPingId: number | null = null;
 	private pendingDisconnectError: ZyncBaseError | null = null;
+	/** Last token submitted through authRefresh; used by the next ticket when
+	 * the configured auth is a static token. A tokenProvider stays authoritative. */
+	private latestToken: string | null = null;
 
 	constructor(options: ClientOptions) {
 		this.options = options;
@@ -361,8 +366,14 @@ export class ConnectionManager {
 
 	private async acquireTicket(): Promise<string> {
 		const auth = this.options.auth ?? { anonymous: true as const };
+		// A manual authRefresh must survive the reconnect it may trigger;
+		// "token" excludes anonymous and tokenProvider configs.
+		const effective =
+			this.latestToken !== null && "token" in auth
+				? { token: this.latestToken }
+				: auth;
 		try {
-			const ticketResponse = await acquireTicket(this.options.url, auth);
+			const ticketResponse = await acquireTicket(this.options.url, effective);
 			return ticketResponse.ticket;
 		} catch (err) {
 			return this.handleTicketError(err);
@@ -729,8 +740,16 @@ export class ConnectionManager {
 	}
 
 	authRefresh(token: string): Promise<void> {
+		const previous = this.latestToken;
+		this.latestToken = token;
 		return this.dispatch({ type: "AuthRefresh" as const, token }).then(
 			() => {},
+			(err) => {
+				// A rejected refresh (for example AUTH_FAILED) must not replace
+				// the token the next reconnect would use.
+				this.latestToken = previous;
+				throw err;
+			},
 		);
 	}
 

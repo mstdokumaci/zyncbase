@@ -461,59 +461,6 @@ pub const ActionsService = struct {
         if (self.connection_manager) |cm| cm.drainOwningLoop(conn_id);
     }
 
-    /// Re-evaluate every registration of a refreshed session. Registrations
-    /// that no longer pass are removed and their in-flight calls fail.
-    pub fn reauthorizeRegistrations(self: *ActionsService, ctx: RequestContext) void {
-        var revoked = std.ArrayListUnmanaged(RegistryKey).empty;
-        defer revoked.deinit(self.allocator);
-
-        var it = self.registry.iterator();
-        while (it.next()) |entry| {
-            const bucket = entry.value_ptr;
-            if (std.mem.indexOfScalar(u64, bucket.workers.items, ctx.conn_id) == null) continue;
-            const action = self.schema.actionByIndex(entry.key_ptr.action_id) orelse {
-                revoked.append(self.allocator, entry.key_ptr.*) catch return;
-                continue;
-            };
-            const info = scopeInfo(ctx, action.scope) orelse {
-                revoked.append(self.allocator, entry.key_ptr.*) catch return;
-                continue;
-            };
-            authorization_actions.authorizeActionRegister(
-                self.allocator,
-                self.auth_config,
-                action,
-                info.namespace,
-                ctx.user_doc_id,
-                ctx.external_user_id,
-                ctx.session_claims,
-            ) catch {
-                revoked.append(self.allocator, entry.key_ptr.*) catch return;
-            };
-        }
-
-        for (revoked.items) |key| {
-            if (self.registry.getPtr(key)) |bucket| removeWorker(bucket, ctx.conn_id);
-            self.failPendingForWorkerAction(ctx.conn_id, key.action_id, wire_errors.getWireError(error.PermissionDenied));
-        }
-        self.pruneEmptyBuckets();
-    }
-
-    fn failPendingForWorkerAction(self: *ActionsService, worker_conn_id: u64, action_id: u32, wire_err: wire_errors.WireError) void {
-        var exec_ids = std.ArrayListUnmanaged(u64).empty;
-        defer exec_ids.deinit(self.allocator);
-        var it = self.pending.iterator();
-        while (it.next()) |entry| {
-            if (entry.value_ptr.worker_conn_id == worker_conn_id and entry.value_ptr.action_id == action_id) {
-                exec_ids.append(self.allocator, entry.key_ptr.*) catch return;
-            }
-        }
-        for (exec_ids.items) |exec_id| {
-            const pending = self.removePending(exec_id) orelse continue;
-            self.sendError(pending.caller_conn_id, pending.req_id, wire_err);
-        }
-    }
-
     /// Reject sync calls whose deadline expired. The worker may still execute.
     pub fn sweepDeadlines(self: *ActionsService) void {
         self.sweepDeadlinesAt(nowNs(self.io));

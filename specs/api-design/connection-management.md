@@ -386,9 +386,14 @@ Each attempt that reaches a fully restored client emits `connected`/`reconnected
 
 ### `client.authRefresh(token)`
 
-Update the connection's session with a new external JWT without disconnecting. The server re-validates the new JWT and updates the session claims and token expiry in-place. Active store and presence scopes continue without interruption.
+Refresh the connection's session with a new external JWT. The server re-validates the token and updates the token expiry and projected claims.
 
-`tokenExpired` is emitted **before** the connection closes, so `authRefresh()` is sent on a live socket and a valid refresh completes without a reconnect. The window is bounded by the server's configured [`session.tokenGracePeriodSeconds`](./configuration.md). If no replacement is submitted — because there is no `auth.tokenProvider`, the provider fails, or the window times out — the server closes with `TOKEN_EXPIRED`/`4006`. An application supplying tokens itself therefore has until the window closes to call `authRefresh()`; once `disconnected` has fired the socket is gone and reconnecting with a fresh ticket via `connect()` is the only remaining option.
+- **Unchanged claims** keep the connection: active store and presence scopes continue without interruption, and the promise resolves on the server's `ok`.
+- **Changed claims** resolve the same `ok`, then close with `ServerDisconnect` code `SESSION_CLAIMS_CHANGED` and `4007`. The SDK reconnects automatically with the refreshed token (a configured `tokenProvider` stays authoritative) and replays every registration, so all authorization runs against the new claims. The `disconnected` event carries a retryable `SESSION_CLAIMS_CHANGED` error; the application does not need to call `connect()`.
+
+The token submitted through `authRefresh` is remembered for the next ticket when the client uses a static `auth.token`; otherwise the reconnect would present the stale token and be closed again.
+
+`tokenExpired` is emitted **before** the connection closes, so `authRefresh()` is sent on a live socket and a valid refresh with unchanged claims completes without a reconnect. The window is bounded by the server's configured [`session.tokenGracePeriodSeconds`](./configuration.md). If no replacement is submitted — because there is no `auth.tokenProvider`, the provider fails, or the window times out — the server closes with `TOKEN_EXPIRED`/`4006`. An application supplying tokens itself therefore has until the window closes to call `authRefresh()`; once `disconnected` has fired the socket is gone and reconnecting with a fresh ticket via `connect()` is the only remaining option.
 
 If a submitted JWT is invalid, expired, or has a different subject, the server immediately sends `ServerDisconnect` with code `AUTH_FAILED`, closes with code `4001`, and the SDK emits `disconnected` with `retryable: false`. A rejected token is distinct from no submitted replacement: the former is an authentication failure; the latter reaches the end of the grace window and becomes `TOKEN_EXPIRED`/`4006`.
 

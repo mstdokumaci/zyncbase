@@ -303,8 +303,10 @@ export class ZyncBaseClient<
 	}
 
 	/**
-	 * Refresh the session with a new external JWT without disconnecting.
-	 * Active scopes temporarily become not ready and are re-resolved before the promise resolves.
+	 * Refresh the session with a new external JWT. Unchanged claims update in
+	 * place and the promise resolves on the server's `ok`. Changed claims also
+	 * resolve `ok`, then close with `SESSION_CLAIMS_CHANGED`; the client
+	 * reconnects and re-authorizes automatically.
 	 */
 	authRefresh(token: string): Promise<void> {
 		return this.conn.authRefresh(token);
@@ -458,7 +460,16 @@ export class ZyncBaseClient<
 					typeof err === "object" &&
 					err !== null &&
 					(err as { retryable?: unknown }).retryable === true;
-				if (!transient || this.conn.status !== "connected") throw err;
+				if (!transient) {
+					// One denied replay must not abort the restore for every
+					// other subscription. Drop just this registration; the
+					// caller replaces the handle if it re-subscribes.
+					this.tracker.unregister(oldId);
+					this.storeImpl.dropRegistration(oldId);
+					this.emitError(toZyncError(err, "Subscription replay failed", false));
+					return;
+				}
+				if (this.conn.status !== "connected") throw err;
 				console.error(
 					`[ZyncBase SDK] Failed to replay subscription (oldId=${oldId}) on reconnect:`,
 					err,

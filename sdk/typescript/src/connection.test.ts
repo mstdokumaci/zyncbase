@@ -1408,6 +1408,55 @@ describe("ConnectionManager", () => {
 			});
 		});
 
+		test("reconnects on a SESSION_CLAIMS_CHANGED close", async () => {
+			const { manager, mockWs } = makeManager({
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			await connectManager(manager, mockWs);
+
+			const events: string[] = [];
+			manager.on("reconnecting", () => events.push("reconnecting"));
+			mockWs.triggerClose(4007, "claims changed");
+
+			expect(events).toContain("reconnecting");
+			manager.disconnect();
+		});
+
+		test("a claims-change reconnect uses the token submitted by authRefresh", async () => {
+			const { manager, mockWs } = makeManager({
+				auth: { token: "old-token" },
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			const authHeaders: Array<string | null> = [];
+			installMockFetchTicket({
+				onRequest: (init) =>
+					authHeaders.push(
+						new Headers(init.headers as HeadersInit).get("authorization"),
+					),
+			});
+
+			await connectManager(manager, mockWs);
+			expect(authHeaders).toEqual(["Bearer old-token"]);
+
+			// Refresh succeeds; the server would immediately close with 4007.
+			const refreshing = manager.authRefresh("new-token");
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			const sent = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+				id: number;
+			};
+			mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: sent.id }));
+			await refreshing;
+
+			mockWs.triggerClose(4007, "claims changed");
+			for (let i = 0; i < 50 && authHeaders.length < 2; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			expect(authHeaders[1]).toBe("Bearer new-token");
+			manager.disconnect();
+		});
+
 		test("uses ServerDisconnect when the transport close code is unavailable", async () => {
 			const { manager, mockWs } = makeManager({ reconnect: false });
 			await connectManager(manager, mockWs);

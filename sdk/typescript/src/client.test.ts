@@ -187,11 +187,17 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
-	test("a non-retryable replay failure surfaces as an error and is not retried", async () => {
+	test("a non-retryable replay failure drops only that subscription", async () => {
 		installMockWebSocket();
 		const client = createClient(defaultOptions);
 		const errors: Array<{ code: string; retryable: boolean }> = [];
+		const alive: JsonValue[] = [];
 		client.on("error", (err) => errors.push(err));
+
+		const subscribes = () =>
+			mockWs.sentMessages
+				.map((message) => decode(message) as { id: number; type: number })
+				.filter((message) => message.type === WireMessageType.StoreSubscribe);
 
 		const connected = client.connect();
 		await new Promise((r) => setTimeout(r, 0));
@@ -200,59 +206,71 @@ describe("ZyncBaseClient", () => {
 		triggerSchemaSync(mockWs);
 		await connected;
 
-		const pendingListen = client.store.listen(["users", "u1"], () => {});
-		await new Promise((r) => setTimeout(r, 0));
-		const initial = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
-			id: number;
-		};
-		mockWs.triggerMessage(
-			encodeToBuffer({ type: "ok", id: initial.id, subId: 7, value: [] }),
+		const pendingA = client.store.listen(["users", "u1"], () => {});
+		const pendingB = client.store.listen(["users", "u2"], (value) =>
+			alive.push(value),
 		);
-		await pendingListen;
+		await waitFor(() => subscribes().length === 2);
+		const [initialA, initialB] = subscribes();
+		mockWs.triggerMessage(
+			encodeToBuffer({ type: "ok", id: initialA.id, subId: 7, value: [] }),
+		);
+		mockWs.triggerMessage(
+			encodeToBuffer({ type: "ok", id: initialB.id, subId: 8, value: [] }),
+		);
+		await Promise.all([pendingA, pendingB]);
 		client.disconnect();
 
 		const reconnecting = client.connect();
-		reconnecting.catch(() => {});
 		await new Promise((r) => setTimeout(r, 0));
 		mockWs.triggerOpen();
 		await handshakeNamespaces(mockWs);
 		triggerSchemaSync(mockWs);
-		await waitFor(() => {
-			const last = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
-				type?: number;
-			};
-			return last.type === WireMessageType.StoreSubscribe;
-		});
 
-		// The replay fails non-retryably: the failure is surfaced to the
-		// application and no backoff retry follows.
-		const failed = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
-			id: number;
-		};
+		await waitFor(() => subscribes().length === 4);
+		const replay = subscribes().slice(2);
 		mockWs.triggerMessage(
 			encodeToBuffer({
 				type: "error",
-				id: failed.id,
+				id: replay[0].id,
 				code: "PERMISSION_DENIED",
 				message: "replay denied",
 			}),
 		);
+		mockWs.triggerMessage(
+			encodeToBuffer({ type: "ok", id: replay[1].id, subId: 9, value: [] }),
+		);
+
+		// The restore completes: only the denied registration is gone.
+		await expect(reconnecting).resolves.toBeUndefined();
 		await waitFor(() => errors.length === 1);
 		expect(errors[0]).toMatchObject({
 			code: "PERMISSION_DENIED",
 			retryable: false,
 		});
 
-		// No retry within (nor after) the first backoff window: the session
-		// stays unrecovered and connect() stays pending.
-		const sentAfterError = mockWs.sentMessages.length;
-		await new Promise((r) => setTimeout(r, 350));
-		expect(mockWs.sentMessages.length).toBe(sentAfterError);
+		// The surviving subscription still receives deltas.
+		mockWs.triggerMessage(
+			encodeToBuffer({
+				type: "StoreDelta",
+				subId: 9,
+				ops: [
+					{
+						op: "set",
+						path: [0, "u2"],
+						value: [packDocId("u2"), 1, "Ada", 0, 0],
+					},
+				],
+			}),
+		);
+		await waitFor(() => alive.length > 0);
+		expect(alive.at(-1)).toMatchObject({ name: "Ada" });
 
+		// No retry of the denied replay.
+		const sentAfterError = subscribes().length;
+		await new Promise((r) => setTimeout(r, 350));
+		expect(subscribes()).toHaveLength(sentAfterError);
 		client.disconnect();
-		await expect(reconnecting).rejects.toMatchObject({
-			code: "CLIENT_DISCONNECT",
-		});
 		restoreWebSocket();
 	});
 

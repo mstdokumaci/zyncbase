@@ -213,7 +213,7 @@ await server.actions.handle('checkout', async (ctx, params) => {
 ### Registration Lifecycle
 
 - Registrations are per-connection and removed on disconnect.
-- When a worker's token is refreshed, `register` is re-evaluated against the new `$session`; registrations that no longer pass are removed and the worker's in-flight sync calls fail with `PERMISSION_DENIED` (the handler may already have executed).
+- A token refresh that changes the worker's projected claims closes the connection with `SESSION_CLAIMS_CHANGED`/`4007`. The worker reconnects and replays its registrations; `register` runs against the new `$session`, and a registration that no longer passes is rejected with `PERMISSION_DENIED` (the handler may already have executed).
 - The SDK re-registers handlers automatically after reconnect.
 - A namespace switch on the action's bound scope invalidates that scope's registrations; the SDK re-registers when the new scope is ready.
 - Round-robin provides no sticky routing: handlers must be stateless across invocations or share state explicitly.

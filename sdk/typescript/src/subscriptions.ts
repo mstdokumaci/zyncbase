@@ -65,6 +65,8 @@ export class SubscriptionTracker {
 	/** Local writes shown before they commit. */
 	readonly pending = new PendingWrites();
 	private readonly subscriptions = new Map<number, SubscriptionEntry>();
+	// shortcut: both queues are only bounded by deltas in flight; a hard cap
+	// needs a resync (drop + resubscribe or snapshot) policy, not a shift().
 	private readonly deltaQueue: StoreDelta[] = [];
 	private pendingDeltas: StoreDelta[] = [];
 	/** Subscribes awaiting their ack; their subIds are not known yet. */
@@ -318,7 +320,9 @@ export class SubscriptionTracker {
 		oldToNew: Map<number, number>,
 		beforeDrain?: (oldToNew: Map<number, number>) => void,
 	): void {
-		// Remap entries to new subIds
+		// Remap entries to new subIds. An entry with no mapping was dropped on
+		// the server (for example a replay rejected after a claims change);
+		// keeping the old id would collide with a future server id.
 		const remapped = new Map<number, SubscriptionEntry>();
 		for (const [oldId, entry] of this.subscriptions.entries()) {
 			const newId = oldToNew.get(oldId);
@@ -326,9 +330,6 @@ export class SubscriptionTracker {
 				// Keep each caller's handle pointing at the live server subId.
 				entry.onRemap?.(newId);
 				remapped.set(newId, entry);
-			} else {
-				// Keep old entry if no new mapping provided (shouldn't happen in normal flow)
-				remapped.set(oldId, entry);
 			}
 		}
 		this.subscriptions.clear();
