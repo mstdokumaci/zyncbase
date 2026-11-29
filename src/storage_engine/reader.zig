@@ -60,9 +60,12 @@ pub fn buildSelectQuery(
 
     // 4.. LIMIT (+1 overfetch for accurate hasMore detection; parser caps l).
     // A query without a limit is capped too, so SQLite stops one row past the cap.
+    // SQLite 3.48+ reparses a cached statement on every step when LIMIT is a
+    // bound parameter; inline the validated integer instead.
     const l = filter.limit orelse query_parser.max_query_limit;
-    try buf.appendSlice(allocator, " LIMIT ?");
-    try values.append(allocator, Value{ .scalar = .{ .integer = @as(i64, l) + 1 } });
+    var limit_buf: [32]u8 = undefined;
+    const limit_sql = try std.fmt.bufPrint(&limit_buf, " LIMIT {d}", .{@as(u64, l) + 1});
+    try buf.appendSlice(allocator, limit_sql);
 
     const sql_owned = try buf.toOwnedSlice(allocator);
     errdefer allocator.free(sql_owned);

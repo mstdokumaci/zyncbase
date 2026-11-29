@@ -17,7 +17,7 @@ production.
 - **One stack for realtime primitives.** Store, presence, actions, atomic
   batches, Yjs collaboration, and React bindings in one client SDK.
 - **Density.** The reference run handled 50,000 concurrent clients on about
-  3.3–3.4 cores and 1.25–1.38 GB RSS.
+  2.8–2.9 cores and 1.09–1.22 GB RSS.
 - **Documented single-node operations.** Online snapshots, restore drills,
   Litestream replication, migrations, and durability modes are covered.
 
@@ -92,12 +92,12 @@ React bindings, and Yjs.
 
 Reference run on a 12-logical-CPU host:
 
-- **50k clients, 5 namespaces:** ~3.3–3.4 cores, ~1.25–1.38 GB RSS, 10.5M store
-  fanout messages at ~5.2–6.4M messages/s, ~0.77–0.90M presence messages,
-  client-observed store p99 0.75–1.17 s during the burst.
+- **50k clients, 5 namespaces:** ~2.8–2.9 cores, ~1.09–1.22 GB RSS, 10.5M store
+  fanout messages at ~5.0–5.1M messages/s, ~0.79–0.88M presence messages,
+  client-observed store p99 0.73–1.06 s during the burst.
 - **100k clients, 10 namespaces:** completes, but the event loops approach
-  saturation; store create p99 rises to 1.99–2.13 s and the update p99 reaches
-  2.25–2.68 s (maxima 2.47–2.73 s). This is a stress result, not the recommended
+  saturation; store create p99 rises to 1.85–2.04 s and the update p99 reaches
+  2.20–2.73 s (maxima 2.27–2.78 s). This is a stress result, not the recommended
   operating point.
 - **Caveat:** these are synchronized-burst numbers, not sustained throughput or
   steady-state p99. 100k here is ten namespaces of 10k clients, not one
