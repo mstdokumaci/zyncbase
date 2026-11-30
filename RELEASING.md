@@ -18,7 +18,7 @@ publishes `zyncbase` and `@zyncbase/client` to npm with provenance.
 
    ```bash
    git tag v0.3.1
-   git push --follow-tags
+   git push origin HEAD v0.3.1
    ```
 
 3. The workflow runs `verify → build → release → publish-server / publish-sdk`.
@@ -53,8 +53,8 @@ every subsequent release.
 ## Local dry runs
 
 ```bash
-cd sdk/typescript && bun run build && npm pack --dry-run
-cd packages/zyncbase && npm pack --dry-run
+(cd sdk/typescript && bun run build && npm pack --dry-run)
+(cd packages/zyncbase && npm pack --dry-run)
 ```
 
 Both tarballs must include their `LICENSE`; it is checked into each package
