@@ -42,18 +42,42 @@ queries, presence, server actions, and Yjs collaboration over one connection.
 
 ## Quick start
 
-Prerequisites: Zig 0.16, Bun, and OpenSSL. See [BUILD.md](BUILD.md).
+Create `zyncbase-config.json`. Anonymous access is off by default; this local-dev
+config enables it and declares the `tasks` collection used by the examples
+below:
 
-```sh
-bun install
-bun run demo:game        # builds everything, opens localhost:8080
+```json
+{
+	"authentication": { "anonymous": { "enabled": true } },
+	"schema": {
+		"version": "0.1.0",
+		"store": {
+			"tasks": {
+				"fields": {
+					"status": { "type": "string" }
+				}
+			}
+		}
+	}
+}
 ```
 
-Or install the SDK in your own project:
+Run the server — the `zyncbase` launcher downloads the native binary for your
+platform on first run:
+
+```sh
+bunx zyncbase --config zyncbase-config.json
+```
+
+Install the client in your app:
 
 ```sh
 bun add @zyncbase/client
 ```
+
+Both packages are released together, so keep their versions aligned. See
+[configuration](specs/api-design/configuration.md) for the full config and
+schema reference, and [BUILD.md](BUILD.md) to build from source.
 
 ### Subscribe to live data
 
@@ -123,7 +147,8 @@ Yjs integration, and the full API.
 
 ## Examples
 
-Each example is a complete app you can run locally in under a minute.
+Each example is a complete app. Running them requires a source build — see
+[BUILD.md](BUILD.md#run-the-demos) for the commands.
 
 - **[Cordon Off](examples/cordon-off/README.md)** — a multiplayer territory
   game: browser actions, a Bun simulation, and two independently sized
@@ -132,12 +157,6 @@ Each example is a complete app you can run locally in under a minute.
   private vote budgets, and an atomic reveal, built with the React bindings.
 - **[Verso](examples/verso/README.md)** — a Notion-like workspace with Yjs
   editing, page history, and presence carets.
-
-```sh
-bun run demo:game         # multiplayer territory game
-bun run demo:quorum       # live decision room
-bun run demo:verso        # collaborative editor
-```
 
 ## Features
 
