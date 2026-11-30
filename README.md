@@ -137,46 +137,6 @@ automation.
 - Large single-namespace fanout: the measured 100k is ten namespaces of 10k
   clients, not one namespace with 100k subscribers.
 
-## Implementation Roadmap
-
-### Phase 1: Core Engine (Complete)
-
-**Goal**: High-performance multi-threaded core
-- [x] uWebSockets integration (with C++ wrapper)
-- [x] Multi-threaded core engine (SWMR model)
-- [x] SQLite integration with WAL
-- [x] MessagePack serialization (iterative parser)
-- [x] Memory management strategy (Duality Pool)
-- [x] Reliability sanitizers (TSan/GPA)
-
-### Phase 2: Store API (Complete)
-
-**Goal**: Path-based state access
-- [x] Store.get() / Store.set() / Store.remove()
-- [x] Store.subscribe() implementation
-- [x] Store.batch() atomic operations
-- [x] Schema validation (strict/server-side)
-- [x] Namespace isolation
-
-### Phase 3: Query & Presence (Complete)
-
-**Goal**: Filtering and user awareness
-- [x] Query parser and SQLite executor
-- [x] Standard operators (`eq`, `in`, `gt`/`lt`, `startsWith`)
-- [x] Real-time query subscriptions
-- [x] Presence.set() / Presence.subscribe()
-- [x] Ephemeral in-memory storage
-
-### Phase 4: Production Hardening (In progress)
-
-**Goal**: Production stability
-- [/] Error taxonomy and retry strategies (implemented in core)
-- [x] Documentation alignment
-- [ ] Connection management optimizations
-- [ ] TypeScript type generation refinement
-- [/] Developer-owned schema migrations and STRICT tables ([ADR-024](specs/architecture/adrs.md#adr-024-developer-owned-schema-migrations), [Schema Migrations](specs/api-design/schema-migrations.md))
-- [ ] Security audit
-
 ## Documentation
 
 | I want to… | Read |
