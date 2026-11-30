@@ -22,6 +22,7 @@ function anchorsFor(source) {
 		const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
 		if (fence) {
 			if (fenceMarker === null) {
+				if (fence[1][0] === "`" && fence[2].includes("`")) continue;
 				fenceMarker = fence[1][0];
 				fenceLength = fence[1].length;
 			} else if (
@@ -61,9 +62,9 @@ function anchorsFor(source) {
 
 function selfCheck() {
 	const sample =
-		"# Intro\n\n## Hooks\n\n## Hooks\n\n## hooks-1\n\n```md\n## Hidden\n```\n\n~~~\n## Also Hidden\n~~~";
+		"# Intro\n\n## Hooks\n\n## Hooks\n\n## hooks-1\n\n```md\n## Hidden\n```\n\n~~~\n## Also Hidden\n~~~\n\n```js`bad\n## After invalid opener";
 	const anchors = anchorsFor(sample);
-	for (const anchor of ["intro", "hooks", "hooks-1", "hooks-1-1"]) {
+	for (const anchor of ["intro", "hooks", "hooks-1", "hooks-1-1", "after-invalid-opener"]) {
 		if (!anchors.has(anchor)) throw new Error(`Markdown anchor self-check failed: ${anchor}`);
 	}
 	for (const anchor of ["hidden", "also-hidden"]) {
