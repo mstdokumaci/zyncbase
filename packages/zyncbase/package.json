@@ -1,0 +1,36 @@
+{
+	"name": "zyncbase",
+	"version": "0.3.0",
+	"description": "ZyncBase server launcher: downloads the matching native binary on first run.",
+	"license": "Apache-2.0",
+	"type": "module",
+	"bin": {
+		"zyncbase": "./bin/zyncbase.js"
+	},
+	"files": [
+		"bin",
+		"lib",
+		"checksums.json"
+	],
+	"engines": {
+		"node": ">=20"
+	},
+	"keywords": [
+		"zyncbase",
+		"realtime",
+		"websocket",
+		"database",
+		"server",
+		"sqlite"
+	],
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/mstdokumaci/zyncbase.git"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"scripts": {
+		"test": "bun test"
+	}
+}
