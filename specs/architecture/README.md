@@ -21,7 +21,6 @@ A chronological log of significant architectural decisions. Each ADR documents t
 Detailed technical specifications and implementation strategies for core system components:
 
 - **[Threading Model](./threading-model.md)**: Separation of read/write concerns and use of multi-core hardware.
-- **[Storage Layer](./storage-layer.md)**: Optimizing SQLite for high-concurrency real-time workloads using WAL mode.
 
 ---
 

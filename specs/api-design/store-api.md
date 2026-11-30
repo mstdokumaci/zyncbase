@@ -1,10 +1,10 @@
 # Store API Reference
 
-The Store API handles durable, synchronized data. Everything in this namespace is validated against your [Schema](./configuration.md#schemajson), persisted to SQLite, and synchronized across all connected clients.
+The Store API handles durable, synchronized data. Values are validated against [Schema](./schema.md), saved by the server, and synchronized to subscribed clients.
 
 Store methods require a ready store scope. `client.connect()` and `client.setStoreNamespace(namespace)` resolve only after the server has resolved the namespace and internal `users.id`. Data operations (`get`, `set`, `remove`, `increment`, `create`, `query`, `batch`) issued before that point fail with `SESSION_NOT_READY`. Subscription registrations (`listen`, `subscribe`) are the exception: they are queued and dispatched when the session becomes ready — see [Subscription Lifecycle](#subscription-lifecycle).
 
-Mutating methods (`set`, `remove`, `increment`, `create`, `batch`) resolve when the writer commits the write and reject on any failure (ADR-018). A read issued after a write resolves observes that write only if no later write to the same field has superseded it; when another client has committed a superseding write, the read returns the newer value ([ADR-010](../architecture/adrs.md#adr-010-conflict-resolution--last-write-wins)). Unless a write opts out, the client shows it in its own subscriptions and listens before it commits, marked pending, and reverts it if it fails ([Optimistic Writes](#optimistic-writes)). Subscription callbacks are the authoritative source of committed observable state.
+Mutating methods (`set`, `remove`, `increment`, `create`, `batch`) resolve when the write commits and reject on failure. A read issued after a write resolves observes that write unless a later write to the same field has superseded it. With default optimistic writes, subscription callbacks may include pending values before commit; use the callback's `pending` marker to distinguish them from committed state ([Optimistic Writes](#optimistic-writes)).
 
 ## Table of Contents
 
@@ -62,7 +62,7 @@ Write a value or upsert a document.
 **Path Constraints**: Must target a **Document** (depth 2) or a **Field** (depth 3). Targeting a collection (depth 1) throws an error.
 **Clearing Fields**: To remove a field, `set` it to `null`. This triggers schema validation to ensure the field is not required. `set` at an object namespace (for example `'users.u1.address'`) clears every leaf beneath it in one row update; `set` at a leaf clears only that field. A required leaf anywhere under the namespace rejects the whole write with `SCHEMA_VALIDATION_FAILED`.
 **Typed Arrays**: For schema fields with `type: "array"`, values are normalized to canonical sorted unique form before persistence and returned in canonical form on reads.
-**Binary Data**: For schema fields with `type: "bytes"`, values are provided and returned as `Uint8Array` in TypeScript, serialized as MessagePack `bin` on the wire, and stored as `BLOB` in SQLite.
+**Binary data**: For schema fields with `type: "bytes"`, pass and receive `Uint8Array` values in TypeScript.
 
 ```typescript
 // Upsert a full document. ID is extracted from path if needed.
@@ -84,7 +84,7 @@ await client.store.set('tasks.t1.tags', ['backend', 'urgent', 'backend'])
 
 **Conflict Resolution**: Server-Time Last-Write-Wins (LWW) at the field level.
 
-**Conditional Writes**: Pass `if` to make the write a compare-and-set on the existing row. `if` uses the query `where` grammar and is evaluated against the pre-update value. A conditional `set` is **update-only**: on a missing row it rejects with `PRECONDITION_FAILED` and does not create. The session must be able to read the row.
+**Conditional Writes**: Pass `if` to make the write a compare-and-set on the existing row. It uses the query `where` grammar and is evaluated against the pre-update value. It cannot be empty or unconditional, may contain at most 32 conditions, and cannot include sorting or pagination. A conditional `set` is **update-only**: on a missing row it rejects with `PRECONDITION_FAILED` and does not create. The session must be able to read the row. The same `if` rules apply to `remove`, `increment`, and each batch operation.
 
 ```typescript
 await client.store.set('accounts.a1.balance', 900, {
@@ -96,9 +96,9 @@ await client.store.set('accounts.a1.balance', 900, {
 
 **State Propagation**: The write shows in the client's own subscriptions and listens synchronously, marked pending, unless it has `if` or `optimistic: false` ([Optimistic Writes](#optimistic-writes)). Committed state arrives through subscription updates; once the promise resolves, the client's subscriptions show the committed value.
 
-**Error Handling**: Every failure rejects the promise and is also emitted on `client.on('error')`; an un-awaited write does not raise an unhandled rejection. Writes are never retried automatically. See [Error Handling](./error-handling.md#error-propagation). A failed `if` rejects with `PRECONDITION_FAILED` (`state`, non-retryable); the application may retry after re-reading.
+**Error Handling**: Every failure rejects the promise and is also emitted on `client.on('error')`; an un-awaited write does not raise an unhandled rejection. See [Error Handling](./error-handling.md#error-propagation). A failed `if` rejects with `PRECONDITION_FAILED` (`state`, non-retryable); the application may retry after re-reading.
 
-**Uniqueness**: Writes that collide with a schema-declared unique constraint (see [Configuration](./configuration.md#unique-constraints)) are rejected by storage with `UNIQUE_CONSTRAINT_VIOLATED` (`validation`, non-retryable).
+**Uniqueness**: Writes that collide with a schema-declared unique constraint (see [Schema](./schema.md#unique-constraints)) are rejected with `UNIQUE_CONSTRAINT_VIOLATED` (`validation`, non-retryable).
 
 **Returns**: `Promise<void>`
 
@@ -127,7 +127,9 @@ Atomically add `by` to an integer field. Resolves when the increment commits.
 
 **Path Constraints**: Must target a **Field** (depth 3). The field must be an integer, must not be a system field, must not have an `enum` constraint, and must not participate in a unique constraint.
 
-**Semantics**: The server executes `SET field = field + by` as one SQLite statement inside the writer transaction. The result is rejected with `PRECONDITION_FAILED` if the row is missing, the stored value is NULL, the arithmetic overflows, or the result violates the field's `minimum` / `maximum`. Use `if` to make the increment conditional on the current row.
+`by` must be a non-zero integer.
+
+**Semantics**: The increment and its validation happen as one write. The operation rejects with `PRECONDITION_FAILED` if the row is missing, the value is null, arithmetic overflows, or the result violates the field's `minimum` or `maximum`. Use `if` to make the increment conditional on the current row.
 
 ```typescript
 // Atomic decrement; fails if the balance would go below 100.
@@ -139,7 +141,7 @@ await client.store.increment('accounts.a1.coins', -100, {
 **Returns**: `Promise<void>`. The new value is delivered by the subscription; perform a `get` if the caller needs to report the value now.
 
 > [!WARNING]
-> Increments are not idempotent. A manual retry after an ambiguous connection failure or `TIMEOUT` may apply twice. The SDK never auto-retries writes; callers must decide whether a retry is safe.
+> Increments are not idempotent. A manual retry after an ambiguous connection failure or `TIMEOUT` may apply twice. See [Retry Policy](./error-handling.md#retry-policy).
 
 ### `store.listen(path, callback)`
 Listen to real-time updates at a specific path.
@@ -197,17 +199,11 @@ if (users.nextCursor) {
 }
 ```
 
-**Parameters:**
-- `collection` (string) - Name of the collection to query (e.g., 'users', 'events')
-- `options` (object) - Query options:
-  - `where` (object) - Filter conditions, at most 64, each `in`/`notIn` list at most 1024 items
-  - `orderBy` (array) - Ordered sort clauses, e.g. `[{ created_at: 'desc' }]`; each clause has exactly one field and direction
-  - `limit` (number) - Max results to return (1 to 10000). Without it, a query matching more than 10000 rows fails with `RESPONSE_TOO_LARGE`; page with `limit` and `after` instead.
-  - `after` (string) - Opaque token for the next page (cursor)
+`collection` names the collection to query. `options` follows the filter, sort, and pagination grammar in [Query Language](./query-language.md).
 
 **Returns**: `Promise<Array & { nextCursor: string | null }>` - A standard JavaScript Array with an additional `nextCursor` property.
 
-When `orderBy` is omitted, results use `created_at ASC`. Store `created_at` and `updated_at` values are Unix microseconds; convert to a JavaScript `Date` with `new Date(value / 1_000)`.
+Store `created_at` and `updated_at` values are Unix microseconds; convert to a JavaScript `Date` with `new Date(value / 1_000)`.
 
 ### `store.subscribe(collection, options, callback)`
 Subscribe to filtered query results (real-time).
@@ -286,7 +282,7 @@ If the first operation's precondition fails, the whole batch rolls back and reje
 
 ## Optimistic Writes
 
-A write shows in the issuing client's subscriptions and listens before it commits ([ADR-018](../architecture/adrs.md#adr-018-mutation-outcomes-and-optimistic-local-state)). The callbacks fire synchronously inside the write call, so a controlled input sees its own value in the same handler.
+The client applies its own write to subscriptions immediately and marks the affected data pending. The callbacks fire inside the write call, so a controlled input can read the new value in the same handler.
 
 ```typescript
 await client.store.subscribe('tasks', { where: { done: false } }, (tasks, { pending }) => {
@@ -338,10 +334,7 @@ The first consumer establishes the server subscription; later consumers of the s
 
 `unlisten()` / `unsubscribe()` remove **this consumer**: its callback stops firing synchronously, and the returned promise resolves once local detachment completes. It is not a server acknowledgement — with sharing, the server subscription usually stays open for other consumers anyway.
 
-When the last consumer of a key detaches, the SDK schedules the server-side unsubscribe after a fixed **300 ms grace window**. A consumer re-attaching inside the window cancels it and reuses the live subscription — the callback fires immediately from the retained snapshot, with no round trip.
-
-- Rapid mount/unmount churn at the same key (virtualized lists, viewport panning, effect re-runs) costs zero wire traffic inside the window.
-- The window is fixed SDK behavior, not a configuration knob. If server-side subscription counts ever show pressure from churn, the upgrade path is immediate unsubscribe plus a retained local snapshot for instant re-attach paint — not a knob.
+The SDK may retain the latest snapshot briefly after the last consumer detaches. A new handle for the same query receives the retained snapshot immediately when one is available.
 
 ### Snapshots
 
@@ -389,16 +382,14 @@ client.store.batch([
 
 All methods accept both dot-notation strings and Arrays of strings. **The Array is the canonical format.** A path array has at most three elements: `['users']`, `['users', 'u1']`, or `['users', 'u1', 'profile.address.city']`. Nested field segments belong in the third element, joined with dots; a four-or-more element array is rejected with `INVALID_PATH`. String paths may contain any nesting depth and are normalized to the three-element form.
 
-### Logical vs. Wire-Format Paths
+### Path Examples
 
-Paths follow a logical progression from collections to documents to specific fields. The **wire protocol** (socket) enforces a compact structure using schema index dictionaries. The SDK resolves the dot-joined field path and translates it into mapped `table_index` and `field_index` integers internally.
-
-| Target | Logical Path (SDK) | Flattened (SDK Internal) | Wire-Format Path (Socket) | Pattern |
-| :--- | :--- | :--- | :--- | :--- |
-| **Collection** | `['users']` | `['users']` | `[0]` | `[table_index]` |
-| **Document** | `['users', 'u1']` | `['users', 'u1']` | `[0, <bin16('u1')>]` | `[table_index, id_bin16]` |
-| **Field** | `['users', 'u1', 'name']` | `['users', 'u1', 'name']` | `[0, <bin16('u1')>, 2]` | `[table_index, id_bin16, field_index]` |
-| **Nested Field** | `['users', 'u1', 'address.city']` | `['users', 'u1', 'address__city']` | `[0, <bin16('u1')>, 5]` | `[table_index, id_bin16, field_index]` |
+| Target | String path | Array path |
+|---|---|---|
+| Collection | `users` | `['users']` |
+| Document | `users.u1` | `['users', 'u1']` |
+| Field | `users.u1.name` | `['users', 'u1', 'name']` |
+| Nested field | `users.u1.address.city` | `['users', 'u1', 'address.city']` |
 
 ---
 
@@ -415,7 +406,7 @@ Paths follow a logical progression from collections to documents to specific fie
 - Nested object fields are addressable at any depth; there is no depth limit.
 - Without type arguments, the permissive surface applies (`string` paths, `JsonValue` values, dynamic actions/presence).
 
-`batch` operation values and wire-internal message types remain dynamic. Generated files are committed and gated with `--check` in CI; `--watch` regenerates during development. The schema file remains the single source of truth — the server validates all writes at runtime regardless of client types.
+`batch` operation values remain dynamic. Generated files are committed and gated with `--check` in CI; `--watch` regenerates during development. The server validates all writes at runtime, regardless of client types.
 
 ---
 

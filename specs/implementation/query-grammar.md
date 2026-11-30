@@ -136,14 +136,14 @@ The AST conditions map directly to SQLite query clauses and parameters during tr
 | `isNull`     | `column_name IS NULL` |
 | `isNotNull`  | `column_name IS NOT NULL` |
 
-### Array Fields (Canonical Sorted Sets)
+### Array Columns
 
-Because array fields are persisted in JSONB representation, they use subqueries or specialized canonical lookups:
+Array columns use JSONB storage. The SQL renderer handles membership with `json_each` and compares equality against the stored encoding:
 
 | AST Operator | Action on Array Field | SQLite Subquery / Clause Mapping |
 |----------|-----------------------|----------------------------------|
 | `contains`| Array contains element | `EXISTS (SELECT 1 FROM json_each(column_name) WHERE value = ?)` |
-| `eq`     | Canonical array equality | `column_name = ?` (exact comparison against canonicalized value) |
+| `eq`     | Encoded array equality | `column_name = ?` |
 | `isNull` | Undefined/Missing array | `column_name IS NULL` |
 | `isNotNull`| Exists | `column_name IS NOT NULL` |
 
