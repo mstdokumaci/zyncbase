@@ -1,7 +1,17 @@
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const RELEASES_URL =
 	"https://github.com/mstdokumaci/zyncbase/releases/download";
+
+const muslLoaders = {
+	x64: "/lib/ld-musl-x86_64.so.1",
+	arm64: "/lib/ld-musl-aarch64.so.1",
+};
+
+export function muslLoaderPath(arch) {
+	return muslLoaders[arch] ?? null;
+}
 
 export function resolveAsset(platform, arch) {
 	if (platform === "darwin" && arch === "arm64") return "macos-aarch64";
@@ -21,9 +31,9 @@ export function assetUrl(base, suffix) {
 	return `${base.replace(/\/$/, "")}/${assetFileName(suffix)}`;
 }
 
-export function cacheRoot(platform, env) {
+export function cacheRoot(platform, env, home = homedir()) {
 	if (env.ZYNCBASE_CACHE_DIR) return join(env.ZYNCBASE_CACHE_DIR, "zyncbase");
-	if (platform === "darwin")
-		return join(env.HOME, "Library", "Caches", "zyncbase");
-	return join(env.XDG_CACHE_HOME || join(env.HOME, ".cache"), "zyncbase");
+	const base = env.HOME || home;
+	if (platform === "darwin") return join(base, "Library", "Caches", "zyncbase");
+	return join(env.XDG_CACHE_HOME || join(base, ".cache"), "zyncbase");
 }

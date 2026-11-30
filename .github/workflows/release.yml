@@ -16,6 +16,17 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # A rerun would rebuild and replace the assets, invalidating the
+      # checksums already published in zyncbase. Assets are immutable.
+      - name: Refuse to replace an existing release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists; assets are immutable"
+            exit 1
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24.x

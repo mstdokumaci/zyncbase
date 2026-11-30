@@ -3,6 +3,7 @@ import {
 	assetFileName,
 	assetUrl,
 	cacheRoot,
+	muslLoaderPath,
 	resolveAsset,
 } from "../lib/resolve.js";
 
@@ -33,4 +34,12 @@ test("resolves the cache directory", () => {
 	expect(cacheRoot("linux", { HOME: "/h", ZYNCBASE_CACHE_DIR: "/c" })).toBe(
 		"/c/zyncbase",
 	);
+	expect(cacheRoot("darwin", {}, "/h2")).toBe("/h2/Library/Caches/zyncbase");
+	expect(cacheRoot("linux", {}, "/h2")).toBe("/h2/.cache/zyncbase");
+});
+
+test("maps arch to the musl loader path", () => {
+	expect(muslLoaderPath("x64")).toBe("/lib/ld-musl-x86_64.so.1");
+	expect(muslLoaderPath("arm64")).toBe("/lib/ld-musl-aarch64.so.1");
+	expect(muslLoaderPath("ia32")).toBe(null);
 });

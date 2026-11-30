@@ -16,6 +16,7 @@ import {
 	assetFileName,
 	assetUrl,
 	cacheRoot,
+	muslLoaderPath,
 	RELEASES_URL,
 	resolveAsset,
 } from "../lib/resolve.js";
@@ -44,6 +45,7 @@ async function install(suffix, version, base) {
 	const binary = join(
 		cacheRoot(process.platform, process.env),
 		`v${version}`,
+		suffix,
 		"zyncbase",
 	);
 	if (existsSync(binary)) return binary;
@@ -113,6 +115,17 @@ if (!suffix) {
 
 let binary = process.env.ZYNCBASE_BINARY;
 if (!binary) {
+	// Releases are glibc builds; on musl the download would extract fine and
+	// then fail to exec with an unexplained ENOENT.
+	if (process.platform === "linux") {
+		const loader = muslLoaderPath(process.arch);
+		if (loader && existsSync(loader)) {
+			console.error(
+				"zyncbase: musl/Alpine is not supported (releases are glibc builds); build from source instead",
+			);
+			process.exit(1);
+		}
+	}
 	const base =
 		process.env.ZYNCBASE_RELEASE_BASE_URL || `${RELEASES_URL}/v${version}`;
 	try {
