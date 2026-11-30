@@ -9,8 +9,17 @@ const muslLoaders = {
 	arm64: "/lib/ld-musl-aarch64.so.1",
 };
 
+const glibcLoaders = {
+	x64: ["/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux-x86-64.so.2"],
+	arm64: ["/lib/ld-linux-aarch64.so.1", "/lib64/ld-linux-aarch64.so.1"],
+};
+
 export function muslLoaderPath(arch) {
 	return muslLoaders[arch] ?? null;
+}
+
+export function glibcLoaderPaths(arch) {
+	return glibcLoaders[arch] ?? [];
 }
 
 export function resolveAsset(platform, arch) {

@@ -16,6 +16,7 @@ import {
 	assetFileName,
 	assetUrl,
 	cacheRoot,
+	glibcLoaderPaths,
 	muslLoaderPath,
 	RELEASES_URL,
 	resolveAsset,
@@ -115,11 +116,12 @@ if (!suffix) {
 
 let binary = process.env.ZYNCBASE_BINARY;
 if (!binary) {
-	// Releases are glibc builds; on musl the download would extract fine and
-	// then fail to exec with an unexplained ENOENT.
+	// Releases are glibc builds. Reject only musl-only hosts: a glibc host may
+	// also carry musl for cross-compiling, and the release still runs there.
 	if (process.platform === "linux") {
-		const loader = muslLoaderPath(process.arch);
-		if (loader && existsSync(loader)) {
+		const musl = muslLoaderPath(process.arch);
+		const glibc = glibcLoaderPaths(process.arch);
+		if (musl && existsSync(musl) && !glibc.some((path) => existsSync(path))) {
 			console.error(
 				"zyncbase: musl/Alpine is not supported (releases are glibc builds); build from source instead",
 			);
