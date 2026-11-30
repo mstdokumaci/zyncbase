@@ -45,6 +45,15 @@ rm -rf zig-out .zig-cache
 zig build
 ```
 
+## Run the demos
+
+```bash
+bun install
+bun run demo:game         # multiplayer territory game
+bun run demo:quorum       # live decision room
+bun run demo:verso        # collaborative editor
+```
+
 ## More
 
 Lint (`bun run lint`), E2E (`bun run test:e2e`), and SDK commands are defined in `package.json`. CI runs in `.github/workflows/ci.yml`.
