@@ -32,9 +32,16 @@
         "yjs": "^13.6.0",
       },
     },
+    "packages/zyncbase": {
+      "name": "zyncbase",
+      "version": "0.3.0",
+      "bin": {
+        "zyncbase": "./bin/zyncbase.js",
+      },
+    },
     "sdk/typescript": {
       "name": "@zyncbase/client",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "bin": {
         "generate": "./dist/cli/generate.js",
       },
@@ -283,5 +290,7 @@
     "y-protocols": ["y-protocols@1.0.7", "", { "dependencies": { "lib0": "^0.2.85" }, "peerDependencies": { "yjs": "^13.0.0" } }, "sha512-YSVsLoXxO67J6eE/nV4AtFtT3QEotZf5sK5BHxFBXso7VDUT3Tx07IfA6hsu5Q5OmBdMkQVmFZ9QOA7fikWvnw=="],
 
     "yjs": ["yjs@13.6.33", "", { "dependencies": { "lib0": "^0.2.99" } }, "sha512-q/UYvr1gOk4XII+Cu1CW2dINjYqJJFifTzogEaIARznrvX7uOlHsdTEXcnOBMuIsrCGEEKdNxi74kyMLZlKVfw=="],
+
+    "zyncbase": ["zyncbase@workspace:packages/zyncbase"],
   }
 }

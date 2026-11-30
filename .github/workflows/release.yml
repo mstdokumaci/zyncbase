@@ -16,20 +16,33 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # A rerun would rebuild and replace the assets, invalidating the
+      # checksums already published in zyncbase. Assets are immutable.
+      - name: Refuse to replace an existing release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists; assets are immutable"
+            exit 1
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24.x
 
-      # The tag is the input, never the output: bump package.json in a commit,
-      # then tag that commit. This keeps the release version and the published
-      # package version impossible to drift apart.
+      # The tag is the input, never the output: bump the package versions in a
+      # commit, then tag that commit. Every published artifact of a release
+      # therefore shares the tag's version.
       - name: Check tag matches package.json
         run: |
-          pkg=$(node -p "require('./sdk/typescript/package.json').version")
-          [ "v$pkg" = "$GITHUB_REF_NAME" ] || {
-            echo "tag $GITHUB_REF_NAME != package.json $pkg"
-            exit 1
-          }
+          for dir in sdk/typescript packages/zyncbase; do
+            pkg=$(node -p "require('./$dir/package.json').version")
+            [ "v$pkg" = "$GITHUB_REF_NAME" ] || {
+              echo "$dir: tag $GITHUB_REF_NAME != package.json v$pkg"
+              exit 1
+            }
+          done
 
   build:
     name: Build (${{ matrix.target }})
@@ -116,6 +129,43 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Runs last: assets can be deleted and rebuilt, a published npm version cannot.
+  publish-server:
+    name: Publish zyncbase
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC) + provenance
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      # Hash the same bytes the release job uploaded, so the launcher in this
+      # package verifies against exactly what GitHub serves.
+      - name: Compute checksums
+        run: node packages/zyncbase/scripts/checksums.mjs artifacts
+
+      # Trusted publishing: no NODE_AUTH_TOKEN. npm >= 11.5.1 exchanges the
+      # OIDC token itself and attests provenance automatically.
+      # Prereleases go to `next` so a rehearsal can never shadow `latest`.
+      - name: Publish to npm
+        working-directory: packages/zyncbase
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          if [[ "$pkg" == *-* ]]; then tag=next; else tag=latest; fi
+          npm publish --provenance --tag "$tag"
+
   publish-sdk:
     name: Publish @zyncbase/client
     needs: release
@@ -155,3 +205,4 @@ jobs:
           pkg=$(node -p "require('./package.json').version")
           if [[ "$pkg" == *-* ]]; then tag=next; else tag=latest; fi
           npm publish --provenance --tag "$tag"
+

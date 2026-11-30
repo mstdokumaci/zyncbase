@@ -8,6 +8,7 @@
 	"files": {
 		"includes": [
 			"sdk/typescript/**",
+			"packages/**",
 			"tests/e2e/**",
 			"benchmark/**",
 			"!!benchmark/corpus",
