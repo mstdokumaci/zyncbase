@@ -23,15 +23,19 @@ publishes `zyncbase` and `@zyncbase/client` to npm with provenance.
 
 3. The workflow runs `verify → build → release → publish-server / publish-sdk`.
 
+Creating the release from the GitHub UI also works: publishing it creates the
+tag and triggers the workflow, which fills the empty release.
+
 Prerelease tags (anything containing `-`, e.g. `v0.3.2-rc.1`) create a GitHub
 pre-release and publish to npm's `next` dist-tag instead of `latest`.
 
 ## Rules
 
-- **Assets are immutable.** `verify` refuses to run if a GitHub Release for the
-  tag already exists. The checksums baked into `zyncbase` must keep matching the
+- **Assets are immutable.** `verify` refuses to run if the tag's GitHub Release
+  already has assets. The checksums baked into `zyncbase` must keep matching the
   archives users download, so a rebuild-and-replace would silently break every
-  install.
+  install. An empty release created from the GitHub UI is fine — the release job
+  fills it.
 - **Retry with _Re-run failed jobs_**, not _Re-run all jobs_. Publishing is the
   last step; the release assets and npm versions from an earlier job stay valid.
 - **Never republish a version.** npm versions are immutable; a botched release
