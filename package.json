@@ -1,6 +1,7 @@
 {
 	"workspaces": [
-		"sdk/*"
+		"sdk/*",
+		"packages/*"
 	],
 	"scripts": {
 		"specs:check": "bun scripts/check-specs.js",

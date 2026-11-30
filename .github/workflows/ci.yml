@@ -73,6 +73,9 @@ jobs:
       - name: Test TypeScript SDK
         run: bun test sdk
 
+      - name: Test npm launcher
+        run: bun test packages/zyncbase
+
       - name: Build TypeScript SDK
         run: bun run --filter @zyncbase/client build
 

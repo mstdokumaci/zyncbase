@@ -1,0 +1,30 @@
+# zyncbase
+
+Launcher for the [ZyncBase](https://github.com/mstdokumaci/zyncbase) server.
+
+Downloads the native binary matching this package's version on first run, verifies
+its checksum, caches it, and executes it with the arguments you pass. There is no
+`postinstall` script and no build step.
+
+```sh
+bunx zyncbase --help
+bunx zyncbase --config zyncbase.json
+```
+
+Or install it on the machine that runs the server:
+
+```sh
+bun add -d zyncbase
+bunx zyncbase --config zyncbase.json
+```
+
+## Environment
+
+| Variable | Purpose |
+| --- | --- |
+| `ZYNCBASE_BINARY` | Run this binary instead of downloading one (CI, Docker, air-gapped). |
+| `ZYNCBASE_CACHE_DIR` | Cache root; defaults to `~/Library/Caches/zyncbase` on macOS and `$XDG_CACHE_HOME/zyncbase` (or `~/.cache/zyncbase`) on Linux. |
+| `ZYNCBASE_RELEASE_BASE_URL` | Override the release asset directory, for testing or mirrors. |
+
+Supported: macOS (arm64, x64) and Linux (arm64, x64). The release archives are
+unpacked with the system `unzip` (macOS) or `tar` (Linux).
