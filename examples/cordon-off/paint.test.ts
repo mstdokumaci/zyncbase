@@ -21,12 +21,12 @@ const ring = [
 	[1, 1],
 ] as const;
 
-/** Owners for a cluster of cells; everything else is unowned. */
+/** Owners for a cluster of cells; everything else is neutral (0), the same
+ * answer a loaded chunk with no row gives. */
 function cluster(cells: Iterable<readonly [number, number]>, owner: number) {
 	const owned = new Set<number>();
 	for (const [x, y] of cells) owned.add(y * WIDTH + x);
-	return (x: number, y: number) =>
-		owned.has(y * WIDTH + x) ? owner : undefined;
+	return (x: number, y: number) => (owned.has(y * WIDTH + x) ? owner : 0);
 }
 
 test("movement paints follow one-cell cardinal moves", () => {
@@ -187,6 +187,30 @@ test("prediction skips a pixel fully surrounded by one enemy country", () => {
 			),
 		),
 	).toHaveLength(1);
+});
+
+test("unknown chunk ownership suppresses prediction", () => {
+	const x = 100,
+		y = 100;
+	const around: [number, number][] = [
+		[x, y],
+		...ring.map(([dx, dy]) => [x + dx, y + dy] as [number, number]),
+	];
+	const loaded = cluster(around, 9);
+	const previous = new Map([[1, { x: x - 1, y }]]);
+	// A ring cell in a chunk that has not loaded: the pixel may be surrounded,
+	// and the server may skip the claim, so no row would ever correct it.
+	const unknownRing = (cx: number, cy: number) =>
+		cx === x + 1 && cy === y + 1 ? undefined : loaded(cx, cy);
+	expect(
+		movementPaints(previous, [{ slot: 1, x, y }], land, code, unknownRing),
+	).toEqual([]);
+	// The destination itself in an unloaded chunk is equally unknown.
+	const unknownCentre = (cx: number, cy: number) =>
+		cx === x && cy === y ? undefined : loaded(cx, cy);
+	expect(
+		movementPaints(previous, [{ slot: 1, x, y }], land, code, unknownCentre),
+	).toEqual([]);
 });
 
 test("map edges and poles are exits, not walls", () => {

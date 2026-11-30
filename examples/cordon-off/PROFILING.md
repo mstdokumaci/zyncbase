@@ -1,8 +1,8 @@
 # Cordon Off profiling
 
-**Current state (2026-11-27):** Bun 1.4.3, Linux x86_64, AMD Ryzen 5 3600; last A/B baseline `bb5149a`. Numbers in this file are session snapshots; re-baseline at the start of every session and do not compare across machines.
+**Current state (2026-11-30):** Bun 1.4.3, Linux x86_64, AMD Ryzen 5 3600; last A/B baseline `5da7414` (18 core commits after `bb5149a`: four reactors, SQLite statement cache, batched session resolution). Numbers in this file are session snapshots; re-baseline at the start of every session and do not compare across machines.
 
-**Latest measured state:** local 0.15 ms/tick (simulation 0.096, serialization 0.057); 512/1,024 live farm rx 37.3/94.9 MB/s, ack p95 20.4/99.1 ms, row p95 65.4/123.8 ms; country-chunk payload −24.3% on the live 1,024 snapshot. The 1,024 stage is peer-farm-bound (9.9/12 threads), so its server latency is not a clean server measurement.
+**Latest measured state:** local 0.13–0.14 ms/tick (simulation 0.08, serialization 0.055); 512/1,024 live farm rx 40.6/109.3 MB/s, ack p95 21.4/136.2 ms, own-row p95 68.7/133.9 ms, ZyncBase 0.52/0.93 cores, Bun 0.10/0.14 cores. The Playwright observer renders both stages at 31 fps, draw p95 1.9/6.3 ms, zero long tasks. The 1,024 stage is peer-farm-bound (10.1/12 threads) and the server still holds 20.4 Hz, so its latency is not a clean server measurement. The farm receives 109 MB/s for ~0.74 MB/s of unique published rows (~147× replication), so the next lever is fan-out volume per subscriber, not the local simulation.
 
 ## Iteration loop
 
@@ -10,7 +10,7 @@
 2. **Baseline.** Three repeats per workload at interval 1 and 3; one 12,000-tick run. Same machine, no concurrent work, alternating baseline and candidate.
 3. **Attribute first.** Phase-split a `bun --cpu-prof` run and confirm sampled time covers the harness's phase totals. For live stages, sample the ZyncBase process natively and read `server.json`/`results.json`. Rank by absolute cost (ms/tick or cores), not by share of a small total.
 4. **One target.** Pick a change reachable from the profile; do not bundle unrelated wins.
-5. **A/B.** Baseline worktree at the recorded commit; three alternating pairs; medians and ranges; checksums must match. Keep only if the metric ranges separate and no user-visible behaviour regresses; otherwise revert and record why.
+5. **A/B.** Baseline worktree at the recorded commit; three alternating pairs; run one pair in reverse order (candidate first) to rule out warm-up bias; medians and ranges; checksums must match. Keep only if the metric ranges separate and no user-visible behaviour regresses; otherwise revert and record why.
 6. **Record.** One changelog line with the commit, the kept change, and the evidence. Detailed tables stay in this file's git history.
 
 ## Running a session
@@ -133,3 +133,4 @@ One line per iteration; detailed tables and reproduction notes are in this file'
 - **2026-10-18** — Profiled simulation, publish/database, and browser/peers; kept bot candidate reordering (simulation −13.2%/−14.5% on bot workloads), enclosure flood inlining (−10.2%/−11.7%/−5.3%), and 3-tick country-chunk coalescing with client movement-paint prediction and a 100-cell urgent-capture flush (country-chunk writes −20–32%, bytes −18–33%; 1,024-peer ack p95 152.9→140.5 ms, own-row p95 197.7→185.9 ms); rejected the chunk-row arena. Baseline `1393eff`; candidate `cd67280`.
 - **2026-11-22** — Attribution pass: phase-split `bun --cpu-prof` profiles plus live native sampling; kept the roster fan-out reduction (chunk crossings no longer publish a `users` row; farm rx −12.6%, farm CPU −9.8%, ZyncBase CPU −6.7% at 512; checksums match) and rejected one-drain-per-fenced-transaction (no CPU win, ack regression). Baseline `4ca71ba`.
 - **2026-11-27** — Fresh attribution found local total at 0.15 ms/tick (~0.3% of a 20 Hz core; countryChunk 0.039) and the 1,024 live stage saturating the peer farm (9.9/12 threads; server 0.13 Bun + 0.73 DB cores), which inflates 1,024 commit p95 to 65 ms. Kept the one-byte single-cell country-chunk RLE token (46.5% of live runs are length 1; payload −24.3% on a live 1,024 snapshot, −5% on the long-run local fixture): three live pairs measured farm rx −17.4% at 512 and −21.7% at 1,024, observer rx −19.4%/−8.6%, ack p95 −9.0%/−9.7%, row p95 −0.3%/−3.3%, fps flat, zero errors; local checksums match. Baseline `bb5149a`.
+- **2026-11-30** — Re-baselined `bb5149a` → `5da7414` (four reactors, statement cache, batched sessions): local 0.13–0.14 ms/tick; live holds 20 Hz with ZyncBase at 0.52/0.93 cores; 1,024 remains farm-bound. Rejected a 4-tick country-chunk cadence: bytes/writes unchanged, and forward-order latency wins vanished in a reverse-order pair (warm-up bias). Next: per-subscriber chunk volume.

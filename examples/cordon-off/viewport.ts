@@ -157,6 +157,10 @@ export type PendingUnlisten = Promise<
 export type ChunkSink = {
 	receive: (row: JsonValue) => void;
 	removed?: (index: number) => void;
+	// The listen settled and the row does not exist: every cell in this chunk
+	// is neutral. Without this, prediction cannot tell a loaded empty chunk
+	// from one that has not loaded yet.
+	empty?: (index: number) => void;
 };
 
 // Serve exactly the currently visible chunks of one grid: unlisten and drop
@@ -304,31 +308,44 @@ export class ViewportSubscriptions {
 				else sink.removed?.(key);
 			});
 			subs.set(index, unlisten);
-			void unlisten.catch(() => {
-				if (subs.get(key) !== unlisten) return;
-				subs.delete(key);
-				this.resyncNeeded = true;
-			});
+			void unlisten.then(
+				(handle) => {
+					if (subs.get(key) !== unlisten) return;
+					// The initial snapshot landed before the listen resolved, so
+					// an undefined one means the row genuinely does not exist.
+					if (handle.getSnapshot() === undefined) sink.empty?.(key);
+				},
+				() => {
+					if (subs.get(key) !== unlisten) return;
+					subs.delete(key);
+					this.resyncNeeded = true;
+				},
+			);
 		}
 	}
 }
 
 // Palette-code owner of a cell for prediction, answered from the subscribed
-// country-chunk cache. Water is always unowned and water-only chunks have no
-// rows; answer without a subscribed chunk so prediction keeps working over the
-// ocean.
+// country-chunk cache. Water is always unowned and chunks known to have no row
+// are neutral; any other missing chunk is not loaded yet and answers undefined
+// so prediction waits instead of painting a pixel the server will not commit.
 export function ownerAt(
 	chunks: Map<number, { colorIndexes: Uint8Array }>,
+	empty: ReadonlySet<number>,
 	land: Uint8Array,
 	x: number,
 	y: number,
 ) {
 	const wrapped = wrapX(x);
 	if (!land[y * WIDTH + wrapped]) return 0;
-	return chunks.get(countryChunkIndex(wrapped, y))?.colorIndexes[
-		(y % COUNTRY_CHUNK_HEIGHT) * COUNTRY_CHUNK_WIDTH +
-			(wrapped % COUNTRY_CHUNK_WIDTH)
-	];
+	const index = countryChunkIndex(wrapped, y);
+	const chunk = chunks.get(index);
+	if (chunk)
+		return chunk.colorIndexes[
+			(y % COUNTRY_CHUNK_HEIGHT) * COUNTRY_CHUNK_WIDTH +
+				(wrapped % COUNTRY_CHUNK_WIDTH)
+		];
+	return empty.has(index) ? 0 : undefined;
 }
 
 // Send one direction change. The action is retried only while `isCurrent`
