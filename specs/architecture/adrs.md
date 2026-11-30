@@ -86,7 +86,7 @@ Each record preserves the problem, the chosen direction, the reason for the choi
 
 **Context:** Network handling, persistence, presence, and subscription work compete for CPU time on a multi-core server.
 
-**Decision:** Assign work to fixed thread roles and derive bounded worker counts from the available CPU cores. Keep the network reactor count capped and refuse to start below the supported CPU minimum.
+**Decision:** Require at least two CPU cores. Assign work to fixed thread roles and derive bounded worker counts from available CPU cores. Keep the network reactor count capped.
 
 **Rationale:** Predictable ownership avoids one subsystem consuming all available threads and makes resource use consistent across deployments. Deriving worker capacity from the host gives the engine parallelism without adding configuration knobs that can create unstable combinations.
 

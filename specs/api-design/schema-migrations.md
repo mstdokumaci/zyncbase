@@ -148,6 +148,8 @@ INSERT INTO "tasks" (...) SELECT ... FROM "_zync_prev_tasks";
 
 Remove a table, keeping recent rows elsewhere:
 
+Declare `archive` in the target `schema.json` for this same migration. That makes it a table in the migration step's write allowlist and the generated table is available to the SQL below.
+
 ```sql
 INSERT INTO "archive" (...) SELECT ... FROM "_zync_prev_comments" WHERE "created_at" > 1767225600000000;
 DELETE FROM "_zync_prev_comments";
@@ -185,7 +187,7 @@ To throw away local development data instead of migrating it, run `zyncbase rese
 | Command | Behavior |
 |---|---|
 | `zyncbase migrate status [--config <path>] [--data-dir <dir>] [--db <file>]` | Shows the applied and target schemas, pending migrations, planned steps, and blockers. It reads the database without changing it. A missing database is treated as a fresh database. |
-| `zyncbase migrate new <name> [--from <file.db|schema.json>] [--amend] [--config <path>] [--data-dir <dir>]` | Creates a migration folder and SQL scaffold. By default, its base is the newest migration not yet applied to the database, or the database schema if all migrations are applied. `--from` selects a schema JSON file or database as the base. `--amend` rewrites the newest migration and cannot be combined with `--from`. |
+| `zyncbase migrate new <name> [--from <file.db\|schema.json>] [--amend] [--config <path>] [--data-dir <dir>]` | Creates a migration folder and SQL scaffold. By default, its base is the newest migration not yet applied to the database, or the database schema if all migrations are applied. `--from` selects a schema JSON file or database as the base. `--amend` rewrites the newest migration and cannot be combined with `--from`. |
 | `zyncbase migrate check [--config <path>]` | Validates migration folders, schema versions, the migration chain, and SQL without changing a database. Suitable for CI. |
 | `zyncbase migrate apply [--dry-run] [--config <path>] [--data-dir <dir>] [--db <file>]` | Runs migrations without starting the server. `--dry-run` rolls back all changes and skips the snapshot. |
 | `zyncbase reset --yes [--config <path>] [--data-dir <dir>] [--no-safety-copy]` | Moves the database and sidecars aside before creating a fresh database. `--no-safety-copy` deletes them instead. Without `--yes`, the command only reports what it would do. |

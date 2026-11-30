@@ -4,7 +4,7 @@ The Store API handles durable, synchronized data. Values are validated against [
 
 Store methods require a ready store scope. `client.connect()` and `client.setStoreNamespace(namespace)` resolve only after the server has resolved the namespace and internal `users.id`. Data operations (`get`, `set`, `remove`, `increment`, `create`, `query`, `batch`) issued before that point fail with `SESSION_NOT_READY`. Subscription registrations (`listen`, `subscribe`) are the exception: they are queued and dispatched when the session becomes ready — see [Subscription Lifecycle](#subscription-lifecycle).
 
-Mutating methods (`set`, `remove`, `increment`, `create`, `batch`) resolve when the write commits and reject on failure. A read after a write sees that write unless a later write to the same field has superseded it. Subscription callbacks report committed state.
+Mutating methods (`set`, `remove`, `increment`, `create`, `batch`) resolve when the write commits and reject on failure. A read after a write sees that write unless a later write to the same field has superseded it. With default optimistic writes, subscription callbacks may include pending values before commit; use the callback's `pending` marker to distinguish them from committed state ([Optimistic Writes](#optimistic-writes)).
 
 ## Table of Contents
 

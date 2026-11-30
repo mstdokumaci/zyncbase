@@ -13,11 +13,29 @@ function walk(dir) {
 	}
 }
 
-function anchorsFor(file) {
+function anchorsFor(source) {
 	const anchors = new Set();
 	const counts = new Map();
-	const source = readFileSync(file, "utf8");
+	let fenceMarker = null;
+	let fenceLength = 0;
 	for (const line of source.split(/\r?\n/)) {
+		const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+		if (fence) {
+			if (fenceMarker === null) {
+				fenceMarker = fence[1][0];
+				fenceLength = fence[1].length;
+			} else if (
+				fence[1][0] === fenceMarker &&
+				fence[1].length >= fenceLength &&
+				/^\s*$/.test(fence[2])
+			) {
+				fenceMarker = null;
+				fenceLength = 0;
+			}
+			continue;
+		}
+		if (fenceMarker !== null) continue;
+
 		const heading = line.match(/^#{1,6}\s+(.+?)\s*#*\s*$/)?.[1];
 		if (!heading) continue;
 		const title = heading
@@ -29,18 +47,27 @@ function anchorsFor(file) {
 			.replace(/[^\p{L}\p{N}\s-]/gu, "")
 			.trim()
 			.replace(/\s/g, "-");
-		const count = counts.get(title) ?? 0;
+		let count = counts.get(title) ?? 0;
+		let anchor = count === 0 ? title : `${title}-${count}`;
+		while (anchors.has(anchor)) {
+			count += 1;
+			anchor = `${title}-${count}`;
+		}
 		counts.set(title, count + 1);
-		anchors.add(count === 0 ? title : `${title}-${count}`);
+		anchors.add(anchor);
 	}
 	return anchors;
 }
 
 function selfCheck() {
-	const sample = "# Package & Exports\n\n## Hooks\n\n## Hooks";
-const headings = sample.match(/^#{1,6}\s+.+$/gm) ?? [];
-	if (headings.length !== 3 || !headings[0].includes("Package")) {
-		throw new Error("Markdown heading self-check failed");
+	const sample =
+		"# Intro\n\n## Hooks\n\n## Hooks\n\n## hooks-1\n\n```md\n## Hidden\n```\n\n~~~\n## Also Hidden\n~~~";
+	const anchors = anchorsFor(sample);
+	for (const anchor of ["intro", "hooks", "hooks-1", "hooks-1-1"]) {
+		if (!anchors.has(anchor)) throw new Error(`Markdown anchor self-check failed: ${anchor}`);
+	}
+	for (const anchor of ["hidden", "also-hidden"]) {
+		if (anchors.has(anchor)) throw new Error(`Code fence heading was counted: ${anchor}`);
 	}
 }
 
@@ -94,7 +121,7 @@ for (const file of markdown) {
 		if (rawFragment && targetPath.endsWith(".md")) {
 			let anchors = anchorCache.get(targetPath);
 			if (!anchors) {
-				anchors = anchorsFor(targetPath);
+				anchors = anchorsFor(readFileSync(targetPath, "utf8"));
 				anchorCache.set(targetPath, anchors);
 			}
 			const fragment = decodeURIComponent(rawFragment);

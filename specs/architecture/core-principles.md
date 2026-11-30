@@ -16,7 +16,7 @@ ZyncBase follows thirteen principles across identity, performance, developer exp
 
 5. **P-PPF — Predictable Performance**: Every operation has documented latency bounds and predictable complexity. The engine excludes operations whose costs cannot be bounded.
 
-6. **P-VSF — Vertical Scaling First**: ZyncBase first uses the CPU, memory, and I/O of one machine efficiently. Distribution across machines comes later.
+6. **P-VSF — Vertical Scaling First**: ZyncBase uses the CPU, memory, and I/O of one machine efficiently. Its scaling model is a single node.
 
 7. **P-SBD — Secure by Default**: Input validation and safe defaults are built in. Weakening a security boundary requires an explicit choice.
 

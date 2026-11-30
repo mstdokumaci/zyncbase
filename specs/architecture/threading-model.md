@@ -1,6 +1,6 @@
 # Threading Model
 
-ZyncBase assigns network connections, writes, reads, presence, and notifications to separate thread domains. A single writer preserves transaction order while reader workers handle independent queries.
+ZyncBase requires at least two CPU cores and assigns network connections, writes, reads, presence, and notifications to separate thread domains. A single writer preserves transaction order while reader workers handle independent queries.
 
 ## Thread Domains
 

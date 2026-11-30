@@ -60,7 +60,7 @@ CREATE TABLE users (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (id)
-);
+) STRICT;
 
 CREATE UNIQUE INDEX uidx__users__identity ON users(namespace_id, external_id);
 CREATE UNIQUE INDEX uidx__users__created_at ON users(created_at);

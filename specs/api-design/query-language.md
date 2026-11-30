@@ -276,7 +276,7 @@ The server and SDK implement one ordering contract:
 
 ## Pagination
 
-Queries use cursor pagination. The opaque cursor keeps a page sequence stable while records change.
+Queries use cursor pagination. A cursor marks a position in the sort order; each page reads current data rather than a shared snapshot. Inserts, removals, or changes to filter or sort fields between requests can change which records appear on later pages.
 
 The SDK reads `where`, `orderBy`, `limit`, and `after`. The filter and sort syntax is defined above; other option properties are ignored.
 
