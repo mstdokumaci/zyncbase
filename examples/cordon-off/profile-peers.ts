@@ -26,6 +26,7 @@ type Peer = {
 	// Decoded country chunks, exactly the browser's palette-code cache: the
 	// motion prediction joins owners through it.
 	chunks: Map<number, { colorIndexes: Uint8Array }>;
+	emptyChunks: Set<number>;
 	session: ViewSession;
 	x: number;
 	y: number;
@@ -99,6 +100,7 @@ let moveAckGeneration = 0;
 function receiveCountryChunk(peer: Peer, row: CountryChunkRow) {
 	const index = Number(row.id);
 	if (!Number.isSafeInteger(index)) return;
+	peer.emptyChunks.delete(index);
 	peer.chunks.set(index, { colorIndexes: readColorIndexes(row.color_indexes) });
 	peer.session.dirty = true;
 }
@@ -222,6 +224,7 @@ async function addPeer(data: Command, sessionId: string): Promise<void> {
 		countryId: data.country_id,
 		colorIndex: 0,
 		chunks: new Map(),
+		emptyChunks: new Set(),
 		session: undefined as unknown as ViewSession,
 		x: 933,
 		y: 276,
@@ -239,7 +242,7 @@ async function addPeer(data: Command, sessionId: string): Promise<void> {
 		height: peer.height,
 		scale: peer.zoom,
 		land,
-		ownerAt: (x, y) => ownerAt(peer.chunks, land, x, y),
+		ownerAt: (x, y) => ownerAt(peer.chunks, peer.emptyChunks, land, x, y),
 		isOnline: () => true,
 		client: () => client,
 		sinks: {
@@ -251,7 +254,11 @@ async function addPeer(data: Command, sessionId: string): Promise<void> {
 				removed: (index) => {
 					callbacks++;
 					peer.chunks.delete(index);
+					peer.emptyChunks.delete(index);
 					peer.session.dirty = true;
+				},
+				empty: (index) => {
+					peer.emptyChunks.add(index);
 				},
 			},
 			user: {

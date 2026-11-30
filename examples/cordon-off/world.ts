@@ -1034,8 +1034,10 @@ export class World {
 		if (!this.land[to] || owner === player.country_id) return;
 		// A claim fully surrounded by one enemy country is a one-cell hole the
 		// defender's enclosure pass would reclaim this same tick. Skipping it
-		// avoids the claim/reclaim cycle and the redundant country-chunk write.
-		if (surroundedByEnemy(this.ownerAtCell, x, y, player.country_id)) return;
+		// avoids the claim/reclaim cycle and the redundant country-chunk write;
+		// clients skip the matching predicted paint (unknown ownership included).
+		if (surroundedByEnemy(this.ownerAtCell, x, y, player.country_id) === true)
+			return;
 		this.claim(to, player.country_id, false, player.id);
 	}
 

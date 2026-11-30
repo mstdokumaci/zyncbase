@@ -3,6 +3,7 @@ import type { AppClient } from "./shared";
 import {
 	COUNTRY_CHUNK_WIDTH,
 	COUNTRY_COLUMNS,
+	countryChunkIndex,
 	type Direction,
 	HEIGHT,
 	WATER_COUNTRY_CHUNKS,
@@ -47,10 +48,14 @@ function fakeStore() {
 	// Every listen call including rejected ones, in order: path joined as
 	// "table/id". Lets a test name the chunk that a one-shot rejection hit.
 	const attempts: string[] = [];
+	// Established value per path. Absent rows are null, matching store.listen;
+	// a test can still store undefined to model a server that omits the value.
+	const snapshots = new Map<string, unknown>();
 	let rejectNext = false;
 	const store = {
 		listen(_path: unknown, callback: (row: unknown) => void) {
-			attempts.push(Array.isArray(_path) ? _path.join("/") : String(_path));
+			const key = Array.isArray(_path) ? _path.join("/") : String(_path);
+			attempts.push(key);
 			const index = listens.length;
 			if (rejectNext) {
 				rejectNext = false;
@@ -62,6 +67,7 @@ function fakeStore() {
 					unlistened.push(index);
 					return Promise.resolve();
 				},
+				getSnapshot: () => (snapshots.has(key) ? snapshots.get(key) : null),
 			});
 		},
 	} as unknown as AppClient["store"];
@@ -70,6 +76,7 @@ function fakeStore() {
 		listens,
 		unlistened,
 		attempts,
+		snapshots,
 		rejectNext: () => {
 			rejectNext = true;
 		},
@@ -190,6 +197,82 @@ describe("ViewportSubscriptions", () => {
 		subs.update(view(1500, 900));
 		first.callback({ id: "0" });
 		expect(received).toBe(1);
+	});
+
+	test("a settled listen with no row marks its chunk empty", async () => {
+		const { store, attempts } = fakeStore();
+		const empty: number[] = [];
+		const subs = new ViewportSubscriptions(() => store, {
+			country: { receive: () => {}, empty: (index) => empty.push(index) },
+			user: { receive: () => {} },
+		});
+		subs.update(view(100, 100));
+		await Promise.resolve();
+		await Promise.resolve();
+		const countries = attempts.filter((path) =>
+			path.startsWith("country_chunks/"),
+		);
+		expect(countries.length).toBeGreaterThan(0);
+		expect(empty).toHaveLength(countries.length);
+	});
+
+	test("an omitted snapshot value is also treated as absent", async () => {
+		const { store, attempts, snapshots } = fakeStore();
+		const empty: number[] = [];
+		const subs = new ViewportSubscriptions(() => store, {
+			country: { receive: () => {}, empty: (index) => empty.push(index) },
+			user: { receive: () => {} },
+		});
+		subs.update(view(100, 100));
+		const firstCountry = attempts.find((path) =>
+			path.startsWith("country_chunks/"),
+		);
+		expect(firstCountry).toBeDefined();
+		snapshots.set(firstCountry as string, undefined);
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(empty).toContain(Number((firstCountry as string).split("/")[1]));
+	});
+
+	test("a settled listen with a row is not marked empty", async () => {
+		const { store, attempts, snapshots } = fakeStore();
+		const empty: number[] = [];
+		const subs = new ViewportSubscriptions(() => store, {
+			country: { receive: () => {}, empty: (index) => empty.push(index) },
+			user: { receive: () => {} },
+		});
+		subs.update(view(100, 100));
+		const firstCountry = attempts.find((path) =>
+			path.startsWith("country_chunks/"),
+		);
+		expect(firstCountry).toBeDefined();
+		snapshots.set(firstCountry as string, { id: "row" });
+		await Promise.resolve();
+		await Promise.resolve();
+		const countries = attempts.filter((path) =>
+			path.startsWith("country_chunks/"),
+		);
+		expect(empty).toHaveLength(countries.length - 1);
+		expect(empty).not.toContain(Number((firstCountry as string).split("/")[1]));
+	});
+
+	test("a chunk that left the ring before settling is not marked empty", async () => {
+		const { store, attempts } = fakeStore();
+		const empty: number[] = [];
+		const subs = new ViewportSubscriptions(() => store, {
+			country: { receive: () => {}, empty: (index) => empty.push(index) },
+			user: { receive: () => {} },
+		});
+		subs.update(view(100, 100));
+		const firstRing = new Set(
+			attempts
+				.filter((path) => path.startsWith("country_chunks/"))
+				.map((path) => Number(path.split("/")[1])),
+		);
+		subs.update(view(1500, 900));
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(empty.some((index) => firstRing.has(index))).toBe(false);
 	});
 
 	test("a rejected listen forces a resync on the next update", async () => {
@@ -314,7 +397,7 @@ describe("ViewSession", () => {
 });
 
 describe("ownerAt", () => {
-	test("answers water without a chunk and reads palette codes otherwise", () => {
+	test("separates water, known-empty chunks, and chunks that have not loaded", () => {
 		const land = new Uint8Array(WIDTH * HEIGHT).fill(1);
 		land[500 * WIDTH + 500] = 0;
 		const chunks = new Map([
@@ -325,9 +408,12 @@ describe("ownerAt", () => {
 				},
 			],
 		]);
-		expect(ownerAt(chunks, land, 500, 500)).toBe(0);
-		expect(ownerAt(chunks, land, 501, 500)).toBe(3);
-		expect(ownerAt(chunks, land, 1, 1)).toBeUndefined();
+		const empty = new Set([countryChunkIndex(1, 1)]);
+		expect(ownerAt(chunks, empty, land, 500, 500)).toBe(0);
+		expect(ownerAt(chunks, empty, land, 501, 500)).toBe(3);
+		// A settled listen with no row is loaded and neutral, not unknown.
+		expect(ownerAt(chunks, empty, land, 1, 1)).toBe(0);
+		expect(ownerAt(chunks, new Set(), land, 1, 1)).toBeUndefined();
 	});
 });
 

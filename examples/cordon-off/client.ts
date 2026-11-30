@@ -89,6 +89,9 @@ const chunks = new Map<
 	number,
 	{ image: HTMLCanvasElement; colorIndexes: Uint8Array }
 >();
+// Country chunks whose listen settled with no row: loaded and neutral, not
+// merely outside the loaded ring. Prediction needs the difference.
+const emptyChunks = new Set<number>();
 const userChunks = new Map<number, Dot[]>();
 const lastDotPositions = new Map<number, { x: number; y: number }>();
 const held = new Map<string, Direction>();
@@ -343,7 +346,7 @@ const session = new ViewSession({
 	height,
 	scale,
 	land,
-	ownerAt: (x, y) => chunkOwnerAt(chunks, land, x, y),
+	ownerAt: (x, y) => chunkOwnerAt(chunks, emptyChunks, land, x, y),
 	isOnline: () => online && joined,
 	client: () => client,
 	onConfirmed: () => onMoveConfirmed(),
@@ -352,7 +355,11 @@ const session = new ViewSession({
 			receive: (row) => receiveCountryChunk(row as unknown as CountryChunkRow),
 			removed: (index) => {
 				chunks.delete(index);
+				emptyChunks.delete(index);
 				session.dirty = true;
+			},
+			empty: (index) => {
+				emptyChunks.add(index);
 			},
 		},
 		user: {
@@ -439,6 +446,7 @@ function toMotion(dot: Dot): MotionDot {
 function receiveCountryChunk(row: CountryChunkRow) {
 	const index = Number(row.id);
 	if (!Number.isSafeInteger(index)) return;
+	emptyChunks.delete(index);
 	const colorIndexes = readColorIndexes(row.color_indexes);
 	const previous = chunks.get(index);
 	chunks.set(index, {
@@ -500,7 +508,7 @@ function receiveUserChunk(row: UserChunkRow) {
 }
 
 function ownerAt(x: number, y: number) {
-	return chunkOwnerAt(chunks, land, x, y);
+	return chunkOwnerAt(chunks, emptyChunks, land, x, y);
 }
 
 // The music tracks the land being painted, not the interpolated dot: the

@@ -274,22 +274,27 @@ const RING_STEPS = [
 	[1, 1],
 ] as const;
 
-/** True when a cell and all eight neighbours belong to one enemy country: the
- * claim is a one-pixel hole its owner's enclosure pass is certain to refill. */
+/** Whether a cell and all eight neighbours belong to one enemy country: the
+ * claim is a one-pixel hole its owner's enclosure pass is certain to refill.
+ * An unknown owner (a chunk the client has not loaded) answers `undefined`:
+ * predicting either way can paint a pixel the server never commits. */
 export function surroundedByEnemy(
 	ownerAt: (x: number, y: number) => number | undefined,
 	x: number,
 	y: number,
 	code: number,
-): boolean {
+): boolean | undefined {
 	const owner = ownerAt(x, y);
+	if (owner === undefined) return undefined;
 	if (!owner || owner === code) return false;
 	for (const [dx, dy] of RING_STEPS) {
 		const nx = x + dx,
 			ny = y + dy;
 		// Movement wraps, but enclosure treats the map edge as exterior.
 		if (nx < 0 || nx >= WIDTH || ny < 0 || ny >= HEIGHT) return false;
-		if (ownerAt(nx, ny) !== owner) return false;
+		const neighbour = ownerAt(nx, ny);
+		if (neighbour === undefined) return undefined;
+		if (neighbour !== owner) return false;
 	}
 	return true;
 }
@@ -297,7 +302,9 @@ export function surroundedByEnemy(
 /** Paints implied by confirmed one-cell cardinal moves. Prediction is only
  * used for immediate visual feedback; full country chunks reconcile later.
  * Moves into a pixel fully surrounded by one enemy country predict nothing:
- * the server's enclosure pass will claim it straight back. */
+ * the server's enclosure pass will claim it straight back. Unknown ownership
+ * also predicts nothing: the server skipped the claim, so no chunk row will
+ * ever arrive to overwrite the false pixel. */
 export function movementPaints(
 	previous: ReadonlyMap<number, { x: number; y: number }>,
 	dots: readonly Dot[],
@@ -318,7 +325,7 @@ export function movementPaints(
 		if (!land[cell]) continue;
 		const code = codeForSlot(dot.slot);
 		if (!code) continue;
-		if (surroundedByEnemy(ownerAt, dot.x, dot.y, code)) continue;
+		if (surroundedByEnemy(ownerAt, dot.x, dot.y, code) !== false) continue;
 		paints.push({ chunk: countryChunkIndex(dot.x, dot.y), cell, code });
 	}
 	return paints;
