@@ -311,9 +311,11 @@ export class ViewportSubscriptions {
 			void unlisten.then(
 				(handle) => {
 					if (subs.get(key) !== unlisten) return;
-					// The initial snapshot landed before the listen resolved, so
-					// an undefined one means the row genuinely does not exist.
-					if (handle.getSnapshot() === undefined) sink.empty?.(key);
+					// The initial snapshot landed before the listen resolved. The
+					// SDK retains null for a missing row; a server that omits the
+					// value leaves undefined. Both mean absent.
+					const snapshot = handle.getSnapshot();
+					if (snapshot === undefined || snapshot === null) sink.empty?.(key);
 				},
 				() => {
 					if (subs.get(key) !== unlisten) return;

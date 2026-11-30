@@ -48,7 +48,8 @@ function fakeStore() {
 	// Every listen call including rejected ones, in order: path joined as
 	// "table/id". Lets a test name the chunk that a one-shot rejection hit.
 	const attempts: string[] = [];
-	// Established value per path: undefined means the listened row is absent.
+	// Established value per path. Absent rows are null, matching store.listen;
+	// a test can still store undefined to model a server that omits the value.
 	const snapshots = new Map<string, unknown>();
 	let rejectNext = false;
 	const store = {
@@ -66,7 +67,7 @@ function fakeStore() {
 					unlistened.push(index);
 					return Promise.resolve();
 				},
-				getSnapshot: () => snapshots.get(key),
+				getSnapshot: () => (snapshots.has(key) ? snapshots.get(key) : null),
 			});
 		},
 	} as unknown as AppClient["store"];
@@ -213,6 +214,24 @@ describe("ViewportSubscriptions", () => {
 		);
 		expect(countries.length).toBeGreaterThan(0);
 		expect(empty).toHaveLength(countries.length);
+	});
+
+	test("an omitted snapshot value is also treated as absent", async () => {
+		const { store, attempts, snapshots } = fakeStore();
+		const empty: number[] = [];
+		const subs = new ViewportSubscriptions(() => store, {
+			country: { receive: () => {}, empty: (index) => empty.push(index) },
+			user: { receive: () => {} },
+		});
+		subs.update(view(100, 100));
+		const firstCountry = attempts.find((path) =>
+			path.startsWith("country_chunks/"),
+		);
+		expect(firstCountry).toBeDefined();
+		snapshots.set(firstCountry as string, undefined);
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(empty).toContain(Number((firstCountry as string).split("/")[1]));
 	});
 
 	test("a settled listen with a row is not marked empty", async () => {
