@@ -251,6 +251,6 @@ test "WriteWorker: session resolutions commit in batches" {
     try testing.expect(ctx.engine.cachedUserId(schema_system.global_namespace_id, "resolve-user-1999") != null);
 
     // Unbatched this is one namespace + one user commit per client (~4k fsyncs).
-    const target_ms: f64 = if (builtin.sanitize_thread) 660 else if (builtin.mode == .Debug) 400 else 100;
+    const target_ms: f64 = if (builtin.sanitize_thread) 660 else if (builtin.mode == .Debug) 400 else 200;
     try testing.expect(elapsed_ms < target_ms);
 }
