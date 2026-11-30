@@ -2,6 +2,7 @@ const std = @import("std");
 
 const backup = @import("backup.zig");
 const migration_cli = @import("migration/cli.zig");
+const observability_log = @import("observability/log.zig");
 const ConfigLoader = @import("config/loader.zig").ConfigLoader;
 const Config = @import("config/state.zig").Config;
 
@@ -30,11 +31,15 @@ pub fn run(
     allocator: Allocator,
     args: []const []const u8,
 ) !void {
+    // The CLI is a human interface, not server observability: structured JSON
+    // logging is for the server, whose format is applied after config load.
+    observability_log.init(.info, false);
+
     if (args.len == 0) return error.MissingCommand;
 
     const command = args[0];
     if (std.mem.eql(u8, command, "help") or std.mem.eql(u8, command, "--help")) {
-        printUsage();
+        printUsage(io, false);
         return;
     }
 
@@ -56,14 +61,14 @@ pub fn run(
     }
     if (std.mem.eql(u8, command, "migrate")) {
         const cmd = migration_cli.parseMigrate(rest) catch |err| {
-            printUsage();
+            printUsage(io, true);
             return err;
         };
         return runMigrationCommand(io, environ, allocator, cmd);
     }
     if (std.mem.eql(u8, command, "reset")) {
         const cmd = migration_cli.parseReset(rest) catch |err| {
-            printUsage();
+            printUsage(io, true);
             return err;
         };
         return runMigrationCommand(io, environ, allocator, cmd);
@@ -202,8 +207,10 @@ fn parseArgs(args: []const []const u8, allow_restore_flags: bool) !Parsed {
     };
 }
 
-fn printUsage() void {
-    std.log.info("{s}", .{
+fn printUsage(io: std.Io, to_stderr: bool) void {
+    const file: std.Io.File = if (to_stderr) .stderr() else .stdout();
+    // Best-effort help output: a closed pipe is not a CLI failure.
+    std.Io.File.writeStreamingAll(file, io,
         \\Usage:
         \\  zyncbase [--config <path>]                 Start the server
         \\  zyncbase backup <out.db> [--config <path>] [--data-dir <dir>]
@@ -215,5 +222,5 @@ fn printUsage() void {
         \\  zyncbase migrate apply [--dry-run] [--config <path>] [--data-dir <dir>] [--db <file>]
         \\  zyncbase reset --yes [--config <path>] [--data-dir <dir>] [--no-safety-copy]
         \\
-    });
+    ) catch return;
 }
