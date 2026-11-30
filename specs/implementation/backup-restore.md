@@ -96,7 +96,7 @@ The backup schedule determines a separate recovery point: a restore loses everyt
 - **Continuous RPO**: seconds when using Litestream as a sidecar against the same WAL database.
 - **RTO**: server stop + restore + start, bounded by database size and disk throughput.
 - **Retention and offsite copies** are owned by the operator's scheduler and storage tools, not the server.
-- **Backups are not automatic**. The server writes a snapshot on its own only right before applying a pending developer migration: `<dataDir>/zyncbase.db.pre-migration-<id>-<timestamp>` ([Schema Migrations](./schema-migrations.md#snapshot-and-rollback)). These snapshots are never pruned automatically.
+- **Backups are not automatic**. The server writes a snapshot before applying a pending developer migration: `<dataDir>/zyncbase.db.pre-migration-<id>-<timestamp>` ([Schema Migrations](./schema-migrations.md#startup-procedure)). These snapshots are never pruned automatically.
 
 See [OPERATIONS.md](../../OPERATIONS.md) for the runbook, cron/systemd examples, Litestream recipe, and restore drill.
 

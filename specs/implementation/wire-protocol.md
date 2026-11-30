@@ -185,12 +185,10 @@ Committed store state reaches subscriptions only through `StoreDelta` pushes; wr
 
 ## Conditional Writes and Atomic Increments
 
-`StoreSet`, `StoreRemove`, and each `StoreBatch` set/remove operation accept an optional `if` write precondition. It uses the query filter wire grammar:
+`StoreSet`, `StoreRemove`, `StoreIncrement`, and each corresponding `StoreBatch` operation can carry an `if` precondition. Its public limits and behavior live in the [Store API](../api-design/store-api.md). On the wire, it uses the query predicate fields:
 
 - A map with `conditions` and/or `orConditions`; each condition is `[field_index, op_code, operand?]`.
-- No `orderBy`, `limit`, or `after`. At most 32 conditions total. Empty and always-true preconditions are rejected.
-- The predicate is evaluated against the **existing** row inside the writer transaction. A conditional set/remove never creates; a missing row is `PRECONDITION_FAILED`.
-- Conditional writes require read visibility: the write guard is the AND of the collection's write rule and read rule.
+- The predicate is evaluated inside the writer transaction.
 
 `StoreBatch` operation tuples:
 
@@ -200,11 +198,11 @@ Committed store state reaches subscriptions only through `StoreDelta` pushes; wr
 ["i", path, field_index, delta] or ["i", path, field_index, delta, if]
 ```
 
-The increment tuple is one integer field. `delta` is a non-zero integer. The field must be an integer, must not be a system field, must not have an `enum` constraint, and must not participate in a unique constraint. The SQL applies `field = field + delta` with guards for integer storage, integer overflow, and the field's declared `minimum`/`maximum`. Failure affects zero rows and is reported as `PRECONDITION_FAILED`; it never creates a row.
+The increment tuple names one field index and carries a signed integer delta. The [Store API](../api-design/store-api.md) defines the accepted fields and failure behavior. The SQL guards integer storage, overflow, and the field's declared `minimum`/`maximum`.
 
 A rejected conditional/increment operation is reported through `WriteError` with code `PRECONDITION_FAILED`, `phase: "write"`, and `batchIndex` when it belongs to a batch. A rejected operation produces no subscription delta. In an explicit batch the first rejection rolls back the transaction; in the coalesced flush path rejections are per-operation.
 
-Increments are not idempotent and the protocol has no write dedupe. The SDK never auto-retries writes.
+The SDK retry policy is defined in [API Error Handling](../api-design/error-handling.md#retry-policy).
 
 ## Server Responses
 
@@ -229,7 +227,7 @@ Public error codes and retry categories are owned by [Error Taxonomy](./error-ta
 | `StoreDelta` | Fixed tuple (below) | Committed record-level subscription change. |
 | `WriteCommitted` | `id` | The write with this request id committed. |
 | `WriteError` | `id`, `code`, `message`, `phase`, optional `batchIndex` | The write with this request id failed in the writer phase. |
-| `ServerDisconnect` | `code`, `message` | Best-effort reason for a classified server-initiated close; its `code` is owned by [Error Taxonomy](./error-taxonomy.md#public-catalog). See [Close Codes](#close-codes) for transport mapping. |
+| `ServerDisconnect` | `code`, `message` | Best-effort reason for a classified server-initiated close; its `code` is owned by [API Error Handling](../api-design/error-handling.md#public-catalog). See [Close Codes](#close-codes) for transport mapping. |
 | `PresenceBroadcast` | Fixed tuple (below) | User presence join/update/leave events. |
 | `SharedStateBroadcast` | Fixed tuple (below) | Shared presence patch or batch of patches. |
 

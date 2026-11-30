@@ -1,6 +1,6 @@
 # Actions API Reference
 
-The Actions API enables backend-enforced business logic and high-frequency ephemeral streaming. Actions route schema-validated messages from clients to backend workers without polluting SQLite storage or leaking commands to peer clients via presence.
+The Actions API sends schema-validated calls from clients to backend workers. Actions are private to the caller and worker, and action messages are not stored as application records.
 
 Actions are defined declaratively in `schema.json`. Whether an action is executed synchronously (as an RPC call) or asynchronously (as a fire-and-forget stream) is determined by its schema declaration: actions with a `returns` definition are synchronous; actions where `returns` is `null` or omitted are asynchronous. Each action is bound to the `store` or `presence` namespace scope (default `store`).
 
@@ -16,55 +16,13 @@ Actions are defined declaratively in `schema.json`. Whether an action is execute
 6. [Action Context (`ActionContext`)](#action-context-actioncontext)
 7. [Authorization](#authorization)
 8. [Error Handling & Timeouts](#error-handling--timeouts)
-9. [Framework Integration (React)](#framework-integration-react)
-10. [Limits](#limits)
-11. [Wire Protocol Mapping](#wire-protocol-mapping)
+9. [Limits](#limits)
 
 ---
 
 ## Schema Definition
 
-Actions are defined under the top-level `"actions"` key in `schema.json`, parallel to `store` and `presence`:
-
-```json
-{
-  "version": "1.0.0",
-  "store": { ... },
-  "presence": { ... },
-  "actions": {
-    "player_move": {
-      "params": {
-        "direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
-        "seq": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["direction"],
-      "returns": null,
-      "scope": "presence"
-    },
-    "checkout": {
-      "params": {
-        "cart_id": { "type": "string", "minLength": 1 }
-      },
-      "required": ["cart_id"],
-      "returns": {
-        "order_id": { "type": "string" },
-        "remaining_coins": { "type": "integer", "minimum": 0 }
-      }
-    }
-  }
-}
-```
-
-### Field Constraints
-
-- `params` and `returns` use the standard field grammar: primitives with `type` plus validation constraints (`minimum`, `maximum`, `enum`, `pattern`, `minLength`, `maxLength`), arrays with `items`, and nested objects with `fields` (flattened with `__`). Store-only properties (`indexed`, `references`, `onDelete`, `unique`, `metadata`) are rejected.
-- `required` is an action-level array of param paths using dot notation. Every declared `returns` field must be present in a successful reply.
-- `scope` selects the namespace scope: `"store"` (default) or `"presence"`. See [Namespace Scope](#namespace-scope).
-- Input validation runs inside the Zig engine before forwarding to workers. Payloads violating constraints are rejected immediately with `SCHEMA_VALIDATION_FAILED`.
-- Output validation runs when the worker replies. Invalid worker return payloads are rejected before delivery to the client with `SCHEMA_VALIDATION_FAILED`.
-- Schema errors (unknown keys, invalid constraints, too many flat fields) fail server startup.
-
----
+Declare action names, parameters, and return fields under `actions` in `schema.json`. See [Schema](./schema.md) for accepted fields and validation rules.
 
 ## Execution Tiers: Inherent Sync vs. Async
 
@@ -73,15 +31,15 @@ An action's operational mode is determined directly by the presence or absence o
 | Feature | Async Action (`returns: null`) | Sync Action (`returns: { ... }`) |
 | :--- | :--- | :--- |
 | **Primary Use Case** | Ephemeral inputs (joystick, movement, telemetry) | Backend-enforced operations (purchases, RPC) |
-| **Storage Impact** | Zero (In-memory only, no SQLite I/O) | Zero (Worker may choose to mutate store) |
-| **Acknowledgment** | Accepted on forward-path admission (`0x00 OK`) | Awaits worker response and returns data |
+| **Storage Impact** | Not stored | Not stored unless the worker writes to the store |
+| **Acknowledgment** | Resolves when accepted for delivery | Resolves with the worker response |
 | **Client Return Type** | `Promise<unknown>` (resolves to `undefined`) | `Promise<unknown>` |
 | **Delivery** | At-most-once: no persistence, no redelivery, no failure report | Exactly one reply per call, or a typed failure |
 | **Routing** | Round-robin to registered workers in the bound scope | Round-robin to registered workers in the bound scope |
 | **Peer Visibility** | Private (Delivered to worker only) | Private (Delivered to caller only) |
 
 > [!IMPORTANT]
-> Sync actions are **orchestration, not transaction management**. Single-document compare-and-set and atomic integer increments are available through the store (`if` and `store.increment`, ADR-023), but a multi-step action is not a transaction and a returned value is a claim — not committed state. Await store writes before replying so the reply follows the commit, use `if`/`increment` for per-document invariants, and never auto-retry a call whose first attempt may have executed.
+An action does not create a transaction. Use [`if`](./store-api.md) or [`store.increment()`](./store-api.md#storeincrementpath-by-options) for per-document atomic operations. Multiple writes in one handler can commit separately, so await a write before returning a result that depends on its commit. A timed-out call may already have executed. See [Error Handling](./error-handling.md) for retry behavior.
 
 ---
 
@@ -93,7 +51,7 @@ Actions reuse the existing store and presence scopes; there is no separate actio
 - Calls and registrations require the bound scope to be ready. Before readiness they fail with `SESSION_NOT_READY`. The SDK requests the presence scope before the first presence-scoped call or registration on a session.
 - Namespace admission uses the bound scope's existing rules: `storeFilter` for store-scoped actions, `presenceRead` for presence-scoped actions.
 - Switching the bound scope's namespace clears that connection's registrations for the scope, mirroring subscription invalidation. Workers must re-register after a switch.
-- The SDK selects the bound scope per action from the `SchemaSync` dictionaries.
+- Each action uses the scope declared for it in `schema.json`.
 
 ```typescript
 const client = createClient({
@@ -154,8 +112,6 @@ try {
   }
 }
 ```
-
-Client-side cancellation is not supported in this version. A pending sync call settles when the worker replies, the server deadline expires (`ACTION_TIMEOUT`), the worker disconnects (`WORKER_DISCONNECTED`), the bound scope changes (`REQUEST_SUPERSEDED`), or the connection drops (`CONNECTION_FAILED`).
 
 ---
 
@@ -250,13 +206,10 @@ interface ActionContext {
    */
   readonly execId: number;
   /**
-   * Caller session claims projected through the action's schema `claims` list
-   * (`{ "claims": ["role", "tenant_id"] }`). Keys are session variable names —
-   * the same names `$session.<field>` resolves in authorization rules.
-   * Projected when each forward is encoded, so an `AuthRefresh` affects
-   * subsequent calls, not forwards already encoded. A claim
-   * absent from the caller's session is omitted, not `null`. `{}` when the
-   * action declares no `claims`.
+   * Caller session claims selected by the action's `claims` list.
+   * The names match `$session.<field>` in authorization rules. A refreshed
+   * token applies to later calls; an in-flight call keeps its original claims.
+   * Missing claims are omitted. The value is `{}` when no claims are selected.
    */
   readonly claims: Readonly<Record<string, JsonValue>>;
 }
@@ -270,39 +223,7 @@ Worker-side cancellation is not part of this version: a caller timeout or discon
 
 ## Authorization
 
-Action rules live in `authorization.json` in a top-level `"actions"` array parallel to `"store"`:
-
-```json
-{
-  "namespaces": [ ... ],
-  "store": [ ... ],
-  "actions": [
-    {
-      "action": "checkout",
-      "invoke": { "$session.role": { "eq": "member" } },
-      "register": { "$session.role": { "eq": "worker" } }
-    },
-    {
-      "action": "player_move",
-      "invoke": true,
-      "register": { "$session.role": { "eq": "game_server" } }
-    },
-    { "action": "*", "invoke": false, "register": false }
-  ]
-}
-```
-
-| Key | Controls |
-|---|---|
-| `action` | Action name, or `*` for a catch-all fallback rule. |
-| `invoke` | Who may call the action. Evaluated against `$session`, `$namespace`, and `$value` (the params payload) before the call is accepted. |
-| `register` | Who may register a handler for the action via `ActionRegister`. |
-
-- Rules are fail-closed. When `authorization.json` is omitted, the playground defaults allow `invoke` on `"*"` and deny `register`; running a worker requires explicit authorization rules.
-- Denials return `PERMISSION_DENIED`.
-- A "worker role" is a mapped `$session` claim (see `authentication.session.claims`); there is no separate role system.
-
----
+The action's scope determines which namespace rules apply. `invoke` rules authorize clients to call an action, while `register` rules authorize workers to handle it. See [Authorization](./authorization.md) for rule syntax and defaults.
 
 ## Error Handling & Timeouts
 
@@ -319,10 +240,10 @@ Action rules live in `authorization.json` in a top-level `"actions"` array paral
 
 ### Timeout Semantics
 
-- The server owns the deadline: 10000ms default; `timeoutMs` may only shorten it.
-- On expiry the caller rejects with `ACTION_TIMEOUT` and the pending entry is removed. The worker may still be executing — timeout means "no response received", not "not executed".
+- Client-side cancellation is not supported. A pending sync call settles when the worker replies, the server deadline expires (`ACTION_TIMEOUT`), the worker disconnects (`WORKER_DISCONNECTED`), the bound scope changes (`REQUEST_SUPERSEDED`), or the connection drops (`CONNECTION_FAILED`).
+- The server owns the deadline: 10000ms default; `timeoutMs` may only shorten it. On expiry the caller rejects with `ACTION_TIMEOUT` and the pending entry is removed. The worker may still be executing; timeout means no response arrived, not that the action did not run.
 - The SDK-local `TIMEOUT` applies only when the transport stalls before any server response arrives.
-- **The SDK never auto-retries action calls**, regardless of error category: a retried call may execute twice. Retry policy is an application decision.
+- See [Error Handling → Retry Policy](./error-handling.md#retry-policy) for action call retry behavior.
 
 ### Raising Worker Errors
 
@@ -349,45 +270,7 @@ An unhandled handler exception surfaces to the caller as `INTERNAL_ERROR` with a
 
 ---
 
-## Framework Integration (React)
-
-The `@zyncbase/react` package provides a unified `useAction` hook for both synchronous and asynchronous actions, following the same `{ data, loading, error }` convention as the other hooks:
-
-```tsx
-import { useAction } from '@zyncbase/react';
-
-// 1. Asynchronous Action (e.g. high-frequency game input)
-function DirectionPad() {
-  const { execute: move } = useAction('player_move');
-
-  return (
-    <button onClick={() => move({ direction: 'up', seq: 1 })}>
-      Up
-    </button>
-  );
-}
-
-// 2. Synchronous Action (e.g. backend-enforced checkout)
-function CheckoutButton({ cartId }: { cartId: string }) {
-  const { execute: checkout, loading, error, data } = useAction('checkout');
-
-  return (
-    <div>
-      <button disabled={loading} onClick={() => checkout({ cart_id: cartId })}>
-        {loading ? 'Processing...' : 'Pay Now'}
-      </button>
-      {error && <p className="error">{error.message}</p>}
-      {data && <p className="success">Order #{data.order_id} confirmed!</p>}
-    </div>
-  );
-}
-```
-
-- `execute` always returns the call's own promise. Async actions resolve to `void`; sync results are validated by the server and exposed as `unknown` by the SDK because action schemas arrive at runtime.
-- `loading` and `error` reflect the most recent `execute` call; concurrent calls do not cancel each other.
-- Errors are `ZyncBaseError` instances and are never auto-retried.
-
----
+React action hooks are documented in [React API](./react-api.md).
 
 ## Limits
 

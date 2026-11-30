@@ -3,6 +3,7 @@
 		"sdk/*"
 	],
 	"scripts": {
+		"specs:check": "bun scripts/check-specs.js",
 		"demo:game": "bun run --filter @zyncbase/client build && zig build -Doptimize=ReleaseFast && bun run demo:game:dev",
 		"demo:game:dev": "bun examples/cordon-off/dev.ts",
 		"demo:game:build": "bun run generate:check && bun run typecheck:examples && bun run --filter @zyncbase/client build && bun examples/cordon-off/build.ts",

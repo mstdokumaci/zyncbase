@@ -87,7 +87,7 @@ Conditional writes and atomic increments reuse the writer transaction and the sa
 - Delete SQL shape: `DELETE ... WHERE id = ? AND namespace_id = ? [AND auth] [AND if] RETURNING <cols>`.
 - A zero-row write is classified by probing the writer's own SQL view, in this order: existence, auth/read guard, client precondition, then increment bounds. Auth is classified first so a client cannot use `if` as a value oracle.
 - A rejected operation affects no row, pushes no change-queue entry, and is reported per operation. In the coalesced flush path the transaction continues and other operations commit; in an explicit batch the first rejection aborts the transaction and `batchIndex` identifies it.
-- Increment eligibility is validated before enqueue: integer storage, no `enum`, not in a unique constraint, non-zero delta. Unique constraint indexes are relative to `userFields()`, not global field indexes.
+- The increment path maps the eligibility rules in the [Store API](../api-design/store-api.md) to schema indexes before enqueue. Unique constraint indexes are relative to `userFields()`, not global field indexes.
 - Conditional writes do not add a version column and do not change last-write-wins for unconditional writes.
 
 ## Invariants
@@ -115,6 +115,8 @@ Conditional writes and atomic increments reuse the writer transaction and the sa
 | Memory-mapped I/O | 256 MB | Reduces syscall overhead for reads (`mmap_size = 268435456`). |
 
 ### Checkpoint Management
+
+Long-lived readers can pin WAL frames and stall checkpoint progress, which lets the WAL grow and slows reads. The checkpoint worker watches WAL size and elapsed time, then escalates to a full checkpoint when a passive checkpoint makes little progress.
 
 | Property | Value | Notes |
 |----------|-------|-------|

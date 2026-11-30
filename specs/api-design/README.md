@@ -1,13 +1,13 @@
 # ZyncBase API Design Specifications
 
-This directory contains the core API design specifications for the ZyncBase SDK and Server.
+This directory documents the public SDK and configuration contracts for developers using ZyncBase.
 
 ## API Categories
 
 ZyncBase's API is divided into three primary namespaces to separate persistent state, ephemeral peer awareness, and backend-enforced business logic.
 
 ### 1. Store API ([store-api.md](./store-api.md))
-For durable, synchronized data. Everything in the Store API is validated against your schema, persisted to SQLite, and syncs across clients.
+For durable, synchronized data. Store values are validated against your schema and sent to subscribed clients.
 - **CRUD Operations**: Get, Set, and Remove data by path.
 - **Conditional Writes & Increments**: Compare-and-set writes with `if`, and atomic integer field updates with `store.increment`.
 - **Query API**: Filter, sort, and search through data.
@@ -19,7 +19,7 @@ For ephemeral, transient user awareness (cursors, typing indicators). Data is ke
 - **Methods**: Set, Get, and Subscribe to user presence.
 
 ### 3. Actions API ([actions-api.md](./actions-api.md))
-For backend-enforced business logic and ephemeral upstream streaming. Routes schema-validated messages from clients to backend workers without touching SQLite or leaking data to peers.
+For private calls and streams between clients and backend workers. Action messages are schema-validated and remain separate from peer-visible presence.
 - **Methods**: `client.actions.call` (Client) and `server.actions.handle` (Worker).
 - **Execution Tiers**: Inherent sync RPC vs. async streaming derived from `schema.json`.
 - **Namespace Scope**: Per-action `scope` binds to the store (default) or presence scope.
@@ -40,19 +40,22 @@ SDK client lifecycle:
 - Namespace switching at runtime
 - Event listeners and connection status
 
-### Configuration ([configuration.md](./configuration.md))
-Complete guide to server configuration, including:
-- Server settings (port, host, security)
-- Schema definitions and migrations
-- Authorization rules (`authorization.json`)
-- Namespaces and multi-tenancy
+### Configuration Files
+
+- [Server Configuration](./configuration.md) — `zyncbase-config.json` and environment variables.
+- [Schema](./schema.md) — `schema.json` declarations.
+- [Authorization](./authorization.md) — `authorization.json` rules.
+- [Schema Migrations](./schema-migrations.md) — Developer-written data migrations.
+
+### Server Configuration ([configuration.md](./configuration.md))
+Runtime settings, authentication setup, environment variables, and configuration paths.
 
 ## Error Handling ([error-handling.md](./error-handling.md))
 - `ZyncBaseError` interface and error codes
 - Error propagation model (try/catch vs events)
 - Write failure reporting
-- Auto-retry summary
+- Error categories, public codes, and retry policy
 
 ---
 
-**Note**: These documents are the source of truth for SDK implementation and server behavior. For installation and getting started guides, refer to the main repository documentation.
+These documents describe behavior visible to SDK users and application developers.

@@ -1,12 +1,12 @@
 # Presence API Reference
 
-The Presence API tracks ephemeral state in real-time. Presence data is typed against the `presence` schema defined in `schema.json`, stored in-memory only, and never persisted to SQLite.
+The Presence API tracks short-lived state in real time. Presence data follows the `presence` declarations in [`schema.json`](./schema.md) and is not part of durable store data.
 
 Two tiers of presence state exist:
 - **User state** (`presence.user` fields): one record per user per namespace, merged across that user's connections, cleaned up when the last connection for that user in the namespace leaves.
 - **Shared state** (`presence.shared` fields): one record per namespace, writable by any authorized user, persists until all users leave (with a 5-second grace period for reconnects).
 
-Presence methods run in a presence scope. The SDK requests it when the first presence call (or presence-scoped action) is made on a connected session, and every presence call waits for it; `client.setPresenceNamespace(namespace)` requests it immediately and resolves once the server has resolved the namespace string and returned the internal `users.id` as bin16. A session that never uses presence never requests the scope, so a store-only app needs no `presenceRead` grant. When the namespace denies presence, the presence call rejects with `NAMESPACE_UNAUTHORIZED` and the session stays connected. Calling presence methods before the session is connected fails with `CONNECTION_FAILED`.
+Presence methods run in a presence scope. The SDK requests presence access when the first presence call or presence-scoped action runs. `client.setPresenceNamespace(namespace)` requests access immediately. A store-only app does not need a `presenceRead` grant. If access is denied, the call rejects with `NAMESPACE_UNAUTHORIZED` and the connection stays open. Calling presence methods before connecting rejects with `CONNECTION_FAILED`.
 
 ## Table of Contents
 1. [Schema Definition](#schema-definition)
@@ -30,46 +30,7 @@ Presence methods run in a presence scope. The SDK requests it when the first pre
 
 ## Schema Definition
 
-Presence fields are defined in `schema.json` under the top-level `presence` key, parallel to `store`:
-
-```json
-{
-  "version": "1.0.0",
-  "store": { ... },
-  "presence": {
-    "user": {
-      "cursor": {
-        "type": "object",
-        "fields": {
-          "x": { "type": "number" },
-          "y": { "type": "number" }
-        }
-      },
-      "status": { "type": "string", "enum": ["active", "idle", "away"] },
-      "typing": { "type": "boolean" },
-      "name":   { "type": "string", "maxLength": 64 },
-      "color":  { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
-    },
-    "shared": {
-      "slide":   { "type": "integer", "minimum": 0 },
-      "playing": { "type": "boolean" }
-    }
-  }
-}
-```
-
-> [!NOTE]
-> **Implicit schema**: If the `presence` key is omitted from `schema.json`, the server synthesizes a minimal default: `{ "user": { "status": { "type": "string", "enum": ["active", "idle", "away"] } }, "shared": {} }`. Presence is always usable — `presence.set({ status: "active" })` works immediately without any schema configuration. Defining an explicit `presence` section is recommended for applications with custom fields (cursor positions, typing indicators, etc.).
-
-**Nesting**: Arbitrary depth of object nesting is supported. `cursor: { x, y }` is flattened to `cursor__x` and `cursor__y` on the wire — the same `__` convention as the store. A hard limit of 500 flat fields is enforced per presence tier. Developers always work with nested objects; the SDK handles flattening and unflattening transparently.
-
-**Field constraints**: All standard schema constraints apply — `enum`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`. Unknown field indices in a `PresenceSet` or `PresenceSetShared` message are rejected with `SCHEMA_VALIDATION_FAILED`.
-
-**Required**: Presence fields are never required. Both tiers use merge semantics — any subset of fields can be sent at any time.
-
-**`presence.shared` may be omitted**: If your application has no room-level shared state, omit the `shared` section. Only user presence is active.
-
----
+Declare user and shared presence fields in `schema.json`. The SDK validates payloads against those declarations. See [Schema](./schema.md) for field types and limits.
 
 ## User Presence Methods
 
@@ -250,64 +211,15 @@ const client = createClient({
 
 ## Authorization
 
-Defined in `authorization.json` under each namespace pattern:
-
-```json
-{
-  "namespaces": [
-    {
-      "pattern": "workspace:*",
-      "storeFilter":        true,
-      "presenceRead":        { "$session.userId": "isNotNull" },
-      "presenceWrite":       { "$session.userId": "isNotNull" },
-      "presenceSharedWrite": { "$session.role":   { "in": ["host", "presenter"] } }
-    }
-  ],
-  "store": []
-}
-```
-
-| Rule | Controls |
-|---|---|
-| `presenceRead` | Who can enter this namespace's presence scope: required for every presence call and presence-scoped action |
-| `presenceWrite` | Who can call `presence.set()` and `presence.remove()` |
-| `presenceSharedWrite` | Who can call `presence.setShared()` |
-
-**`$data` in rules**: The incoming field values are exposed as `$data` in both `presenceWrite` and `presenceSharedWrite` rules, enabling content-gated authorization:
-
-```json
-"presenceSharedWrite": { "$data.slide": { "gte": 0 } }
-```
-
-All three rules accept `true` (open to all with presence scope), `false` (closed), or a RAM-only predicate over `$session`, `$namespace`, and `$data`.
-
-**`presenceSharedWrite` default**: When omitted, defaults to the same value as `presenceWrite` — if you can write user presence, you can write shared state, unless explicitly restricted.
-
----
+Presence calls require access to the selected presence namespace. `presenceRead` controls namespace admission, `presenceWrite` controls `set()` and `remove()`, and `presenceSharedWrite` controls `setShared()`. Their syntax, variables, and defaults are defined in [Authorization](./authorization.md).
 
 ## Use Cases & Examples
 
 ### Collaborative Editor — Cursors and Status
 
-```typescript
-// schema.json
-{
-  "presence": {
-    "user": {
-      "cursor": {
-        "type": "object",
-        "fields": {
-          "x": { "type": "number" },
-          "y": { "type": "number" }
-        }
-      },
-      "name":   { "type": "string", "maxLength": 64 },
-      "color":  { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
-      "status": { "type": "string", "enum": ["active", "idle"] }
-    }
-  }
-}
+Fields used in this example are declared in [schema.json](./schema.md).
 
+```typescript
 // Client
 document.addEventListener('mousemove', (e) => {
   client.presence.set({ cursor: { x: e.clientX, y: e.clientY } })
@@ -332,33 +244,9 @@ input.addEventListener('input', () => {
 
 ### Presentation — Shared Slide Navigation
 
+Declare the shared fields in [schema.json](./schema.md) and restrict writes in [authorization.json](./authorization.md).
+
 ```typescript
-// schema.json
-{
-  "presence": {
-    "user": {
-      "name": { "type": "string", "maxLength": 64 }
-    },
-    "shared": {
-      "slide": { "type": "integer", "minimum": 0 }
-    }
-  }
-}
-
-// authorization.json — only hosts can advance the slide
-{
-  "namespaces": [
-    {
-      "pattern": "presentation:*",
-      "storeFilter":        true,
-      "presenceRead":        true,
-      "presenceWrite":       { "$session.userId": "isNotNull" },
-      "presenceSharedWrite": { "$session.role": { "eq": "host" } }
-    }
-  ],
-  "store": []
-}
-
 // Host client
 nextBtn.addEventListener('click', () => {
   const current = client.presence.getShared()?.slide ?? 0
@@ -373,20 +261,9 @@ client.presence.subscribeShared((shared) => {
 
 ### Co-Watch Video Sync
 
-```typescript
-// schema.json
-{
-  "presence": {
-    "user": {
-      "name": { "type": "string", "maxLength": 64 }
-    },
-    "shared": {
-      "playing":   { "type": "boolean" },
-      "timestamp": { "type": "number" }
-    }
-  }
-}
+Declare the shared fields in [schema.json](./schema.md).
 
+```typescript
 // Any authorized user can control playback
 video.addEventListener('play', () => {
   client.presence.setShared({ playing: true, timestamp: video.currentTime })
@@ -426,6 +303,6 @@ client.presence.subscribeShared(({ playing, timestamp }) => {
 
 ## Related Specifications
 - [Store API Reference](./store-api.md) — For persistent state management
-- [Configuration](./configuration.md) — Defining presence and store schemas in `schema.json`
-- [Authorization](./configuration.md#authorizationjson) — Presence auth rules in `authorization.json`
+- [Schema](./schema.md) — Presence and store declarations in `schema.json`
+- [Authorization](./authorization.md) — Presence auth rules in `authorization.json`
 - [Error Handling](./error-handling.md) — Error types and handling strategies

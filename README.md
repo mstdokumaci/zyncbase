@@ -1,42 +1,44 @@
 # ZyncBase
 
-Realtime database with filtered subscriptions, presence, actions, and Yjs — on
-infrastructure you control. Built in Zig on uWebSockets, SQLite WAL, and a
-compact MessagePack protocol.
+**One binary. One SQLite file. Every realtime primitive your app needs.**
 
-**Status:** early development. Single-node by design. No automatic failover or
-multi-node replication. APIs may change; validate against your workload before
-production.
+ZyncBase replaces the patchwork of managed services — a database, a WebSocket
+relay, a presence service, a CRDT server — with a single self-hosted process.
+Define your schema in JSON, declare your authorization rules, and get live
+queries, presence, server actions, and Yjs collaboration over one connection.
 
-## Why ZyncBase
+> **Status:** pre-release — single-node, no automatic failover. The core
+> primitives are tested (unit, E2E, stress, crash recovery, sanitizers) and the
+> API is stabilizing. Validate against your workload before production use.
 
-- **Predictable self-hosted cost.** One SQLite database on a server you control;
-  no per-read/per-write billing and no managed-service lock-in.
-- **Filtered fanout, not raw broadcast.** Live queries run on the server, so a
-  write only reaches matching subscribers.
-- **One stack for realtime primitives.** Store, presence, actions, atomic
-  batches, Yjs collaboration, and React bindings in one client SDK.
-- **Density.** The reference run handled 50,000 concurrent clients on about
-  2.8–2.9 cores and 1.09–1.22 GB RSS.
-- **Documented single-node operations.** Online snapshots, restore drills,
-  Litestream replication, migrations, and durability modes are covered.
+## At a glance
 
-Managed realtime services are the better default when you need zero-ops, global
-edge, or automatic failover. ZyncBase targets the other case: you want the
-realtime layer to be a file on a server you control, with predictable cost.
+- **50,000 concurrent clients** on ~3 cores and ~1.2 GB RAM ([benchmark details](benchmark/README.md))
+- **Filtered fanout** — live queries run on the server; a write only reaches subscribers whose filter matches
+- **Store + Presence + Actions + Yjs** in one SDK, one connection, one schema
+- **SQLite WAL** persistence — your data is a file you can backup, restore, replicate with Litestream, and inspect with any SQLite tool
+- **Declarative security** — JSON authorization rules with `$session`, `$doc`, and `$namespace` variables; no custom code in the database
+- **TypeScript-first** — generated types from schema, React 19 hooks, optimistic writes with pending markers
 
-## Features
+## How it works
 
-| | |
-|---|---|
-| **Store** | Path-based documents, filtered live subscriptions, atomic batches |
-| **Presence** | User and shared presence, awareness for collaborative editors |
-| **Actions** | Server-side actions with schema-typed parameters and results |
-| **Yjs** | CRDT provider, snapshots, compaction, awareness mirroring |
-| **Auth** | JWT sessions, scoped namespaces, authorization rules |
-| **Schema** | Strict validation, generated TypeScript types, migrations |
-| **Transport** | MessagePack over uWebSockets; SQLite WAL persistence |
-| **SDK** | TypeScript client, React 19 bindings, Yjs provider |
+```
+┌──────────────────────────────────────────────────────────┐
+│  TypeScript SDK          React Hooks       Yjs Provider  │
+│  store · presence · actions · subscribe · listen         │
+└──────────────────────────┬───────────────────────────────┘
+                           │ MessagePack over WebSocket
+┌──────────────────────────▼───────────────────────────────┐
+│  ZyncBase Server (Zig)                                   │
+│  ┌────────────┐ ┌──────────────┐ ┌────────────────────┐  │
+│  │ uWebSockets│ │ Subscription │ │ Auth / Authz       │  │
+│  │ reactors   │ │ engine       │ │ (JWT + JSON rules) │  │
+│  └────────────┘ └──────────────┘ └────────────────────┘  │
+│  ┌────────────────────────────────────────────────────┐  │
+│  │ SQLite WAL — single-writer, concurrent readers     │  │
+│  └────────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────────┘
+```
 
 ## Quick start
 
@@ -44,23 +46,16 @@ Prerequisites: Zig 0.16, Bun, and OpenSSL. See [BUILD.md](BUILD.md).
 
 ```sh
 bun install
-bun run demo:game        # builds the SDK and server, then opens localhost:8080
+bun run demo:game        # builds everything, opens localhost:8080
 ```
 
-Other demos:
-
-```sh
-bun run demo:quorum
-bun run demo:verso
-```
-
-Use the TypeScript SDK directly against your own server (default port 3000).
-The server needs `authentication.ticket` and `authentication.anonymous.enabled`;
-the demos issue their own scoped tokens and apply their own authorization.
+Or install the SDK in your own project:
 
 ```sh
 bun add @zyncbase/client
 ```
+
+### Subscribe to live data
 
 ```ts
 import { createClient } from "@zyncbase/client";
@@ -71,39 +66,107 @@ const client = createClient({
 });
 
 await client.connect();
-await client.store.set("users.alice.name", "Alice");
-const name = await client.store.get("users.alice.name");
+
+// Live subscription — callback fires on every matching change
+await client.store.subscribe("tasks", {
+	where: { status: { eq: "active" } },
+	orderBy: [{ created_at: "desc" }],
+	limit: 50,
+}, (tasks, { pending }) => {
+	renderTaskList(tasks, pending);
+});
+
+// Atomic write — subscribers see it immediately (optimistic), then on commit
+await client.store.set("tasks.t1.status", "done");
+```
+
+### Track who's online
+
+```ts
+await client.presence.set({ cursor: { x: 100, y: 200 }, status: "active" });
+
+await client.presence.subscribe((users) => {
+	users.forEach((u) => renderCursor(u.userId, u.data.cursor));
+});
+```
+
+### Call server actions
+
+```ts
+// Client
+const result = await client.actions.call("checkout", { cart_id: "cart_1" });
+
+// Worker (a backend client with the 'register' grant)
+await server.actions.handle("checkout", async (ctx, params) => {
+	await server.store.increment(["users", ctx.userId, "coins"], -100, {
+		if: { coins: { gte: 100 } },
+	});
+	return { order_id: server.utils.id(), remaining_coins: 900 };
+});
+```
+
+### Use React hooks
+
+```tsx
+import { useQuery, useListen, usePresence } from "@zyncbase/client/react";
+
+function Tasks() {
+	const { data, isLoading } = useQuery("tasks", { where: { done: false } });
+	const title = useListen("projects.p1.name");
+	const { peers, publish } = usePresence();
+	// ...
+}
 ```
 
 See [sdk/typescript/README.md](sdk/typescript/README.md) for typed schemas,
-React bindings, and Yjs.
+Yjs integration, and the full API.
 
 ## Examples
 
-- [Cordon Off](examples/cordon-off/README.md) — a multiplayer territory game:
-  browser actions, a Bun simulation, and two independently sized chunk-table
-  subscriptions.
-- [Quorum](examples/quorum/README.md) — a live decision room with presence,
+Each example is a complete app you can run locally in under a minute.
+
+- **[Cordon Off](examples/cordon-off/README.md)** — a multiplayer territory
+  game: browser actions, a Bun simulation, and two independently sized
+  chunk-table subscriptions.
+- **[Quorum](examples/quorum/README.md)** — a live decision room with presence,
   private vote budgets, and an atomic reveal, built with the React bindings.
-- [Verso](examples/verso/README.md) — a Notion-like workspace with Yjs editing,
-  page history, and presence carets.
+- **[Verso](examples/verso/README.md)** — a Notion-like workspace with Yjs
+  editing, page history, and presence carets.
+
+```sh
+bun run demo:game         # multiplayer territory game
+bun run demo:quorum       # live decision room
+bun run demo:verso        # collaborative editor
+```
+
+## Features
+
+| | |
+|---|---|
+| **Store** | Path-based documents, filtered live subscriptions, conditional writes, atomic increments, batches of up to 500 ops |
+| **Presence** | Per-user and shared namespace state, schema-validated, ~60fps throttled, auto-cleanup on disconnect |
+| **Actions** | Sync RPC and async streams to backend workers, schema-typed params and results, round-robin routing |
+| **Yjs** | CRDT provider with chunked persistence, snapshots, compaction, and awareness ↔ presence mirroring |
+| **Auth** | JWT validation (HMAC, RSA, ECDSA, JWKS), short-lived tickets, session claim projection, anonymous access |
+| **Authorization** | Declarative JSON rules — namespace, collection, and action scoping with `$session`, `$doc`, `$value`, `$namespace` |
+| **Schema** | Strict validation, references with cascade/restrict/set\_null, unique constraints, generated TypeScript types, startup migrations |
+| **Transport** | MessagePack over uWebSockets; binary WebSocket; integer-routed fields for compact payloads |
+| **Ops** | Online backup, verify, restore with safety copy; Litestream WAL replication; `/health` and `/stats` endpoints |
 
 ## Performance
 
 Reference run on a 12-logical-CPU host:
 
-- **50k clients, 5 namespaces:** ~2.8–2.9 cores, ~1.09–1.22 GB RSS, 10.5M store
-  fanout messages at ~5.0–5.1M messages/s, ~0.79–0.88M presence messages,
-  client-observed store p99 0.73–1.06 s during the burst.
-- **100k clients, 10 namespaces:** completes, but the event loops approach
-  saturation; store create p99 rises to 1.85–2.04 s and the update p99 reaches
-  2.20–2.73 s (maxima 2.27–2.78 s). This is a stress result, not the recommended
-  operating point.
-- **Caveat:** these are synchronized-burst numbers, not sustained throughput or
-  steady-state p99. 100k here is ten namespaces of 10k clients, not one
-  100k-subscriber namespace.
+| Scenario | CPU | Memory | Throughput | Store p99 |
+|---|---|---|---|---|
+| **50k clients, 5 namespaces** | ~2.8–2.9 cores | ~1.09–1.22 GB | ~5.0–5.1M fanout msg/s | 0.73–1.06 s |
+| **100k clients, 10 namespaces** | approaches saturation | — | — | 1.85–2.73 s |
 
-Methodology, isolation checks, and caveats: [benchmark/README.md](benchmark/README.md).
+**Caveat:** these are synchronized-burst numbers, not sustained throughput or
+steady-state p99. The 100k result is ten namespaces of 10k clients, not one
+100k-subscriber namespace.
+
+Methodology and isolation checks: [benchmark/README.md](benchmark/README.md).
 
 ## Production
 
@@ -119,22 +182,26 @@ Single-node operation is documented in [OPERATIONS.md](OPERATIONS.md):
 multi-node replication are not. Plan for manual recovery or add external
 automation.
 
-## Fit
+## When to use ZyncBase
 
 **Good fit**
 
-- Self-hosted SaaS, internal tools, community apps, and on-prem deployments.
-- Multiplayer games, live decision rooms, collaborative editors, and presence-heavy
-  apps.
-- Teams that value data ownership, predictable cost, and SQLite operations.
+- Internal tools, multiplayer games, live decision rooms, collaborative editors,
+  and presence-heavy apps.
+- Self-hosted SaaS, community apps, and on-prem deployments where you need data
+  ownership and predictable cost.
 - Workloads up to roughly 50k concurrent clients per node.
 
-**Not yet**
+**Use a managed service instead when you need**
 
-- Global multi-region or automatic failover requirements.
-- Zero-ops managed-service expectations.
-- Large single-namespace fanout: the measured 100k is ten namespaces of 10k
-  clients, not one namespace with 100k subscribers.
+- Global multi-region or automatic failover.
+- Zero-ops with no server to maintain.
+- Offline-first synchronization.
+
+Managed realtime services (Firebase, Supabase, Convex, Liveblocks) are the
+better default when you need zero-ops or global edge. ZyncBase targets the
+other case: you want the realtime layer to be a file on a server you control,
+with predictable cost and no per-operation billing.
 
 ## Documentation
 
