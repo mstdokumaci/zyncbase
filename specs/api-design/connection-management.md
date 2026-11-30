@@ -85,14 +85,7 @@ const client = createClient({
 
 ### `client.connect()`
 
-Initiates the connection sequence:
-1. **Ticket exchange** (HTTP POST `/auth/ticket`) — obtains a single-use ticket from the external JWT
-2. **WebSocket upgrade** (`GET /ws?ticket=...`) — opens the WebSocket connection
-3. **`SchemaSync` push** — the server sends a `SchemaSync` message with table and field arrays; the SDK builds its integer routing dictionary from this payload (per ADR-009)
-4. **Scope resolution** — the SDK sends the store namespace selection; the server resolves the namespace and internal `users.id`. The presence scope is requested later, by the first presence call or presence-scoped action ([Presence API](./presence-api.md)), so a store-only app needs no presence authorization.
-5. **Recovery** — the SDK replays the application's store subscriptions, presence subscriptions, and action registrations; replaying presence subscriptions or presence-scoped registrations requests the presence scope again
-
-The SDK waits for all five steps before resolving the `connect()` promise, so a resolved promise means the client is fully restored. The store scope acknowledgement installs the canonical internal user UUID before replay begins.
+`connect()` authenticates the client, opens the connection, loads the schema, enters the store namespace, and restores subscriptions and action handlers. The promise resolves after that state is ready. Presence access is requested when the application first uses presence or registers a presence-scoped action, so store-only applications do not need presence permissions.
 
 ```typescript
 await client.connect()
@@ -221,7 +214,7 @@ client.on('tokenExpired', async () => {
 | `synced` | `() => void` | Subscriptions and action registrations fully replayed; the client is safe to use |
 | `disconnected` | `(detail: DisconnectDetail) => void` | Connection closed. `detail` says why and whether reconnecting is worthwhile |
 | `reconnecting` | `(attempt: number, delayMs: number) => void` | Attempting to reconnect after unexpected disconnect |
-| `schemaChange` | `(detail: SchemaChangeDetail) => void` | The server pushed a schema whose dictionaries or version differ from the active ones; the SDK re-applied `SchemaSync` in place. Subscriptions and requests continue against the new dictionary without interruption. `detail` is `{ previousVersion, version }`; a higher major version means the data shape broke, so an app built against the old schema should reload |
+| `schemaChange` | `(detail: SchemaChangeDetail) => void` | The server schema changed while the client was connected. Subscriptions and requests continue with the new schema. `detail` is `{ previousVersion, version }`; reload the app when the major version changes. |
 | `error` | `(error: ZyncBaseError) => void` | Connection, subscription, systemic writer/storage, or tracked write error |
 | `tokenExpired` | `() => void` | Session token expired. Emitted while the connection is still open, so the token can be refreshed in place. Rejects no pending request |
 | `statusChange` | `(status, detail) => void` | Fired on any state transition (see below) |
@@ -246,7 +239,7 @@ client.on('disconnected', (detail) => {
 
 `code` is always set.
 
-`retryable` states whether the SDK reconnects on the normal backoff. It does not promise the condition is resolved: a retryable close can recur if its cause is unchanged, and reconnecting after `BACKPRESSURE_LIMIT` in particular replays the same subscriptions that produced it.
+After `BACKPRESSURE_LIMIT`, the SDK reconnects with the active subscriptions. Reduce subscription fan-out if the close recurs. See [Error Handling](./error-handling.md#disconnect-codes) for the retry behavior of each disconnect code.
 
 Two behaviors follow:
 
@@ -281,7 +274,7 @@ client.status // 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
 
 ### `client.schemaVersion`
 
-The server's `schema.json` version from the latest `SchemaSync`, or `null` before the first connection:
+The active server schema version, or `null` before the first connection:
 
 ```typescript
 import { schemaVersion } from "./zyncbase-schema"; // generated
@@ -406,8 +399,6 @@ client.on('tokenExpired', async () => {
 
 **Parameters:** `token` (string) — new external JWT  
 **Returns:** `Promise<void>`
-
-Under the hood, this sends an `AuthRefresh` wire message.
 
 ---
 

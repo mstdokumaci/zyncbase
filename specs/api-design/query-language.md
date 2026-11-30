@@ -1,72 +1,20 @@
 # ZyncBase Query Language Reference
 
-Complete reference for ZyncBase's Prisma-inspired query language used in `client.store.query()` and `client.store.subscribe()`.
+`client.store.query()` and `client.store.subscribe()` use the same filter and sort syntax. This document defines their operators, conditions, ordering, and pagination.
 
 ---
 
 ## Table of Contents
 
-1. [Design Philosophy](#design-philosophy)
-2. [Query Operators](#query-operators)
-3. [Combining Conditions](#combining-conditions)
-4. [Sorting](#sorting)
-5. [Pagination](#pagination)
-6. [Examples](#examples)
-
----
-
-## Design Philosophy
-
-ZyncBase's query language is inspired by Prisma with improvements:
-
-- **Prisma-inspired syntax** - TypeScript-first, clean, no prefixes
-- **Implicit AND** - All root-level conditions combined with AND (most common case)
-- **Explicit `or`** - Use `or` key for OR conditions
-- **Short operator names** - `eq`, `gte` (not `equals`, `greaterThanOrEqual`)
-- **Consistent lowercase** - All operators and keywords in lowercase
-- **Standard SQL terms** - `limit` (not `take`)
-- **Cursor-based pagination** - Use `after` for stable real-time navigation
-
-### Why Prisma-inspired?
-
-We evaluated MongoDB, GraphQL/Hasura, Prisma, and custom approaches. We chose Prisma-inspired syntax because:
-
-1. **TypeScript-first** - Matches our target audience (modern web developers)
-2. **Clean syntax** - No `$` or `_` prefixes that feel like workarounds
-3. **Growing adoption** - Developers are already learning Prisma
-4. **Well-designed** - Learned from MongoDB's mistakes over 15+ years
-
-### Our improvements over Prisma
-
-| Aspect | Prisma | ZyncBase | Why |
-|--------|--------|-----|-----|
-| AND operator | `AND: [...]` | Implicit at root | Simpler for common case |
-| OR operator | `OR: [...]` | `or: [...]` | Consistent lowercase |
-| Equality | `equals: value` | `eq: value` | Shorter, clearer |
-| Not equal | `not: value` | `ne: value` | Explicit operator |
-| Pagination | `take`/`skip` | `limit`/`after` | Standard SQL terms + Cursor |
-
-### Comparison with alternatives
-
-```typescript
-// MongoDB style
-{ $and: [{ age: { $gte: 18 } }, { status: { $eq: 'active' } }] }
-
-// GraphQL/Hasura style
-{ _and: [{ age: { _gte: 18 } }, { status: { _eq: 'active' } }] }
-
-// Prisma style
-{ AND: [{ age: { gte: 18 } }, { status: { equals: 'active' } }] }
-
-// ZyncBase style (implicit AND)
-{ age: { gte: 18 }, status: { eq: 'active' } }
-```
+1. [Query Operators](#query-operators)
+2. [Combining Conditions](#combining-conditions)
+3. [Sorting](#sorting)
+4. [Pagination](#pagination)
+5. [Examples](#examples)
 
 ---
 
 ## Query Operators
-
-> *Note: While developers define queries using these string-based field names, the SDK's internal dictionary mapping strictly transforms all string field references into dense integer `field_index` values over the wire for optimal execution performance.*
 
 ### Equality Operators
 
@@ -217,8 +165,6 @@ All conditions at the root level are automatically combined with AND:
 }
 ```
 
-This is the most common case, so we make it the default to keep queries clean.
-
 ---
 
 ### Explicit OR
@@ -238,6 +184,8 @@ Use the `or` key for OR conditions:
 ```
 
 The `or` key takes an array of condition objects.
+
+A query combines root-level AND conditions with one `or` array. Each array item is a single comparison. For more complex boolean logic, split the work across multiple queries.
 
 ---
 
@@ -272,26 +220,6 @@ Combine implicit AND with explicit OR for complex queries:
 ```
 
 ---
-
-### Multiple OR Groups
-
-You can have multiple conditions with OR groups:
-
-```typescript
-// age >= 18 AND (role = 'admin' OR role = 'editor') AND status = 'active'
-{
-  where: {
-    age: { gte: 18 },
-    status: { eq: 'active' },
-    or: [
-      { role: { eq: 'admin' } },
-      { role: { eq: 'editor' } }
-    ]
-  }
-}
-```
-
-**Note:** Currently, only one `or` key is supported at the root level. Each `or` branch must contain exactly one comparison; a branch with multiple fields or multiple operators cannot be represented by the wire's single flat OR group and is rejected by the SDK. For more complex boolean logic, consider restructuring your query or using multiple queries.
 
 ---
 
@@ -341,16 +269,16 @@ The server and SDK implement one ordering contract:
 | null/missing | always last | always last |
 | integer/real | numeric | reverse numeric |
 | boolean | `false`, then `true` | `true`, then `false` |
-| text | UTF-8 byte order (SQLite `BINARY`) | reverse byte order |
-| document/reference ID | packed 16-byte ID order | reverse packed order |
-
-No locale-aware or case-insensitive collation is provided. Array fields cannot be sorted and are rejected with an actionable error.
+| text | UTF-8 byte order | reverse byte order |
+| document/reference ID | ID order | reverse ID order |
 
 ---
 
 ## Pagination
 
-ZyncBase uses **cursor-based pagination** to ensure data consistency in real-time environments. Offset-based pagination is not supported as it causes skipped or duplicated items when data is inserted while a user is scrolling.
+Queries use cursor pagination. The opaque cursor keeps a page sequence stable while records change.
+
+The SDK reads `where`, `orderBy`, `limit`, and `after`. The filter and sort syntax is defined above; other option properties are ignored.
 
 ### Basic Pagination
 
@@ -360,6 +288,8 @@ ZyncBase uses **cursor-based pagination** to ensure data consistency in real-tim
   after: '...'    // Opaque token from previous nextCursor
 }
 ```
+
+`limit` must be an integer from 1 through 10,000. Without it, a query is capped at 10,000 rows; matching more rows fails with `RESPONSE_TOO_LARGE`. Responses also fail with that code when they exceed `security.maxQueryResponseSize` in [Server Configuration](./configuration.md#security-limits). A `where` clause may contain at most 64 conditions across its AND and OR parts. Each `in` or `notIn` operand may contain up to 1,024 values.
 
 ### Flow
 
