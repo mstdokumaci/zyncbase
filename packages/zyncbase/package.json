@@ -1,11 +1,11 @@
 {
 	"name": "zyncbase",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"description": "ZyncBase server launcher: downloads the matching native binary on first run.",
 	"license": "Apache-2.0",
 	"type": "module",
 	"bin": {
-		"zyncbase": "./bin/zyncbase.js"
+		"zyncbase": "bin/zyncbase.js"
 	},
 	"files": [
 		"bin",
