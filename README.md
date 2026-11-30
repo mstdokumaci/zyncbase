@@ -42,6 +42,26 @@ queries, presence, server actions, and Yjs collaboration over one connection.
 
 ## Quick start
 
+Create `zyncbase-config.json`. Anonymous access is off by default; this local-dev
+config enables it and declares the `tasks` collection used by the examples
+below:
+
+```json
+{
+	"authentication": { "anonymous": { "enabled": true } },
+	"schema": {
+		"version": "0.1.0",
+		"store": {
+			"tasks": {
+				"fields": {
+					"status": { "type": "string" }
+				}
+			}
+		}
+	}
+}
+```
+
 Run the server — the `zyncbase` launcher downloads the native binary for your
 platform on first run:
 
@@ -56,8 +76,8 @@ bun add @zyncbase/client
 ```
 
 Both packages are released together, so keep their versions aligned. See
-[configuration](specs/api-design/configuration.md) for `zyncbase-config.json`
-and `schema.json`, and [BUILD.md](BUILD.md) to build from source.
+[configuration](specs/api-design/configuration.md) for the full config and
+schema reference, and [BUILD.md](BUILD.md) to build from source.
 
 ### Subscribe to live data
 
