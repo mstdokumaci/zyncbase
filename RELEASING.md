@@ -17,8 +17,8 @@ publishes `zyncbase` and `@zyncbase/client` to npm with provenance.
 2. Tag the bump commit and push:
 
    ```bash
-   git tag v0.3.1
-   git push origin HEAD v0.3.1
+   git tag v0.3.2
+   git push origin HEAD v0.3.2
    ```
 
 3. The workflow runs `verify → build → release → publish-server / publish-sdk`.
