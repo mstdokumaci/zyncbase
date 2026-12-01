@@ -28,3 +28,9 @@ bunx zyncbase --config zyncbase.json
 
 Supported: macOS (arm64, x64) and Linux (arm64, x64). The release archives are
 unpacked with the system `unzip` (macOS) or `tar` (Linux).
+
+## License
+
+This launcher and the ZyncBase server binary it downloads are licensed under the
+[Functional Source License, Version 1.1, ALv2 Future License](https://fsl.software/)
+(FSL-1.1-ALv2). See [LICENSE](LICENSE).

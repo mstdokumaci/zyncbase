@@ -246,9 +246,9 @@ ZyncBase is licensed under the
   substitutes for it or provides substantially similar functionality, such as a
   hosted ZyncBase service.
 - **Every release becomes Apache 2.0** two years after it is published.
-- **TypeScript SDK** (`sdk/typescript/`) and **server launcher**
-  (`packages/zyncbase/`): **Apache License 2.0** — see
-  [sdk/typescript/LICENSE](sdk/typescript/LICENSE) and
-  [packages/zyncbase/LICENSE](packages/zyncbase/LICENSE).
+- The `zyncbase` npm launcher and the release binaries ship under the same
+  terms.
+- **TypeScript SDK** (`sdk/typescript/`): **Apache License 2.0** — see
+  [sdk/typescript/LICENSE](sdk/typescript/LICENSE).
 
 For full terms, see [LICENSE](LICENSE).
