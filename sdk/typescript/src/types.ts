@@ -20,7 +20,7 @@ export type Path = string | string[];
 
 /**
  * Permissive schema fallback: any collection, any field, any value.
- * Generated schema types (see `bunx @zyncbase/client generate`) satisfy it.
+ * Generated schema types (see `bunx -p @zyncbase/client zyncbase-generate`) satisfy it.
  */
 export type SchemaLike = Record<string, Record<string, unknown>>;
 

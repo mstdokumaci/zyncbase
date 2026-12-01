@@ -395,7 +395,7 @@ All methods accept both dot-notation strings and Arrays of strings. **The Array 
 
 ## Static Typing
 
-`createClient<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>(options)` binds the API to types generated from `schema.json` (`bunx @zyncbase/client generate --schema schema.json --out zyncbase-schema.ts`). The action and presence arguments are optional. With types bound:
+`createClient<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>(options)` binds the API to types generated from `schema.json` (`bunx -p @zyncbase/client zyncbase-generate --schema schema.json --out zyncbase-schema.ts`). The action and presence arguments are optional. With types bound:
 
 - `get`, `set`, `remove`, `listen` accept only declared paths — dot strings and three-segment tuples alike — with the field's declared value type.
 - `create` and `set` at document depth take the schema document shape; fields listed in `required` are mandatory.
