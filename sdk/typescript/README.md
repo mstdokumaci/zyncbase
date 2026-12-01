@@ -3,8 +3,11 @@
 TypeScript client for ZyncBase: realtime store access, subscriptions, presence, and actions over WebSocket.
 
 ```bash
-bun add @zyncbase/client
+bun add --exact @zyncbase/client
 ```
+
+Keep it on the same version as the `zyncbase` server package; both are released
+together.
 
 ## Quick start
 
@@ -26,8 +29,19 @@ const name = await client.store.get("users.alice.name");
 Generate types from the same `schema.json` the server boots with. Besides the types, the file exports `schemaVersion`, the schema version it was generated from; compare it with `client.schemaVersion` (or the `schemaChange` event's `{ previousVersion, version }`) to notice a server on a newer major version:
 
 ```bash
-# in a project that has @zyncbase/client installed (bunx resolves its local bin)
-bunx generate --schema path/to/schema.json --out src/zyncbase-schema.ts
+bunx -p @zyncbase/client zyncbase-generate --schema path/to/schema.json --out src/zyncbase-schema.ts
+```
+
+With `@zyncbase/client` installed, bunx runs your installed version, so the
+types match the SDK you ship. In `package.json` scripts, call the
+`zyncbase-generate` command directly:
+
+```json
+{
+	"scripts": {
+		"types": "zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts"
+	}
+}
 ```
 
 Then bind the client to it:
@@ -70,7 +84,7 @@ Generic helpers should be parameterized (`Store<S>`, `ZyncBaseClient<S>`) rather
 
 | When | Command |
 |---|---|
-| Schema changed | `bunx generate --schema ... --out ...`. Commit the generated file together with `schema.json` and any migration folder (`zyncbase migrate new`); the server applies the change at its next start |
+| Schema changed | `bunx -p @zyncbase/client zyncbase-generate --schema ... --out ...`. Commit the generated file together with `schema.json` and any migration folder (`zyncbase migrate new`); the server applies the change at its next start |
 | Local development | add `--watch` to regenerate on save |
 | CI | add `--check` — exits non-zero when the checked-in file is stale |
 

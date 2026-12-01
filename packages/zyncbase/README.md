@@ -6,16 +6,18 @@ Downloads the native binary matching this package's version on first run, verifi
 its checksum, caches it, and executes it with the arguments you pass. There is no
 `postinstall` script and no build step.
 
+Install it in the project that runs the server, together with `@zyncbase/client`;
+both are released at the same version:
+
 ```sh
-bunx zyncbase --help
+bun add --exact zyncbase @zyncbase/client
 bunx zyncbase --config zyncbase.json
 ```
 
-Or install it on the machine that runs the server:
+To try it without a project:
 
 ```sh
-bun add -d zyncbase
-bunx zyncbase --config zyncbase.json
+bunx zyncbase@latest --help
 ```
 
 ## Environment

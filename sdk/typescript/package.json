@@ -27,7 +27,7 @@
 		}
 	},
 	"bin": {
-		"generate": "./dist/cli/generate.js"
+		"zyncbase-generate": "./dist/cli/generate.js"
 	},
 	"keywords": [
 		"realtime",
