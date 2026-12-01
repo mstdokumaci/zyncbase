@@ -53,7 +53,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 
 - `SchemaLike` is the fallback for clients without generated aliases. It permits string paths, JSON values, and dynamic action and presence data.
 - Generic helpers should use the same schema parameters as the client they accept, such as `Store<S>` or `ZyncBaseClient<S, A, P>`.
-- Commit generated aliases with their schema. Run `bunx zyncbase-generate --check` in CI and `bunx zyncbase-generate --watch` during development. The server applies pending [schema migrations](./schema-migrations.md) when it starts with the new schema.
+- Commit generated aliases with their schema. Run `bunx -p @zyncbase/client zyncbase-generate --check` in CI and `bunx -p @zyncbase/client zyncbase-generate --watch` during development. The server applies pending [schema migrations](./schema-migrations.md) when it starts with the new schema.
 
 ## React Bindings
 
