@@ -1,4 +1,9 @@
-# ZyncBase
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/lockup-on-dark.svg">
+    <img alt="ZyncBase" src="assets/brand/lockup-on-light.svg" height="56">
+  </picture>
+</h1>
 
 **One binary. One SQLite file. Every realtime primitive your app needs.**
 
@@ -233,6 +238,7 @@ with predictable cost and no per-operation billing.
 | Try a complete app | [examples/](examples/) |
 | Understand the internals | [specs/README.md](specs/README.md) |
 | Contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Use the logo or the name | [assets/brand/README.md](assets/brand/README.md) |
 | Cut a release | [RELEASING.md](RELEASING.md) |
 
 ## License
