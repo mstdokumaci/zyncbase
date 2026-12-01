@@ -13,6 +13,7 @@ live core where they meet. Use the files in this folder as they are.
 | `favicon.svg` | Browser tabs. Follows the system light/dark setting. |
 | `favicon.ico`, `favicon-32.png` | Fallback favicons (16, 32, 48 px). |
 | `icon.svg` | Avatars and app icons: the crystal on a rounded Ink tile. |
+| `icon-128.png` | The icon as a PNG, for places that don't display SVG reliably, such as npm package READMEs. Show it at 64 px. |
 | `social-preview.svg`, `social-preview.png` | 1280 × 640 link preview. Upload the PNG under the repository's Settings → Social preview. |
 
 Favicon markup for a website:
