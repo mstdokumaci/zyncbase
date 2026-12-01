@@ -95,11 +95,13 @@ jobs:
         run: |
           mkdir -p dist
           cp release-out/bin/zyncbase dist/zyncbase-${{ matrix.suffix }}
+          # FSL defines its scope by the terms shipping with the Software.
+          cp LICENSE dist/LICENSE
           cd dist
           if [[ "${{ matrix.target }}" == *"macos"* ]]; then
-            zip zyncbase-${{ matrix.suffix }}.zip zyncbase-${{ matrix.suffix }}
+            zip zyncbase-${{ matrix.suffix }}.zip zyncbase-${{ matrix.suffix }} LICENSE
           else
-            tar -czf zyncbase-${{ matrix.suffix }}.tar.gz zyncbase-${{ matrix.suffix }}
+            tar -czf zyncbase-${{ matrix.suffix }}.tar.gz zyncbase-${{ matrix.suffix }} LICENSE
           fi
 
       - name: Upload Artifact
