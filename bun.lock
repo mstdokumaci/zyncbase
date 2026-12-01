@@ -34,14 +34,14 @@
     },
     "packages/zyncbase": {
       "name": "zyncbase",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "bin": {
         "zyncbase": "bin/zyncbase.js",
       },
     },
     "sdk/typescript": {
       "name": "@zyncbase/client",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "bin": {
         "zyncbase-generate": "./dist/cli/generate.js",
       },

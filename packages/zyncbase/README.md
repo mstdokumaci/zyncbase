@@ -1,3 +1,5 @@
+<a href="https://github.com/mstdokumaci/zyncbase"><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/icon-128.png" alt="ZyncBase on GitHub" width="64" height="64"></a>
+
 # zyncbase
 
 Launcher for the [ZyncBase](https://github.com/mstdokumaci/zyncbase) server.
