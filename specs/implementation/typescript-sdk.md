@@ -29,7 +29,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/src/react/hooks.test.ts` | React hook lifecycle and behavior tests. |
 | `sdk/typescript/src/types.ts` | Public SDK types and interfaces. |
 | `sdk/typescript/src/index.ts` | Public export barrel. |
-| `sdk/typescript/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop). |
+| `sdk/typescript/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop). |
 
 ## Important Types
 
@@ -53,7 +53,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 
 - `SchemaLike` is the fallback for clients without generated aliases. It permits string paths, JSON values, and dynamic action and presence data.
 - Generic helpers should use the same schema parameters as the client they accept, such as `Store<S>` or `ZyncBaseClient<S, A, P>`.
-- Commit generated aliases with their schema. Run `zyncbase-generate --check` in CI and `zyncbase-generate --watch` during development. The server applies pending [schema migrations](./schema-migrations.md) when it starts with the new schema.
+- Commit generated aliases with their schema. Run `bunx zyncbase-generate --check` in CI and `bunx zyncbase-generate --watch` during development. The server applies pending [schema migrations](./schema-migrations.md) when it starts with the new schema.
 
 ## React Bindings
 
