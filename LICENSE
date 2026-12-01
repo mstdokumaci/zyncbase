@@ -1,52 +1,105 @@
-Business Source License 1.1
+# Functional Source License, Version 1.1, ALv2 Future License
 
-Parameters
+## Abbreviation
 
-Licensor:           Mustafa Dokumacı
-Licensed Work:      ZyncBase
-Change Date:        2032-01-01
-Change License:     Apache License 2.0
-Additional Use Grant:
-                    You may make production use of the Licensed Work, provided
-                    such use does not include offering the Licensed Work to
-                    third parties as a managed service where the Licensed Work
-                    is the primary value proposition. All non-production use
-                    is permitted.
+FSL-1.1-ALv2
 
-Separately Licensed Work:
-                    The contents of sdk/typescript/ are not part of the
-                    Licensed Work and are licensed under the Apache
-                    License, Version 2.0. See sdk/typescript/LICENSE.
+## Notice
 
-----------------------------------------------------------------------
+Copyright 2026 Mustafa Dokumacı
 
-Terms
+## Terms and Conditions
 
-1. The Licensor hereby grants you the right to copy, modify, create
-   derivative works, redistribute, and make non-production use of the
-   Licensed Work. The Licensor also grants you the right to make
-   production use of the Licensed Work in accordance with the
-   Additional Use Grant, and starting on the Change Date, in
-   accordance with the Change License.
+### Licensor ("We")
 
-2. You may copy and distribute the Licensed Work or your derivative
-   works only under this License or, starting on the Change Date, the
-   Change License.
+The party offering the Software under these Terms and Conditions.
 
-3. Each copy of the Licensed Work and your derivative works must
-   include a copy of this License or, starting on the Change Date, the
-   Change License.
+### The Software
 
-4. TO THE EXTENT PERMITTED BY APPLICABLE LAW, THE LICENSED WORK IS
-   PROVIDED "AS IS" WITHOUT ANY WARRANTIES, EXPRESS OR IMPLIED.
+The "Software" is each version of the software that we make available under
+these Terms and Conditions, as indicated by our inclusion of these Terms and
+Conditions with the Software.
 
-5. This License will automatically terminate if you violate its terms,
-   subject to a 30-day cure period.
+### License Grant
 
-6. "Production use" means any use of the Licensed Work in a production
-   environment, including but not limited to using it to provide
-   services to third parties. "Non-production use" includes use in
-   development and testing environments, and for personal,
-   educational, or research purposes. "Managed service" means a hosted
-   service where the primary value of the service is the functionality
-   of the Licensed Work.
+Subject to your compliance with this License Grant and the Patents,
+Redistribution and Trademark clauses below, we hereby grant you the right to
+use, copy, modify, create derivative works, publicly perform, publicly display
+and redistribute the Software for any Permitted Purpose identified below.
+
+### Permitted Purpose
+
+A Permitted Purpose is any purpose other than a Competing Use. A Competing Use
+means making the Software available to others in a commercial product or
+service that:
+
+1. substitutes for the Software;
+
+2. substitutes for any other product or service we offer using the Software
+   that exists as of the date we make the Software available; or
+
+3. offers the same or substantially similar functionality as the Software.
+
+Permitted Purposes specifically include using the Software:
+
+1. for your internal use and access;
+
+2. for non-commercial education;
+
+3. for non-commercial research; and
+
+4. in connection with professional services that you provide to a licensee
+   using the Software in accordance with these Terms and Conditions.
+
+### Patents
+
+To the extent your use for a Permitted Purpose would necessarily infringe our
+patents, the license grant above includes a license under our patents. If you
+make a claim against any party that the Software infringes or contributes to
+the infringement of any patent, then your patent license to the Software ends
+immediately.
+
+### Redistribution
+
+The Terms and Conditions apply to all copies, modifications and derivatives of
+the Software.
+
+If you redistribute any copies, modifications or derivatives of the Software,
+you must include a copy of or a link to these Terms and Conditions and not
+remove any copyright notices provided in or with the Software.
+
+### Disclaimer
+
+THE SOFTWARE IS PROVIDED "AS IS" AND WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING WITHOUT LIMITATION WARRANTIES OF FITNESS FOR A PARTICULAR
+PURPOSE, MERCHANTABILITY, TITLE OR NON-INFRINGEMENT.
+
+IN NO EVENT WILL WE HAVE ANY LIABILITY TO YOU ARISING OUT OF OR RELATED TO THE
+SOFTWARE, INCLUDING INDIRECT, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES,
+EVEN IF WE HAVE BEEN INFORMED OF THEIR POSSIBILITY IN ADVANCE.
+
+### Trademarks
+
+Except for displaying the License Details and identifying us as the origin of
+the Software, you have no right under these Terms and Conditions to use our
+trademarks, trade names, service marks or product names.
+
+## Grant of Future License
+
+We hereby irrevocably grant you an additional license to use the Software under
+the Apache License, Version 2.0 that is effective on the second anniversary of
+the date we make the Software available. On or after that date, you may use the
+Software under the Apache License, Version 2.0, in which case the following
+will apply:
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License.
+
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
