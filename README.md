@@ -237,15 +237,18 @@ with predictable cost and no per-operation billing.
 
 ## License
 
-ZyncBase is licensed under the **Business Source License 1.1**.
+ZyncBase is licensed under the
+**[Functional Source License, Version 1.1, ALv2 Future License](https://fsl.software/)**
+(FSL-1.1-ALv2).
 
-- **Source code is available** for everyone to view, modify, and use for
-  non-production purposes.
-- **Production use is permitted** as long as you are not offering ZyncBase as a
-  managed cloud service.
-- **Automatic Open Source:** on **January 1, 2032**, the project transitions to
-  the **Apache License 2.0**.
-- **TypeScript SDK** (`sdk/typescript/`): **Apache License 2.0** — see
-  [sdk/typescript/LICENSE](sdk/typescript/LICENSE).
+- **Use, modify, and self-host it for any purpose except a Competing Use** —
+  offering ZyncBase to others in a commercial product or service that
+  substitutes for it or provides substantially similar functionality, such as a
+  hosted ZyncBase service.
+- **Every release becomes Apache 2.0** two years after it is published.
+- **TypeScript SDK** (`sdk/typescript/`) and **server launcher**
+  (`packages/zyncbase/`): **Apache License 2.0** — see
+  [sdk/typescript/LICENSE](sdk/typescript/LICENSE) and
+  [packages/zyncbase/LICENSE](packages/zyncbase/LICENSE).
 
 For full terms, see [LICENSE](LICENSE).
