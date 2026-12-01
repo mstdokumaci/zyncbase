@@ -6,11 +6,11 @@ Downloads the native binary matching this package's version on first run, verifi
 its checksum, caches it, and executes it with the arguments you pass. There is no
 `postinstall` script and no build step.
 
-Install it in the project that runs the server, on the same version as
-`@zyncbase/client`. bunx then runs the version pinned in your lockfile:
+Install it in the project that runs the server, together with `@zyncbase/client`;
+both are released at the same version:
 
 ```sh
-bun add --exact zyncbase
+bun add --exact zyncbase @zyncbase/client
 bunx zyncbase --config zyncbase.json
 ```
 

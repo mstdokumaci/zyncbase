@@ -62,8 +62,8 @@ below:
 }
 ```
 
-Install the server launcher and the client. Both are released together;
-`--exact` and your lockfile keep them on the same version:
+Install the server launcher and the client together; both are released at the
+same version, so update them together and keep their versions equal:
 
 ```sh
 bun add --exact zyncbase @zyncbase/client

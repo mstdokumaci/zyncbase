@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // CLI type generator (runs under Node and Bun).
-// Usage: bunx @zyncbase/client generate --schema <path> --out <path> [--check] [--watch]
+// Usage: bunx -p @zyncbase/client zyncbase-generate --schema <path> --out <path> [--check] [--watch]
 //
 // Emits `ZyncBaseSchema` (store), `ZyncBaseActions`, and `ZyncBasePresence`.
 // Path, query, action, and presence types are derived from these aliases by
@@ -504,7 +504,7 @@ export async function generate(argv: string[]): Promise<void> {
 	const args = parseArgs(argv);
 	if (!args) {
 		process.stderr.write(
-			"Usage: bunx @zyncbase/client generate --schema <path> --out <path> [--check] [--watch]\n",
+			"Usage: bunx -p @zyncbase/client zyncbase-generate --schema <path> --out <path> [--check] [--watch]\n",
 		);
 		process.exit(1);
 	}
@@ -525,7 +525,7 @@ export async function generate(argv: string[]): Promise<void> {
 		const upToDate = currentText === result.content;
 		if (!upToDate) {
 			process.stderr.write(
-				`Error: ${args.out} is out of date. Run: bunx @zyncbase/client generate --schema ${args.schema} --out ${args.out}\n`,
+				`Error: ${args.out} is out of date. Run: bunx -p @zyncbase/client zyncbase-generate --schema ${args.schema} --out ${args.out}\n`,
 			);
 			process.exit(1);
 		}
