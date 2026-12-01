@@ -62,21 +62,21 @@ below:
 }
 ```
 
-Run the server — the `zyncbase` launcher downloads the native binary for your
-platform on first run:
+Install the server launcher and the client. Both are released together;
+`--exact` and your lockfile keep them on the same version:
+
+```sh
+bun add --exact zyncbase @zyncbase/client
+```
+
+Run the server. bunx uses the installed launcher, which downloads the matching
+native binary for your platform on first run:
 
 ```sh
 bunx zyncbase --config zyncbase-config.json
 ```
 
-Install the client in your app:
-
-```sh
-bun add @zyncbase/client
-```
-
-Both packages are released together, so keep their versions aligned. See
-[configuration](specs/api-design/configuration.md) for the full config and
+See [configuration](specs/api-design/configuration.md) for the full config and
 schema reference, and [BUILD.md](BUILD.md) to build from source.
 
 ### Subscribe to live data
