@@ -1,8 +1,10 @@
-/// Canonical registry of every top-level wire message type ID (wire-protocol.md).
+//! Canonical registry of permanent numeric wire tags: top-level message types
+//! and sub-message operation/event tags (wire-protocol.md). Never reuse or
+//! renumber an assigned value. All values stay <= 0x7f so MessagePack encodes
+//! them as one-byte positive fixints.
+
 /// Direction is documented but not part of the encoding; routing uses explicit
-/// enum cases, never arithmetic on the high nibble. Never reuse or renumber an
-/// assigned ID. All values stay <= 0x7f so MessagePack encodes them as a
-/// one-byte positive fixint.
+/// enum cases, never arithmetic on the high nibble.
 pub const MessageType = enum(u8) {
     // Protocol and session (0x0x)
     ok = 0x00, // S->C successful correlated response
@@ -46,6 +48,12 @@ pub const MessageType = enum(u8) {
 
 /// `StoreBatch` operation tags. Permanent protocol values; string tags are invalid.
 pub const StoreBatchOp = enum(u8) { set = 0, remove = 1, increment = 2 };
+
+/// `StoreDelta` push operation tags.
+pub const DeltaOp = enum(u8) { set = 0, remove = 1 };
+
+/// `PresenceBroadcast` entry event tags.
+pub const PresenceEventTag = enum(u8) { join = 0, update = 1, leave = 2 };
 
 comptime {
     for (@typeInfo(MessageType).@"enum".fields) |f| {
