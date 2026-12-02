@@ -18,7 +18,7 @@ queries, presence, server actions, and Yjs collaboration over one connection.
 
 ## At a glance
 
-- **50,000 concurrent clients** on ~3 cores and ~1.2 GB RAM ([benchmark details](benchmark/README.md))
+- **50,000 concurrent clients** on ~3 cores and ~1.3 GB RAM ([benchmark details](benchmark/README.md))
 - **Filtered fanout** — live queries run on the server; a write only reaches subscribers whose filter matches
 - **Store + Presence + Actions + Yjs** in one SDK, one connection, one schema
 - **SQLite WAL** persistence — your data is a file you can backup, restore, replicate with Litestream, and inspect with any SQLite tool
@@ -183,8 +183,11 @@ Reference run on a 12-logical-CPU host:
 
 | Scenario | CPU | Memory | Throughput | Store p99 |
 |---|---|---|---|---|
-| **50k clients, 5 namespaces** | ~2.8–2.9 cores | ~1.09–1.22 GB | ~5.0–5.1M fanout msg/s | 0.73–1.06 s |
-| **100k clients, 10 namespaces** | approaches saturation | — | — | 1.85–2.73 s |
+| **50k clients, 5 namespaces** | ~2.9–3.0 cores | ~1.16–1.31 GB | ~4.9–5.5M fanout msg/s | 0.75–1.13 s |
+| **100k clients, 10 namespaces** | ~3.2–3.3 cores | ~2.31–2.39 GB | ~4.0–4.8M fanout msg/s | 2.23–2.71 s |
+
+CPU, memory, and store throughput come from runs without latency probes;
+latency comes from separate runs with `BENCH_LATENCY=1`.
 
 **Caveat:** these are synchronized-burst numbers, not sustained throughput or
 steady-state p99. The 100k result is ten namespaces of 10k clients, not one
