@@ -521,19 +521,22 @@ export interface StoreRemove {
 	if?: IfWire;
 }
 
+/** `StoreBatch` wire tags; permanent protocol values. */
+export const WireBatchOp = { set: 0, remove: 1, increment: 2 } as const;
+
 /**
  * ops are positional tuples:
- * - ["s", path, value] or ["s", path, value, if]
- * - ["r", path] or ["r", path, if]
- * - ["i", path, fieldPath, by] or ["i", path, fieldPath, by, if]
+ * - [0, path, value] or [0, path, value, if]
+ * - [1, path] or [1, path, if]
+ * - [2, path, fieldPath, by] or [2, path, fieldPath, by, if]
  */
 export interface StoreBatch {
 	type: "StoreBatch";
 	id: number;
 	ops: (
-		| ["s", string[], JsonValue, IfWire?]
-		| ["r", string[], IfWire?]
-		| ["i", string[], string, number, IfWire?]
+		| [0, string[], JsonValue, IfWire?]
+		| [1, string[], IfWire?]
+		| [2, string[], string, number, IfWire?]
 	)[];
 }
 

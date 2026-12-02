@@ -886,7 +886,7 @@ describe("ConnectionManager", () => {
 
 			const p = manager.dispatchWrite({
 				type: "StoreBatch",
-				ops: [["r", ["a", "b"]]],
+				ops: [[1, ["a", "b"]]],
 			});
 			mockWs.triggerMessage(
 				encodeToBuffer({
