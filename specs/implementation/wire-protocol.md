@@ -194,10 +194,12 @@ Committed store state reaches subscriptions only through `StoreDelta` pushes; wr
 `StoreBatch` operation tuples:
 
 ```text
-["s", path, value] or ["s", path, value, if]
-["r", path] or ["r", path, if]
-["i", path, field_index, delta] or ["i", path, field_index, delta, if]
+[0, path, value] or [0, path, value, if]
+[1, path] or [1, path, if]
+[2, path, field_index, delta] or [2, path, field_index, delta, if]
 ```
+
+Op tags `0`, `1`, and `2` are permanent protocol values; string tags are invalid.
 
 The increment tuple names one field index and carries a signed integer delta. The [Store API](../api-design/store-api.md) defines the accepted fields and failure behavior. The SQL guards integer storage, overflow, and the field's declared `minimum`/`maximum`.
 

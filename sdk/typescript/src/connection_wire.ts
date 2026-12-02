@@ -38,6 +38,7 @@ import type {
 	WriteCommitted,
 	WriteError,
 } from "./types.js";
+import { WireBatchOp } from "./types.js";
 
 /**
  * Canonical registry of every top-level wire message type ID (wire-protocol.md).
@@ -576,12 +577,19 @@ export class ConnectionWireCodec {
 		const encodeIfAt = (index: number): unknown[] =>
 			op.length > index ? [this.encodeIf(tableIndex, op[index])] : [];
 
-		if (kind === "r") return ["r", encodedPath, ...encodeIfAt(2)];
-		if (kind === "i") {
+		if (kind === WireBatchOp.remove)
+			return [WireBatchOp.remove, encodedPath, ...encodeIfAt(2)];
+		if (kind === WireBatchOp.increment) {
 			const fieldIndex = this.schema.getFieldIndex(tableIndex, op[2] as string);
-			return ["i", encodedPath, fieldIndex, op[3], ...encodeIfAt(4)];
+			return [
+				WireBatchOp.increment,
+				encodedPath,
+				fieldIndex,
+				op[3],
+				...encodeIfAt(4),
+			];
 		}
-		if (kind === "s") {
+		if (kind === WireBatchOp.set) {
 			const value =
 				op[2] !== null && typeof op[2] === "object" && !Array.isArray(op[2])
 					? this.schema.encodeValue(
@@ -589,7 +597,7 @@ export class ConnectionWireCodec {
 							op[2] as Record<string, unknown>,
 						)
 					: op[2];
-			return ["s", encodedPath, value, ...encodeIfAt(3)];
+			return [WireBatchOp.set, encodedPath, value, ...encodeIfAt(3)];
 		}
 		return op;
 	}

@@ -44,6 +44,9 @@ pub const MessageType = enum(u8) {
     action_register = 0x33, // W->S advertise handled actions
 };
 
+/// `StoreBatch` operation tags. Permanent protocol values; string tags are invalid.
+pub const StoreBatchOp = enum(u8) { set = 0, remove = 1, increment = 2 };
+
 comptime {
     for (@typeInfo(MessageType).@"enum".fields) |f| {
         if (f.value > 0x7f) {

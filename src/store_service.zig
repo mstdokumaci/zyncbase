@@ -14,6 +14,7 @@ const schema_types = @import("schema/types.zig");
 const storage_mod = @import("storage_engine.zig");
 const typed_codec = @import("typed/codec.zig");
 const typed_doc_id = @import("typed/doc_id.zig");
+const wire_message_type = @import("wire/message_type.zig");
 
 const Allocator = std.mem.Allocator;
 const ReadRequest = storage_mod.ReadRequest;
@@ -416,28 +417,29 @@ pub const StoreService = struct {
     ) !storage_mod.WriteOp {
         if (payload != .arr or payload.arr.len < 2) return error.InvalidMessageFormat;
         const tuple = payload.arr;
-        if (tuple[0] != .str) return error.InvalidMessageFormat;
+        if (tuple[0] != .uint) return error.InvalidMessageFormat;
 
-        const kind = tuple[0].str.value();
-        if (std.mem.eql(u8, kind, "s")) {
-            if (tuple.len < 3) return error.MissingRequiredFields;
-            if (tuple.len > 4) return error.InvalidMessageFormat;
-            const if_payload = if (tuple.len == 4) tuple[3] else null;
-            return self.buildBatchSetEntry(ctx, tuple[1], tuple[2], if_payload, timestamp);
+        const kind = std.enums.fromInt(wire_message_type.StoreBatchOp, tuple[0].uint) orelse return error.InvalidMessageFormat;
+        switch (kind) {
+            .set => {
+                if (tuple.len < 3) return error.MissingRequiredFields;
+                if (tuple.len > 4) return error.InvalidMessageFormat;
+                const if_payload = if (tuple.len == 4) tuple[3] else null;
+                return self.buildBatchSetEntry(ctx, tuple[1], tuple[2], if_payload, timestamp);
+            },
+            .remove => {
+                if (tuple.len < 2) return error.MissingRequiredFields;
+                if (tuple.len > 3) return error.InvalidMessageFormat;
+                const if_payload = if (tuple.len == 3) tuple[2] else null;
+                return self.buildBatchRemoveEntry(ctx, tuple[1], if_payload, timestamp);
+            },
+            .increment => {
+                if (tuple.len < 4) return error.MissingRequiredFields;
+                if (tuple.len > 5) return error.InvalidMessageFormat;
+                const if_payload = if (tuple.len == 5) tuple[4] else null;
+                return self.buildBatchIncrementEntry(ctx, tuple[1], tuple[2], tuple[3], if_payload, timestamp);
+            },
         }
-        if (std.mem.eql(u8, kind, "r")) {
-            if (tuple.len < 2) return error.MissingRequiredFields;
-            if (tuple.len > 3) return error.InvalidMessageFormat;
-            const if_payload = if (tuple.len == 3) tuple[2] else null;
-            return self.buildBatchRemoveEntry(ctx, tuple[1], if_payload, timestamp);
-        }
-        if (std.mem.eql(u8, kind, "i")) {
-            if (tuple.len < 4) return error.MissingRequiredFields;
-            if (tuple.len > 5) return error.InvalidMessageFormat;
-            const if_payload = if (tuple.len == 5) tuple[4] else null;
-            return self.buildBatchIncrementEntry(ctx, tuple[1], tuple[2], tuple[3], if_payload, timestamp);
-        }
-        return error.InvalidMessageFormat;
     }
 
     fn parseStorePath(

@@ -678,12 +678,12 @@ describe("ConnectionWireCodec conditional writes", () => {
 				type: "StoreBatch",
 				ops: [
 					[
-						"s",
+						0,
 						["users", id],
 						{ name: "Ada" },
 						{ conditions: [["name", 0, "old"]] },
 					],
-					["i", ["users", id], "name", -5, { conditions: [["name", 4, 5]] }],
+					[2, ["users", id], "name", -5, { conditions: [["name", 4, 5]] }],
 				],
 			},
 			2,
@@ -692,13 +692,13 @@ describe("ConnectionWireCodec conditional writes", () => {
 		expect(batchWire[0]).toBe(WireMessageType.StoreBatch);
 		const ops = batchWire[2] as unknown[][];
 		expect(ops[0]).toEqual([
-			"s",
+			0,
 			[0, expect.any(Uint8Array)],
 			[1, "Ada"],
 			[[[1, 0, "old"]], []],
 		]);
 		expect(ops[1]).toEqual([
-			"i",
+			2,
 			[0, expect.any(Uint8Array)],
 			1,
 			-5,
@@ -733,7 +733,7 @@ describe("ConnectionWireCodec conditional writes", () => {
 		const batchWire = decode(batch.bytes) as unknown[];
 		const batchOps = batchWire[2] as unknown[][];
 		expect(batchOps[0]).toEqual([
-			"s",
+			0,
 			[0, expect.any(Uint8Array)],
 			[2, null, 3, null],
 		]);

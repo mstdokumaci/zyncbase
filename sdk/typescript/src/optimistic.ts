@@ -4,6 +4,7 @@ import type { OutboundRequest } from "./connection_wire.js";
 import { flatten, unflatten } from "./path.js";
 import type { SchemaDictionary } from "./schema_dictionary.js";
 import type { JsonValue } from "./types.js";
+import { WireBatchOp } from "./types.js";
 import { sortedSet } from "./value_order.js";
 
 type Flat = Record<string, JsonValue>;
@@ -453,13 +454,13 @@ function batchOps(
 function batchOp(tuple: BatchTuple, context: OverlayContext): OverlayOp | null {
 	const [collection, id] = tuple[1];
 	switch (tuple[0]) {
-		case "s":
+		case WireBatchOp.set:
 			return tuple[3] === undefined && isRecord(tuple[2])
 				? setOp(tuple[1], tuple[2], context)
 				: null;
-		case "r":
+		case WireBatchOp.remove:
 			return tuple[2] === undefined ? { kind: "remove", collection, id } : null;
-		case "i":
+		case WireBatchOp.increment:
 			return tuple[4] === undefined
 				? {
 						kind: "increment",

@@ -14,6 +14,7 @@ const store_service = @import("store_service.zig");
 const store_helpers = @import("store_test_helpers.zig");
 const typed_doc_id = @import("typed/doc_id.zig");
 const typed = @import("typed/types.zig");
+const wire_message_type = @import("wire/message_type.zig");
 
 const testing = std.testing;
 const StorageError = storage_mod.StorageError;
@@ -848,7 +849,7 @@ test "StoreService: validateFieldWrite with constraints" {
 
 // ── Batch helpers ──────────────────────────────────────────────────────
 
-/// Build a msgpack batch "set" tuple: ["s", path, value]
+/// Build a msgpack batch "set" tuple: [0, path, value]
 fn batchSetTuple(
     allocator: std.mem.Allocator,
     table_index: usize,
@@ -858,14 +859,11 @@ fn batchSetTuple(
     const path = try documentPath(allocator, table_index, id);
     errdefer path.free(allocator);
 
-    const s_str = try msgpack.Payload.strToPayload("s", allocator);
-    errdefer s_str.free(allocator);
-
     const cloned_value = try value.deepClone(allocator);
     errdefer cloned_value.free(allocator);
 
     const arr = try allocator.alloc(msgpack.Payload, 3);
-    arr[0] = s_str;
+    arr[0] = msgpack.Payload.uintToPayload(@intFromEnum(wire_message_type.StoreBatchOp.set));
     arr[1] = path;
     arr[2] = cloned_value;
     return .{ .arr = arr };
@@ -883,7 +881,7 @@ fn batchTextSetTuple(
     return batchSetTuple(allocator, table.index, id, document);
 }
 
-/// Build a msgpack batch "remove" tuple: ["r", path]
+/// Build a msgpack batch "remove" tuple: [1, path]
 fn batchRemoveTuple(
     allocator: std.mem.Allocator,
     table_index: usize,
@@ -892,11 +890,8 @@ fn batchRemoveTuple(
     const path = try documentPath(allocator, table_index, id);
     errdefer path.free(allocator);
 
-    const r_str = try msgpack.Payload.strToPayload("r", allocator);
-    errdefer r_str.free(allocator);
-
     const arr = try allocator.alloc(msgpack.Payload, 2);
-    arr[0] = r_str;
+    arr[0] = msgpack.Payload.uintToPayload(@intFromEnum(wire_message_type.StoreBatchOp.remove));
     arr[1] = path;
     return .{ .arr = arr };
 }
@@ -1152,7 +1147,7 @@ test "StoreService: batchWrite - empty ops is a no-op" {
     try testing.expect(!try app.store_service.batchWrite(writeCtx(1), ops_payload));
 }
 
-test "StoreService: batchWrite - rejects invalid kind" {
+test "StoreService: batchWrite - rejects string and unknown op tags" {
     const allocator = std.heap.smp_allocator;
     var app: helpers.AppTestContext = undefined;
     try app.init(allocator, "batch-bad-kind", &.{
@@ -1160,24 +1155,29 @@ test "StoreService: batchWrite - rejects invalid kind" {
     });
     defer app.deinit();
 
-    // Build a tuple with unknown kind "x"
-    const x_str = try msgpack.Payload.strToPayload("x", allocator);
-    defer x_str.free(allocator);
-    var path = try documentPath(allocator, app.tableIndex("data"), 1);
-    defer path.free(allocator);
+    const string_tag = try msgpack.Payload.strToPayload("s", allocator);
+    defer string_tag.free(allocator);
+    const tags = [_]msgpack.Payload{
+        string_tag,
+        msgpack.Payload.uintToPayload(3),
+        msgpack.Payload.intToPayload(-1),
+    };
 
-    const tuple_arr = try allocator.alloc(msgpack.Payload, 2);
-    defer allocator.free(tuple_arr);
-    tuple_arr[0] = x_str;
-    tuple_arr[1] = path;
-    const tuple = msgpack.Payload{ .arr = tuple_arr };
+    for (tags) |tag| {
+        var path = try documentPath(allocator, app.tableIndex("data"), 1);
+        defer path.free(allocator);
 
-    const ops_arr = try allocator.alloc(msgpack.Payload, 1);
-    defer allocator.free(ops_arr);
-    ops_arr[0] = tuple;
-    const ops_payload = msgpack.Payload{ .arr = ops_arr };
+        const tuple_arr = try allocator.alloc(msgpack.Payload, 2);
+        defer allocator.free(tuple_arr);
+        tuple_arr[0] = tag;
+        tuple_arr[1] = path;
 
-    try testing.expectError(error.InvalidMessageFormat, app.store_service.batchWrite(writeCtx(1), ops_payload));
+        const ops_arr = try allocator.alloc(msgpack.Payload, 1);
+        defer allocator.free(ops_arr);
+        ops_arr[0] = .{ .arr = tuple_arr };
+
+        try testing.expectError(error.InvalidMessageFormat, app.store_service.batchWrite(writeCtx(1), .{ .arr = ops_arr }));
+    }
 }
 
 test "StoreService: batchWrite - cleans a valid prefix when a later entry is malformed" {
@@ -1217,14 +1217,12 @@ test "StoreService: batchWrite - rejects set with missing value" {
     defer app.deinit();
 
     // Build a "set" tuple with only 2 elements (missing the value)
-    const s_str = try msgpack.Payload.strToPayload("s", allocator);
-    defer s_str.free(allocator);
     var path = try documentPath(allocator, app.tableIndex("data"), 1);
     defer path.free(allocator);
 
     const tuple_arr = try allocator.alloc(msgpack.Payload, 2);
     defer allocator.free(tuple_arr);
-    tuple_arr[0] = s_str;
+    tuple_arr[0] = msgpack.Payload.uintToPayload(@intFromEnum(wire_message_type.StoreBatchOp.set));
     tuple_arr[1] = path;
     const tuple = msgpack.Payload{ .arr = tuple_arr };
 
@@ -1493,7 +1491,7 @@ fn makeIncrementOp(
     delta: i64,
 ) !msgpack.Payload {
     const tuple = try allocator.alloc(msgpack.Payload, 4);
-    tuple[0] = try msgpack.Payload.strToPayload("i", allocator);
+    tuple[0] = msgpack.Payload.uintToPayload(@intFromEnum(wire_message_type.StoreBatchOp.increment));
     tuple[1] = path;
     tuple[2] = msgpack.Payload.uintToPayload(field_index);
     tuple[3] = msgpack.Payload.intToPayload(delta);
@@ -1501,7 +1499,6 @@ fn makeIncrementOp(
 }
 
 fn freeIncrementOp(allocator: std.mem.Allocator, op: msgpack.Payload) void {
-    op.arr[0].free(allocator);
     allocator.free(op.arr);
 }
 

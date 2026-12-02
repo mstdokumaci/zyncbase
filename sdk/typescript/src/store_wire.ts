@@ -21,6 +21,7 @@ import type {
 	StoreSubscribe,
 	StoreUnsubscribe,
 } from "./types.js";
+import { WireBatchOp } from "./types.js";
 
 type WithoutId<T extends { id: number }> = Omit<T, "id">;
 
@@ -205,7 +206,9 @@ function buildBatchRemove(
 			},
 		);
 	}
-	return op.if ? ["r", segments, encodeWhereClause(op.if)] : ["r", segments];
+	return op.if
+		? [WireBatchOp.remove, segments, encodeWhereClause(op.if)]
+		: [WireBatchOp.remove, segments];
 }
 
 function buildBatchIncrement(
@@ -235,8 +238,14 @@ function buildBatchIncrement(
 	const wirePath = segments.slice(0, 2);
 	const fieldPath = fieldPathToFlat(segments[2]);
 	return op.if
-		? ["i", wirePath, fieldPath, op.by, encodeWhereClause(op.if)]
-		: ["i", wirePath, fieldPath, op.by];
+		? [
+				WireBatchOp.increment,
+				wirePath,
+				fieldPath,
+				op.by,
+				encodeWhereClause(op.if),
+			]
+		: [WireBatchOp.increment, wirePath, fieldPath, op.by];
 }
 
 function buildBatchSet(
@@ -250,8 +259,8 @@ function buildBatchSet(
 			: (op.value ?? null);
 	const encoded = encodeWriteValue(wireValue);
 	return op.if
-		? ["s", wirePath, encoded, encodeWhereClause(op.if)]
-		: ["s", wirePath, encoded];
+		? [WireBatchOp.set, wirePath, encoded, encodeWhereClause(op.if)]
+		: [WireBatchOp.set, wirePath, encoded];
 }
 
 export function buildListen(

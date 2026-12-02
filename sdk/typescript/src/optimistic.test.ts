@@ -263,8 +263,8 @@ describe("overlayOps", () => {
 				{
 					type: "StoreBatch",
 					ops: [
-						["r", ["todos", "t1"]],
-						["i", ["todos", "t2"], "count", 1, ifWire],
+						[1, ["todos", "t1"]],
+						[2, ["todos", "t2"], "count", 1, ifWire],
 					],
 				},
 				false,
@@ -370,9 +370,9 @@ describe("overlayOps", () => {
 				{
 					type: "StoreBatch",
 					ops: [
-						["s", ["todos", "t1"], { title: "a" }],
-						["r", ["todos", "t2"]],
-						["i", ["todos", "t3"], "count", 2],
+						[0, ["todos", "t1"], { title: "a" }],
+						[1, ["todos", "t2"]],
+						[2, ["todos", "t3"], "count", 2],
 					],
 				},
 				false,
