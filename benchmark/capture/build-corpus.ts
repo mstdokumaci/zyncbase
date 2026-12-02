@@ -229,9 +229,6 @@ if (Object.keys(storeUpdates).length !== 400) {
 
 const corpus = {
 	schemaSync: requireFrame(schemaSync, "SchemaSync"),
-	clientsPerProcess: Number(
-		process.env.ZYNCBASE_COMBO_CLIENTS_PER_PROCESS ?? 2500,
-	),
 	setup: {
 		storeNamespace: requireFrame(storeNamespace, "StoreSetNamespace"),
 		storeSubscribes,
