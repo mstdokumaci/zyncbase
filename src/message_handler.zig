@@ -406,16 +406,6 @@ pub const MessageHandler = struct {
         return ctx;
     }
 
-    fn extractTableIndex(parsed: msgpack.Payload) !u64 {
-        return switch (parsed) {
-            .map => |m| if (m.getByString("table_index")) |ti| switch (ti) {
-                .uint => |v| v,
-                else => return error.InvalidMessageFormat,
-            } else return error.MissingRequiredFields,
-            else => return error.InvalidMessageFormat,
-        };
-    }
-
     fn rejectNamespaceSwitch(schema: *const schema_types.Schema, conn: *Connection, req_namespace: []const u8) !void {
         if (schema.table("users")) |users_table| {
             if (users_table.namespaced) {
@@ -515,7 +505,7 @@ pub const MessageHandler = struct {
         msg_id: u64,
         message: []const u8,
     ) !?[]const u8 {
-        const payloads = try wire_decode.extractStorePathPayloads(message, arena_allocator);
+        const payloads = try wire_decode.extractStoreSetPayloads(message, arena_allocator);
         const value = payloads.value orelse return error.MissingRequiredFields;
         const ctx = try requireStoreCtx(conn);
 
@@ -536,7 +526,7 @@ pub const MessageHandler = struct {
         msg_id: u64,
         message: []const u8,
     ) !?[]const u8 {
-        const payloads = try wire_decode.extractStorePathPayloads(message, arena_allocator);
+        const payloads = try wire_decode.extractStoreRemovePayloads(message, arena_allocator);
         const ctx = try requireStoreCtx(conn);
 
         // The writer answers with WriteCommitted or WriteError.
@@ -574,13 +564,7 @@ pub const MessageHandler = struct {
         msg_id: u64,
         message: []const u8,
     ) !?[]const u8 {
-        var reader: std.Io.Reader = .fixed(message);
-        const parsed = msgpack.decode(arena_allocator, &reader) catch |err| {
-            std.log.warn("Failed to parse StoreSubscribe message: {}", .{err});
-            return err;
-        };
-
-        const table_index = try extractTableIndex(parsed);
+        const req = try wire_decode.extractStoreSubscribeFast(message, arena_allocator);
 
         // Each reactor checks before registering, so the server cap can overshoot by one per reactor.
         if (conn.subscription_ids.items.len >= max_subscriptions_per_connection or
@@ -596,17 +580,17 @@ pub const MessageHandler = struct {
             .request = ctx,
             .msg_id = msg_id,
             .allocator = self.allocator,
-        }, table_index, parsed, sub_id);
+        }, req.table_index, req.fields, sub_id);
         errdefer read_req.deinit(self.allocator);
 
         // Register subscription synchronously before async read so notifications are not missed.
         // subscribe() clones the filter internally; read_req retains ownership.
         // Global (namespaced: false) tables store and notify under the global namespace;
         // keying by the session namespace here would never match a delta.
-        const table = self.schema.tableByIndex(table_index) orelse return error.UnknownTable;
+        const table = self.schema.tableByIndex(req.table_index) orelse return error.UnknownTable;
         _ = try self.subscription_engine.subscribe(
             if (table.namespaced) ctx.store_namespace_id else schema_system.global_namespace_id,
-            table_index,
+            req.table_index,
             read_req.filter,
             conn.id,
             sub_id,
@@ -627,13 +611,7 @@ pub const MessageHandler = struct {
         msg_id: u64,
         message: []const u8,
     ) !?[]const u8 {
-        var reader: std.Io.Reader = .fixed(message);
-        const parsed = msgpack.decode(arena_allocator, &reader) catch |err| {
-            std.log.warn("Failed to parse StoreQuery message: {}", .{err});
-            return err;
-        };
-
-        const table_index = try extractTableIndex(parsed);
+        const req = try wire_decode.extractStoreQueryFast(message, arena_allocator);
 
         const ctx = try requireStoreCtx(conn);
 
@@ -641,7 +619,7 @@ pub const MessageHandler = struct {
             .request = ctx,
             .msg_id = msg_id,
             .allocator = self.allocator,
-        }, table_index, parsed);
+        }, req.table_index, req.fields);
         return null;
     }
 

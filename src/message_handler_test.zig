@@ -111,11 +111,10 @@ test "MessageHandler: Ping bypasses ordinary limit and uses its dedicated limit"
     sc.conn.ws.test_send_observer = helpers.sendRecorderObserver;
     sc.conn.ws.test_send_observer_ctx = &recorder;
 
-    var ping_map = msgpack.Payload.mapPayload(allocator);
-    defer ping_map.free(allocator);
-    try ping_map.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.ping)));
-    try ping_map.mapPut("id", msgpack.Payload.uintToPayload(10));
-    const ping = try helpers.encodePayloadToBytes(allocator, ping_map);
+    const ping = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.ping)),
+        msgpack.Payload.uintToPayload(10),
+    });
     defer allocator.free(ping);
 
     try app.handler.handleMessage(sc.conn, ping);
@@ -151,11 +150,10 @@ test "MessageHandler: rate-limited request is answered with its id" {
     sc.conn.ws.test_send_observer = helpers.sendRecorderObserver;
     sc.conn.ws.test_send_observer_ctx = &recorder;
 
-    var request = msgpack.Payload.mapPayload(allocator);
-    defer request.free(allocator);
-    try request.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_query)));
-    try request.mapPut("id", msgpack.Payload.uintToPayload(42));
-    const bytes = try helpers.encodePayloadToBytes(allocator, request);
+    const bytes = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_query)),
+        msgpack.Payload.uintToPayload(42),
+    });
     defer allocator.free(bytes);
 
     try app.handler.handleMessage(sc.conn, bytes);
@@ -231,20 +229,17 @@ test "MessageHandler: invalid constrained presence value fails before acknowledg
     sc.conn.pending_presence_namespace = try sc.conn.allocator.dupe(u8, "public");
     try testing.expect(sc.conn.setScopeIfSeq(sc.conn.presence_scope_seq, sc.conn.namespace_id, sc.conn.user_doc_id, true));
 
-    var buf = std.Io.Writer.Allocating.init(allocator);
-    defer buf.deinit();
-    const writer = &buf.writer;
-    try writer.writeByte(0x83); // fixmap(3)
-    try msgpack.writeMsgPackStr(writer, "type");
-    try writer.writeByte(@intFromEnum(MessageType.presence_set));
-    try msgpack.writeMsgPackStr(writer, "id");
-    try writer.writeByte(1);
-    try msgpack.writeMsgPackStr(writer, "data");
-    try writer.writeByte(0x92); // fixarray(2): flat sparse field array [index, value]
-    try writer.writeByte(0); // status field index
-    try msgpack.writeMsgPackStr(writer, "banned");
-
-    const message = try buf.toOwnedSlice();
+    const data = try allocator.alloc(msgpack.Payload, 2);
+    defer allocator.free(data);
+    data[0] = msgpack.Payload.uintToPayload(0); // status field index
+    const status_value = try msgpack.Payload.strToPayload("banned", allocator);
+    defer status_value.free(allocator);
+    data[1] = status_value;
+    const message = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.presence_set)),
+        msgpack.Payload.uintToPayload(1),
+        .{ .arr = data },
+    });
     defer allocator.free(message);
     const response = try routeWithArena(&app.handler, allocator, sc.conn, message);
     defer allocator.free(response);
@@ -373,18 +368,13 @@ test "MessageHandler: empty StoreBatch commits synchronously" {
     const sc = try app.setupMockConnection();
     defer sc.deinit();
 
-    var buf = std.Io.Writer.Allocating.init(allocator);
-    defer buf.deinit();
-    const writer = &buf.writer;
-    try writer.writeByte(0x83); // fixmap(3)
-    try msgpack.writeMsgPackStr(writer, "type");
-    try writer.writeByte(@intFromEnum(MessageType.store_batch));
-    try msgpack.writeMsgPackStr(writer, "id");
-    try writer.writeByte(0xcf);
-    try writer.writeInt(u64, 9, .big);
-    try msgpack.writeMsgPackStr(writer, "ops");
-    try writer.writeByte(0x90); // fixarray(0)
-    const message = try buf.toOwnedSlice();
+    const empty = try allocator.alloc(msgpack.Payload, 0);
+    defer allocator.free(empty);
+    const message = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_batch)),
+        msgpack.Payload.uintToPayload(9),
+        .{ .arr = empty },
+    });
     defer allocator.free(message);
 
     const response = try routeBytes(&app, sc.conn, allocator, message);
@@ -397,37 +387,23 @@ test "MessageHandler: empty StoreBatch commits synchronously" {
 // ─── Namespace switching enforcement tests ────────────────────────────────
 
 fn createStoreSetNamespaceMessageBytes(allocator: std.mem.Allocator, id: u64, namespace: []const u8) ![]u8 {
-    var buf = std.Io.Writer.Allocating.init(allocator);
-    errdefer buf.deinit();
-    const writer = &buf.writer;
-
-    try writer.writeByte(0x83); // fixmap(3)
-    try msgpack.writeMsgPackStr(writer, "type");
-    try writer.writeByte(@intFromEnum(MessageType.store_set_namespace));
-    try msgpack.writeMsgPackStr(writer, "id");
-    try writer.writeByte(0xcf); // uint64
-    try writer.writeInt(u64, id, .big);
-    try msgpack.writeMsgPackStr(writer, "namespace");
-    try msgpack.writeMsgPackStr(writer, namespace);
-
-    return buf.toOwnedSlice();
+    const namespace_payload = try msgpack.Payload.strToPayload(namespace, allocator);
+    defer namespace_payload.free(allocator);
+    return try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_set_namespace)),
+        msgpack.Payload.uintToPayload(id),
+        namespace_payload,
+    });
 }
 
 fn createPresenceSetNamespaceMessageBytes(allocator: std.mem.Allocator, id: u64, namespace: []const u8) ![]u8 {
-    var buf = std.Io.Writer.Allocating.init(allocator);
-    errdefer buf.deinit();
-    const writer = &buf.writer;
-
-    try writer.writeByte(0x83); // fixmap(3)
-    try msgpack.writeMsgPackStr(writer, "type");
-    try writer.writeByte(@intFromEnum(MessageType.presence_set_namespace));
-    try msgpack.writeMsgPackStr(writer, "id");
-    try writer.writeByte(0xcf); // uint64
-    try writer.writeInt(u64, id, .big);
-    try msgpack.writeMsgPackStr(writer, "namespace");
-    try msgpack.writeMsgPackStr(writer, namespace);
-
-    return buf.toOwnedSlice();
+    const namespace_payload = try msgpack.Payload.strToPayload(namespace, allocator);
+    defer namespace_payload.free(allocator);
+    return try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.presence_set_namespace)),
+        msgpack.Payload.uintToPayload(id),
+        namespace_payload,
+    });
 }
 
 fn expectScopeSuccess(response: []const u8, msg_id: u64, user_doc_id: typed_doc_id.DocId) !void {
@@ -722,11 +698,26 @@ fn decodeResponse(allocator: std.mem.Allocator, response: []const u8) !msgpack_h
     return try msgpack_helpers.decode(allocator, &reader);
 }
 
+fn encodeTuple(allocator: std.mem.Allocator, items: []const msgpack.Payload) ![]u8 {
+    const tuple = try allocator.alloc(msgpack.Payload, items.len);
+    defer allocator.free(tuple);
+    @memcpy(tuple, items);
+    return @constCast(try helpers.encodePayloadToBytes(allocator, .{ .arr = tuple }));
+}
+
+fn responseField(parsed: msgpack_helpers.Payload, key: []const u8, index: usize) ?msgpack_helpers.Payload {
+    if (parsed == .arr) {
+        if (index < parsed.arr.len) return parsed.arr[index];
+        return null;
+    }
+    return msgpack_helpers.getMapValue(parsed, key) catch null; // zwanzig-disable-line: swallowed-error
+}
+
 fn expectResponseType(allocator: std.mem.Allocator, response: []const u8, expected: MessageType) !void {
     const parsed = try decodeResponse(allocator, response);
     defer parsed.free(allocator);
 
-    const value = (try msgpack_helpers.getMapValue(parsed, "type")) orelse return error.TestExpectedError;
+    const value = responseField(parsed, "type", 0) orelse return error.TestExpectedError;
     try testing.expect(value == .uint);
     try testing.expectEqual(expected, std.enums.fromInt(MessageType, value.uint) orelse return error.TestExpectedError);
 }
@@ -735,7 +726,7 @@ fn expectResponseId(allocator: std.mem.Allocator, response: []const u8, expected
     const parsed = try decodeResponse(allocator, response);
     defer parsed.free(allocator);
 
-    const value = (try msgpack_helpers.getMapValue(parsed, "id")) orelse return error.TestExpectedError;
+    const value = responseField(parsed, "id", 1) orelse return error.TestExpectedError;
     try testing.expect(value == .uint);
     try testing.expectEqual(expected, value.uint);
 }
@@ -760,7 +751,7 @@ fn expectWriteCommitted(app: *AppTestContext, conn_id: u64, expected_ids: []cons
         try expectResponseType(allocator, entry.data, MessageType.write_committed);
         const parsed = try decodeResponse(allocator, entry.data);
         defer parsed.free(allocator);
-        const id_value = (try msgpack_helpers.getMapValue(parsed, "id")) orelse return error.TestExpectedError;
+        const id_value = responseField(parsed, "id", 1) orelse return error.TestExpectedError;
         try ids.append(allocator, id_value.uint);
     }
     try testing.expectEqualSlices(u64, expected_ids, ids.items);
@@ -998,7 +989,7 @@ test "message: concurrent routed requests release response allocations" {
         try expectResponseType(allocator, entry.data, MessageType.write_committed);
         const parsed = try decodeResponse(allocator, entry.data);
         defer parsed.free(allocator);
-        const id_value = (try msgpack_helpers.getMapValue(parsed, "id")) orelse return error.TestExpectedError;
+        const id_value = responseField(parsed, "id", 1) orelse return error.TestExpectedError;
         try outcomes.append(allocator, .{ .conn_id = entry.conn_id, .id = id_value.uint });
     }
     std.mem.sort(Outcome, outcomes.items, {}, struct {
@@ -1040,16 +1031,14 @@ test "MessageHandler: action register, call, and reply route through the service
     const caller = try app.setupMockConnection();
     defer caller.deinit();
 
-    // ActionRegister: {type: 0x33, id, action_ids: [0]}
-    var register_map = msgpack.Payload.mapPayload(allocator);
-    defer register_map.free(allocator);
-    try register_map.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_register)));
-    try register_map.mapPut("id", msgpack.Payload.uintToPayload(5));
+    // ActionRegister: [0x33, id, action_ids]
     const ids = try allocator.alloc(msgpack.Payload, 1);
     ids[0] = msgpack.Payload.uintToPayload(0);
-    try register_map.mapPut("action_ids", .{ .arr = ids });
-
-    const register_bytes = try helpers.encodePayloadToBytes(allocator, register_map);
+    const register_bytes = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_register)),
+        msgpack.Payload.uintToPayload(5),
+        .{ .arr = ids },
+    });
     defer allocator.free(register_bytes);
 
     const register_response = try routeWithArena(&app.handler, allocator, worker.conn, register_bytes);
@@ -1059,46 +1048,48 @@ test "MessageHandler: action register, call, and reply route through the service
     try testing.expectEqual(MessageType.ok, parsed_register.resp_type);
 
     // Sync ActionCall is deferred until the worker replies.
-    var call_map = msgpack.Payload.mapPayload(allocator);
-    defer call_map.free(allocator);
-    try call_map.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_call)));
-    try call_map.mapPut("id", msgpack.Payload.uintToPayload(6));
-    try call_map.mapPut("action_id", msgpack.Payload.uintToPayload(0));
     const params = try allocator.alloc(msgpack.Payload, 2);
+    defer allocator.free(params);
     params[0] = msgpack.Payload.uintToPayload(0);
-    params[1] = try msgpack.Payload.strToPayload("cart-1", allocator);
-    try call_map.mapPut("params", .{ .arr = params });
-
-    const call_bytes = try helpers.encodePayloadToBytes(allocator, call_map);
+    const cart_param = try msgpack.Payload.strToPayload("cart-1", allocator);
+    defer cart_param.free(allocator);
+    params[1] = cart_param;
+    const call_bytes = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_call)),
+        msgpack.Payload.uintToPayload(6),
+        msgpack.Payload.uintToPayload(0),
+        msgpack.Payload{ .nil = {} },
+        .{ .arr = params },
+    });
     defer allocator.free(call_bytes);
 
     try testing.expect((try routeWithArenaOptional(&app.handler, allocator, caller.conn, call_bytes)) == null);
     try testing.expectEqual(@as(usize, 1), app.actions_service.pending_counts.get(caller.conn.id) orelse 0);
 
     // ActionReply settles the pending call.
-    var reply_map = msgpack.Payload.mapPayload(allocator);
-    defer reply_map.free(allocator);
-    try reply_map.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_reply)));
-    try reply_map.mapPut("id", msgpack.Payload.uintToPayload(7));
-    try reply_map.mapPut("execId", msgpack.Payload.uintToPayload(1));
-    try reply_map.mapPut("ok", .{ .bool = true });
     const returns = try allocator.alloc(msgpack.Payload, 2);
+    defer allocator.free(returns);
     returns[0] = msgpack.Payload.uintToPayload(0);
-    returns[1] = try msgpack.Payload.strToPayload("order-1", allocator);
-    try reply_map.mapPut("payload", .{ .arr = returns });
-
-    const reply_bytes = try helpers.encodePayloadToBytes(allocator, reply_map);
+    const order_return = try msgpack.Payload.strToPayload("order-1", allocator);
+    defer order_return.free(allocator);
+    returns[1] = order_return;
+    const reply_bytes = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_reply)),
+        msgpack.Payload.uintToPayload(7),
+        msgpack.Payload.uintToPayload(1),
+        msgpack.Payload{ .bool = true },
+        .{ .arr = returns },
+    });
     defer allocator.free(reply_bytes);
 
     try testing.expect((try routeWithArenaOptional(&app.handler, allocator, worker.conn, reply_bytes)) == null);
     try testing.expectEqual(@as(usize, 0), app.actions_service.pending_counts.get(caller.conn.id) orelse 0);
 
     // Server-only ActionForward is rejected from clients.
-    var forward_map = msgpack.Payload.mapPayload(allocator);
-    defer forward_map.free(allocator);
-    try forward_map.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_forward)));
-    try forward_map.mapPut("id", msgpack.Payload.uintToPayload(8));
-    const forward_bytes = try helpers.encodePayloadToBytes(allocator, forward_map);
+    const forward_bytes = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_forward)),
+        msgpack.Payload.uintToPayload(8),
+    });
     defer allocator.free(forward_bytes);
 
     const forward_response = try routeWithArena(&app.handler, allocator, caller.conn, forward_bytes);
@@ -1264,12 +1255,13 @@ test "StoreSubscribe: non-namespaced collection registers under the global names
 }
 
 fn authRefreshMessage(allocator: std.mem.Allocator, msg_id: u64, token: []const u8) ![]const u8 {
-    var message = msgpack.Payload.mapPayload(allocator);
-    defer message.free(allocator);
-    try message.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.auth_refresh)));
-    try message.mapPut("id", msgpack.Payload.uintToPayload(msg_id));
-    try message.mapPut("token", try msgpack.Payload.strToPayload(token, allocator));
-    return try helpers.encodePayloadToBytes(allocator, message);
+    const token_payload = try msgpack.Payload.strToPayload(token, allocator);
+    defer token_payload.free(allocator);
+    return encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.auth_refresh)),
+        msgpack.Payload.uintToPayload(msg_id),
+        token_payload,
+    });
 }
 
 fn singleClaimMap(allocator: std.mem.Allocator, name: []const u8, value: []const u8) !std.StringHashMapUnmanaged(typed.Value) {

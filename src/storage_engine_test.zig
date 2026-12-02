@@ -22,8 +22,13 @@ const SendQueueEntry = send_queue_mod.Entry;
 const StorageEngine = sth.StorageEngine;
 
 // Wire marker for the "type" key + numeric message ID, e.g. type:"WriteError"
-fn typeMarker(comptime t: MessageType) [6]u8 {
-    return .{ 0xa4, 't', 'y', 'p', 'e', @intFromEnum(t) };
+fn typeMarker(comptime t: MessageType) [2]u8 {
+    const arity: u8 = switch (t) {
+        .write_committed => 2,
+        .write_error => 5,
+        else => @compileError("unsupported outcome type"),
+    };
+    return .{ 0x90 | arity, @intFromEnum(t) };
 }
 
 test "StorageEngine: init and deinit" {
@@ -222,7 +227,7 @@ test "StorageEngine: multi-field keyset pagination preserves total order" {
         .limit = 2,
     });
     defer filter_payload.free(query_allocator);
-    var filter = try query_parser.parseQueryFilter(query_allocator, &ctx.schema, items.metadata.index, filter_payload);
+    var filter = try query_parser.parseQueryFilter(query_allocator, &ctx.schema, items.metadata.index, qth.fieldsOf(filter_payload));
     defer filter.deinit(query_allocator);
 
     {
@@ -265,7 +270,7 @@ test "StorageEngine: multi-field keyset pagination preserves total order" {
         .limit = 3,
     });
     defer id_filter_payload.free(query_allocator);
-    var id_filter = try query_parser.parseQueryFilter(query_allocator, &ctx.schema, items.metadata.index, id_filter_payload);
+    var id_filter = try query_parser.parseQueryFilter(query_allocator, &ctx.schema, items.metadata.index, qth.fieldsOf(id_filter_payload));
     defer id_filter.deinit(query_allocator);
 
     {
@@ -1089,7 +1094,10 @@ test "StorageEngine: mixed flush batch commits passing op and rejects guarded op
         var reader: std.Io.Reader = .fixed(e.data);
         const outcome = try msgpack.decode(allocator, &reader);
         defer outcome.free(allocator);
-        const id = (try outcome.mapGet("id")) orelse return error.MissingId;
+        const id = (switch (outcome) {
+            .arr => |a| a[1],
+            else => return error.MissingId,
+        });
         if (e.conn_id == conn_reject) {
             try testing.expect(std.mem.indexOf(u8, e.data, &typeMarker(.write_error)) != null);
             try testing.expect(std.mem.indexOf(u8, e.data, "PERMISSION_DENIED") != null);
@@ -1416,9 +1424,9 @@ test "StorageEngine: unique violation in an explicit batch rolls back the batch 
     var reader: std.Io.Reader = .fixed(outcomes[0].data);
     const outcome = try msgpack.decode(allocator, &reader);
     defer outcome.free(allocator);
-    const code = (try outcome.mapGet("code")) orelse return error.MissingCode;
+    const code = outcome.arr[2];
     try testing.expectEqualStrings("UNIQUE_CONSTRAINT_VIOLATED", code.str.value());
-    const batch_index = (try outcome.mapGet("batchIndex")) orelse return error.MissingBatchIndex;
+    const batch_index = outcome.arr[4];
     try testing.expectEqual(@as(u64, 1), batch_index.uint);
 
     try expectDocPresence(&ctx, table_meta.index, 1, 1, false);

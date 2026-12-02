@@ -71,8 +71,8 @@ async function runMsgIdPropertyTest(n: number): Promise<boolean> {
 		const sentMessages = mockWs.sentMessages;
 
 		const ids: number[] = sentMessages.map((bytes) => {
-			const decoded = decode(bytes) as Record<string, unknown>;
-			return decoded.id as number;
+			const decoded = decode(bytes) as unknown[];
+			return decoded[1] as number;
 		});
 
 		manager.disconnect();

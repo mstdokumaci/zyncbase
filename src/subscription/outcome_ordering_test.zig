@@ -140,17 +140,16 @@ fn expectDeltasBeforeOutcomes(allocator: std.mem.Allocator, fixture: *Fixture, s
         const message = try msgpack.decode(allocator, &reader);
         defer message.free(allocator);
         switch (message) {
-            // [StoreDelta, subId, op, table, record]
+            // [StoreDelta, subId, op, table, record] or [WriteCommitted, id]
             .arr => {
-                try countDelta(allocator, entry.data, fixture, &deltas);
-            },
-            .map => {
-                const message_type = (try message.mapGet("type")) orelse return error.TestUnexpectedResult;
-                try testing.expectEqual(@intFromEnum(MessageType.write_committed), try integer(message_type));
-                const request_id = try integer((try message.mapGet("id")) orelse return error.TestUnexpectedResult);
-                const expected: u32 = if (!subscribed) 0 else if (request_id % 100 == batch_slot) batch_entries else 1;
-                try testing.expectEqual(expected, deltas.get(request_id) orelse 0);
-                outcomes += 1;
+                if (message.arr.len >= 2 and message.arr[0].uint == @intFromEnum(MessageType.write_committed)) {
+                    const request_id = try integer(message.arr[1]);
+                    const expected: u32 = if (!subscribed) 0 else if (request_id % 100 == batch_slot) batch_entries else 1;
+                    try testing.expectEqual(expected, deltas.get(request_id) orelse 0);
+                    outcomes += 1;
+                } else {
+                    try countDelta(allocator, entry.data, fixture, &deltas);
+                }
             },
             else => return error.TestUnexpectedResult,
         }

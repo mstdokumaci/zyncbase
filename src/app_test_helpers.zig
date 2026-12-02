@@ -144,11 +144,20 @@ pub fn encodePayloadToBytes(allocator: Allocator, payload: msgpack.Payload) ![]c
 }
 
 /// Parse a response and extract the "type" and "code" fields.
+/// Correlated responses are tuples; `ok` and `error` remain maps.
 /// Caller is responsible for freeing the fields in the returned struct.
 pub fn parseResponse(allocator: std.mem.Allocator, response: []const u8) !struct { resp_type: MessageType, code: ?[]const u8 } {
     var reader: std.Io.Reader = .fixed(response);
     const parsed = try msgpack_utils.decode(allocator, &reader);
     defer parsed.free(allocator);
+
+    if (parsed == .arr) {
+        if (parsed.arr.len < 1) return error.MissingType;
+        const resp_type = std.enums.fromInt(MessageType, parsed.arr[0].uint) orelse return error.InvalidMessageType;
+        // WriteError carries its code at index 2.
+        const code = if (resp_type == .write_error and parsed.arr.len >= 3) try allocator.dupe(u8, parsed.arr[2].str.value()) else null;
+        return .{ .resp_type = resp_type, .code = code };
+    }
 
     const resp_type_val_opt = try msgpack.getMapValue(parsed, "type");
     const resp_type_val = resp_type_val_opt orelse return error.MissingType;

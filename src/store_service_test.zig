@@ -521,7 +521,7 @@ test "StoreService: query - basic search" {
     });
     defer filter_map.free(allocator);
 
-    var read_req = try app.store_service.prepareQueryRead(ctx, table_index, filter_map, null);
+    var read_req = try app.store_service.prepareQueryRead(ctx, table_index, qth.fieldsOf(filter_map), null);
     defer read_req.deinit(allocator);
 
     try testing.expectEqual(table_index, read_req.table_index);
@@ -550,7 +550,7 @@ test "StoreService: query - orderBy and limit" {
     });
     defer filter_map.free(allocator);
 
-    var read_req = try app.store_service.prepareQueryRead(ctx, table_index, filter_map, null);
+    var read_req = try app.store_service.prepareQueryRead(ctx, table_index, qth.fieldsOf(filter_map), null);
     defer read_req.deinit(allocator);
 
     try testing.expectEqual(@as(?u32, 2), read_req.filter.limit);
@@ -575,7 +575,7 @@ test "StoreService: query - negative cases" {
         const tbl_md = app.schema.table("data") orelse return error.UnknownTable;
         const filter_map = try qth.createQueryFilterPayload(allocator, tbl_md, .{});
         defer filter_map.free(allocator);
-        const err = service.prepareQueryRead(ctx, 999, filter_map, null);
+        const err = service.prepareQueryRead(ctx, 999, qth.fieldsOf(filter_map), null);
         try testing.expectError(error.UnknownTable, err);
     }
 
@@ -586,7 +586,7 @@ test "StoreService: query - negative cases" {
             .conditions = .{.{ @as(usize, 999), 0, "val" }},
         });
         defer filter_map.free(allocator);
-        const err = service.prepareQueryRead(ctx, app.tableIndex("data"), filter_map, null);
+        const err = service.prepareQueryRead(ctx, app.tableIndex("data"), qth.fieldsOf(filter_map), null);
         try testing.expectError(error.UnknownField, err);
     }
 }
@@ -611,7 +611,7 @@ test "StoreService: queryMore - pagination" {
     defer filter_map.free(allocator);
 
     // Prepare an initial subscribe read request to get a properly parsed filter
-    var initial_req = try app.store_service.prepareQueryRead(ctx, table_index, filter_map, sub_id);
+    var initial_req = try app.store_service.prepareQueryRead(ctx, table_index, qth.fieldsOf(filter_map), sub_id);
     defer initial_req.deinit(allocator);
 
     // Encode a synthetic cursor for the load-more request.
@@ -658,7 +658,7 @@ test "StoreService: query response over the configured size limit fails with RES
     const filter_map = try qth.createQueryFilterPayload(allocator, tbl_md, .{});
     defer filter_map.free(allocator);
 
-    var read_req = try app.store_service.prepareQueryRead(ctx, table_index, filter_map, null);
+    var read_req = try app.store_service.prepareQueryRead(ctx, table_index, qth.fieldsOf(filter_map), null);
     app.store_service.enqueueRead(read_req) catch |err| {
         read_req.deinit(allocator);
         return err;
@@ -689,7 +689,7 @@ test "StoreService: a failing query reports an error instead of an empty result"
     const filter_map = try qth.createQueryFilterPayload(allocator, tbl_md, .{});
     defer filter_map.free(allocator);
 
-    var read_req = try app.store_service.prepareQueryRead(readCtx(1), tbl_md.index, filter_map, null);
+    var read_req = try app.store_service.prepareQueryRead(readCtx(1), tbl_md.index, qth.fieldsOf(filter_map), null);
     // An out-of-range sort field makes buildSelectQuery fail inside the reader.
     read_req.filter.order_by[0].field_index = tbl_md.fields.len + 5;
     app.store_service.enqueueRead(read_req) catch |err| {
@@ -1480,9 +1480,10 @@ fn makePrecondition(
     tuple[2] = operand;
     conds[0] = .{ .arr = tuple };
 
-    var map = msgpack.Payload.mapPayload(allocator);
-    try map.mapPut("conditions", .{ .arr = conds });
-    return map;
+    const slots = try allocator.alloc(msgpack.Payload, 2);
+    slots[0] = .{ .arr = conds };
+    slots[1] = .{ .arr = try allocator.alloc(msgpack.Payload, 0) };
+    return .{ .arr = slots };
 }
 
 fn makeIncrementOp(

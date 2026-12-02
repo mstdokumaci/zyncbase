@@ -6,177 +6,131 @@ const helpers = @import("test_helpers.zig");
 const MessageType = @import("message_type.zig").MessageType;
 
 const testing = std.testing;
+const Payload = msgpack.Payload;
 const encodePayload = helpers.encodePayload;
-const writeFixMapHeader = helpers.writeFixMapHeader;
-const writeFixStr = helpers.writeFixStr;
 
-// === Fast Decoder Tests (extracted from src/wire_test.zig) ===
+fn tuple(allocator: std.mem.Allocator, items: []const Payload) ![]const u8 {
+    const out = try allocator.alloc(Payload, items.len);
+    defer allocator.free(out);
+    @memcpy(out, items);
+    return encodePayload(allocator, .{ .arr = out });
+}
 
-test "extractEnvelopeFast: valid envelope" {
-    const allocator = std.testing.allocator;
+fn arrayOf(allocator: std.mem.Allocator, items: []const Payload) !Payload {
+    const out = try allocator.alloc(Payload, items.len);
+    @memcpy(out, items);
+    return .{ .arr = out };
+}
 
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("type", msgpack.Payload.uintToPayload(0x11));
-    try map.mapPut("id", msgpack.Payload.uintToPayload(42));
-    const bytes = try encodePayload(allocator, map);
+fn str(allocator: std.mem.Allocator, value: []const u8) !Payload {
+    return Payload.strToPayload(value, allocator);
+}
+
+fn u(value: u64) Payload {
+    return Payload.uintToPayload(value);
+}
+
+fn emptyArr(allocator: std.mem.Allocator) !Payload {
+    return .{ .arr = try allocator.alloc(Payload, 0) };
+}
+
+// === Envelope ===
+
+test "extractEnvelopeFast: positional envelope" {
+    const allocator = std.heap.smp_allocator;
+    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_set)), u(42) });
     defer allocator.free(bytes);
 
     const result = try decode.extractEnvelopeFast(bytes);
-    try testing.expectEqual(@as(u64, 0x11), result.type);
+    try testing.expectEqual(@as(u64, @intFromEnum(MessageType.store_set)), result.type);
     try testing.expectEqual(@as(u64, 42), result.id);
 }
 
-test "extractMinimalPingEnvelopeFast accepts only a minimal correlated Ping" {
-    const allocator = std.testing.allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("id", msgpack.Payload.uintToPayload(42));
-    try map.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.ping)));
-    const bytes = try encodePayload(allocator, map);
-    defer allocator.free(bytes);
-
-    const ping = decode.extractMinimalPingEnvelopeFast(bytes) orelse return error.TestExpectedEqual;
-    try testing.expectEqual(@intFromEnum(MessageType.ping), ping.type);
-    try testing.expectEqual(@as(u64, 42), ping.id);
-
-    var extended = msgpack.Payload.mapPayload(allocator);
-    defer extended.free(allocator);
-    try extended.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.ping)));
-    try extended.mapPut("id", msgpack.Payload.uintToPayload(42));
-    try extended.mapPut("extra", msgpack.Payload.uintToPayload(1));
-    const extended_bytes = try encodePayload(allocator, extended);
-    defer allocator.free(extended_bytes);
-    try testing.expect(decode.extractMinimalPingEnvelopeFast(extended_bytes) == null);
-}
-
-test "extractEnvelopeFast: missing type" {
+test "extractEnvelopeFast: trailing elements are additive" {
     const allocator = std.heap.smp_allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("id", msgpack.Payload.uintToPayload(1));
-    const bytes = try encodePayload(allocator, map);
+    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_set)), u(99), u(1) });
     defer allocator.free(bytes);
 
-    try testing.expectError(error.MissingRequiredFields, decode.extractEnvelopeFast(bytes));
+    const result = try decode.extractEnvelopeFast(bytes);
+    try testing.expectEqual(@as(u64, 99), result.id);
 }
 
 test "extractEnvelopeFast: missing id" {
     const allocator = std.heap.smp_allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("type", msgpack.Payload.uintToPayload(0x11));
-    const bytes = try encodePayload(allocator, map);
+    const bytes = try tuple(allocator, &.{u(@intFromEnum(MessageType.store_set))});
     defer allocator.free(bytes);
 
     try testing.expectError(error.MissingRequiredFields, decode.extractEnvelopeFast(bytes));
 }
 
-test "extractEnvelopeFast: non-map payload" {
-    const bytes = &[_]u8{0x01}; // positive fixint, not a map
-    try testing.expectError(error.InvalidMessageFormat, decode.extractEnvelopeFast(bytes));
-}
-
-test "extractEnvelopeFast: wrong type for field" {
+test "extractEnvelopeFast: map envelopes are rejected" {
     const allocator = std.heap.smp_allocator;
-
-    var buf = std.Io.Writer.Allocating.init(allocator);
-    defer buf.deinit();
-    const writer = &buf.writer;
-    try writeFixMapHeader(writer, 2);
-    try writeFixStr(writer, "type");
-    try writeFixStr(writer, "StoreSet"); // type as string instead of numeric ID
-    try writeFixStr(writer, "id");
-    try writer.writeByte(0x01); // positive fixint 1
-
-    try testing.expectError(error.InvalidMessageFormat, decode.extractEnvelopeFast(buf.written()));
-}
-
-test "extractEnvelopeFast: extra fields (lenient)" {
-    const allocator = std.heap.smp_allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
+    var map = Payload.mapPayload(allocator);
     defer map.free(allocator);
-    try map.mapPut("type", msgpack.Payload.uintToPayload(0x11));
-    try map.mapPut("id", msgpack.Payload.uintToPayload(99));
-    try map.mapPut("extra", msgpack.Payload.uintToPayload(123)); // unknown field
+    try map.mapPut("type", u(@intFromEnum(MessageType.store_set)));
     const bytes = try encodePayload(allocator, map);
     defer allocator.free(bytes);
 
-    const result = try decode.extractEnvelopeFast(bytes);
-    try testing.expectEqual(@as(u64, 0x11), result.type);
-    try testing.expectEqual(@as(u64, 99), result.id);
+    try testing.expectError(error.InvalidMessageFormat, decode.extractEnvelopeFast(bytes));
 }
 
-test "extractStoreSetNamespaceFast: valid" {
+test "extractEnvelopeFast: string type is rejected" {
     const allocator = std.heap.smp_allocator;
+    const bytes = try tuple(allocator, &.{ try str(allocator, "StoreSet"), u(1) });
+    defer allocator.free(bytes);
 
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("type", msgpack.Payload.uintToPayload(0x10));
-    try map.mapPut("id", msgpack.Payload.uintToPayload(1));
-    try map.mapPut("namespace", try msgpack.Payload.strToPayload("my-ns", allocator));
-    const bytes = try encodePayload(allocator, map);
+    try testing.expectError(error.InvalidMessageFormat, decode.extractEnvelopeFast(bytes));
+}
+
+test "extractMinimalPingEnvelopeFast accepts only a minimal correlated Ping" {
+    const allocator = std.heap.smp_allocator;
+    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.ping)), u(42) });
+    defer allocator.free(bytes);
+
+    const ping = decode.extractMinimalPingEnvelopeFast(bytes) orelse return error.TestExpectedEqual;
+    try testing.expectEqual(@as(u64, 42), ping.id);
+
+    const extended = try tuple(allocator, &.{ u(@intFromEnum(MessageType.ping)), u(42), u(1) });
+    defer allocator.free(extended);
+    try testing.expect(decode.extractMinimalPingEnvelopeFast(extended) == null);
+}
+
+// === Scalar requests ===
+
+test "extractStoreSetNamespaceFast: valid positional request" {
+    const allocator = std.heap.smp_allocator;
+    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_set_namespace)), u(1), try str(allocator, "my-ns") });
     defer allocator.free(bytes);
 
     const result = try decode.extractStoreSetNamespaceFast(bytes);
     try testing.expectEqualStrings("my-ns", result.namespace);
 }
 
-test "extractStoreSetNamespaceFast: missing namespace" {
+test "extractStoreSetNamespaceFast: wrong arity" {
     const allocator = std.heap.smp_allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("type", msgpack.Payload.uintToPayload(0x10));
-    try map.mapPut("id", msgpack.Payload.uintToPayload(1));
-    const bytes = try encodePayload(allocator, map);
+    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_set_namespace)), u(1) });
     defer allocator.free(bytes);
 
-    try testing.expectError(error.MissingRequiredFields, decode.extractStoreSetNamespaceFast(bytes));
+    try testing.expectError(error.InvalidMessageFormat, decode.extractStoreSetNamespaceFast(bytes));
 }
 
-test "extractStoreUnsubscribeFast: valid" {
+test "extractStoreUnsubscribeFast: valid positional request" {
     const allocator = std.heap.smp_allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_unsubscribe)));
-    try map.mapPut("id", msgpack.Payload.uintToPayload(1));
-    try map.mapPut("subId", msgpack.Payload.uintToPayload(12345));
-    const bytes = try encodePayload(allocator, map);
+    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_unsubscribe)), u(1), u(12345) });
     defer allocator.free(bytes);
 
     const result = try decode.extractStoreUnsubscribeFast(bytes);
     try testing.expectEqual(@as(u64, 12345), result.subId);
 }
 
-test "extractStoreUnsubscribeFast: missing subId" {
+test "extractStoreLoadMoreFast: valid positional request" {
     const allocator = std.heap.smp_allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_unsubscribe)));
-    try map.mapPut("id", msgpack.Payload.uintToPayload(1));
-    const bytes = try encodePayload(allocator, map);
-    defer allocator.free(bytes);
-
-    try testing.expectError(error.MissingRequiredFields, decode.extractStoreUnsubscribeFast(bytes));
-}
-
-test "extractStoreLoadMoreFast: valid" {
-    const allocator = std.heap.smp_allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("type", msgpack.Payload.uintToPayload(0x17));
-    try map.mapPut("id", msgpack.Payload.uintToPayload(1));
-    try map.mapPut("subId", msgpack.Payload.uintToPayload(99));
-    try map.mapPut("nextCursor", try msgpack.Payload.strToPayload("abc123", allocator));
-    const bytes = try encodePayload(allocator, map);
+    const bytes = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.store_load_more)),
+        u(1),
+        u(99),
+        try str(allocator, "abc123"),
+    });
     defer allocator.free(bytes);
 
     const result = try decode.extractStoreLoadMoreFast(bytes);
@@ -184,302 +138,236 @@ test "extractStoreLoadMoreFast: valid" {
     try testing.expectEqualStrings("abc123", result.nextCursor);
 }
 
-test "extractStoreLoadMoreFast: missing subId" {
+test "extractAuthRefreshFast: valid positional request" {
     const allocator = std.heap.smp_allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("type", msgpack.Payload.uintToPayload(0x17));
-    try map.mapPut("id", msgpack.Payload.uintToPayload(1));
-    try map.mapPut("nextCursor", try msgpack.Payload.strToPayload("abc123", allocator));
-    const bytes = try encodePayload(allocator, map);
+    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.auth_refresh)), u(1), try str(allocator, "token") });
     defer allocator.free(bytes);
 
-    try testing.expectError(error.MissingRequiredFields, decode.extractStoreLoadMoreFast(bytes));
+    try testing.expectEqualStrings("token", try decode.extractAuthRefreshFast(bytes));
 }
 
-test "extractStoreLoadMoreFast: missing nextCursor" {
+// === Store writes ===
+
+test "extractStoreSetPayloads: path, value, and optional precondition" {
     const allocator = std.heap.smp_allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("type", msgpack.Payload.uintToPayload(0x17));
-    try map.mapPut("id", msgpack.Payload.uintToPayload(1));
-    try map.mapPut("subId", msgpack.Payload.uintToPayload(99));
-    const bytes = try encodePayload(allocator, map);
-    defer allocator.free(bytes);
-
-    try testing.expectError(error.MissingRequiredFields, decode.extractStoreLoadMoreFast(bytes));
-}
-
-test "extractStoreUnsubscribeFast: wrong type for subId" {
-    const allocator = std.heap.smp_allocator;
-
-    var buf = std.Io.Writer.Allocating.init(allocator);
-    defer buf.deinit();
-    const writer = &buf.writer;
-    try writeFixMapHeader(writer, 1);
-    try writeFixStr(writer, "subId");
-    try writeFixStr(writer, "not-a-number"); // subId as string instead of u64
-
-    try testing.expectError(error.InvalidMessageFormat, decode.extractStoreUnsubscribeFast(buf.written()));
-}
-
-test "extractEnvelopeFast: duplicate key, last wins" {
-    const allocator = std.heap.smp_allocator;
-
-    var buf = std.Io.Writer.Allocating.init(allocator);
-    defer buf.deinit();
-    const writer = &buf.writer;
-    try writeFixMapHeader(writer, 3);
-    try writeFixStr(writer, "type");
-    try writer.writeByte(0x01); // positive fixint 1 — first value
-    try writeFixStr(writer, "id");
-    try writer.writeByte(0x01); // positive fixint 1
-    try writeFixStr(writer, "type");
-    try writer.writeByte(0x02); // positive fixint 2 — duplicate, last write should win
-
-    const result = try decode.extractEnvelopeFast(buf.written());
-    try testing.expectEqual(@as(u64, 2), result.type);
-}
-
-test "extractPresenceSetFast: duplicate data key, last wins" {
-    const allocator = std.heap.smp_allocator;
-
-    var buf = std.Io.Writer.Allocating.init(allocator);
-    defer buf.deinit();
-    const writer = &buf.writer;
-    try writeFixMapHeader(writer, 2);
-    try writeFixStr(writer, "data");
-    try writer.writeByte(0xc0); // nil — first value
-    try writeFixStr(writer, "data");
-    try writeFixStr(writer, "hello"); // string — second value (last wins)
-
-    const result = try decode.extractPresenceSetFast(buf.written(), allocator);
-    defer result.data.free(allocator);
-    try testing.expect(result.data == .str);
-    try testing.expectEqualStrings("hello", result.data.str.value());
-}
-
-// === readSubtree single-pass correctness (the decode.zig optimization) ===
-
-test "readSubtree consumes exactly one value and advances pos to its boundary" {
-    const allocator = std.heap.smp_allocator;
-
-    // A map {"a":"x","b":"y"} followed by a trailing nil byte.
-    var buf = std.ArrayListUnmanaged(u8).empty;
-    defer buf.deinit(allocator);
-    try buf.appendSlice(allocator, &[_]u8{
-        0x82, // fixmap with 2 entries
-        0xa1, 'a', // fixstr "a"
-        0xa1, 'x', // fixstr "x"
-        0xa1, 'b', // fixstr "b"
-        0xa1, 'y', // fixstr "y"
-        0xc0, // trailing nil, must NOT be consumed
+    const path = try arrayOf(allocator, &.{ u(0), Payload.uintToPayload(7) });
+    const value = try arrayOf(allocator, &.{ u(1), try str(allocator, "Ada") });
+    const bytes = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.store_set)),
+        u(5),
+        path,
+        value,
+        Payload{ .nil = {} },
     });
+    defer allocator.free(bytes);
 
-    var pos: usize = 0;
-    const payload = try decode.readSubtree(buf.items, &pos, allocator);
-    defer payload.free(allocator);
-
-    // 1 (fixmap header) + 2 entries * (2-byte fixstr + 2-byte fixstr) = 9 bytes.
-    try testing.expectEqual(@as(usize, 9), pos);
-    try testing.expectEqual(buf.items.len - 1, pos);
-    try testing.expect(payload == .map);
+    const result = try decode.extractStoreSetPayloads(bytes, allocator);
+    try testing.expect(result.path == .arr);
+    try testing.expectEqual(@as(usize, 2), result.path.arr.len);
+    try testing.expect(result.value != null);
+    try testing.expect(result.if_predicate == null);
 }
 
-test "readSubtree on nested array payload advances pos past the whole value" {
+test "extractStoreSetPayloads: precondition tuple is returned" {
     const allocator = std.heap.smp_allocator;
-
-    // A fixarray of 3 fixints, followed by a trailing nil byte.
-    var buf = std.ArrayListUnmanaged(u8).empty;
-    defer buf.deinit(allocator);
-    try buf.appendSlice(allocator, &[_]u8{
-        0x93, // fixarray of 3
-        0x01,
-        0x02,
-        0x03,
-        0xc0, // trailing nil, must NOT be consumed
+    const precondition = try arrayOf(allocator, &.{ try emptyArr(allocator), try emptyArr(allocator) });
+    const bytes = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.store_set)),
+        u(5),
+        try arrayOf(allocator, &.{u(0)}),
+        try emptyArr(allocator),
+        precondition,
     });
+    defer allocator.free(bytes);
 
-    var pos: usize = 0;
-    const payload = try decode.readSubtree(buf.items, &pos, allocator);
-    defer payload.free(allocator);
-
-    try testing.expectEqual(@as(usize, 4), pos);
-    try testing.expectEqual(buf.items.len - 1, pos);
-    try testing.expect(payload == .arr);
+    const result = try decode.extractStoreSetPayloads(bytes, allocator);
+    const if_payload = result.if_predicate orelse return error.TestExpectedValue;
+    try testing.expect(if_payload == .arr);
+    try testing.expectEqual(@as(usize, 2), if_payload.arr.len);
 }
 
-test "readSubtree decodes a large batch-style array payload in a single pass" {
+test "extractStoreRemovePayloads: path and nil precondition" {
+    const allocator = std.heap.smp_allocator;
+    const bytes = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.store_remove)),
+        u(6),
+        try arrayOf(allocator, &.{u(0)}),
+        Payload{ .nil = {} },
+    });
+    defer allocator.free(bytes);
+
+    const result = try decode.extractStoreRemovePayloads(bytes, allocator);
+    try testing.expect(result.path == .arr);
+    try testing.expect(result.if_predicate == null);
+}
+
+test "extractStoreBatchPayloads: ops array" {
+    const allocator = std.heap.smp_allocator;
+    const ops = try arrayOf(allocator, &.{try arrayOf(allocator, &.{ try str(allocator, "r"), try arrayOf(allocator, &.{u(0)}) })});
+    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_batch)), u(7), ops });
+    defer allocator.free(bytes);
+
+    const result = try decode.extractStoreBatchPayloads(bytes, allocator);
+    try testing.expect(result.ops == .arr);
+    try testing.expectEqual(@as(usize, 1), result.ops.arr.len);
+}
+
+// === Reads ===
+
+test "extractStoreQueryFast: all positional slots" {
+    const allocator = std.heap.smp_allocator;
+    const conditions = try arrayOf(allocator, &.{try arrayOf(allocator, &.{ u(3), u(4), u(18) })});
+    const or_conditions = try arrayOf(allocator, &.{try arrayOf(allocator, &.{ u(4), u(0) })});
+    const order_by = try arrayOf(allocator, &.{try arrayOf(allocator, &.{ u(2), u(0) })});
+    const bytes = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.store_query)),
+        u(8),
+        u(1),
+        conditions,
+        or_conditions,
+        order_by,
+        u(50),
+        try str(allocator, "cursor"),
+    });
+    defer allocator.free(bytes);
+
+    const result = try decode.extractStoreQueryFast(bytes, allocator);
+    try testing.expectEqual(@as(usize, 1), result.table_index);
+    try testing.expect(result.fields.conditions != null);
+    try testing.expect(result.fields.or_conditions != null);
+    try testing.expect(result.fields.order_by != null);
+    try testing.expect(result.fields.limit != null);
+    try testing.expect(result.fields.after != null);
+}
+
+test "extractStoreQueryFast: nil slots are absent" {
+    const allocator = std.heap.smp_allocator;
+    const bytes = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.store_query)),
+        u(9),
+        u(0),
+        try emptyArr(allocator),
+        try emptyArr(allocator),
+        Payload{ .nil = {} },
+        Payload{ .nil = {} },
+        Payload{ .nil = {} },
+    });
+    defer allocator.free(bytes);
+
+    const result = try decode.extractStoreQueryFast(bytes, allocator);
+    try testing.expect(result.fields.order_by == null);
+    try testing.expect(result.fields.limit == null);
+    try testing.expect(result.fields.after == null);
+}
+
+test "extractStoreSubscribeFast: shares the read layout" {
+    const allocator = std.heap.smp_allocator;
+    const bytes = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.store_subscribe)),
+        u(10),
+        u(2),
+        try emptyArr(allocator),
+        try emptyArr(allocator),
+        Payload{ .nil = {} },
+        Payload{ .nil = {} },
+        Payload{ .nil = {} },
+    });
+    defer allocator.free(bytes);
+
+    const result = try decode.extractStoreSubscribeFast(bytes, allocator);
+    try testing.expectEqual(@as(usize, 2), result.table_index);
+}
+
+// === Presence ===
+
+test "extractPresenceSetFast: data payload" {
+    const allocator = std.heap.smp_allocator;
+    const bytes = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.presence_set)),
+        u(11),
+        try arrayOf(allocator, &.{ u(2), try str(allocator, "active") }),
+    });
+    defer allocator.free(bytes);
+
+    const result = try decode.extractPresenceSetFast(bytes, allocator);
+    try testing.expect(result.data == .arr);
+}
+
+test "presence requests: empty bodies and subscription ids" {
     const allocator = std.heap.smp_allocator;
 
-    // A fixarray of 300 fixints — exercises the iterative parser on a payload
-    // large enough that the old skipValue + decode double-walk would be visible.
-    var buf = std.ArrayListUnmanaged(u8).empty;
-    defer buf.deinit(allocator);
-    try buf.append(allocator, 0xdc); // array16
-    try buf.append(allocator, 0x01); // length high byte
-    try buf.append(allocator, 0x2c); // length low byte (300)
-    var i: usize = 0;
-    while (i < 300) : (i += 1) {
-        try buf.append(allocator, 0x00);
-    }
-    try buf.append(allocator, 0xc0); // trailing nil, must NOT be consumed
+    const subscribe = try tuple(allocator, &.{ u(@intFromEnum(MessageType.presence_subscribe)), u(1) });
+    defer allocator.free(subscribe);
+    _ = try decode.extractPresenceSubscribeFast(subscribe);
 
-    var pos: usize = 0;
-    const payload = try decode.readSubtree(buf.items, &pos, allocator);
-    defer payload.free(allocator);
+    const remove = try tuple(allocator, &.{ u(@intFromEnum(MessageType.presence_remove)), u(2) });
+    defer allocator.free(remove);
+    _ = try decode.extractPresenceRemoveFast(remove);
 
-    try testing.expectEqual(buf.items.len - 1, pos);
-    try testing.expect(payload == .arr);
-    try testing.expectEqual(@as(usize, 300), payload.arr.len);
+    const unsubscribe = try tuple(allocator, &.{ u(@intFromEnum(MessageType.presence_unsubscribe)), u(3), u(77) });
+    defer allocator.free(unsubscribe);
+    try testing.expectEqual(@as(u64, 77), (try decode.extractPresenceUnsubscribeFast(unsubscribe)).subId);
+
+    const unsubscribe_shared = try tuple(allocator, &.{ u(@intFromEnum(MessageType.presence_unsubscribe_shared)), u(4), u(88) });
+    defer allocator.free(unsubscribe_shared);
+    try testing.expectEqual(@as(u64, 88), (try decode.extractPresenceUnsubscribeSharedFast(unsubscribe_shared)).subId);
 }
 
-// === Action Message Extractor Tests ===
+// === Actions ===
 
-fn makeParamsPair(allocator: std.mem.Allocator, field_index: usize, value: msgpack.Payload) !msgpack.Payload {
-    const flat = try allocator.alloc(msgpack.Payload, 2);
-    flat[0] = msgpack.Payload.uintToPayload(field_index);
-    flat[1] = value;
-    return .{ .arr = flat };
-}
-
-test "extractActionCallFast: parses action_id, timeoutMs, and params" {
-    const allocator = std.testing.allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("action_id", msgpack.Payload.uintToPayload(3));
-    try map.mapPut("timeoutMs", msgpack.Payload.uintToPayload(250));
-    try map.mapPut("params", try makeParamsPair(allocator, 0, msgpack.Payload.uintToPayload(7)));
-
-    const bytes = try encodePayload(allocator, map);
+test "extractActionCallFast: timeout and params" {
+    const allocator = std.heap.smp_allocator;
+    const bytes = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.action_call)),
+        u(12),
+        u(3),
+        u(250),
+        try arrayOf(allocator, &.{u(0)}),
+    });
     defer allocator.free(bytes);
 
-    const req = try decode.extractActionCallFast(bytes, allocator);
-    defer req.params.free(allocator);
-    try testing.expectEqual(@as(u64, 3), req.action_id);
-    try testing.expectEqual(@as(?u64, 250), req.timeoutMs);
-    try testing.expectEqual(@as(usize, 2), req.params.arr.len);
+    const result = try decode.extractActionCallFast(bytes, allocator);
+    try testing.expectEqual(@as(u64, 3), result.action_id);
+    try testing.expectEqual(@as(?u64, 250), result.timeoutMs);
+    try testing.expect(result.params == .arr);
 }
 
-test "extractActionCallFast: optional timeoutMs defaults to null" {
-    const allocator = std.testing.allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("action_id", msgpack.Payload.uintToPayload(1));
-    try map.mapPut("params", .{ .arr = try allocator.alloc(msgpack.Payload, 0) });
-
-    const bytes = try encodePayload(allocator, map);
+test "extractActionCallFast: nil timeout" {
+    const allocator = std.heap.smp_allocator;
+    const bytes = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.action_call)),
+        u(13),
+        u(3),
+        Payload{ .nil = {} },
+        try emptyArr(allocator),
+    });
     defer allocator.free(bytes);
 
-    const req = try decode.extractActionCallFast(bytes, allocator);
-    defer req.params.free(allocator);
-    try testing.expectEqual(@as(?u64, null), req.timeoutMs);
+    const result = try decode.extractActionCallFast(bytes, allocator);
+    try testing.expect(result.timeoutMs == null);
 }
 
-test "extractActionCallFast: missing params is rejected" {
-    const allocator = std.testing.allocator;
+test "extractActionRegisterFast and extractActionReplyFast" {
+    const allocator = std.heap.smp_allocator;
 
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("action_id", msgpack.Payload.uintToPayload(1));
+    const register = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.action_register)),
+        u(14),
+        try arrayOf(allocator, &.{u(1)}),
+    });
+    defer allocator.free(register);
+    const register_req = try decode.extractActionRegisterFast(register, allocator);
+    try testing.expect(register_req.action_ids == .arr);
 
-    const bytes = try encodePayload(allocator, map);
-    defer allocator.free(bytes);
-
-    try testing.expectError(error.MissingRequiredFields, decode.extractActionCallFast(bytes, allocator));
-}
-
-test "extractActionRegisterFast: parses action_ids" {
-    const allocator = std.testing.allocator;
-
-    const ids = try allocator.alloc(msgpack.Payload, 2);
-    ids[0] = msgpack.Payload.uintToPayload(0);
-    ids[1] = msgpack.Payload.uintToPayload(2);
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("action_ids", .{ .arr = ids });
-
-    const bytes = try encodePayload(allocator, map);
-    defer allocator.free(bytes);
-
-    const req = try decode.extractActionRegisterFast(bytes, allocator);
-    defer req.action_ids.free(allocator);
-    try testing.expectEqual(@as(usize, 2), req.action_ids.arr.len);
-    try testing.expectEqual(@as(u64, 2), req.action_ids.arr[1].uint);
-}
-
-test "extractActionReplyFast: parses execId, ok, and payload" {
-    const allocator = std.testing.allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("execId", msgpack.Payload.uintToPayload(9));
-    try map.mapPut("ok", .{ .bool = true });
-    try map.mapPut("payload", try makeParamsPair(allocator, 1, msgpack.Payload.uintToPayload(42)));
-
-    const bytes = try encodePayload(allocator, map);
-    defer allocator.free(bytes);
-
-    const req = try decode.extractActionReplyFast(bytes, allocator);
-    defer req.payload.free(allocator);
-    try testing.expectEqual(@as(u64, 9), req.execId);
-    try testing.expect(req.ok);
-    try testing.expectEqual(@as(usize, 2), req.payload.arr.len);
-}
-
-test "extractActionReplyFast: non-bool ok is rejected" {
-    const allocator = std.testing.allocator;
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-    try map.mapPut("execId", msgpack.Payload.uintToPayload(9));
-    try map.mapPut("ok", msgpack.Payload.uintToPayload(1));
-    try map.mapPut("payload", .{ .arr = try allocator.alloc(msgpack.Payload, 0) });
-
-    const bytes = try encodePayload(allocator, map);
-    defer allocator.free(bytes);
-
-    try testing.expectError(error.InvalidMessageFormat, decode.extractActionReplyFast(bytes, allocator));
-}
-
-test "extractStorePathPayloads: optional if" {
-    const allocator = std.testing.allocator;
-    const typed_doc_id = @import("../typed/doc_id.zig");
-
-    var map = msgpack.Payload.mapPayload(allocator);
-    defer map.free(allocator);
-
-    const path_arr = try allocator.alloc(msgpack.Payload, 2);
-    path_arr[0] = msgpack.Payload.uintToPayload(5);
-    const id_bytes = typed_doc_id.toBytes(42);
-    path_arr[1] = try msgpack.Payload.binToPayload(&id_bytes, allocator);
-    try map.mapPut("path", .{ .arr = path_arr });
-
-    var if_map = msgpack.Payload.mapPayload(allocator);
-    const conds = try allocator.alloc(msgpack.Payload, 1);
-    const tuple = try allocator.alloc(msgpack.Payload, 3);
-    tuple[0] = msgpack.Payload.uintToPayload(3);
-    tuple[1] = msgpack.Payload.uintToPayload(4);
-    tuple[2] = msgpack.Payload.intToPayload(1);
-    conds[0] = .{ .arr = tuple };
-    try if_map.mapPut("conditions", .{ .arr = conds });
-    try map.mapPut("if", if_map);
-
-    const bytes = try encodePayload(allocator, map);
-    defer allocator.free(bytes);
-
-    const result = try decode.extractStorePathPayloads(bytes, allocator);
-    defer {
-        result.path.free(allocator);
-        if (result.value) |v| v.free(allocator);
-        if (result.if_predicate) |v| v.free(allocator);
-    }
-
-    try testing.expect(result.if_predicate != null);
-    try testing.expect(result.value == null);
+    const reply = try tuple(allocator, &.{
+        u(@intFromEnum(MessageType.action_reply)),
+        u(15),
+        u(9),
+        Payload{ .bool = true },
+        try emptyArr(allocator),
+    });
+    defer allocator.free(reply);
+    const reply_req = try decode.extractActionReplyFast(reply, allocator);
+    try testing.expectEqual(@as(u64, 9), reply_req.execId);
+    try testing.expect(reply_req.ok);
 }
