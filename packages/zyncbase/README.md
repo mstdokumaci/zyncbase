@@ -1,4 +1,4 @@
-<h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-on-light.svg" alt="ZyncBase - zyncbase" height="48"></h1>
+<h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-card.svg" alt="ZyncBase - zyncbase" height="72"></h1>
 
 Launcher for the [ZyncBase](https://github.com/mstdokumaci/zyncbase) server.
 

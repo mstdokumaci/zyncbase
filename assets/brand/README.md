@@ -7,8 +7,8 @@ live core where they meet. Use the files in this folder as they are.
 
 | File | Use it for |
 |---|---|
-| `lockup-on-dark.svg`, `lockup-on-light.svg` | The primary logo: README headers, site navigation, slides. The light version also heads the `zyncbase` npm README. |
-| `lockup-client-on-light.svg` | The crystal with "@zyncbase/client", heading the SDK's npm README. Light only, because npm pages are light only. |
+| `lockup-on-dark.svg`, `lockup-on-light.svg` | The primary logo: README headers, site navigation, slides. |
+| `lockup-card.svg`, `lockup-client-card.svg` | The logo, and the crystal with "@zyncbase/client", on an Ink card. They head the npm READMEs: npm has a light and a dark theme, and a README image can't tell which one is active. |
 | `mark-on-dark.svg`, `mark-on-light.svg` | The crystal alone, where the name is already visible. 24 px and up. |
 | `mark-mono-white.svg`, `mark-mono-ink.svg` | One-colour use: print, photos, coloured backgrounds. |
 | `favicon.svg` | Browser tabs. Follows the system light/dark setting. |
@@ -49,7 +49,9 @@ running text, write the name as **ZyncBase**.
   24 px. Below 24 px, use `favicon.svg` or `icon.svg`: they drop the facet gaps
   and enlarge the core so it survives small sizes.
 - **Backgrounds:** use the on-dark files on dark backgrounds and the on-light
-  files on light ones. On photos or other colours, use a one-colour file.
+  files on light ones. On photos or other colours, use a one-colour file. Where
+  the page can switch between light and dark and the image can't follow it,
+  such as npm READMEs, use a card file: it carries its own Ink background.
 - **Spark belongs to the core.** Don't use it for backgrounds, text, or large
   areas.
 
