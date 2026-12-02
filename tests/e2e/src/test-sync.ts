@@ -5,6 +5,7 @@ import { ZyncBaseClient } from "./client";
 interface MockTask {
 	id: string;
 	title?: string;
+	status?: "todo" | "doing" | "done" | null;
 	tags?: string[] | null;
 	must_be_complete?: { before: number | null; after: number | null } | null;
 }
@@ -87,6 +88,7 @@ export async function run(port: number = 3000) {
 		console.log("Client A setting task 1...");
 		await clientA.set(namespace, ["tasks", "1"], {
 			title: "A's Task",
+			status: "todo",
 			tags: ["home", "urgent"],
 		});
 
@@ -98,6 +100,7 @@ export async function run(port: number = 3000) {
 			["tasks", "1"],
 			(val) =>
 				val?.title === "A's Task" &&
+				val.status === "todo" &&
 				Array.isArray(val.tags) &&
 				val.tags.includes("urgent")
 					? val
@@ -109,6 +112,7 @@ export async function run(port: number = 3000) {
 		console.log("Client B setting task 2...");
 		await clientB.set(namespace, ["tasks", "2"], {
 			title: "B's Task",
+			status: "doing",
 			tags: ["work"],
 		});
 
@@ -120,6 +124,7 @@ export async function run(port: number = 3000) {
 			["tasks", "2"],
 			(val) =>
 				val?.title === "B's Task" &&
+				val.status === "doing" &&
 				Array.isArray(val.tags) &&
 				val.tags.includes("work")
 					? val

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { decode, encode } from "@msgpack/msgpack";
+import { decode, decodeMulti, encode } from "@msgpack/msgpack";
 import { ConnectionWireCodec, WireMessageType } from "./connection_wire.js";
 import { packDocId } from "./doc_id.js";
 import { buildBatch, buildSet } from "./store_wire.js";
@@ -756,5 +756,257 @@ describe("ConnectionWireCodec conditional writes", () => {
 		const encoded = codec.encode(command.message, 1);
 		const wire = decode(encoded.bytes) as unknown[];
 		expect(wire[4]).toEqual([[[2, 0, "London"]], []]);
+	});
+});
+
+describe("ConnectionWireCodec raw StoreDelta decoding", () => {
+	async function makeEnumCodec(): Promise<ConnectionWireCodec> {
+		const codec = new ConnectionWireCodec();
+		await codec.applySchemaSync({
+			type: "SchemaSync",
+			version: "1.0.0",
+			tables: ["tasks"],
+			fields: [
+				[
+					"id",
+					"title",
+					"status",
+					"priority",
+					"done",
+					"tags",
+					"blob",
+					"meta__city",
+				],
+			],
+			fieldFlags: [[0b10, 0, 0, 0, 0, 0, 0b1000, 0]],
+			fieldEnums: [
+				[null, null, ["todo", "doing", "done"], null, null, null, null, null],
+			],
+		});
+		return codec;
+	}
+
+	test("decodes a set delta with enums, bytes, arrays, and nested fields", async () => {
+		const codec = await makeEnumCodec();
+		const id = generateUUIDv7();
+		const frame = encode([
+			WireMessageType.StoreDelta,
+			9,
+			0,
+			0,
+			[
+				packDocId(id),
+				"Write docs",
+				"doing",
+				5,
+				true,
+				["a", "b"],
+				new Uint8Array([1, 2, 3]),
+				"Berlin",
+			],
+		]) as Uint8Array;
+
+		expect(codec.decodeMulti(frame)).toEqual([
+			{
+				type: "StoreDelta",
+				subId: 9,
+				ops: [
+					{
+						op: "set",
+						path: ["tasks", id],
+						value: {
+							id,
+							title: "Write docs",
+							status: "doing",
+							priority: 5,
+							done: true,
+							tags: ["a", "b"],
+							blob: new Uint8Array([1, 2, 3]),
+							meta: { city: "Berlin" },
+						},
+					},
+				],
+			},
+		]);
+	});
+
+	test("decodes remove and mixed frames in order", async () => {
+		const codec = await makeEnumCodec();
+		const removedId = generateUUIDv7();
+		const frame = new Uint8Array([
+			...encode([WireMessageType.WriteCommitted, 3]),
+			...encode([WireMessageType.StoreDelta, 4, 1, 0, packDocId(removedId)]),
+		]);
+
+		expect(codec.decodeMulti(frame)).toEqual([
+			{ type: "WriteCommitted", id: 3 },
+			{
+				type: "StoreDelta",
+				subId: 4,
+				ops: [{ op: "remove", path: ["tasks", removedId] }],
+			},
+		]);
+	});
+
+	test("decodes a delta followed by an ack in the same frame", async () => {
+		const codec = await makeEnumCodec();
+		const id = generateUUIDv7();
+		const frame = new Uint8Array([
+			...encode([
+				WireMessageType.StoreDelta,
+				4,
+				0,
+				0,
+				[packDocId(id), "x", "todo", 0, false, [], null, null],
+			]),
+			...encode([WireMessageType.WriteCommitted, 5]),
+		]);
+
+		const decoded = codec.decodeMulti(frame);
+		expect(decoded.map((message) => message.type)).toEqual([
+			"StoreDelta",
+			"WriteCommitted",
+		]);
+	});
+
+	test("keeps earlier messages when a later delta is truncated", async () => {
+		const codec = await makeEnumCodec();
+		const id = generateUUIDv7();
+		const valid = encode([
+			WireMessageType.StoreDelta,
+			1,
+			0,
+			0,
+			[packDocId(id), "x", "todo", 0, false, [], null, null],
+		]) as Uint8Array;
+		const trailing = encode([
+			WireMessageType.StoreDelta,
+			2,
+			0,
+			0,
+			[packDocId(id), "y", "done", 0, false, [], null, null],
+		]) as Uint8Array;
+		const frame = new Uint8Array([...valid, ...trailing.slice(0, -2)]);
+
+		expect(codec.decodeMulti(frame)).toEqual([
+			{
+				type: "StoreDelta",
+				subId: 1,
+				ops: [
+					{
+						op: "set",
+						path: ["tasks", id],
+						value: {
+							id,
+							title: "x",
+							status: "todo",
+							priority: 0,
+							done: false,
+							tags: [],
+							blob: null,
+							meta: { city: null },
+						},
+					},
+				],
+			},
+		]);
+	});
+
+	test("preserves nil enum values", async () => {
+		const codec = await makeEnumCodec();
+		const id = generateUUIDv7();
+		const frame = encode([
+			WireMessageType.StoreDelta,
+			1,
+			0,
+			0,
+			[packDocId(id), "x", null, 0, false, [], null, null],
+		]) as Uint8Array;
+
+		const decoded = codec.decodeMulti(frame)[0] as StoreDelta;
+		const value = decoded.ops[0].value as Record<string, unknown>;
+		expect(value.status).toBeNull();
+		expect(value.blob).toBeNull();
+	});
+
+	test("falls back to the generic decoder for non-enum tables", async () => {
+		const codec = await makeCodec();
+		const id = generateUUIDv7();
+		const frame = encode([
+			WireMessageType.StoreDelta,
+			2,
+			0,
+			0,
+			[packDocId(id), "Ada", "London"],
+		]) as Uint8Array;
+
+		const decoded = codec.decodeMulti(frame) as StoreDelta[];
+		expect(decoded[0].ops[0].value).toEqual({
+			id,
+			name: "Ada",
+			address: { city: "London" },
+		});
+	});
+
+	test("matches the generic decoder for mixed scalar shapes", async () => {
+		const codec = new ConnectionWireCodec();
+		await codec.applySchemaSync({
+			type: "SchemaSync",
+			version: "1.0.0",
+			tables: ["tasks"],
+			fields: [
+				[
+					"id",
+					"title",
+					"status",
+					"count",
+					"ratio",
+					"flag",
+					"tags",
+					"blob",
+					"nested__x",
+					"nested__y",
+				],
+			],
+			fieldFlags: [[0b10, 0, 0, 0, 0, 0, 0, 0b1000, 0, 0]],
+			fieldEnums: [
+				[null, null, ["a", "b"], null, null, null, null, null, null, null],
+			],
+		});
+		const ids = [generateUUIDv7(), generateUUIDv7()];
+		const frame = new Uint8Array([
+			...encode([
+				WireMessageType.StoreDelta,
+				1,
+				0,
+				0,
+				[
+					packDocId(ids[0]),
+					"Grüße",
+					"a",
+					-42,
+					1.5,
+					true,
+					["x", "y"],
+					new Uint8Array([0, 255, 7]),
+					7,
+					null,
+				],
+			]),
+			...encode([
+				WireMessageType.StoreDelta,
+				2,
+				0,
+				0,
+				[packDocId(ids[1]), "", "b", 0, -0.25, false, [], null, -1, 2],
+			]),
+		]);
+
+		const generic: InboundMessage[] = [];
+		for (const raw of decodeMulti(frame)) {
+			const message = codec.decodeMessage(raw);
+			if (message) generic.push(message);
+		}
+		expect(codec.decodeMulti(frame)).toEqual(generic);
 	});
 });

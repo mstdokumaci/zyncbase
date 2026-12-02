@@ -475,7 +475,7 @@ test "encodeSchemaSync: carries the schema version, and fieldFlags match bit enc
         \\  "version": "1.0.0",
         \\  "store": {
         \\    "users": { "namespaced": false, "fields": { "email": { "type": "string" } } },
-        \\    "tasks": { "fields": { "title": { "type": "string" }, "status": { "type": "string" } } }
+        \\    "tasks": { "fields": { "title": { "type": "string" }, "status": { "type": "string", "enum": ["todo", "doing", "done"] } } }
         \\  }
         \\}
     ;
@@ -490,7 +490,7 @@ test "encodeSchemaSync: carries the schema version, and fieldFlags match bit enc
     const parsed = try msgpack.decode(allocator, &reader);
     defer parsed.free(allocator);
 
-    try testing.expectEqual(@as(usize, 11), parsed.map.count());
+    try testing.expectEqual(@as(usize, 12), parsed.map.count());
     const version_val = (try parsed.mapGet("version")) orelse return error.MissingVersion;
     try testing.expectEqualStrings("1.0.0", version_val.str.value());
 
@@ -534,6 +534,24 @@ test "encodeSchemaSync: carries the schema version, and fieldFlags match bit enc
     try testing.expectEqual(@as(u64, 5), tasks_flags.arr[5].uint);
     // updated_at=5
     try testing.expectEqual(@as(u64, 5), tasks_flags.arr[6].uint);
+
+    const field_enums_val = (try parsed.mapGet("fieldEnums")) orelse {
+        return error.MissingFieldEnums;
+    };
+    try testing.expect(field_enums_val == .arr);
+    try testing.expectEqual(@as(usize, 2), field_enums_val.arr.len);
+    const users_enums = field_enums_val.arr[0];
+    try testing.expectEqual(@as(usize, 6), users_enums.arr.len);
+    for (users_enums.arr) |entry| try testing.expect(entry == .nil);
+    // Tasks fieldEnums: only status (index 4) has text values.
+    const tasks_enums = field_enums_val.arr[1];
+    try testing.expectEqual(@as(usize, 7), tasks_enums.arr.len);
+    try testing.expect(tasks_enums.arr[4] == .arr);
+    const status_enums = tasks_enums.arr[4].arr;
+    try testing.expectEqual(@as(usize, 3), status_enums.len);
+    try testing.expectEqualStrings("todo", status_enums[0].str.value());
+    try testing.expectEqualStrings("doing", status_enums[1].str.value());
+    try testing.expectEqualStrings("done", status_enums[2].str.value());
 }
 
 test "encodeSchemaSync: action dictionaries encode names, fields, and flags" {

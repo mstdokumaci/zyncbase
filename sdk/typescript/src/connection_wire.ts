@@ -1,5 +1,7 @@
-import { decodeMulti, encode } from "@msgpack/msgpack";
+import { decode, decodeMulti, encode } from "@msgpack/msgpack";
+import { unpackDocId } from "./doc_id.js";
 import { ErrorCodes, SchemaError, ZyncBaseError } from "./errors.js";
+import { setDeepProperty } from "./path.js";
 import { SchemaDictionary } from "./schema_dictionary.js";
 import type {
 	ActionCall,
@@ -39,6 +41,7 @@ import type {
 	WriteError,
 } from "./types.js";
 import { WireBatchOp } from "./types.js";
+import { isStringMarker, MsgReader, peekMessageType } from "./wire_raw.js";
 
 /**
  * Canonical registry of every top-level wire message type ID (wire-protocol.md).
@@ -147,6 +150,7 @@ function isStoreReadContext(
 
 const PRESENCE_EVENT_NAMES = ["join", "update", "leave"] as const;
 const PRESENCE_EVENT_ARITIES = [4, 3, 2] as const;
+const RAW_TEXT_DECODER = new TextDecoder();
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
 	return Number.isSafeInteger(value) && (value as number) >= 0;
@@ -396,6 +400,37 @@ export class ConnectionWireCodec {
 	 */
 	decodeMulti(data: ArrayBuffer | Uint8Array): InboundMessage[] {
 		const arr = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+		if (!this.schema.isReady() || !this.schema.hasAnyTextEnums()) {
+			return this.decodeGenericMulti(arr);
+		}
+		if (peekMessageType(arr, 0) !== WireMessageType.StoreDelta) {
+			return this.decodeGenericMulti(arr);
+		}
+		const out: InboundMessage[] = [];
+		let pos = 0;
+		try {
+			while (pos < arr.length) {
+				if (peekMessageType(arr, pos) === WireMessageType.StoreDelta) {
+					const decoded = this.decodeStoreDeltaBytes(arr, pos);
+					if (decoded) {
+						out.push(decoded.delta);
+						pos = decoded.end;
+						continue;
+					}
+				}
+				const reader = new MsgReader(arr, pos);
+				reader.skipValue();
+				const msg = this.decodeMessage(decode(arr.subarray(pos, reader.pos)));
+				if (msg) out.push(msg);
+				pos = reader.pos;
+			}
+		} catch {
+			// Malformed or incomplete frame — keep whatever decoded.
+		}
+		return out;
+	}
+
+	private decodeGenericMulti(arr: Uint8Array): InboundMessage[] {
 		const out: InboundMessage[] = [];
 		try {
 			for (const raw of decodeMulti(arr)) {
@@ -406,6 +441,151 @@ export class ConnectionWireCodec {
 			// Malformed or incomplete frame — keep whatever decoded.
 		}
 		return out;
+	}
+
+	private decodeStoreDeltaBytes(
+		bytes: Uint8Array,
+		start: number,
+	): { delta: StoreDelta; end: number } | null {
+		try {
+			const reader = new MsgReader(bytes, start);
+			if (reader.readArrayHeader() !== 5) return null;
+			if (reader.readRawValue() !== WireMessageType.StoreDelta) return null;
+			const subId = reader.readRawValue();
+			const opTag = reader.readRawValue();
+			const tableIndex = reader.readRawValue();
+			if (
+				!isNonNegativeSafeInteger(subId) ||
+				!isNonNegativeSafeInteger(tableIndex) ||
+				!this.schema.hasTextEnums(tableIndex)
+			) {
+				return null;
+			}
+			if (opTag === 1) {
+				const id = unpackDocId(reader.readBinView());
+				return {
+					delta: {
+						type: "StoreDelta",
+						subId,
+						ops: [
+							{
+								op: "remove",
+								path: this.schema.decodePath([tableIndex, id]),
+							},
+						],
+					},
+					end: reader.pos,
+				};
+			}
+			if (opTag !== 0) return null;
+			const value = this.decodeRawRecord(reader, tableIndex);
+			if (typeof value.id !== "string") return null;
+			return {
+				delta: {
+					type: "StoreDelta",
+					subId,
+					ops: [
+						{
+							op: "set",
+							path: this.schema.decodePath([tableIndex, value.id]),
+							value,
+						},
+					],
+				},
+				end: reader.pos,
+			};
+		} catch {
+			return null;
+		}
+	}
+
+	private decodeRawRecord(
+		reader: MsgReader,
+		tableIndex: number,
+	): Record<string, JsonValue> {
+		const fields = this.schema.getFields(tableIndex);
+		if (reader.readArrayHeader() !== fields.length) {
+			throw new Error("Invalid positional store record");
+		}
+		const flags = this.schema.getFieldFlagsRow(tableIndex);
+		const paths = this.schema.getFieldPathsRow(tableIndex);
+		const enums = this.schema.getFieldEnumsRow(tableIndex);
+		const result: Record<string, JsonValue> = {};
+		for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex++) {
+			const value = this.readRawField(
+				reader,
+				tableIndex,
+				fieldIndex,
+				flags[fieldIndex],
+				enums[fieldIndex] ?? null,
+			);
+			const path = paths[fieldIndex];
+			if (path !== undefined) {
+				setDeepProperty(result, path, value);
+			} else {
+				result[fields[fieldIndex]] = value;
+			}
+		}
+		return result;
+	}
+
+	private readRawField(
+		reader: MsgReader,
+		tableIndex: number,
+		fieldIndex: number,
+		flags: number,
+		enumValues: string[] | null,
+	): JsonValue {
+		if ((flags & 0b10) !== 0) {
+			if (reader.peekU8() === 0xc0) {
+				reader.pos += 1;
+				return null;
+			}
+			return unpackDocId(reader.readBinView());
+		}
+		if ((flags & 0b1000) !== 0) {
+			if (reader.peekU8() === 0xc0) {
+				reader.pos += 1;
+				return null;
+			}
+			return reader.readBinView();
+		}
+		if (enumValues !== null) {
+			const marker = reader.peekU8();
+			if (marker === 0xc0) {
+				reader.pos += 1;
+				return null;
+			}
+			if (isStringMarker(marker)) {
+				const span = reader.readStringSpan();
+				const interned = this.schema.internTextEnumSpan(
+					tableIndex,
+					fieldIndex,
+					reader.bytes,
+					span.start,
+					span.length,
+				);
+				return (
+					interned ??
+					RAW_TEXT_DECODER.decode(
+						reader.bytes.subarray(span.start, span.start + span.length),
+					)
+				);
+			}
+		}
+		return this.materializeRaw(reader.readRawValue());
+	}
+
+	private materializeRaw(value: unknown): JsonValue {
+		if (value instanceof Uint8Array) {
+			return RAW_TEXT_DECODER.decode(value);
+		}
+		if (Array.isArray(value)) {
+			return value.map((item) =>
+				item instanceof Uint8Array ? RAW_TEXT_DECODER.decode(item) : item,
+			) as JsonValue;
+		}
+		return value as JsonValue;
 	}
 
 	decodeMessage(raw: unknown): InboundMessage | null {
@@ -533,6 +713,7 @@ export class ConnectionWireCodec {
 			tables: msg.tables,
 			fields: msg.fields,
 			fieldFlags: msg.fieldFlags,
+			fieldEnums: msg.fieldEnums,
 			presenceUserFields: msg.presenceUserFields,
 			presenceSharedFields: msg.presenceSharedFields,
 			actions: msg.actions,

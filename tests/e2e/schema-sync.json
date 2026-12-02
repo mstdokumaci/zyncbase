@@ -6,6 +6,10 @@
 				"title": {
 					"type": "string"
 				},
+				"status": {
+					"type": "string",
+					"enum": ["todo", "doing", "done"]
+				},
 				"must_be_complete": {
 					"type": "object",
 					"fields": {
