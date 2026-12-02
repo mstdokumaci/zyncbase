@@ -86,7 +86,7 @@ Canonicalization makes logically equivalent requests share subscription groups a
 | `{ deleted_at: { isNull: true } }` | `[[[5, 11]], []]` (conditions, orConditions slots) | `deleted_at = index 5` |
 | `{ role: { in: ['admin', 'editor'] } }` | `[[[6, 9, ["admin", "editor"]]], []]` (conditions, orConditions slots) | `role = index 6` |
 | `{ address: { city: { eq: 'NYC' } } }` | `[[[7, 0, "NYC"]], []]` (conditions, orConditions slots) | Flat column: `address__city = index 7` |
-| `{ orderBy: [{ priority: 'asc' }, { created_at: 'desc' }], limit: 50, after: '...' }` | `[null, [[2, 0], [8, 1]], 50, "..."]` (orderBy, limit, after slots) | `priority = index 2`, `created_at = index 8` |
+| `{ orderBy: [{ priority: 'asc' }, { created_at: 'desc' }], limit: 50, after: '...' }` | `[[[2, 0], [8, 1]], 50, "..."]` (orderBy, limit, after slots) | `priority = index 2`, `created_at = index 8` |
 
 ### Full Wire Message Layout (`StoreQuery`)
 
@@ -159,8 +159,9 @@ Conditional writes use the same condition tuples as read filters, parsed by `par
 
 | Rule | Behavior |
 |------|----------|
-| Accepted keys | `conditions`, `orConditions` only. `orderBy`, `limit`, and `after` are rejected. |
-| Shape | At most one flat OR group, identical to read queries. |
+| Shape | Fixed two-element tuple `[conditions, orConditions]`; each slot is a condition array or `nil` when absent. |
+| Arity | Exactly two elements; `orderBy`, `limit`, and `after` have no slot. |
+| OR group | At most one flat OR group, identical to read queries. |
 | Limit | At most 32 conditions across AND and OR. |
 | Empty | Rejected: a precondition must contain at least one condition. |
 | Always true | Rejected after normalization; a conditional write must be a real condition. |

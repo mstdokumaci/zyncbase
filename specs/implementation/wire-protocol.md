@@ -47,7 +47,7 @@ This document is the canonical implementation contract for ZyncBase's WebSocket 
 | Request envelope | MessagePack array `[type, id, ...fields]`: `type` is the numeric message type ID (one-byte positive fixint), `id` is the request id. Every client message is positional. |
 | Response envelope | `ok` and `error` remain MessagePack maps with `type: 0x00`/`0x01` and matching `id`. `WriteCommitted` and `WriteError` are tuples. |
 | Push envelope | Message-specific MessagePack shape with a numeric push `type` ID; no request `id`. `StoreDelta`, `PresenceBroadcast`, `SharedStateBroadcast`, and `ActionForward` use compact tuples. |
-| Unknown fields | Trailing array elements after the documented fields are ignored, so appended fields stay additive. Map-form requests, short arrays, and arity mismatches within the documented fields are invalid. |
+| Unknown fields | Trailing array elements after the documented fields are ignored, so appended fields stay additive. `Ping` is the exception: only the exact two-element tuple is accepted; see [Liveness Probing](#liveness-probing). Map-form requests, short arrays, and arity mismatches within the documented fields are invalid. |
 | Document ids | SDK strings at the API boundary; 16-byte binary ids where the wire format carries typed document ids. |
 | Field/table routing | Integer ids from `SchemaSync`; see [Schema Grammar](./schema-grammar.md). |
 | Value encoding | Sparse field maps use sparse field arrays; complete store records use positional arrays. See [Value Encoding](#value-encoding). |
@@ -188,7 +188,7 @@ Committed store state reaches subscriptions only through `StoreDelta` pushes; wr
 
 ## Conditional Writes and Atomic Increments
 
-`StoreSet`, `StoreRemove`, `StoreIncrement`, and each corresponding `StoreBatch` operation can carry an `if` precondition. Its public limits and behavior live in the [Store API](../api-design/store-api.md). On the wire, it is the fixed two-element tuple `[conditions, orConditions]`; an absent group is an empty array. Each condition is `[field_index, op_code, operand?]`.
+`StoreSet`, `StoreRemove`, `StoreIncrement`, and each corresponding `StoreBatch` operation can carry an `if` precondition. Its public limits and behavior live in the [Store API](../api-design/store-api.md). On the wire, it is the fixed two-element tuple `[conditions, orConditions]`; an absent group is `nil` or an empty array. Each condition is `[field_index, op_code, operand?]`.
 - The predicate is evaluated inside the writer transaction.
 
 `StoreBatch` operation tuples:
@@ -276,7 +276,7 @@ A broken network path can leave the WebSocket open. Server and client liveness u
 
 **Client side.** A browser cannot emit a control Ping frame. It uses the correlated MessagePack `Ping` request (type `0x02`), which requires an established WebSocket but no resolved scope.
 
-- `Ping` is the two-element tuple `[0x02, id]`. The server normally answers with correlated `ok`; a Ping rejected by its dedicated limit receives correlated `RATE_LIMITED`.
+- `Ping` is the two-element tuple `[0x02, id]`. Only this exact tuple uses the dedicated fast path. A longer Ping array is subject to ordinary request rate limiting and is then rejected with `INVALID_MESSAGE_FORMAT`. The server normally answers a minimal Ping with correlated `ok`; a Ping rejected by its dedicated limit receives correlated `RATE_LIMITED`.
 - Any correlated `ok`, `error`, `WriteCommitted`, or `WriteError` for a client-originated request proves a round trip. Server pushes and uncorrelated errors do not.
 
 The server fast path and limiter are specified in [Message Handler](./message-handler.md). Client probe scheduling is specified in the [TypeScript SDK](./typescript-sdk.md); its developer-visible behavior is defined in [Connection Management](../api-design/connection-management.md).

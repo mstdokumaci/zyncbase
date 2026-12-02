@@ -294,10 +294,10 @@ pub fn parseQueryFilter(
 
 /// Parse a write precondition payload into a FilterPredicate AST.
 ///
-/// Accepts only `conditions` and `orConditions` (the same tuple grammar used by
-/// read filters). Rejects orderBy/limit/after, duplicate keys, empty
-/// preconditions, and preconditions that simplify to "always true". The single
-/// flat OR group matches the read query grammar.
+/// Accepts the fixed `[conditions, orConditions]` tuple (the same condition
+/// grammar used by read filters); a `nil` slot means an absent group. Rejects
+/// other arities, empty preconditions, and preconditions that simplify to
+/// "always true". The single flat OR group matches the read query grammar.
 pub fn parseWritePrecondition(
     allocator: std.mem.Allocator,
     schema: *const Schema,
