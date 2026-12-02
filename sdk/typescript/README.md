@@ -1,6 +1,4 @@
-<a href="https://github.com/mstdokumaci/zyncbase"><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/icon-128.png" alt="ZyncBase on GitHub" width="64" height="64"></a>
-
-# @zyncbase/client
+<h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-client-card.svg" alt="ZyncBase - @zyncbase/client" height="72"></h1>
 
 TypeScript client for ZyncBase: realtime store access, subscriptions, presence, and actions over WebSocket.
 
