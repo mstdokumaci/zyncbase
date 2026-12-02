@@ -6,14 +6,17 @@ const schema_types = @import("../schema/types.zig");
 const typed_codec = @import("../typed/codec.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const typed = @import("../typed/types.zig");
+const wire_message_type = @import("message_type.zig");
 const PresenceRecord = @import("../presence/record.zig").PresenceRecord;
 const comptimeEncodeKey = @import("comptime.zig").comptimeEncodeKey;
 const WireError = @import("errors.zig").WireError;
-const MessageType = @import("message_type.zig").MessageType;
 
 const Allocator = std.mem.Allocator;
 const PresenceManager = presence_mgr.PresenceManager;
 const UserEntry = presence_mgr.UserEntry;
+const DeltaOp = wire_message_type.DeltaOp;
+const MessageType = wire_message_type.MessageType;
+const PresenceEventTag = wire_message_type.PresenceEventTag;
 
 // === Comptime-encoded wire keys and values ===
 
@@ -505,8 +508,6 @@ pub fn encodeSchemaSync(allocator: Allocator, schema: *const schema_types.Schema
 
 // === Delta encoding ===
 
-pub const DeltaOp = enum(u8) { set = 0, remove = 1 };
-
 pub fn encodeDeleteDeltaSuffix(
     allocator: Allocator,
     table_index: usize,
@@ -606,8 +607,6 @@ pub fn encodeServerDisconnect(allocator: Allocator, code: []const u8, message: [
 }
 
 // === Presence encoding ===
-
-pub const PresenceEventTag = enum(u8) { join = 0, update = 1, leave = 2 };
 
 fn encodeUserUpdate(writer: anytype, update: PresenceManager.PendingUserUpdate) !void {
     const event: PresenceEventTag = if (update.is_leave) .leave else if (update.is_new_user) .join else .update;
