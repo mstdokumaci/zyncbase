@@ -167,7 +167,9 @@ for (const frames of files) {
 		const first = decode(
 			new Uint8Array(Buffer.from(userFrames[i].bytes, "base64")),
 		);
-		const fields = sparseMap(get(first, "data"));
+		const fields = sparseMap(
+			Array.isArray(first) ? first[2] : get(first, "data"),
+		);
 		const id = fields.get(0);
 		const tick = fields.get(1);
 		if (typeof id !== "number" || tick !== 0) {
@@ -227,6 +229,9 @@ if (Object.keys(storeUpdates).length !== 400) {
 
 const corpus = {
 	schemaSync: requireFrame(schemaSync, "SchemaSync"),
+	clientsPerProcess: Number(
+		process.env.ZYNCBASE_COMBO_CLIENTS_PER_PROCESS ?? 2500,
+	),
 	setup: {
 		storeNamespace: requireFrame(storeNamespace, "StoreSetNamespace"),
 		storeSubscribes,
