@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { decode } from "@msgpack/msgpack";
 import { createClient, ZyncBaseClient } from "./client";
 import { WireMessageType } from "./connection_wire";
 import { packDocId, unpackDocId } from "./doc_id";
 import {
+	decodeSent,
 	encodeToBuffer,
 	installMockFetchTicket,
 	installMockWs,
@@ -126,7 +126,7 @@ describe("ZyncBaseClient", () => {
 	 * used (reconnects continue the id sequence, so it is not always 1).
 	 */
 	async function handshakeNamespaces(ws: MockWebSocket): Promise<void> {
-		const handshake = decode(ws.sentMessages.at(-1) as Uint8Array) as {
+		const handshake = decodeSent(ws.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 			type: number;
 		};
@@ -196,7 +196,7 @@ describe("ZyncBaseClient", () => {
 
 		const subscribes = () =>
 			mockWs.sentMessages
-				.map((message) => decode(message) as { id: number; type: number })
+				.map((message) => decodeSent(message) as { id: number; type: number })
 				.filter((message) => message.type === WireMessageType.StoreSubscribe);
 
 		const connected = client.connect();
@@ -282,7 +282,7 @@ describe("ZyncBaseClient", () => {
 
 		const subscribes = () =>
 			mockWs.sentMessages
-				.map((message) => decode(message) as { id: number; type: number })
+				.map((message) => decodeSent(message) as { id: number; type: number })
 				.filter((message) => message.type === WireMessageType.StoreSubscribe);
 
 		const connected = client.connect();
@@ -357,7 +357,7 @@ describe("ZyncBaseClient", () => {
 		const client = createClient(defaultOptions);
 		const subscribes = () =>
 			mockWs.sentMessages.filter((message) => {
-				const msg = decode(message) as { type: number };
+				const msg = decodeSent(message) as { type: number };
 				return msg.type === WireMessageType.StoreSubscribe;
 			});
 
@@ -373,7 +373,7 @@ describe("ZyncBaseClient", () => {
 
 		triggerSchemaSync(mockWs);
 		await waitFor(() => subscribes().length === 1);
-		const sub = decode(subscribes()[0]) as { id: number };
+		const sub = decodeSent(subscribes()[0]) as { id: number };
 		mockWs.triggerMessage(
 			encodeToBuffer({ type: "ok", id: sub.id, subId: 7, value: [] }),
 		);
@@ -401,7 +401,7 @@ describe("ZyncBaseClient", () => {
 			values.push(value),
 		);
 		await new Promise((r) => setTimeout(r, 0));
-		const initial = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const initial = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 		};
 		mockWs.triggerMessage(
@@ -414,7 +414,7 @@ describe("ZyncBaseClient", () => {
 		// A namespace switch re-runs the replay path without dropping the socket.
 		const switching = client.setStoreNamespace("other");
 		await new Promise((r) => setTimeout(r, 0));
-		const namespace = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const namespace = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 		};
 		mockWs.triggerMessage(
@@ -426,7 +426,7 @@ describe("ZyncBaseClient", () => {
 		);
 		await new Promise((r) => setTimeout(r, 0));
 
-		const replay = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const replay = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 			conditions?: unknown;
 		};
@@ -457,7 +457,9 @@ describe("ZyncBaseClient", () => {
 		]);
 		const pendingUnlisten = handle.unlisten();
 		await new Promise((r) => setTimeout(r, 350));
-		const unsubscribe = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const unsubscribe = decodeSent(
+			mockWs.sentMessages.at(-1) as Uint8Array,
+		) as {
 			id: number;
 		};
 		mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: unsubscribe.id }));
@@ -493,7 +495,7 @@ describe("ZyncBaseClient", () => {
 			values.push(value),
 		);
 		await new Promise((r) => setTimeout(r, 0));
-		const initial = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const initial = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 		};
 		mockWs.triggerMessage(
@@ -539,7 +541,7 @@ describe("ZyncBaseClient", () => {
 
 		const pendingListen = client.store.listen(["users", "u1"], () => {});
 		await new Promise((r) => setTimeout(r, 0));
-		const storeSub = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const storeSub = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 			type: number;
 		};
@@ -551,7 +553,9 @@ describe("ZyncBaseClient", () => {
 
 		const pendingPresence = client.presence.subscribe(() => {});
 		await new Promise((r) => setTimeout(r, 0));
-		const presenceScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const presenceScope = decodeSent(
+			mockWs.sentMessages.at(-1) as Uint8Array,
+		) as {
 			id: number;
 			type: number;
 		};
@@ -564,7 +568,9 @@ describe("ZyncBaseClient", () => {
 			}),
 		);
 		await new Promise((r) => setTimeout(r, 0));
-		const presenceSub = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const presenceSub = decodeSent(
+			mockWs.sentMessages.at(-1) as Uint8Array,
+		) as {
 			id: number;
 			type: number;
 		};
@@ -589,7 +595,7 @@ describe("ZyncBaseClient", () => {
 		await waitFor(() => {
 			const replayed = mockWs.sentMessages
 				.slice(marker)
-				.map((message) => decode(message) as { type: number });
+				.map((message) => decodeSent(message) as { type: number });
 			return (
 				replayed.some(
 					(message) => message.type === WireMessageType.PresenceSetNamespace,
@@ -601,7 +607,7 @@ describe("ZyncBaseClient", () => {
 		}, 1_000);
 		const replayed = mockWs.sentMessages
 			.slice(marker)
-			.map((message) => decode(message) as { id: number; type: number });
+			.map((message) => decodeSent(message) as { id: number; type: number });
 		const presenceScopeReplay = replayed.find(
 			(message) => message.type === WireMessageType.PresenceSetNamespace,
 		);
@@ -670,7 +676,7 @@ describe("ZyncBaseClient", () => {
 				order_id: "order-1",
 			}));
 			await new Promise((r) => setTimeout(r, 0));
-			const initial = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const initial = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 				type: number;
 			};
@@ -692,12 +698,12 @@ describe("ZyncBaseClient", () => {
 						.slice(marker)
 						.some(
 							(message) =>
-								(decode(message) as { type: number }).type ===
+								(decodeSent(message) as { type: number }).type ===
 								WireMessageType.ActionRegister,
 						),
 				2_000,
 			);
-			const failed = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const failed = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			mockWs.triggerMessage(
@@ -717,12 +723,12 @@ describe("ZyncBaseClient", () => {
 						.slice(marker)
 						.filter(
 							(message) =>
-								(decode(message) as { type: number }).type ===
+								(decodeSent(message) as { type: number }).type ===
 								WireMessageType.ActionRegister,
 						).length >= 2,
 				2_000,
 			);
-			const retried = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const retried = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: retried.id }));
@@ -766,7 +772,7 @@ describe("ZyncBaseClient", () => {
 
 			const storeRegistered = client.actions.handle("checkout", () => ({}));
 			await new Promise((r) => setTimeout(r, 0));
-			const storeRegister = decode(
+			const storeRegister = decodeSent(
 				mockWs.sentMessages.at(-1) as Uint8Array,
 			) as { id: number };
 			mockWs.triggerMessage(
@@ -778,13 +784,13 @@ describe("ZyncBaseClient", () => {
 			await waitFor(
 				() =>
 					(
-						decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+						decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 							type: number;
 						}
 					).type === WireMessageType.PresenceSetNamespace,
 				1_000,
 			);
-			const presenceScope = decode(
+			const presenceScope = decodeSent(
 				mockWs.sentMessages.at(-1) as Uint8Array,
 			) as { id: number };
 			mockWs.triggerMessage(
@@ -795,7 +801,7 @@ describe("ZyncBaseClient", () => {
 				}),
 			);
 			await new Promise((r) => setTimeout(r, 0));
-			const presenceRegister = decode(
+			const presenceRegister = decodeSent(
 				mockWs.sentMessages.at(-1) as Uint8Array,
 			) as { id: number };
 			mockWs.triggerMessage(
@@ -814,7 +820,7 @@ describe("ZyncBaseClient", () => {
 			await waitFor(() => {
 				const messages = mockWs.sentMessages
 					.slice(marker)
-					.map((message) => decode(message) as { type: number });
+					.map((message) => decodeSent(message) as { type: number });
 				return (
 					messages.some(
 						(message) => message.type === WireMessageType.PresenceSetNamespace,
@@ -824,7 +830,7 @@ describe("ZyncBaseClient", () => {
 					)
 				);
 			}, 2_000);
-			const scope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const scope = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			mockWs.triggerMessage(
@@ -840,7 +846,7 @@ describe("ZyncBaseClient", () => {
 						.slice(marker)
 						.filter(
 							(message) =>
-								(decode(message) as { type: number }).type ===
+								(decodeSent(message) as { type: number }).type ===
 								WireMessageType.ActionRegister,
 						).length >= 2,
 				2_000,
@@ -848,7 +854,8 @@ describe("ZyncBaseClient", () => {
 			const registers = mockWs.sentMessages
 				.slice(marker)
 				.map(
-					(message) => decode(message) as { id: number; action_ids: number[] },
+					(message) =>
+						decodeSent(message) as { id: number; action_ids: number[] },
 				)
 				.filter((message) => Array.isArray(message.action_ids));
 			const storeReplay = registers.find((message) =>
@@ -884,14 +891,14 @@ describe("ZyncBaseClient", () => {
 						.slice(marker)
 						.filter(
 							(message) =>
-								(decode(message) as { type: number }).type ===
+								(decodeSent(message) as { type: number }).type ===
 								WireMessageType.ActionRegister,
 						).length >= 4,
 				2_000,
 			);
 			const retried = mockWs.sentMessages
 				.slice(-2)
-				.map((message) => decode(message) as { id: number });
+				.map((message) => decodeSent(message) as { id: number });
 			for (const request of retried) {
 				mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: request.id }));
 			}
@@ -920,7 +927,9 @@ describe("ZyncBaseClient", () => {
 			deliveries.push(users.length),
 		);
 		await new Promise((r) => setTimeout(r, 0));
-		const presenceScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const presenceScope = decodeSent(
+			mockWs.sentMessages.at(-1) as Uint8Array,
+		) as {
 			id: number;
 			type: number;
 		};
@@ -932,7 +941,9 @@ describe("ZyncBaseClient", () => {
 			}),
 		);
 		await new Promise((r) => setTimeout(r, 0));
-		const presenceSub = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const presenceSub = decodeSent(
+			mockWs.sentMessages.at(-1) as Uint8Array,
+		) as {
 			id: number;
 			type: number;
 		};
@@ -948,7 +959,7 @@ describe("ZyncBaseClient", () => {
 
 		const switching = client.setPresenceNamespace("other");
 		await new Promise((r) => setTimeout(r, 0));
-		const rejected = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const rejected = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 		};
 		mockWs.triggerMessage(
@@ -974,13 +985,13 @@ describe("ZyncBaseClient", () => {
 
 		const scopeRequestCount = () =>
 			mockWs.sentMessages.filter((message) => {
-				const msg = decode(message) as { type: number };
+				const msg = decodeSent(message) as { type: number };
 				return msg.type === WireMessageType.PresenceSetNamespace;
 			}).length;
 		const beforeSet = scopeRequestCount();
 		const setting = client.presence.set({});
 		await new Promise((r) => setTimeout(r, 0));
-		const setMessage = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const setMessage = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 			type: number;
 		};
@@ -1005,7 +1016,9 @@ describe("ZyncBaseClient", () => {
 		const deliveries: number[] = [];
 		client.presence.subscribe((users) => deliveries.push(users.length));
 		await new Promise((r) => setTimeout(r, 0));
-		const presenceScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const presenceScope = decodeSent(
+			mockWs.sentMessages.at(-1) as Uint8Array,
+		) as {
 			id: number;
 			type: number;
 		};
@@ -1017,7 +1030,9 @@ describe("ZyncBaseClient", () => {
 			}),
 		);
 		await new Promise((r) => setTimeout(r, 0));
-		const presenceSub = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const presenceSub = decodeSent(
+			mockWs.sentMessages.at(-1) as Uint8Array,
+		) as {
 			id: number;
 			type: number;
 		};
@@ -1041,7 +1056,7 @@ describe("ZyncBaseClient", () => {
 
 		const switching = client.setPresenceNamespace("other");
 		await new Promise((r) => setTimeout(r, 0));
-		const rejected = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const rejected = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 		};
 		mockWs.triggerMessage(
@@ -1077,7 +1092,7 @@ describe("ZyncBaseClient", () => {
 
 			const scopeSetup = client.setPresenceNamespace("public");
 			await new Promise((r) => setTimeout(r, 0));
-			const scope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const scope = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 				type: number;
 			};
@@ -1093,7 +1108,9 @@ describe("ZyncBaseClient", () => {
 
 			const immediate = client.presence.set({});
 			await new Promise((r) => setTimeout(r, 0));
-			const immediateSet = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const immediateSet = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 				type: number;
 			};
@@ -1110,7 +1127,9 @@ describe("ZyncBaseClient", () => {
 			);
 			const switching = client.setPresenceNamespace("other");
 			await new Promise((r) => setTimeout(r, 20));
-			const replacement = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const replacement = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 				type: number;
 			};
@@ -1126,7 +1145,7 @@ describe("ZyncBaseClient", () => {
 			await new Promise((r) => setTimeout(r, 0));
 
 			const presenceSets = mockWs.sentMessages.filter((message) => {
-				const msg = decode(message) as { type: number };
+				const msg = decodeSent(message) as { type: number };
 				return msg.type === WireMessageType.PresenceSet;
 			});
 			expect(presenceSets).toHaveLength(1);
@@ -1153,7 +1172,7 @@ describe("ZyncBaseClient", () => {
 
 			const scopeSetup = client.setPresenceNamespace("public");
 			await new Promise((r) => setTimeout(r, 0));
-			const scope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const scope = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 				type: number;
 			};
@@ -1168,7 +1187,9 @@ describe("ZyncBaseClient", () => {
 
 			const immediate = client.presence.set({});
 			await new Promise((r) => setTimeout(r, 0));
-			const immediateSet = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const immediateSet = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 				type: number;
 			};
@@ -1184,7 +1205,7 @@ describe("ZyncBaseClient", () => {
 			);
 			const switching = client.setPresenceNamespace("other");
 			await new Promise((r) => setTimeout(r, 0));
-			const rejected = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const rejected = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			mockWs.triggerMessage(
@@ -1201,11 +1222,11 @@ describe("ZyncBaseClient", () => {
 			await new Promise((r) => setTimeout(r, 20));
 
 			const presenceSets = mockWs.sentMessages.filter((message) => {
-				const msg = decode(message) as { type: number };
+				const msg = decodeSent(message) as { type: number };
 				return msg.type === WireMessageType.PresenceSet;
 			});
 			expect(presenceSets).toHaveLength(2);
-			const resumed = decode(presenceSets.at(-1) as Uint8Array) as {
+			const resumed = decodeSent(presenceSets.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: resumed.id }));
@@ -1233,7 +1254,7 @@ describe("ZyncBaseClient", () => {
 
 			const scopeSetup = client.setPresenceNamespace("public");
 			await new Promise((r) => setTimeout(r, 0));
-			const scope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const scope = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 				type: number;
 			};
@@ -1248,7 +1269,9 @@ describe("ZyncBaseClient", () => {
 
 			const immediate = client.presence.set({});
 			await new Promise((r) => setTimeout(r, 0));
-			const immediateSet = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const immediateSet = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 				type: number;
 			};
@@ -1264,7 +1287,7 @@ describe("ZyncBaseClient", () => {
 			);
 			const switching = client.setPresenceNamespace("other");
 			await new Promise((r) => setTimeout(r, 0));
-			const rejected = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const rejected = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			await new Promise((r) => setTimeout(r, 30));
@@ -1282,11 +1305,11 @@ describe("ZyncBaseClient", () => {
 			await new Promise((r) => setTimeout(r, 20));
 
 			const presenceSets = mockWs.sentMessages.filter((message) => {
-				const msg = decode(message) as { type: number };
+				const msg = decodeSent(message) as { type: number };
 				return msg.type === WireMessageType.PresenceSet;
 			});
 			expect(presenceSets).toHaveLength(2);
-			const resumed = decode(presenceSets.at(-1) as Uint8Array) as {
+			const resumed = decodeSent(presenceSets.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: resumed.id }));
@@ -1312,7 +1335,9 @@ describe("ZyncBaseClient", () => {
 			const first = client.setPresenceNamespace("room1");
 			first.catch(() => {});
 			await new Promise((r) => setTimeout(r, 0));
-			const firstScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const firstScope = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 			};
 			const second = client.setPresenceNamespace("room2");
@@ -1349,7 +1374,7 @@ describe("ZyncBaseClient", () => {
 			const deliveries: number[] = [];
 			client.presence.subscribe((users) => deliveries.push(users.length));
 			await new Promise((r) => setTimeout(r, 0));
-			const presenceScope = decode(
+			const presenceScope = decodeSent(
 				mockWs.sentMessages.at(-1) as Uint8Array,
 			) as { id: number; type: number };
 			mockWs.triggerMessage(
@@ -1360,7 +1385,9 @@ describe("ZyncBaseClient", () => {
 				}),
 			);
 			await new Promise((r) => setTimeout(r, 0));
-			const presenceSub = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const presenceSub = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 				type: number;
 			};
@@ -1385,7 +1412,9 @@ describe("ZyncBaseClient", () => {
 			const first = client.setPresenceNamespace("room1");
 			first.catch(() => {});
 			await new Promise((r) => setTimeout(r, 0));
-			const firstScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const firstScope = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 			};
 			const second = client.setPresenceNamespace("room2");
@@ -1423,7 +1452,7 @@ describe("ZyncBaseClient", () => {
 			const deliveries: number[] = [];
 			client.presence.subscribe((users) => deliveries.push(users.length));
 			await new Promise((r) => setTimeout(r, 0));
-			const presenceScope = decode(
+			const presenceScope = decodeSent(
 				mockWs.sentMessages.at(-1) as Uint8Array,
 			) as { id: number; type: number };
 			mockWs.triggerMessage(
@@ -1434,7 +1463,9 @@ describe("ZyncBaseClient", () => {
 				}),
 			);
 			await new Promise((r) => setTimeout(r, 0));
-			const presenceSub = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const presenceSub = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 				type: number;
 			};
@@ -1458,7 +1489,7 @@ describe("ZyncBaseClient", () => {
 
 			const switching = client.setPresenceNamespace("other");
 			await new Promise((r) => setTimeout(r, 0));
-			const rejected = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const rejected = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			mockWs.triggerMessage(
@@ -1492,7 +1523,9 @@ describe("ZyncBaseClient", () => {
 
 		const pendingPresence = client.presence.subscribe(() => {});
 		await new Promise((r) => setTimeout(r, 0));
-		const presenceScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const presenceScope = decodeSent(
+			mockWs.sentMessages.at(-1) as Uint8Array,
+		) as {
 			id: number;
 			type: number;
 		};
@@ -1505,7 +1538,7 @@ describe("ZyncBaseClient", () => {
 			}),
 		);
 		await new Promise((r) => setTimeout(r, 0));
-		const presenceSubscribe = decode(
+		const presenceSubscribe = decodeSent(
 			mockWs.sentMessages.at(-1) as Uint8Array,
 		) as { id: number; type: number };
 		expect(presenceSubscribe.type).toBe(WireMessageType.PresenceSubscribe);
@@ -1521,7 +1554,7 @@ describe("ZyncBaseClient", () => {
 
 		const switching = client.setStoreNamespace("other");
 		await new Promise((r) => setTimeout(r, 0));
-		const namespace = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const namespace = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 		};
 		mockWs.triggerMessage(
@@ -1535,14 +1568,14 @@ describe("ZyncBaseClient", () => {
 
 		// The switch restored the store scope without re-subscribing presence.
 		const presenceSubscribes = mockWs.sentMessages.filter((message) => {
-			const msg = decode(message) as { type: number };
+			const msg = decodeSent(message) as { type: number };
 			return msg.type === WireMessageType.PresenceSubscribe;
 		});
 		expect(presenceSubscribes).toHaveLength(1);
 
 		const removing = unsubscribe();
 		await new Promise((r) => setTimeout(r, 0));
-		const remove = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const remove = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 		};
 		mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: remove.id }));
@@ -1568,7 +1601,7 @@ describe("ZyncBaseClient", () => {
 		const second = client.setPresenceNamespace("public");
 		await new Promise((r) => setTimeout(r, 0));
 		const setups = mockWs.sentMessages
-			.map((message) => decode(message) as { id: number; type: number })
+			.map((message) => decodeSent(message) as { id: number; type: number })
 			.filter(
 				(message) => message.type === WireMessageType.PresenceSetNamespace,
 			);
@@ -1585,7 +1618,7 @@ describe("ZyncBaseClient", () => {
 
 		await client.setPresenceNamespace("public");
 		const setupCount = mockWs.sentMessages.filter((message) => {
-			const msg = decode(message) as { type: number };
+			const msg = decodeSent(message) as { type: number };
 			return msg.type === WireMessageType.PresenceSetNamespace;
 		}).length;
 		expect(setupCount).toBe(1);
@@ -1606,7 +1639,7 @@ describe("ZyncBaseClient", () => {
 
 			const pendingPresence = client.presence.subscribe(() => {});
 			await new Promise((r) => setTimeout(r, 0));
-			const presenceScope = decode(
+			const presenceScope = decodeSent(
 				mockWs.sentMessages.at(-1) as Uint8Array,
 			) as { id: number; type: number };
 			mockWs.triggerMessage(
@@ -1617,7 +1650,9 @@ describe("ZyncBaseClient", () => {
 				}),
 			);
 			await new Promise((r) => setTimeout(r, 0));
-			const presenceSub = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const presenceSub = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 				type: number;
 			};
@@ -1653,7 +1688,7 @@ describe("ZyncBaseClient", () => {
 				},
 			);
 			await new Promise((r) => setTimeout(r, 0));
-			const scope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const scope = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 				type: number;
 			};
@@ -1669,7 +1704,7 @@ describe("ZyncBaseClient", () => {
 
 			const replays = mockWs.sentMessages
 				.slice(marker)
-				.map((message) => decode(message) as { id: number; type: number })
+				.map((message) => decodeSent(message) as { id: number; type: number })
 				.filter(
 					(message) => message.type === WireMessageType.PresenceSubscribe,
 				);
@@ -1707,7 +1742,9 @@ describe("ZyncBaseClient", () => {
 		// outcome is known its scope cannot be invalidated.
 		const crossing = client.store.listen(["users", "u1"], () => {});
 		await new Promise((r) => setTimeout(r, 0));
-		const crossingSub = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const crossingSub = decodeSent(
+			mockWs.sentMessages.at(-1) as Uint8Array,
+		) as {
 			id: number;
 			type: number;
 		};
@@ -1716,7 +1753,7 @@ describe("ZyncBaseClient", () => {
 		// The switch gates new establishments while its outcome is unknown.
 		const switching = client.setStoreNamespace("another-world");
 		await new Promise((r) => setTimeout(r, 0));
-		const namespace = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const namespace = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 			type: number;
 		};
@@ -1742,7 +1779,7 @@ describe("ZyncBaseClient", () => {
 		// Exactly the gated listen goes out — no stale re-subscribe, no
 		// cleanup unsubscribe.
 		expect(mockWs.sentMessages.length).toBe(gated + 1);
-		const queuedMsg = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+		const queuedMsg = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
 			type: number;
 		};
@@ -1798,8 +1835,7 @@ describe("ZyncBaseClient", () => {
 
 		await new Promise((r) => setTimeout(r, 0));
 		const lastMsg = mockWs.sentMessages[mockWs.sentMessages.length - 1];
-		const { decode } = await import("@msgpack/msgpack");
-		const decoded = decode(lastMsg) as Record<string, unknown>;
+		const decoded = decodeSent(lastMsg) as Record<string, unknown>;
 
 		const errorResponse = encodeToBuffer({
 			type: "error",
@@ -1830,8 +1866,7 @@ describe("ZyncBaseClient", () => {
 
 		const refreshPromise = client.authRefresh("new-jwt-token");
 		const lastMsg = mockWs.sentMessages[mockWs.sentMessages.length - 1];
-		const { decode } = await import("@msgpack/msgpack");
-		const decoded = decode(lastMsg) as Record<string, unknown>;
+		const decoded = decodeSent(lastMsg) as Record<string, unknown>;
 		expect(decoded.type).toBe(0x04);
 		expect(decoded.token).toBe("new-jwt-token");
 

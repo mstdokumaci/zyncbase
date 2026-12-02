@@ -7,6 +7,7 @@ const typed_doc_id = @import("../typed/doc_id.zig");
 const typed = @import("../typed/types.zig");
 const query_ast = @import("ast.zig");
 const query_eval = @import("eval.zig");
+const query_parser = @import("parser.zig");
 
 const Payload = msgpack_utils.Payload;
 const FieldType = schema_types.FieldType;
@@ -258,4 +259,32 @@ fn anyToFieldPayload(allocator: std.mem.Allocator, field_type: FieldType, value:
         }
     }
     return mth.anyToPayload(allocator, value);
+}
+
+/// Projects a map-shaped filter payload onto the positional query slots.
+pub fn fieldsOf(payload: Payload) query_parser.QueryFields {
+    const get = struct {
+        fn slot(p: Payload, key: []const u8) ?Payload {
+            if (p != .map) return null;
+            return p.mapGet(key) catch null; // zwanzig-disable-line: swallowed-error
+        }
+    }.slot;
+    return .{
+        .conditions = get(payload, "conditions"),
+        .or_conditions = get(payload, "orConditions"),
+        .order_by = get(payload, "orderBy"),
+        .limit = get(payload, "limit"),
+        .after = get(payload, "after"),
+    };
+}
+
+/// Builds the `[conditions, orConditions]` write-precondition tuple from a
+/// map-shaped filter payload. Clones the conditions so both free independently.
+pub fn toWritePrecondition(allocator: std.mem.Allocator, payload: Payload) !Payload {
+    const fields = fieldsOf(payload);
+    const slots = try allocator.alloc(Payload, 2);
+    errdefer allocator.free(slots);
+    slots[0] = if (fields.conditions) |p| try p.deepClone(allocator) else .{ .nil = {} };
+    slots[1] = if (fields.or_conditions) |p| try p.deepClone(allocator) else .{ .nil = {} };
+    return .{ .arr = slots };
 }

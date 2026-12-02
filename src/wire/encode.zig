@@ -31,15 +31,11 @@ const Keys = struct {
     pub const tables = comptimeEncodeKey("tables");
     pub const fields = comptimeEncodeKey("fields");
     pub const field_flags = comptimeEncodeKey("fieldFlags");
-    pub const phase = comptimeEncodeKey("phase");
-    pub const batch_index = comptimeEncodeKey("batchIndex");
     pub const session = comptimeEncodeKey("session");
     pub const presence_user_fields = comptimeEncodeKey("presenceUserFields");
     pub const presence_shared_fields = comptimeEncodeKey("presenceSharedFields");
-    pub const data = comptimeEncodeKey("data");
     pub const users = comptimeEncodeKey("users");
     pub const shared = comptimeEncodeKey("shared");
-    pub const joined_at = comptimeEncodeKey("joinedAt");
     pub const actions = comptimeEncodeKey("actions");
     pub const action_params = comptimeEncodeKey("actionParams");
     pub const action_returns = comptimeEncodeKey("actionReturns");
@@ -54,9 +50,6 @@ const Values = struct {
     pub const @"error" = &[_]u8{@intFromEnum(MessageType.@"error")};
     pub const schema_sync = &[_]u8{@intFromEnum(MessageType.schema_sync)};
     pub const store_delta = &[_]u8{@intFromEnum(MessageType.store_delta)};
-    pub const write_committed = &[_]u8{@intFromEnum(MessageType.write_committed)};
-    pub const write_error = &[_]u8{@intFromEnum(MessageType.write_error)};
-    pub const phase_write = comptimeEncodeKey("write");
     pub const server_disconnect = &[_]u8{@intFromEnum(MessageType.server_disconnect)};
 };
 
@@ -123,15 +116,7 @@ pub const presence_broadcast_header = [2]u8{ 0x93, @intFromEnum(MessageType.pres
 
 pub const shared_state_broadcast_header = [2]u8{ 0x93, @intFromEnum(MessageType.shared_state_broadcast) };
 
-const write_committed_header = blk: {
-    var buf: [1 + Keys.type.len + Values.write_committed.len + Keys.id.len]u8 = undefined;
-    var w = std.Io.Writer.fixed(&buf);
-    w.writeByte(0x82) catch @panic("comptime: failed to write map header");
-    w.writeAll(Keys.type) catch @panic("comptime: failed to write type key");
-    w.writeAll(Values.write_committed) catch @panic("comptime: failed to write WriteCommitted value");
-    w.writeAll(Keys.id) catch @panic("comptime: failed to write id key");
-    break :blk buf[0..w.end].*;
-};
+const write_committed_header = [2]u8{ 0x92, @intFromEnum(MessageType.write_committed) };
 
 // === Response builders ===
 
@@ -563,7 +548,7 @@ pub inline fn encodeRecord(writer: anytype, record: typed.Record, table_metadata
     }
 }
 
-/// `{type: WriteCommitted, id: <u64>}`, correlated by the write's request id.
+/// `[WriteCommitted, id]`, correlated by the write's request id.
 pub fn encodeWriteCommitted(allocator: Allocator, msg_id: u64) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     errdefer output.deinit();
@@ -576,36 +561,26 @@ pub fn encodeWriteCommitted(allocator: Allocator, msg_id: u64) ![]const u8 {
     return output.toOwnedSlice();
 }
 
+/// `[WriteError, id, code, message, batchIndexOrNil]` for writer-thread failures.
 pub fn encodeWriteError(allocator: Allocator, msg_id: u64, wire_err: WireError, batch_index: ?usize) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     errdefer output.deinit();
     const writer = &output.writer;
 
-    // 5 fixed fields + optional batchIndex
-    const map_size: usize = @as(usize, 5) + @intFromBool(batch_index != null);
-    try msgpack.encodeMapHeader(writer, map_size);
+    try writer.writeByte(0x95); // fixarray(5)
+    try writer.writeByte(@intFromEnum(MessageType.write_error));
 
-    try writer.writeAll(Keys.type);
-    try writer.writeAll(Values.write_error);
-
-    try writer.writeAll(Keys.id);
     try writer.writeByte(0xcf);
     try writer.writeInt(u64, msg_id, .big);
 
-    try writer.writeAll(Keys.code);
+    // code and message are pre-encoded MessagePack values.
     try writer.writeAll(wire_err.code);
-
-    try writer.writeAll(Keys.message);
     try writer.writeAll(wire_err.message);
 
-    // phase is always "write" for async writer-thread outcomes.
-    // Accept-phase failures are synchronous request errors, not WriteError messages.
-    try writer.writeAll(Keys.phase);
-    try writer.writeAll(Values.phase_write);
-
     if (batch_index) |idx| {
-        try writer.writeAll(Keys.batch_index);
         try msgpack.encode(msgpack.Payload.uintToPayload(idx), writer);
+    } else {
+        try writer.writeByte(0xc0); // nil
     }
 
     return output.toOwnedSlice();
@@ -716,17 +691,14 @@ pub fn encodePresenceUserSnapshot(
     try msgpack.encodeArrayHeader(writer, users.len);
 
     for (users) |user| {
-        // Each user: { userId: bin16, data: {...}, joinedAt: int }
-        try msgpack.encodeMapHeader(writer, 3);
+        // Each user: [userId bin16, data, joinedAt]
+        try msgpack.encodeArrayHeader(writer, 3);
 
-        try writer.writeAll(Keys.user_id);
         const id_bytes = typed_doc_id.toBytes(user.user_id);
         try msgpack.writeMsgPackBin(writer, &id_bytes);
 
-        try writer.writeAll(Keys.data);
         try encodePresenceRecord(writer, user.data);
 
-        try writer.writeAll(Keys.joined_at);
         try msgpack.encode(msgpack.Payload{ .int = user.joined_at }, writer);
     }
 

@@ -43,7 +43,10 @@ const Harness = struct {
             var reader: std.Io.Reader = .fixed(entry.data);
             const outcome = try msgpack.decode(testing.allocator, &reader);
             defer outcome.free(testing.allocator);
-            const id = (try outcome.mapGet("id")) orelse return error.MissingId;
+            const id = (switch (outcome) {
+                .arr => |a| a[1],
+                else => return error.MissingId,
+            });
             try testing.expectEqual(@as(u64, 7), entry.conn_id);
             out[n] = id.uint;
             n += 1;

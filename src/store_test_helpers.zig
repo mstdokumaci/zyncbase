@@ -19,28 +19,30 @@ pub fn createStoreSetMessageWithPayload(
     errdefer buf.deinit();
     const writer = &buf.writer;
 
-    try writer.writeByte(0x84); // fixmap(4) - removed namespace
-    try msgpack_utils.writeMsgPackStr(writer, "type");
+    try writer.writeByte(0x95); // fixarray(5): [type, id, path, value, if]
     try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@intFromEnum(MessageType.store_set)), writer);
 
-    try msgpack_utils.writeMsgPackStr(writer, "id");
     try writer.writeByte(0xcf); // uint64
     try writer.writeInt(u64, id, .big);
 
-    try msgpack_utils.writeMsgPackStr(writer, "path");
-    try writer.writeByte(0x90 | 2); // fixarray(2)
-
-    // 1. Table Index
+    try writer.writeByte(0x92); // path = [table_index, doc_id]
     try writer.writeByte(0xcf); // uint64
     try writer.writeInt(u64, table_index, .big);
 
-    // 2. Doc ID
     const doc_id_bytes = typed_doc_id.toBytes(doc_id_value);
     try msgpack_utils.writeMsgPackBin(writer, &doc_id_bytes);
 
-    try msgpack_utils.writeMsgPackStr(writer, "value");
     try msgpack_utils.encode(value, writer);
+    try writer.writeByte(0xc0); // no precondition
     return buf.toOwnedSlice();
+}
+
+/// Reads a named query slot from a filter map, falling back to nil.
+fn querySlot(filter: msgpack_utils.Payload, key: []const u8) msgpack_utils.Payload {
+    if (filter == .map) {
+        if (filter.map.getByString(key)) |value| return value;
+    }
+    return .{ .nil = {} };
 }
 
 pub fn createStoreQueryMessageWithFilterKey(
@@ -51,27 +53,22 @@ pub fn createStoreQueryMessageWithFilterKey(
     filter: msgpack_utils.Payload,
 ) ![]u8 {
     _ = _namespace_id;
-    var p = msgpack_utils.Payload.mapPayload(allocator);
-    defer p.free(allocator);
+    var buf = std.Io.Writer.Allocating.init(allocator);
+    errdefer buf.deinit();
+    const writer = &buf.writer;
 
-    {
-        const k_val = msgpack_utils.Payload.uintToPayload(@intFromEnum(MessageType.store_query));
-        try p.mapPut("type", k_val);
-    }
-    try p.mapPut("id", msgpack_utils.Payload.uintToPayload(id));
-    {
-        try p.mapPut("table_index", msgpack_utils.Payload.uintToPayload(table_index));
-    }
-    {
-        const k_val = try filter.deepClone(allocator);
-        errdefer k_val.free(allocator);
-        try p.mapPut("filter", k_val);
-    }
-
-    var list = std.Io.Writer.Allocating.init(allocator);
-    errdefer list.deinit();
-    try msgpack_utils.encode(p, &list.writer);
-    return try list.toOwnedSlice();
+    try writer.writeByte(0x98); // fixarray(8)
+    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@intFromEnum(MessageType.store_query)), writer);
+    try writer.writeByte(0xcf);
+    try writer.writeInt(u64, id, .big);
+    try writer.writeByte(0xcf);
+    try writer.writeInt(u64, table_index, .big);
+    try msgpack_utils.encode(querySlot(filter, "conditions"), writer);
+    try msgpack_utils.encode(querySlot(filter, "orConditions"), writer);
+    try msgpack_utils.encode(querySlot(filter, "orderBy"), writer);
+    try msgpack_utils.encode(querySlot(filter, "limit"), writer);
+    try msgpack_utils.encode(querySlot(filter, "after"), writer);
+    return buf.toOwnedSlice();
 }
 
 pub fn createStoreQueryMessageWithEmptyFilter(
@@ -94,35 +91,23 @@ pub fn createStoreSubscribeMessage(
     _subscription_id: u64,
 ) ![]u8 {
     _ = _namespace_id;
-    var p = msgpack_utils.Payload.mapPayload(allocator);
-    defer p.free(allocator);
-
     _ = _subscription_id;
-    {
-        const k_val = msgpack_utils.Payload.uintToPayload(@intFromEnum(MessageType.store_subscribe));
-        try p.mapPut("type", k_val);
-    }
-    try p.mapPut("id", msgpack_utils.Payload.uintToPayload(id));
-    {
-        try p.mapPut("table_index", msgpack_utils.Payload.uintToPayload(table_index));
-    }
+    var buf = std.Io.Writer.Allocating.init(allocator);
+    errdefer buf.deinit();
+    const writer = &buf.writer;
 
-    // Flat filter fields
-    if (filter == .map) {
-        var it = filter.map.iterator();
-        while (it.next()) |entry| {
-            if (entry.key_ptr.* == .str) {
-                const k_val = try entry.value_ptr.*.deepClone(allocator);
-                errdefer k_val.free(allocator);
-                try p.mapPut(entry.key_ptr.*.str.value(), k_val);
-            }
-        }
-    }
-
-    var list = std.Io.Writer.Allocating.init(allocator);
-    errdefer list.deinit();
-    try msgpack_utils.encode(p, &list.writer);
-    return try list.toOwnedSlice();
+    try writer.writeByte(0x98); // fixarray(8)
+    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@intFromEnum(MessageType.store_subscribe)), writer);
+    try writer.writeByte(0xcf);
+    try writer.writeInt(u64, id, .big);
+    try writer.writeByte(0xcf);
+    try writer.writeInt(u64, table_index, .big);
+    try msgpack_utils.encode(querySlot(filter, "conditions"), writer);
+    try msgpack_utils.encode(querySlot(filter, "orConditions"), writer);
+    try msgpack_utils.encode(querySlot(filter, "orderBy"), writer);
+    try msgpack_utils.encode(querySlot(filter, "limit"), writer);
+    try msgpack_utils.encode(querySlot(filter, "after"), writer);
+    return buf.toOwnedSlice();
 }
 
 pub fn createCustomMessage(
@@ -134,7 +119,16 @@ pub fn createCustomMessage(
     path_suffix: []const []const u8,
 ) ![]u8 {
     _ = namespace_id;
-    return msgpack_test_helpers.createMessage(allocator, id, msg_type, null, table_index, path_suffix, null);
+    _ = table_index;
+    _ = path_suffix;
+    var buf = std.Io.Writer.Allocating.init(allocator);
+    errdefer buf.deinit();
+    const writer = &buf.writer;
+    try writer.writeByte(0x92); // fixarray(2): [type, id]
+    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(msg_type), writer);
+    try writer.writeByte(0xcf);
+    try writer.writeInt(u64, id, .big);
+    return buf.toOwnedSlice();
 }
 
 pub fn createInvalidStoreSetMessageMissingId(
@@ -145,8 +139,7 @@ pub fn createInvalidStoreSetMessageMissingId(
     var buf = std.Io.Writer.Allocating.init(allocator);
     errdefer buf.deinit();
     const writer = &buf.writer;
-    try writer.writeByte(0x81); // fixmap(1) - removed namespace
-    try msgpack_utils.writeMsgPackStr(writer, "type");
+    try writer.writeByte(0x91); // fixarray(1): missing id
     try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@intFromEnum(MessageType.store_set)), writer);
     return buf.toOwnedSlice();
 }

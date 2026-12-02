@@ -94,15 +94,12 @@ test "Verification: Error handling for invalid messages" {
     }
 
     {
-        var parsed = msgpack.Payload.mapPayload(allocator);
-        defer parsed.free(allocator);
-        try parsed.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_set)));
+        // Missing id fails envelope extraction before dispatch.
+        const bytes = [_]u8{ 0x91, @intFromEnum(MessageType.store_set) };
 
         const sc = try app.setupMockConnection();
         defer sc.deinit();
-        const bytes = try encodePayloadToBytes(allocator, parsed);
-        defer allocator.free(bytes);
-        try testing.expectError(error.MissingRequiredFields, routeWithArena(&app.handler, allocator, sc.conn, bytes));
+        try testing.expectError(error.MissingRequiredFields, routeWithArena(&app.handler, allocator, sc.conn, &bytes));
     }
 
     {
@@ -115,17 +112,12 @@ test "Verification: Error handling for invalid messages" {
 
     {
         // Unassigned numeric ID routes to INVALID_MESSAGE_TYPE.
-        var parsed = msgpack.Payload.mapPayload(allocator);
-        defer parsed.free(allocator);
-        try parsed.mapPut("type", msgpack.Payload.uintToPayload(0x7e));
-        try parsed.mapPut("id", msgpack.Payload.uintToPayload(1));
+        const bytes = [_]u8{ 0x92, 0x7e, 0x01 };
 
         const sc = try app.setupMockConnection();
         defer sc.deinit();
 
-        const bytes = try encodePayloadToBytes(allocator, parsed);
-        defer allocator.free(bytes);
-        const response = try routeWithArena(&app.handler, allocator, sc.conn, bytes);
+        const response = try routeWithArena(&app.handler, allocator, sc.conn, &bytes);
         defer allocator.free(response);
         const decoded = try helpers.parseResponse(allocator, response);
         defer if (decoded.code) |code| allocator.free(code);
@@ -136,17 +128,12 @@ test "Verification: Error handling for invalid messages" {
 
     {
         // Server-only ID received as a client request routes to INVALID_MESSAGE_TYPE.
-        var parsed = msgpack.Payload.mapPayload(allocator);
-        defer parsed.free(allocator);
-        try parsed.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_delta)));
-        try parsed.mapPut("id", msgpack.Payload.uintToPayload(1));
+        const bytes = [_]u8{ 0x92, @intFromEnum(MessageType.store_delta), 0x01 };
 
         const sc = try app.setupMockConnection();
         defer sc.deinit();
 
-        const bytes = try encodePayloadToBytes(allocator, parsed);
-        defer allocator.free(bytes);
-        const response = try routeWithArena(&app.handler, allocator, sc.conn, bytes);
+        const response = try routeWithArena(&app.handler, allocator, sc.conn, &bytes);
         defer allocator.free(response);
         const decoded = try helpers.parseResponse(allocator, response);
         defer if (decoded.code) |code| allocator.free(code);
@@ -157,17 +144,12 @@ test "Verification: Error handling for invalid messages" {
 
     {
         // Legacy string request type fails envelope decoding with INVALID_MESSAGE_FORMAT.
-        var parsed = msgpack.Payload.mapPayload(allocator);
-        defer parsed.free(allocator);
-        try parsed.mapPut("type", try msgpack.Payload.strToPayload("StoreSet", allocator));
-        try parsed.mapPut("id", msgpack.Payload.uintToPayload(1));
+        const bytes = [_]u8{ 0x92, 0xa8, 'S', 't', 'o', 'r', 'e', 'S', 'e', 't', 0x01 };
 
         const sc = try app.setupMockConnection();
         defer sc.deinit();
 
-        const bytes = try encodePayloadToBytes(allocator, parsed);
-        defer allocator.free(bytes);
-        try testing.expectError(error.InvalidMessageFormat, routeWithArena(&app.handler, allocator, sc.conn, bytes));
+        try testing.expectError(error.InvalidMessageFormat, routeWithArena(&app.handler, allocator, sc.conn, &bytes));
     }
 }
 
@@ -226,14 +208,15 @@ test "Verification: StoreLoadMore uses subscription state and returns requested 
     try testing.expect(has_more_payload == .bool);
     try testing.expectEqual(true, has_more_payload.bool);
 
-    var load_more = msgpack.Payload.mapPayload(allocator);
-    defer load_more.free(allocator);
-    try load_more.mapPut("type", msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_load_more)));
-    try load_more.mapPut("id", msgpack.Payload.uintToPayload(78));
-    try load_more.mapPut("subId", msgpack.Payload.uintToPayload(sub_id));
-    try load_more.mapPut("nextCursor", try msgpack.Payload.strToPayload(next_cursor, allocator));
-
-    const load_more_bytes = try encodePayloadToBytes(allocator, load_more);
+    const load_more_items = try allocator.alloc(msgpack.Payload, 4);
+    defer allocator.free(load_more_items);
+    load_more_items[0] = msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_load_more));
+    load_more_items[1] = msgpack.Payload.uintToPayload(78);
+    load_more_items[2] = msgpack.Payload.uintToPayload(sub_id);
+    const cursor_payload = try msgpack.Payload.strToPayload(next_cursor, allocator);
+    defer cursor_payload.free(allocator);
+    load_more_items[3] = cursor_payload;
+    const load_more_bytes = try encodePayloadToBytes(allocator, .{ .arr = load_more_items });
     defer allocator.free(load_more_bytes);
     const load_response = (try routeWithArenaOptional(&app.handler, allocator, conn, load_more_bytes)) orelse return;
     defer allocator.free(load_response);

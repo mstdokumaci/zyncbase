@@ -35,6 +35,8 @@ import type {
 	StoreSetNamespace,
 	StoreSubscribe,
 	StoreUnsubscribe,
+	WriteCommitted,
+	WriteError,
 } from "./types.js";
 
 /**
@@ -224,26 +226,25 @@ export class ConnectionWireCodec {
 		localResponseTableIndex?: number,
 	): EncodedOutbound {
 		const debugMessage = { ...message, id } as OutboundMessage;
-		let wireMessage: Record<string, unknown>;
-		try {
-			wireMessage = this.encodeWireMessage(
-				debugMessage as unknown as Record<string, unknown>,
+		const wireType = OUTBOUND_WIRE_TYPES[debugMessage.type];
+		if (wireType === undefined) {
+			throw new Error(
+				`Unregistered outbound message type: ${debugMessage.type}`,
 			);
-			const wireType = OUTBOUND_WIRE_TYPES[debugMessage.type];
-			if (wireType === undefined) {
-				throw new Error(
-					`Unregistered outbound message type: ${debugMessage.type}`,
-				);
-			}
-			wireMessage.type = wireType;
+		}
+
+		let wireMessage: unknown[];
+		try {
+			wireMessage = this.buildWireTuple(debugMessage, wireType);
 		} catch (err) {
 			throw this.mapSchemaEncodingError(err);
 		}
 
 		const responseTableIndex: number | undefined =
 			localResponseTableIndex ??
-			(typeof wireMessage.table_index === "number"
-				? wireMessage.table_index
+			(debugMessage.type === "StoreQuery" ||
+			debugMessage.type === "StoreSubscribe"
+				? (wireMessage[2] as number)
 				: undefined);
 
 		const actionId = (debugMessage as ActionCall).action_id;
@@ -257,6 +258,133 @@ export class ConnectionWireCodec {
 			context: { type: debugMessage.type, responseTableIndex, actionName },
 			debugMessage,
 		};
+	}
+
+	/** Builds the positional wire tuple `[type, id, ...fields]` for a request. */
+	private buildWireTuple(msg: OutboundMessage, wireType: number): unknown[] {
+		switch (msg.type) {
+			case "Ping":
+				return [wireType, msg.id];
+			case "AuthRefresh":
+				return [wireType, msg.id, msg.token];
+			case "StoreSetNamespace":
+			case "PresenceSetNamespace":
+				return [wireType, msg.id, msg.namespace];
+			case "StoreSet":
+				return this.tupleStoreSet(msg, wireType);
+			case "StoreRemove":
+				return this.tupleStoreRemove(msg, wireType);
+			case "StoreBatch":
+				return [wireType, msg.id, msg.ops.map((op) => this.encodeBatchOp(op))];
+			case "StoreQuery":
+			case "StoreSubscribe":
+				return this.tupleStoreRead(msg, wireType);
+			case "StoreUnsubscribe":
+			case "PresenceUnsubscribe":
+			case "PresenceUnsubscribeShared":
+				return [wireType, msg.id, msg.subId];
+			case "StoreLoadMore":
+				return [wireType, msg.id, msg.subId, msg.nextCursor];
+			case "PresenceSet":
+				return [
+					wireType,
+					msg.id,
+					this.schema.encodePresenceUserValue(
+						msg.data as Record<string, JsonValue>,
+					),
+				];
+			case "PresenceSetShared":
+				return [
+					wireType,
+					msg.id,
+					this.schema.encodePresenceSharedValue(
+						msg.data as Record<string, JsonValue>,
+					),
+				];
+			case "PresenceSubscribe":
+			case "PresenceSubscribeShared":
+			case "PresenceRemove":
+				return [wireType, msg.id];
+			case "ActionCall":
+				return this.tupleActionCall(msg, wireType);
+			case "ActionReply":
+				return [wireType, msg.id, msg.execId, msg.ok, msg.payload];
+			case "ActionRegister":
+				return [
+					wireType,
+					msg.id,
+					msg.action_ids.map((actionId) =>
+						typeof actionId === "string"
+							? this.schema.getAction(actionId).id
+							: actionId,
+					),
+				];
+		}
+	}
+
+	private tupleStoreSet(msg: StoreSet, wireType: number): unknown[] {
+		const { path, tableIndex } = this.encodePath(msg.path);
+		const value =
+			msg.value !== null &&
+			typeof msg.value === "object" &&
+			!Array.isArray(msg.value)
+				? this.schema.encodeValue(
+						tableIndex,
+						msg.value as Record<string, unknown>,
+					)
+				: msg.value;
+		return [
+			wireType,
+			msg.id,
+			path,
+			value,
+			msg.if ? this.encodeIf(tableIndex, msg.if) : null,
+		];
+	}
+
+	private tupleStoreRemove(msg: StoreRemove, wireType: number): unknown[] {
+		const { path, tableIndex } = this.encodePath(msg.path);
+		return [
+			wireType,
+			msg.id,
+			path,
+			msg.if ? this.encodeIf(tableIndex, msg.if) : null,
+		];
+	}
+
+	private tupleStoreRead(
+		msg: StoreQuery | StoreSubscribe,
+		wireType: number,
+	): unknown[] {
+		const tableIndex =
+			typeof msg.table_index === "string"
+				? this.schema.getTableIndex(msg.table_index)
+				: msg.table_index;
+		return [
+			wireType,
+			msg.id,
+			tableIndex,
+			this.encodeConditions(tableIndex, msg.conditions ?? []),
+			this.encodeConditions(tableIndex, msg.orConditions ?? []),
+			msg.orderBy ? this.encodeOrderBy(tableIndex, msg.orderBy) : null,
+			msg.limit ?? null,
+			(msg as StoreQuery).after ?? null,
+		];
+	}
+
+	private tupleActionCall(msg: ActionCall, wireType: number): unknown[] {
+		const action = this.schema.getAction(String(msg.action_id));
+		const params =
+			msg.params && typeof msg.params === "object"
+				? (msg.params as Record<string, JsonValue>)
+				: {};
+		return [
+			wireType,
+			msg.id,
+			action.id,
+			msg.timeoutMs ?? null,
+			this.schema.encodeActionParams(action, params),
+		];
 	}
 
 	/**
@@ -284,6 +412,10 @@ export class ConnectionWireCodec {
 			switch (raw[0]) {
 				case WireMessageType.StoreDelta:
 					return this.decodeStoreDelta(raw);
+				case WireMessageType.WriteCommitted:
+					return this.decodeWriteCommitted(raw);
+				case WireMessageType.WriteError:
+					return this.decodeWriteError(raw);
 				case WireMessageType.PresenceBroadcast:
 					return this.decodePresenceBroadcast(raw);
 				case WireMessageType.SharedStateBroadcast:
@@ -359,15 +491,21 @@ export class ConnectionWireCodec {
 
 	private decodePresenceUsers(ok: OkResponse): OkResponse {
 		if (!Array.isArray(ok.users)) return ok;
+		const entries = ok.users as unknown as unknown[][];
 		return {
 			...ok,
-			users: ok.users.map((user) => ({
-				userId: user.userId,
-				data: this.schema.decodePresenceUserValue(
-					user.data as unknown as SparseFieldArray,
-				),
-				joinedAt: user.joinedAt,
-			})),
+			users: entries.map((user) => {
+				if (!Array.isArray(user) || user.length !== 3) {
+					throw new Error("Invalid presence snapshot entry");
+				}
+				return {
+					userId: user[0] as Uint8Array,
+					data: this.schema.decodePresenceUserValue(
+						user[1] as SparseFieldArray,
+					),
+					joinedAt: user[2] as number,
+				};
+			}),
 		};
 	}
 
@@ -407,141 +545,18 @@ export class ConnectionWireCodec {
 		return this.schema.isReady();
 	}
 
-	private encodeWireMessage(
-		msg: Record<string, unknown>,
-	): Record<string, unknown> {
-		const type = msg.type;
-		if (typeof type !== "string") return msg;
-
-		if (type.startsWith("Store")) {
-			return this.encodeStoreMessage(msg, type);
-		}
-		if (type.startsWith("Presence")) {
-			return this.encodePresenceMessage(msg, type);
-		}
-		if (type.startsWith("Action")) {
-			return this.encodeActionMessage(msg, type);
-		}
-		return msg;
-	}
-
-	private encodeActionMessage(
-		msg: Record<string, unknown>,
-		type: string,
-	): Record<string, unknown> {
-		const wire: Record<string, unknown> = { ...msg };
-
-		if (type === "ActionCall") {
-			const action = this.schema.getAction(String(wire.action_id));
-			wire.action_id = action.id;
-			const params =
-				wire.params && typeof wire.params === "object"
-					? (wire.params as Record<string, JsonValue>)
-					: {};
-			wire.params = this.schema.encodeActionParams(action, params);
-		} else if (type === "ActionRegister") {
-			if (Array.isArray(wire.action_ids)) {
-				wire.action_ids = wire.action_ids.map((id) =>
-					typeof id === "string" ? this.schema.getAction(id).id : id,
-				);
-			}
-		}
-
-		return wire;
-	}
-
-	private encodeStoreMessage(
-		msg: Record<string, unknown>,
-		type: string,
-	): Record<string, unknown> {
-		let wire: Record<string, unknown> = { ...msg };
-		if (type === "StoreSet" || type === "StoreRemove") {
-			wire = this.encodeStoreSetRemove(wire, type);
-		} else if (type === "StoreBatch") {
-			wire = this.encodeStoreBatch(wire);
-		} else if (
-			type === "StoreQuery" ||
-			type === "StoreSubscribe" ||
-			type === "StoreLoadMore"
-		) {
-			wire = this.encodeStoreRead(wire);
-		}
-		return wire;
-	}
-
-	private encodePresenceMessage(
-		msg: Record<string, unknown>,
-		type: string,
-	): Record<string, unknown> {
-		const wire: Record<string, unknown> = { ...msg };
-		// Client-only routing metadata; never send it to the server.
-		delete wire.targetNamespace;
-
-		if (type === "PresenceSet" && wire.data && typeof wire.data === "object") {
-			wire.data = this.schema.encodePresenceUserValue(
-				wire.data as Record<string, JsonValue>,
-			);
-		} else if (
-			type === "PresenceSetShared" &&
-			wire.data &&
-			typeof wire.data === "object"
-		) {
-			wire.data = this.schema.encodePresenceSharedValue(
-				wire.data as Record<string, JsonValue>,
-			);
-		}
-
-		return wire;
-	}
-
-	private encodeStoreSetRemove(
-		wire: Record<string, unknown>,
-		type: string,
-	): Record<string, unknown> {
-		const path = wire.path;
-		if (Array.isArray(path) && path.length > 0 && typeof path[0] === "string") {
-			const logicalPath = path as string[];
-			const encodedPath = this.schema.encodePath(logicalPath);
-			wire.path = encodedPath;
-			const tableIndex = encodedPath[0] as number;
-			if (
-				type === "StoreSet" &&
-				wire.value !== null &&
-				typeof wire.value === "object" &&
-				!Array.isArray(wire.value)
-			) {
-				wire.value = this.schema.encodeValue(
-					tableIndex,
-					wire.value as Record<string, unknown>,
-				);
-			}
-			if (wire.if !== undefined) {
-				wire.if = this.encodeIf(tableIndex, wire.if);
-			}
-		}
-		return wire;
+	private encodePath(path: string[]): { path: unknown[]; tableIndex: number } {
+		const encoded = this.schema.encodePath(path);
+		return { path: encoded, tableIndex: encoded[0] as number };
 	}
 
 	private encodeIf(tableIndex: number, raw: unknown): unknown {
 		if (!raw || typeof raw !== "object") return raw;
 		const src = raw as { conditions?: unknown; orConditions?: unknown };
-		const out: { conditions?: unknown; orConditions?: unknown } = {};
-		if (src.conditions !== undefined) {
-			out.conditions = this.encodeConditions(tableIndex, src.conditions);
-		}
-		if (src.orConditions !== undefined) {
-			out.orConditions = this.encodeConditions(tableIndex, src.orConditions);
-		}
-		return out;
-	}
-
-	private encodeStoreBatch(
-		wire: Record<string, unknown>,
-	): Record<string, unknown> {
-		if (Array.isArray(wire.ops)) {
-			wire.ops = wire.ops.map((op) => this.encodeBatchOp(op));
-		}
-		return wire;
+		return [
+			this.encodeConditions(tableIndex, src.conditions ?? []),
+			this.encodeConditions(tableIndex, src.orConditions ?? []),
+		];
 	}
 
 	private encodeBatchOp(op: unknown): unknown {
@@ -577,29 +592,6 @@ export class ConnectionWireCodec {
 			return ["s", encodedPath, value, ...encodeIfAt(3)];
 		}
 		return op;
-	}
-
-	private encodeStoreRead(
-		wire: Record<string, unknown>,
-	): Record<string, unknown> {
-		if (typeof wire.table_index === "string") {
-			const tableIndex = this.schema.getTableIndex(wire.table_index);
-			wire.table_index = tableIndex;
-
-			if (wire.conditions !== undefined) {
-				wire.conditions = this.encodeConditions(tableIndex, wire.conditions);
-			}
-			if (wire.orConditions !== undefined) {
-				wire.orConditions = this.encodeConditions(
-					tableIndex,
-					wire.orConditions,
-				);
-			}
-			if (wire.orderBy !== undefined) {
-				wire.orderBy = this.encodeOrderBy(tableIndex, wire.orderBy);
-			}
-		}
-		return wire;
 	}
 
 	private encodeConditions(tableIndex: number, raw: unknown): unknown {
@@ -638,6 +630,31 @@ export class ConnectionWireCodec {
 					: field;
 			return [fieldIndex, dir];
 		});
+	}
+
+	private decodeWriteCommitted(raw: unknown[]): WriteCommitted | null {
+		if (raw.length !== 2 || !isNonNegativeSafeInteger(raw[1])) return null;
+		return { type: "WriteCommitted", id: raw[1] };
+	}
+
+	private decodeWriteError(raw: unknown[]): WriteError | null {
+		if (
+			raw.length !== 5 ||
+			!isNonNegativeSafeInteger(raw[1]) ||
+			typeof raw[2] !== "string" ||
+			typeof raw[3] !== "string" ||
+			!(raw[4] === null || isNonNegativeSafeInteger(raw[4]))
+		) {
+			return null;
+		}
+		const message: WriteError = {
+			type: "WriteError",
+			id: raw[1],
+			code: raw[2],
+			message: raw[3],
+		};
+		if (raw[4] !== null) message.batchIndex = raw[4] as number;
+		return message;
 	}
 
 	private decodeStoreDelta(raw: unknown[]): StoreDelta | null {

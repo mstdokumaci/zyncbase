@@ -196,9 +196,9 @@ pub const StoreService = struct {
         self: *StoreService,
         ctx: ReadContext,
         table_index: usize,
-        parsed: msgpack.Payload,
+        fields: query_parser.QueryFields,
     ) !void {
-        var read_req = try self.prepareQueryRead(ctx, table_index, parsed, null);
+        var read_req = try self.prepareQueryRead(ctx, table_index, fields, null);
         errdefer read_req.deinit(ctx.allocator);
         try self.enqueueRead(read_req);
     }
@@ -225,7 +225,7 @@ pub const StoreService = struct {
         self: *StoreService,
         ctx: ReadContext,
         table_index: usize,
-        parsed: msgpack.Payload,
+        fields: query_parser.QueryFields,
         sub_id: ?u64,
     ) !ReadRequest {
         const table = self.schema.tableByIndex(table_index) orelse return error.UnknownTable;
@@ -240,7 +240,7 @@ pub const StoreService = struct {
         });
         errdefer if (store_read) |*p| p.deinit(ctx.allocator);
 
-        var filter = try query_parser.parseQueryFilter(ctx.allocator, self.schema, table_index, parsed);
+        var filter = try query_parser.parseQueryFilter(ctx.allocator, self.schema, table_index, fields);
         errdefer filter.deinit(ctx.allocator);
 
         // Merge guard into filter (fixes data leak + enables correct structural hash)

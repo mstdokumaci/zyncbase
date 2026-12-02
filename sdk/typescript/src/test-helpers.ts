@@ -1,8 +1,57 @@
-import { encode } from "@msgpack/msgpack";
+import { decode, encode } from "@msgpack/msgpack";
 import { ConnectionManager } from "./connection";
 import { WireMessageType } from "./connection_wire";
 import { packDocId } from "./doc_id";
 import type { AuthConfig, ClientOptions } from "./types";
+
+/** Positional request fields after `[type, id]`, for outbound test assertions. */
+const SENT_FIELD_NAMES: Record<number, string[]> = {
+	[WireMessageType.Ping]: [],
+	[WireMessageType.AuthRefresh]: ["token"],
+	[WireMessageType.StoreSetNamespace]: ["namespace"],
+	[WireMessageType.StoreSet]: ["path", "value", "if"],
+	[WireMessageType.StoreRemove]: ["path", "if"],
+	[WireMessageType.StoreBatch]: ["ops"],
+	[WireMessageType.StoreQuery]: [
+		"table_index",
+		"conditions",
+		"orConditions",
+		"orderBy",
+		"limit",
+		"after",
+	],
+	[WireMessageType.StoreSubscribe]: [
+		"table_index",
+		"conditions",
+		"orConditions",
+		"orderBy",
+		"limit",
+		"after",
+	],
+	[WireMessageType.StoreUnsubscribe]: ["subId"],
+	[WireMessageType.StoreLoadMore]: ["subId", "nextCursor"],
+	[WireMessageType.PresenceSetNamespace]: ["namespace"],
+	[WireMessageType.PresenceSet]: ["data"],
+	[WireMessageType.PresenceSetShared]: ["data"],
+	[WireMessageType.PresenceSubscribe]: [],
+	[WireMessageType.PresenceUnsubscribe]: ["subId"],
+	[WireMessageType.PresenceSubscribeShared]: [],
+	[WireMessageType.PresenceUnsubscribeShared]: ["subId"],
+	[WireMessageType.PresenceRemove]: [],
+	[WireMessageType.ActionCall]: ["action_id", "timeoutMs", "params"],
+	[WireMessageType.ActionReply]: ["execId", "ok", "payload"],
+	[WireMessageType.ActionRegister]: ["action_ids"],
+};
+
+/** Decodes a sent request tuple into `{type, id, ...named fields}` for assertions. */
+export function decodeSent(bytes: Uint8Array): Record<string, unknown> {
+	const raw = decode(bytes) as unknown[];
+	const type = raw[0] as number;
+	const out: Record<string, unknown> = { type, id: raw[1] };
+	const names = SENT_FIELD_NAMES[type] ?? [];
+	for (let i = 0; i < names.length; i++) out[names[i]] = raw[i + 2];
+	return out;
+}
 
 /**
  * Encode a message to an exact-size ArrayBuffer. Logical message type names
@@ -21,6 +70,24 @@ function toWireMessage(msg: unknown): unknown {
 	if (!msg || typeof msg !== "object" || Array.isArray(msg)) return msg;
 	const type = (msg as { type?: unknown }).type;
 	if (type === "StoreDelta") return encodeStoreDeltaForTest(msg);
+	if (type === "WriteCommitted") {
+		return [WireMessageType.WriteCommitted, (msg as { id: number }).id];
+	}
+	if (type === "WriteError") {
+		const err = msg as {
+			id: number;
+			code: string;
+			message: string;
+			batchIndex?: number;
+		};
+		return [
+			WireMessageType.WriteError,
+			err.id,
+			err.code,
+			err.message,
+			err.batchIndex ?? null,
+		];
+	}
 	if (typeof type !== "string" || !Object.hasOwn(WireMessageType, type)) {
 		return msg;
 	}
