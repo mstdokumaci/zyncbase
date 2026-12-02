@@ -34,6 +34,7 @@ const Keys = struct {
     pub const tables = comptimeEncodeKey("tables");
     pub const fields = comptimeEncodeKey("fields");
     pub const field_flags = comptimeEncodeKey("fieldFlags");
+    pub const field_enums = comptimeEncodeKey("fieldEnums");
     pub const session = comptimeEncodeKey("session");
     pub const presence_user_fields = comptimeEncodeKey("presenceUserFields");
     pub const presence_shared_fields = comptimeEncodeKey("presenceSharedFields");
@@ -418,6 +419,31 @@ fn encodeFieldFlagsArray(writer: anytype, schema: *const schema_types.Schema, ta
     }
 }
 
+fn encodeFieldEnumsArray(writer: anytype, schema: *const schema_types.Schema, tables: []const schema_types.Table) !void {
+    try msgpack.encodeArrayHeader(writer, tables.len);
+    for (tables) |table| {
+        const tbl_md = schema.table(table.name) orelse return error.UnknownTable;
+        try msgpack.encodeArrayHeader(writer, tbl_md.fields.len);
+        for (tbl_md.fields) |field| {
+            const enums = if (field.constraints) |c| c.enum_values else null;
+            var count: usize = 0;
+            if (enums) |values| {
+                for (values) |value| {
+                    if (value == .text) count += 1;
+                }
+            }
+            if (count == 0) {
+                try msgpack.encode(.nil, writer);
+                continue;
+            }
+            try msgpack.encodeArrayHeader(writer, count);
+            for (enums.?) |value| {
+                if (value == .text) try msgpack.writeMsgPackStr(writer, value.text);
+            }
+        }
+    }
+}
+
 fn encodePresenceFieldNames(writer: anytype, names: []const []const u8) !void {
     try msgpack.encodeArrayHeader(writer, names.len);
     for (names) |name| {
@@ -466,7 +492,7 @@ pub fn encodeSchemaSync(allocator: Allocator, schema: *const schema_types.Schema
     errdefer output.deinit();
     const writer = &output.writer;
 
-    try msgpack.encodeMapHeader(writer, 11);
+    try msgpack.encodeMapHeader(writer, 12);
 
     try writer.writeAll(Keys.type);
     try writer.writeAll(Values.schema_sync);
@@ -484,6 +510,9 @@ pub fn encodeSchemaSync(allocator: Allocator, schema: *const schema_types.Schema
 
     try writer.writeAll(Keys.field_flags);
     try encodeFieldFlagsArray(writer, schema, tables);
+
+    try writer.writeAll(Keys.field_enums);
+    try encodeFieldEnumsArray(writer, schema, tables);
 
     try writer.writeAll(Keys.presence_user_fields);
     try encodePresenceFieldNames(writer, schema.presence_user_fields_names);

@@ -744,6 +744,7 @@ export interface SchemaSync {
 	tables: string[];
 	fields: string[][];
 	fieldFlags: number[][];
+	fieldEnums?: (string[] | null)[][];
 	presenceUserFields?: string[];
 	presenceSharedFields?: string[];
 	actions?: string[];
