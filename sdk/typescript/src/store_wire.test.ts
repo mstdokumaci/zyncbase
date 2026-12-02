@@ -82,8 +82,8 @@ describe("store_wire", () => {
 		).toEqual({
 			type: "StoreBatch",
 			ops: [
-				["s", ["users", "u1"], { name: "Ada" }],
-				["r", ["users", "u2"]],
+				[0, ["users", "u1"], { name: "Ada" }],
+				[1, ["users", "u2"]],
 			],
 		});
 	});
@@ -154,13 +154,13 @@ describe("store_wire", () => {
 			type: "StoreBatch",
 			ops: [
 				[
-					"s",
+					0,
 					["users", "u1"],
 					{ name: "Ada" },
 					{ conditions: [["name", 0, "old"]] },
 				],
-				["r", ["users", "u2"], { conditions: [["name", 0, "x"]] }],
-				["i", ["users", "u1"], "coins", -5, { conditions: [["coins", 4, 5]] }],
+				[1, ["users", "u2"], { conditions: [["name", 0, "x"]] }],
+				[2, ["users", "u1"], "coins", -5, { conditions: [["coins", 4, 5]] }],
 			],
 		});
 	});
@@ -175,7 +175,7 @@ describe("store_wire", () => {
 		expect(
 			buildBatch([{ op: "increment", path: "users.u1.stats.coins", by: 1 }])
 				.ops,
-		).toEqual([["i", ["users", "u1"], "stats__coins", 1]]);
+		).toEqual([[2, ["users", "u1"], "stats__coins", 1]]);
 	});
 
 	test("buildBatch rejects legacy 4-segment arrays", () => {

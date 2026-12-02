@@ -203,7 +203,7 @@ test "extractStoreRemovePayloads: path and nil precondition" {
 
 test "extractStoreBatchPayloads: ops array" {
     const allocator = std.heap.smp_allocator;
-    const ops = try arrayOf(allocator, &.{try arrayOf(allocator, &.{ try str(allocator, "r"), try arrayOf(allocator, &.{u(0)}) })});
+    const ops = try arrayOf(allocator, &.{try arrayOf(allocator, &.{ u(1), try arrayOf(allocator, &.{u(0)}) })});
     const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_batch)), u(7), ops });
     defer allocator.free(bytes);
 
