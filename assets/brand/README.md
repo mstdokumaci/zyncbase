@@ -7,13 +7,14 @@ live core where they meet. Use the files in this folder as they are.
 
 | File | Use it for |
 |---|---|
-| `lockup-on-dark.svg`, `lockup-on-light.svg` | The primary logo: README headers, site navigation, slides. |
+| `lockup-on-dark.svg`, `lockup-on-light.svg` | The primary logo: README headers, site navigation, slides. The light version also heads the `zyncbase` npm README. |
+| `lockup-client-on-light.svg` | The crystal with "@zyncbase/client", heading the SDK's npm README. Light only, because npm pages are light only. |
 | `mark-on-dark.svg`, `mark-on-light.svg` | The crystal alone, where the name is already visible. 24 px and up. |
 | `mark-mono-white.svg`, `mark-mono-ink.svg` | One-colour use: print, photos, coloured backgrounds. |
 | `favicon.svg` | Browser tabs. Follows the system light/dark setting. |
 | `favicon.ico`, `favicon-32.png` | Fallback favicons (16, 32, 48 px). |
 | `icon.svg` | Avatars and app icons: the crystal on a rounded Ink tile. |
-| `icon-128.png` | The icon as a PNG, for places that don't display SVG reliably, such as npm package READMEs. Show it at 64 px. |
+| `icon-128.png` | The icon as a PNG, where a raster image is needed. Show it at 64 px. |
 | `social-preview.svg`, `social-preview.png` | 1280 × 640 link preview. Upload the PNG under the repository's Settings → Social preview. |
 
 Favicon markup for a website:
