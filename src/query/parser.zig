@@ -189,55 +189,84 @@ pub fn encodeCursorToken(
     return encoded;
 }
 
-/// Parse a MessagePack Payload (expected to be a map) into a QueryFilter AST.
-/// Validates all field names against the provided schema for the target collection.
+/// Positional `StoreQuery` / `StoreSubscribe` filter slots. A nil slot is absent.
+pub const QueryFields = struct {
+    conditions: ?msgpack.Payload = null,
+    or_conditions: ?msgpack.Payload = null,
+    order_by: ?msgpack.Payload = null,
+    limit: ?msgpack.Payload = null,
+    after: ?msgpack.Payload = null,
+};
+
+/// Parse positional query slots into a QueryFilter AST.
+/// Validates all field indices against the provided schema for the target collection.
 /// The caller is responsible for calling `filter.deinit(allocator)` on success.
 pub fn parseQueryFilter(
     allocator: std.mem.Allocator,
     schema: *const Schema,
     table_index: usize,
-    payload: msgpack.Payload,
+    fields: QueryFields,
 ) ParserError!QueryFilter {
-    if (payload != .map) return error.InvalidMessageFormat;
-
     // Find the table metadata in schema for validation
     const table_metadata = schema.tableByIndex(table_index) orelse return error.UnknownTable;
     const created_at_index = table_metadata.fieldIndex("created_at") orelse return error.UnknownField;
 
     var predicate = query_ast.FilterPredicate{};
-    var order_by: []SortDescriptor = &[_]SortDescriptor{};
+    var order_by: ?[]SortDescriptor = null;
     var has_explicit_order = false;
     var limit: ?u32 = null;
     var after_token: ?[]u8 = null;
 
     errdefer {
         predicate.deinit(allocator);
-        if (order_by.len > 0) allocator.free(order_by);
+        if (order_by) |slice| allocator.free(slice);
         if (after_token) |token| allocator.free(token);
     }
 
-    var ctx = FilterParseCtx{
-        .allocator = allocator,
-        .table_metadata = table_metadata,
-        .predicate = &predicate,
-        .order_by = &order_by,
-        .has_explicit_order = &has_explicit_order,
-        .limit = &limit,
-        .after_token = &after_token,
-    };
-
-    var it = payload.map.iterator();
-    while (it.next()) |entry| {
-        if (entry.key_ptr.* != .str) continue;
-        try ctx.handleFilterKey(entry.key_ptr.*.str.value(), entry.value_ptr.*);
+    if (fields.conditions) |payload| {
+        if (payload != .arr) return error.InvalidConditionFormat;
+        // Reject before allocating; the combined total is checked after parsing.
+        if (payload.arr.len > max_filter_conditions) return error.FilterTooLarge;
+        if (payload.arr.len > 0) {
+            predicate.conditions = try parseConditions(allocator, table_metadata, payload);
+        }
     }
 
-    // Canonicalize after map iteration so key order cannot influence the result.
+    if (fields.or_conditions) |payload| {
+        if (payload != .arr) return error.InvalidConditionFormat;
+        if (payload.arr.len > max_filter_conditions) return error.FilterTooLarge;
+        if (payload.arr.len > 0) {
+            const conditions = try parseConditions(allocator, table_metadata, payload);
+            errdefer {
+                for (conditions) |*c| c.deinit(allocator);
+                allocator.free(conditions);
+            }
+            const clause_slice = try allocator.alloc(query_ast.OrClause, 1);
+            clause_slice[0] = conditions;
+            predicate.or_clauses = clause_slice;
+        }
+    }
+
+    if (fields.order_by) |payload| {
+        order_by = try parseSortDescriptors(allocator, table_metadata, payload);
+        has_explicit_order = true;
+    }
+
+    if (fields.limit) |payload| {
+        limit = try parseLimitValue(payload);
+    }
+
+    if (fields.after) |payload| {
+        if (payload != .str) return error.InvalidMessageFormat;
+        after_token = try allocator.dupe(u8, payload.str.value());
+    }
+
     if (!has_explicit_order) {
         order_by = try defaultOrderBy(allocator, created_at_index);
     } else {
-        order_by = try canonicalizeOrderBy(allocator, order_by, created_at_index);
+        order_by = try canonicalizeOrderBy(allocator, order_by orelse return error.InvalidSortFormat, created_at_index);
     }
+    const final_order = order_by orelse return error.InvalidSortFormat;
 
     var condition_count: usize = if (predicate.conditions) |conds| conds.len else 0;
     if (predicate.or_clauses) |clauses| {
@@ -248,7 +277,7 @@ pub fn parseQueryFilter(
     var after: ?Cursor = null;
     errdefer if (after) |*a| a.deinit(allocator);
     if (after_token) |token| {
-        after = try decodeCursorToken(allocator, token, table_index, table_metadata, order_by);
+        after = try decodeCursorToken(allocator, token, table_index, table_metadata, final_order);
         allocator.free(token);
         after_token = null;
     }
@@ -257,7 +286,7 @@ pub fn parseQueryFilter(
 
     return QueryFilter{
         .predicate = predicate,
-        .order_by = order_by,
+        .order_by = final_order,
         .limit = limit,
         .after = after,
     };
@@ -275,44 +304,43 @@ pub fn parseWritePrecondition(
     table_index: usize,
     payload: msgpack.Payload,
 ) ParserError!FilterPredicate {
-    if (payload != .map) return error.InvalidMessageFormat;
+    if (payload != .arr or payload.arr.len != 2) return error.InvalidMessageFormat;
     const table_metadata = schema.tableByIndex(table_index) orelse return error.UnknownTable;
 
     var predicate = query_ast.FilterPredicate{};
     errdefer predicate.deinit(allocator);
 
-    var seen_conditions = false;
-    var seen_or = false;
     var total: usize = 0;
 
-    var it = payload.map.iterator();
-    while (it.next()) |entry| {
-        if (entry.key_ptr.* != .str) return error.InvalidMessageFormat;
-        const key = entry.key_ptr.*.str.value();
-        if (std.mem.eql(u8, key, "conditions")) {
-            if (seen_conditions) return error.InvalidConditionFormat;
-            seen_conditions = true;
-            const conds = try parseConditions(allocator, table_metadata, entry.value_ptr.*);
+    const conditions_payload = payload.arr[0];
+    if (conditions_payload != .nil) {
+        if (conditions_payload != .arr) return error.InvalidConditionFormat;
+        if (conditions_payload.arr.len > max_filter_conditions) return error.FilterTooLarge;
+        if (conditions_payload.arr.len > 0) {
+            const conds = try parseConditions(allocator, table_metadata, conditions_payload);
             predicate.conditions = conds;
             total += conds.len;
-        } else if (std.mem.eql(u8, key, "orConditions")) {
-            if (seen_or) return error.InvalidConditionFormat;
-            seen_or = true;
-            const conds = try parseConditions(allocator, table_metadata, entry.value_ptr.*);
-            const clause_slice = allocator.alloc(query_ast.OrClause, 1) catch |err| {
+        }
+    }
+
+    const or_payload = payload.arr[1];
+    if (or_payload != .nil) {
+        if (or_payload != .arr) return error.InvalidConditionFormat;
+        if (or_payload.arr.len > max_filter_conditions) return error.FilterTooLarge;
+        if (or_payload.arr.len > 0) {
+            const conds = try parseConditions(allocator, table_metadata, or_payload);
+            errdefer {
                 for (conds) |*c| c.deinit(allocator);
                 allocator.free(conds);
-                return err;
-            };
+            }
+            const clause_slice = try allocator.alloc(query_ast.OrClause, 1);
             clause_slice[0] = conds;
             predicate.or_clauses = clause_slice;
             total += conds.len;
-        } else {
-            return error.InvalidConditionFormat;
         }
-        if (total > max_write_predicate_conditions) return error.PreconditionTooLarge;
     }
 
+    if (total > max_write_predicate_conditions) return error.PreconditionTooLarge;
     if (total == 0) return error.EmptyPrecondition;
 
     const state = try predicate.normalize(allocator);
@@ -352,90 +380,18 @@ fn canonicalizeOrderBy(
     return extended;
 }
 
-const FilterParseCtx = struct {
-    allocator: std.mem.Allocator,
-    table_metadata: *const schema_types.Table,
-    predicate: *query_ast.FilterPredicate,
-    order_by: *[]SortDescriptor,
-    has_explicit_order: *bool,
-    limit: *?u32,
-    after_token: *?[]u8,
-
-    fn handleFilterKey(self: *FilterParseCtx, key: []const u8, value: msgpack.Payload) ParserError!void {
-        if (std.mem.eql(u8, key, "conditions") and value == .arr) {
-            // Reject before allocating; the combined total is checked after parsing.
-            if (value.arr.len > max_filter_conditions) return error.FilterTooLarge;
-            try self.replaceConditions(self.predicate.conditions, value, &self.predicate.conditions);
-        } else if (std.mem.eql(u8, key, "orConditions") and value == .arr) {
-            if (value.arr.len > max_filter_conditions) return error.FilterTooLarge;
-            try self.replaceOrConditions(value);
-        } else if (std.mem.eql(u8, key, "orderBy")) {
-            const new_order = try parseSortDescriptors(self.allocator, self.table_metadata, value);
-            if (self.order_by.len > 0) self.allocator.free(self.order_by.*);
-            self.order_by.* = new_order;
-            self.has_explicit_order.* = true;
-        } else if (std.mem.eql(u8, key, "limit")) {
-            try self.parseLimit(value);
-        } else if (std.mem.eql(u8, key, "after")) {
-            if (value != .str) return error.InvalidMessageFormat;
-            if (self.after_token.*) |old| self.allocator.free(old);
-            self.after_token.* = try self.allocator.dupe(u8, value.str.value());
-        }
-    }
-
-    fn replaceConditions(
-        self: *FilterParseCtx,
-        old: ?[]Condition,
-        value: msgpack.Payload,
-        dest: *?[]Condition,
-    ) ParserError!void {
-        const new_conds = try parseConditions(self.allocator, self.table_metadata, value);
-        if (old) |old_conds| {
-            for (old_conds) |*c| c.deinit(self.allocator);
-            self.allocator.free(old_conds);
-        }
-        dest.* = new_conds;
-    }
-
-    fn replaceOrConditions(
-        self: *FilterParseCtx,
-        value: msgpack.Payload,
-    ) ParserError!void {
-        const new_conds = try parseConditions(self.allocator, self.table_metadata, value);
-        errdefer {
-            for (new_conds) |*c| c.deinit(self.allocator);
-            self.allocator.free(new_conds);
-        }
-        // Free existing or_clauses if any
-        if (self.predicate.or_clauses) |clauses| {
-            for (clauses) |clause| {
-                for (clause) |*c| c.deinit(self.allocator);
-                self.allocator.free(clause);
-            }
-            self.allocator.free(clauses);
-        }
-        // Wrap the conditions array as a single OrClause
-        const clause_slice = try self.allocator.alloc(query_ast.OrClause, 1);
-        clause_slice[0] = new_conds;
-        self.predicate.or_clauses = clause_slice;
-    }
-
-    /// Range-checks before narrowing: the wire value is a u64/i64.
-    fn parseLimit(self: *FilterParseCtx, value: msgpack.Payload) ParserError!void {
-        const raw: u64 = switch (value) {
-            .nil => {
-                self.limit.* = null;
-                return;
-            },
-            .uint => |v| v,
-            .int => |v| if (v > 0) @intCast(v) else return error.InvalidMessageFormat,
-            else => return error.InvalidMessageFormat,
-        };
-        if (raw == 0) return error.InvalidMessageFormat;
-        if (raw > max_query_limit) return error.QueryLimitTooLarge;
-        self.limit.* = @intCast(raw);
-    }
-};
+/// Range-checks before narrowing: the wire value is a u64/i64.
+fn parseLimitValue(value: msgpack.Payload) ParserError!?u32 {
+    const raw: u64 = switch (value) {
+        .nil => return null,
+        .uint => |v| v,
+        .int => |v| if (v > 0) @intCast(v) else return error.InvalidMessageFormat,
+        else => return error.InvalidMessageFormat,
+    };
+    if (raw == 0) return error.InvalidMessageFormat;
+    if (raw > max_query_limit) return error.QueryLimitTooLarge;
+    return @intCast(raw);
+}
 
 pub const ResolvedField = struct {
     field_index: usize,

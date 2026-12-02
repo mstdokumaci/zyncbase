@@ -65,9 +65,8 @@ describe("ConnectionWireCodec", () => {
 			} as unknown as Parameters<typeof codec.encode>[0],
 			9,
 		);
-		const wire = decode(encoded.bytes) as Record<string, unknown>;
-		expect(wire).not.toHaveProperty("targetNamespace");
-		expect(wire.data).toEqual([2, "active"]);
+		const wire = decode(encoded.bytes) as unknown[];
+		expect(wire).toEqual([WireMessageType.PresenceSet, 9, [2, "active"]]);
 	});
 
 	test("encodes schema-aware query fields", async () => {
@@ -89,16 +88,19 @@ describe("ConnectionWireCodec", () => {
 			type: "StoreQuery",
 			responseTableIndex: 0,
 		});
-		expect(decode(encoded.bytes)).toEqual({
-			type: 0x14,
-			id: 7,
-			table_index: 0,
-			conditions: [[1, 0, "Ada"]],
-			orderBy: [
+		expect(decode(encoded.bytes)).toEqual([
+			WireMessageType.StoreQuery,
+			7,
+			0,
+			[[1, 0, "Ada"]],
+			[],
+			[
 				[2, 1],
 				[1, 0],
 			],
-		});
+			null,
+			null,
+		]);
 	});
 
 	test("keeps load-more response table context off the wire", async () => {
@@ -117,12 +119,12 @@ describe("ConnectionWireCodec", () => {
 			type: "StoreLoadMore",
 			responseTableIndex: 0,
 		});
-		expect(decode(encoded.bytes)).toEqual({
-			type: 0x17,
-			id: 8,
-			subId: 9,
-			nextCursor: "next",
-		});
+		expect(decode(encoded.bytes)).toEqual([
+			WireMessageType.StoreLoadMore,
+			8,
+			9,
+			"next",
+		]);
 	});
 
 	test("decodes schema-aware deltas", async () => {
@@ -386,10 +388,9 @@ describe("ConnectionWireCodec", () => {
 
 	test("decodes WriteCommitted and WriteError by request id", async () => {
 		const codec = await makeCodec();
-		// The server's 19-byte WriteCommitted: {type: 0x19, id: u64 42}.
+		// The server's 11-byte WriteCommitted: [0x19, id: u64 42].
 		const committed = new Uint8Array([
-			0x82, 0xa4, 0x74, 0x79, 0x70, 0x65, 0x19, 0xa2, 0x69, 0x64, 0xcf, 0, 0, 0,
-			0, 0, 0, 0, 42,
+			0x92, 0x19, 0xcf, 0, 0, 0, 0, 0, 0, 0, 42,
 		]);
 		expect(decodeOne(codec, committed)).toEqual({
 			type: "WriteCommitted",
@@ -401,7 +402,6 @@ describe("ConnectionWireCodec", () => {
 			id: 43,
 			code: "UNIQUE_CONSTRAINT_VIOLATED",
 			message: "duplicate",
-			phase: "write",
 			batchIndex: 1,
 		});
 		expect(decodeOne(codec, failed)).toEqual({
@@ -409,7 +409,6 @@ describe("ConnectionWireCodec", () => {
 			id: 43,
 			code: "UNIQUE_CONSTRAINT_VIOLATED",
 			message: "duplicate",
-			phase: "write",
 			batchIndex: 1,
 		});
 	});
@@ -483,13 +482,13 @@ describe("ConnectionWireCodec actions", () => {
 			responseTableIndex: undefined,
 			actionName: "checkout",
 		});
-		expect(decode(encoded.bytes)).toEqual({
-			type: WireMessageType.ActionCall,
-			id: 9,
-			action_id: 0,
-			timeoutMs: 500,
-			params: [0, "c1", 1, 2],
-		});
+		expect(decode(encoded.bytes)).toEqual([
+			WireMessageType.ActionCall,
+			9,
+			0,
+			500,
+			[0, "c1", 1, 2],
+		]);
 	});
 
 	test("omits timeoutMs when not provided", async () => {
@@ -498,12 +497,13 @@ describe("ConnectionWireCodec actions", () => {
 			{ type: "ActionCall", action_id: "checkout", params: { cart_id: "c1" } },
 			10,
 		);
-		expect(decode(encoded.bytes)).toEqual({
-			type: WireMessageType.ActionCall,
-			id: 10,
-			action_id: 0,
-			params: [0, "c1"],
-		});
+		expect(decode(encoded.bytes)).toEqual([
+			WireMessageType.ActionCall,
+			10,
+			0,
+			null,
+			[0, "c1"],
+		]);
 	});
 
 	test("encodes ActionRegister action ids", async () => {
@@ -512,11 +512,11 @@ describe("ConnectionWireCodec actions", () => {
 			{ type: "ActionRegister", action_ids: ["checkout"] },
 			3,
 		);
-		expect(decode(encoded.bytes)).toEqual({
-			type: WireMessageType.ActionRegister,
-			id: 3,
-			action_ids: [0],
-		});
+		expect(decode(encoded.bytes)).toEqual([
+			WireMessageType.ActionRegister,
+			3,
+			[0],
+		]);
 	});
 
 	test("encodes ActionReply payloads verbatim", async () => {
@@ -530,13 +530,13 @@ describe("ConnectionWireCodec actions", () => {
 			},
 			0,
 		);
-		expect(decode(encoded.bytes)).toEqual({
-			type: WireMessageType.ActionReply,
-			id: 0,
-			execId: 4,
-			ok: false,
-			payload: ["INSUFFICIENT_FUNDS", "too poor"],
-		});
+		expect(decode(encoded.bytes)).toEqual([
+			WireMessageType.ActionReply,
+			0,
+			4,
+			false,
+			["INSUFFICIENT_FUNDS", "too poor"],
+		]);
 	});
 
 	test("decodes ActionForward tuples with bin16 userId and claims", async () => {
@@ -667,17 +667,11 @@ describe("ConnectionWireCodec conditional writes", () => {
 			},
 			1,
 		);
-		const setWire = decode(setEncoded.bytes) as Record<string, unknown>;
-		expect(setWire.type).toBe(WireMessageType.StoreSet);
-		expect(setWire.if).toEqual({ conditions: [[1, 0, "Ada"]] });
-		expect(setWire.value).toEqual([1, "Ada"]);
-		expect(Object.keys(setWire).sort()).toEqual([
-			"id",
-			"if",
-			"path",
-			"type",
-			"value",
-		]);
+		const setWire = decode(setEncoded.bytes) as unknown[];
+		expect(setWire[0]).toBe(WireMessageType.StoreSet);
+		expect(setWire[2]).toEqual([0, expect.any(Uint8Array)]);
+		expect(setWire[3]).toEqual([1, "Ada"]);
+		expect(setWire[4]).toEqual([[[1, 0, "Ada"]], []]);
 
 		const batchEncoded = codec.encode(
 			{
@@ -694,23 +688,21 @@ describe("ConnectionWireCodec conditional writes", () => {
 			},
 			2,
 		);
-		const batchWire = decode(batchEncoded.bytes) as {
-			type: number;
-			ops: unknown[];
-		};
-		expect(batchWire.type).toBe(WireMessageType.StoreBatch);
-		expect(batchWire.ops[0]).toEqual([
+		const batchWire = decode(batchEncoded.bytes) as unknown[];
+		expect(batchWire[0]).toBe(WireMessageType.StoreBatch);
+		const ops = batchWire[2] as unknown[][];
+		expect(ops[0]).toEqual([
 			"s",
 			[0, expect.any(Uint8Array)],
 			[1, "Ada"],
-			{ conditions: [[1, 0, "old"]] },
+			[[[1, 0, "old"]], []],
 		]);
-		expect(batchWire.ops[1]).toEqual([
+		expect(ops[1]).toEqual([
 			"i",
 			[0, expect.any(Uint8Array)],
 			1,
 			-5,
-			{ conditions: [[1, 4, 5]] },
+			[[[1, 4, 5]], []],
 		]);
 	});
 
@@ -721,19 +713,16 @@ describe("ConnectionWireCodec conditional writes", () => {
 			buildSet(["users", "u1", "address.city"], "London").message,
 			1,
 		);
-		const nestedWire = decode(nested.bytes) as {
-			path: unknown[];
-			value: unknown[];
-		};
-		expect(nestedWire.path).toEqual([0, expect.any(Uint8Array)]);
-		expect(nestedWire.value).toEqual([2, "London"]);
+		const nestedWire = decode(nested.bytes) as unknown[];
+		expect(nestedWire[2]).toEqual([0, expect.any(Uint8Array)]);
+		expect(nestedWire[3]).toEqual([2, "London"]);
 
 		const cleared = codec.encode(
 			buildSet(["users", "u1", "address"], null).message,
 			2,
 		);
-		const clearedWire = decode(cleared.bytes) as { value: unknown[] };
-		expect(clearedWire.value).toEqual([2, null, 3, null]);
+		const clearedWire = decode(cleared.bytes) as unknown[];
+		expect(clearedWire[3]).toEqual([2, null, 3, null]);
 
 		const batch = codec.encode(
 			buildBatch([
@@ -741,8 +730,9 @@ describe("ConnectionWireCodec conditional writes", () => {
 			]),
 			3,
 		);
-		const batchWire = decode(batch.bytes) as { ops: unknown[] };
-		expect(batchWire.ops[0]).toEqual([
+		const batchWire = decode(batch.bytes) as unknown[];
+		const batchOps = batchWire[2] as unknown[][];
+		expect(batchOps[0]).toEqual([
 			"s",
 			[0, expect.any(Uint8Array)],
 			[2, null, 3, null],
@@ -764,7 +754,7 @@ describe("ConnectionWireCodec conditional writes", () => {
 			{ if: { "address.city": "London" } },
 		);
 		const encoded = codec.encode(command.message, 1);
-		const wire = decode(encoded.bytes) as Record<string, unknown>;
-		expect(wire.if).toEqual({ conditions: [[2, 0, "London"]] });
+		const wire = decode(encoded.bytes) as unknown[];
+		expect(wire[4]).toEqual([[[2, 0, "London"]], []]);
 	});
 });

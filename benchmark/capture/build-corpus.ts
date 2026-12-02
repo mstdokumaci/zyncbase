@@ -17,6 +17,9 @@ function get(value: unknown, key: string): unknown {
 }
 
 function typeOf(value: unknown): number | undefined {
+	if (Array.isArray(value)) {
+		return typeof value[0] === "number" ? value[0] : undefined;
+	}
 	const type = get(value, "type");
 	return typeof type === "number" ? type : undefined;
 }
@@ -81,8 +84,12 @@ for (const frames of files) {
 				storeNamespace ??= frame.bytes;
 				break;
 			case 0x15: {
-				const table = get(message, "table_index");
-				const filterB = get(message, "orConditions");
+				const table = Array.isArray(message)
+					? message[2]
+					: get(message, "table_index");
+				const filterB = Array.isArray(message)
+					? message[4]
+					: get(message, "orConditions");
 				const name = table === 1 ? "items" : table === 2 ? "events" : undefined;
 				if (!name) break;
 				const filter = Array.isArray(filterB) && filterB.length > 0 ? "B" : "A";
@@ -90,7 +97,9 @@ for (const frames of files) {
 				break;
 			}
 			case 0x20: {
-				const namespace = get(message, "namespace");
+				const namespace = Array.isArray(message)
+					? message[2]
+					: get(message, "namespace");
 				if (typeof namespace !== "string") break;
 				const match = /presence-combo-room-([01])$/.exec(namespace);
 				if (match) presenceNamespaces[match[1]] = frame.bytes;
@@ -103,8 +112,12 @@ for (const frames of files) {
 				presenceSubscribeShared ??= frame.bytes;
 				break;
 			case 0x11: {
-				const pathValue = get(message, "path");
-				const value = get(message, "value");
+				const pathValue = Array.isArray(message)
+					? message[2]
+					: get(message, "path");
+				const value = Array.isArray(message)
+					? message[3]
+					: get(message, "value");
 				if (!Array.isArray(pathValue) || !Array.isArray(value)) break;
 				const fields = sparseMap(value);
 				const text = [...fields.values()].find(
@@ -127,7 +140,7 @@ for (const frames of files) {
 				userFrames.push(frame);
 				break;
 			case 0x22: {
-				const data = get(message, "data");
+				const data = Array.isArray(message) ? message[2] : get(message, "data");
 				const fields = sparseMap(data);
 				const slide = fields.get(0);
 				if (typeof slide !== "number") break;

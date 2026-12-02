@@ -38,11 +38,11 @@ Before ordinary request rate limiting or arena acquisition, `MessageHandler` att
 
 ## Request Lifecycle
 
-1. Apply ordinary per-connection message rate limiting from `Config.SecurityConfig` to every frame the minimal-Ping fast path did not recognize, including Ping maps with extra fields; recognized minimal Pings stay on the separate Ping limit above. A rejected message gets `RATE_LIMITED` with `retryAfter`, correlated with the message's `id` when its envelope parses; it is never routed, and an unparseable envelope gets an uncorrelated error.
-2. Decode `wire.Envelope` from the raw MessagePack frame.
+1. Apply ordinary per-connection message rate limiting from `Config.SecurityConfig` to every frame the minimal-Ping fast path did not recognize, including Ping arrays with trailing elements; recognized minimal Pings stay on the separate Ping limit above. A rejected message gets `RATE_LIMITED` with `retryAfter`, correlated with the message's `id` when its envelope parses; it is never routed, and an unparseable envelope gets an uncorrelated error.
+2. Decode `wire.Envelope` from the raw MessagePack frame by reading the positional prefix `[type, id]`.
 3. Acquire a request arena from `MemoryStrategy`.
 4. Convert the envelope `type` ID to `MessageType` via `std.enums.fromInt`; unknown or server-only IDs return `error.UnknownMessageType` → `INVALID_MESSAGE_TYPE`.
-5. Route to the store, auth, presence, or action handler with an exhaustive `switch` over `MessageType` (adding a registry member is a compile-time routing decision).
+5. Route to the store, auth, presence, or action handler with an exhaustive `switch` over `MessageType` (adding a registry member is a compile-time routing decision). Each handler reads its own positional fields after the prefix; no second map scan occurs.
 6. Send an immediate response when the route completes synchronously.
 7. Return `null` for store writes and for asynchronous read, subscribe, load-more, presence, or scope-resolution paths; the relevant worker later sends the response if the connection state is still current. Action paths settle as follows:
    - Async `ActionCall` answers immediately with `0x00 OK` once admitted to the forward path; it has no deferred response.

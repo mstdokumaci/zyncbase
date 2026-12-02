@@ -41,21 +41,21 @@ export function frameType(bytes: Uint8Array | null): number | undefined {
  * differ per shard.
  */
 export function rebaseNamespace(template: string, namespace: string): string {
-	const message = decode(fromBase64(template)) as Record<string, unknown>;
-	message.namespace = namespace;
+	const message = decode(fromBase64(template)) as unknown[];
+	message[2] = namespace;
 	return Buffer.from(encode(message)).toString("base64");
 }
 
 /**
  * Gives a captured store write a shard-specific document id. The doc id is a
- * 16-byte binary at `path[1]`; XOR-ing its last byte keeps create/update pairs
+ * 16-byte binary at `[2][1]`; XOR-ing its last byte keeps create/update pairs
  * aligned and avoids the global primary-key collision when the same corpus is
  * replayed in parallel namespaces.
  */
 export function rebaseDocId(template: string, shard: number): string {
 	if (shard === 0) return template;
-	const message = decode(fromBase64(template)) as { path?: unknown };
-	const path = message.path;
+	const message = decode(fromBase64(template)) as unknown[];
+	const path = message[2];
 	if (!Array.isArray(path) || path.length < 2) {
 		throw new Error("store frame is missing path");
 	}
@@ -74,8 +74,8 @@ export function rebaseDocId(template: string, shard: number): string {
  * value no workload frame wrote, so the server cannot treat it as a no-op.
  */
 export function probeStoreFrame(template: string, value: string): string {
-	const message = decode(fromBase64(template)) as { value?: unknown };
-	const sparse = message.value;
+	const message = decode(fromBase64(template)) as unknown[];
+	const sparse = message[3];
 	if (!Array.isArray(sparse)) {
 		throw new Error("store frame is missing value");
 	}

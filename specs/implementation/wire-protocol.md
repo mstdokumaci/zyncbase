@@ -44,10 +44,10 @@ This document is the canonical implementation contract for ZyncBase's WebSocket 
 | Transport | WebSocket. |
 | Frame type | Binary MessagePack frames. |
 | Compression | Disabled. |
-| Request envelope | MessagePack map with `type: u8` (numeric message type ID, one-byte positive fixint) and `id: u64`. |
-| Response envelope | MessagePack map with `type: 0x00` (`ok`) or `type: 0x01` (`error`) and matching `id`. |
-| Push envelope | Message-specific MessagePack shape with a numeric push `type` ID; no request `id`. `StoreDelta`, `PresenceBroadcast`, and `SharedStateBroadcast` use compact tuples. |
-| Unknown fields | Ignored by decoders unless the owning message requires a stricter shape. |
+| Request envelope | MessagePack array `[type, id, ...fields]`: `type` is the numeric message type ID (one-byte positive fixint), `id` is the request id. Every client message is positional. |
+| Response envelope | `ok` and `error` remain MessagePack maps with `type: 0x00`/`0x01` and matching `id`. `WriteCommitted` and `WriteError` are tuples. |
+| Push envelope | Message-specific MessagePack shape with a numeric push `type` ID; no request `id`. `StoreDelta`, `PresenceBroadcast`, `SharedStateBroadcast`, and `ActionForward` use compact tuples. |
+| Unknown fields | Trailing array elements after the documented fields are ignored, so appended fields stay additive. Map-form requests, short arrays, and arity mismatches within the documented fields are invalid. |
 | Document ids | SDK strings at the API boundary; 16-byte binary ids where the wire format carries typed document ids. |
 | Field/table routing | Integer ids from `SchemaSync`; see [Schema Grammar](./schema-grammar.md). |
 | Value encoding | Sparse field maps use sparse field arrays; complete store records use positional arrays. See [Value Encoding](#value-encoding). |
@@ -138,14 +138,17 @@ with `INVALID_MESSAGE_TYPE`. `0x02` (`Ping`), `0x04` (`AuthRefresh`), and
 only from the worker the call was forwarded to; `0x33` (`ActionRegister`) is
 accepted from any client whose `$session` passes the action `register` rule.
 Unknown or unassigned IDs are rejected the same way.
-Legacy string `type` values fail envelope decoding with
-`INVALID_MESSAGE_FORMAT`. Map-form messages retain the string `"type"` key;
-only its value is numeric. `StoreDelta`, `PresenceBroadcast`,
-`SharedStateBroadcast`, and `ActionForward` use the fixed tuples described below.
+Legacy string `type` values and map-form requests fail envelope decoding with
+`INVALID_MESSAGE_FORMAT`. The map-form responses (`ok`, `error`, `SchemaSync`,
+`ServerDisconnect`) keep the `"type"` key with a numeric value.
+`StoreDelta`, `PresenceBroadcast`, `SharedStateBroadcast`, and `ActionForward`
+use the fixed tuples described below.
 
 ## Client Messages
 
-All client messages include `type` and `id`. The fields below are additional message-specific fields.
+Every client message is the positional array `[type, id, ...fields]`. The table
+below lists the fields after `id`, in order. Optional fields occupy their slot
+as MessagePack `nil`; a short array is invalid.
 
 | Message | Fields | Scope/session rule | Responsibility |
 |---------|--------|--------------------|----------------|
@@ -155,7 +158,7 @@ All client messages include `type` and `id`. The fields below are additional mes
 | `StoreBatch` | `ops` | Ready store scope. | Apply a bounded atomic batch of set/remove/increment operations. |
 | `StoreQuery` | `table_index`, optional query fields | Ready store scope. | Execute a one-shot store query. |
 | `StoreSubscribe` | `table_index`, optional query fields | Ready store scope. | Create a live store subscription and return initial snapshot. |
-| `StoreLoadMore` | `subId`, `nextCursor`, optional `table_index` | Ready store scope and known subscription. | Page historical results for an active subscription. The server resolves the retained query by `subId`; SDKs may include `table_index` as response-context metadata. |
+| `StoreLoadMore` | `subId`, `nextCursor` | Ready store scope and known subscription. | Page historical results for an active subscription. The server resolves the retained query by `subId`; the SDK keeps the response table index in local request context. |
 | `StoreUnsubscribe` | `subId` | Connection-local subscription id. | Stop a store subscription. |
 | `ActionCall` | `action_id`, optional `timeoutMs`, `params` | Ready bound scope (store or presence per the action's schema `scope`) and `invoke` authorization. | Invoke an action. |
 | `AuthRefresh` | `token` | Existing connection. | Refresh base session claims and token expiry. |
@@ -179,15 +182,13 @@ Every `StoreSet`, `StoreRemove`, and `StoreBatch` receives exactly one of these 
 |-------|---------|
 | `error` | The server refused the write before it reached the writer (accept phase). |
 | `WriteCommitted` | The writer committed the write, including a no-op. An empty `StoreBatch` commits nothing and receives `WriteCommitted` immediately. |
-| `WriteError` | The writer rejected the write (`phase: "write"`). |
+| `WriteError` | The writer rejected the write. |
 
 Committed store state reaches subscriptions only through `StoreDelta` pushes; write outcomes carry no state.
 
 ## Conditional Writes and Atomic Increments
 
-`StoreSet`, `StoreRemove`, `StoreIncrement`, and each corresponding `StoreBatch` operation can carry an `if` precondition. Its public limits and behavior live in the [Store API](../api-design/store-api.md). On the wire, it uses the query predicate fields:
-
-- A map with `conditions` and/or `orConditions`; each condition is `[field_index, op_code, operand?]`.
+`StoreSet`, `StoreRemove`, `StoreIncrement`, and each corresponding `StoreBatch` operation can carry an `if` precondition. Its public limits and behavior live in the [Store API](../api-design/store-api.md). On the wire, it is the fixed two-element tuple `[conditions, orConditions]`; an absent group is an empty array. Each condition is `[field_index, op_code, operand?]`.
 - The predicate is evaluated inside the writer transaction.
 
 `StoreBatch` operation tuples:
@@ -200,11 +201,15 @@ Committed store state reaches subscriptions only through `StoreDelta` pushes; wr
 
 The increment tuple names one field index and carries a signed integer delta. The [Store API](../api-design/store-api.md) defines the accepted fields and failure behavior. The SQL guards integer storage, overflow, and the field's declared `minimum`/`maximum`.
 
-A rejected conditional/increment operation is reported through `WriteError` with code `PRECONDITION_FAILED`, `phase: "write"`, and `batchIndex` when it belongs to a batch. A rejected operation produces no subscription delta. In an explicit batch the first rejection rolls back the transaction; in the coalesced flush path rejections are per-operation.
+A rejected conditional/increment operation is reported through `WriteError` with code `PRECONDITION_FAILED` and `batchIndex` when it belongs to a batch. A rejected operation produces no subscription delta. In an explicit batch the first rejection rolls back the transaction; in the coalesced flush path rejections are per-operation.
 
 The SDK retry policy is defined in [API Error Handling](../api-design/error-handling.md#retry-policy).
 
 ## Server Responses
+
+`ok` and `error` remain MessagePack maps. Every row below is a map shape
+distinguished by the correlated request type; `type` and `id` are implicit in
+each row.
 
 | Response | Fields | Meaning |
 |----------|--------|---------|
@@ -212,7 +217,7 @@ The SDK retry policy is defined in [API Error Handling](../api-design/error-hand
 | `ok` scope | `id`, `userId` | Successful `StoreSetNamespace` or `PresenceSetNamespace`; `userId` is the connection's mandatory bin16 internal `users.id` (one per connection, ADR-015), used by `owner_id`, presence snapshots and broadcasts. |
 | `ok` with `session` | `id`, `session` | Namespace or auth refresh resolved session claims. |
 | `ok` query response | `id`, `value`, `nextCursor`; optional `subId`, `hasMore` | One-shot query or store subscription snapshot/page. |
-| `ok` presence user snapshot | `id`, `subId`, `users` | Initial user presence snapshot. |
+| `ok` presence user snapshot | `id`, `subId`, `users` | Initial user presence snapshot. Each `users` entry is the tuple `[userId, data, joinedAt]`. |
 | `ok` presence shared snapshot | `id`, `subId`, `shared` | Initial shared presence snapshot. |
 | `ok` sync action response | `id`, `value` | Synchronous `ActionCall` result; `value` is the validated returns sparse field array. |
 | `error` | `id` (omitted only when the request envelope did not parse, or for a proactive notification), `code`, `message`; optional `retryAfter` | Request failed (for a store write: refused before it reached the writer), or a proactive uncorrelated server notification (see [Token Expiry Notification](#token-expiry-notification)). |
@@ -225,8 +230,8 @@ Public error codes and retry categories are owned by [Error Taxonomy](./error-ta
 |------|--------|---------|
 | `SchemaSync` | `version`, `tables`, `fields`, `fieldFlags`, `presenceUserFields`, `presenceSharedFields`, `actions`, `actionParams`, `actionReturns`, `actionFlags` | `version` is the `schema.json` version string (`X.Y.Z`); a higher major version means stored data changed shape in a migration. The rest are integer dictionaries used by store, query, presence, and action messages. Action arrays are parallel: `actions[i]` is the action name, `actionParams[i]`/`actionReturns[i]` are its flattened param/return field names (empty for no params / async), and `actionFlags[i]` bit 0 marks sync (has `returns`), bit 1 marks presence scope. |
 | `StoreDelta` | Fixed tuple (below) | Committed record-level subscription change. |
-| `WriteCommitted` | `id` | The write with this request id committed. |
-| `WriteError` | `id`, `code`, `message`, `phase`, optional `batchIndex` | The write with this request id failed in the writer phase. |
+| `WriteCommitted` | `[0x19, id]` | The write with this request id committed. |
+| `WriteError` | `[0x1a, id, code, message, batchIndexOrNil]` | The write with this request id failed in the writer. |
 | `ServerDisconnect` | `code`, `message` | Best-effort reason for a classified server-initiated close; its `code` is owned by [API Error Handling](../api-design/error-handling.md#public-catalog). See [Close Codes](#close-codes) for transport mapping. |
 | `PresenceBroadcast` | Fixed tuple (below) | User presence join/update/leave events. |
 | `SharedStateBroadcast` | Fixed tuple (below) | Shared presence patch or batch of patches. |
@@ -236,15 +241,17 @@ Public error codes and retry categories are owned by [Error Taxonomy](./error-ta
 - `StoreDelta` uses the fixed five-element tuple `[0x18, subId, opTag, tableIndex, payload]`. `opTag` is `0` for `set` and `1` for `remove`. A `set` payload is a complete positional record whose document ID is at position zero; a `remove` payload is the typed document ID. Each push carries exactly one record operation. The SDK expands the tuple to the public `{ type: "StoreDelta", subId, ops: [...] }` shape. Map-form messages, old six-element tuples, partial records, and records with the wrong field count are invalid.
 - `PresenceBroadcast` uses the exact three-element tuple `[0x28, subId, entries]`. Each entry is one exact variable-arity tuple: join `[userId, 0, data, joinedAt]`, update `[userId, 1, data]`, or leave `[userId, 2]`. Event tags `0`, `1`, and `2` are permanent protocol values. `userId` is MessagePack `bin16`; `data` is a sparse field array; join `joinedAt` is a non-negative JavaScript-safe integer. Map-form presence broadcasts, string event names, extra fields, and tag/arity mismatches are invalid.
 - `SharedStateBroadcast` uses the exact three-element tuple `[0x29, subId, patches]`. Every element of `patches` is a sparse field array patch, including when only one update is flushed. Map-form shared-state broadcasts are invalid.
+- Presence snapshot entries are the exact three-element tuple `[userId, data, joinedAt]`, matching the broadcast entry layout. `PresenceSubscribe` ok responses are therefore `{type: 0x00, id, subId, users: [[userId, data, joinedAt], ...]}`; map-form entries are invalid.
+- `WriteCommitted` is exactly `[0x19, id]`. `WriteError` is exactly `[0x1a, id, code, message, batchIndexOrNil]`; the writer phase is implicit in the message type, so no `phase` field is carried. Map-form write outcomes are invalid.
 - Presence push `subId` values are non-negative JavaScript-safe integers. Empty `entries` and `patches` arrays are structurally valid.
 - `SchemaSync` dictionaries are the only source for table/field integer ids. Specs should not repeat generated dictionary contents.
 
 ## Action Messages
 
-- `ActionCall` is a map request `{type: 0x30, id, action_id, timeoutMs?, params}`. `id` is the client envelope id used for the correlated response; `timeoutMs` is a non-negative integer or omitted and may only shorten the server deadline; `params` is a sparse field array of `field_index, value` entries.
+- `ActionCall` is the tuple `[0x30, id, action_id, timeoutMsOrNil, params]`. `id` is the client envelope id used for the correlated response; `timeoutMs` is a non-negative integer or `nil` and may only shorten the server deadline; `params` is a sparse field array of `field_index, value` entries.
 - `ActionForward` uses the fixed six-element tuple `[0x31, execId, userId, actionId, params, claimsMap]`. `execId` is minted by the server for this execution and is the only cross-connection correlation key; `userId` is `bin16` from the action's bound scope; `params` is the caller's sparse field array. `claimsMap` is a MessagePack map of string keys to claim values: the caller's session claims projected through the action's schema `claims` list when each forward is encoded, so a claim added or replaced by `AuthRefresh` affects subsequent calls, not forwards already encoded. Keys absent from the caller's session are omitted; the map is present (possibly empty) on every forward. A five-element `ActionForward` is invalid.
-- `ActionReply` is a map message `{type: 0x32, id, execId, ok, payload}`. When `ok` is `true`, `payload` is a sparse field array of return fields. When `ok` is `false`, `payload` is an error tuple `[code, message]`. The `id` satisfies the standard client envelope but the server does not answer `ActionReply`. The server accepts a reply only from the worker the call was forwarded to; unknown or foreign replies are discarded. Workers send `ActionReply` only for synchronous actions; a reply received for an asynchronous execution id is discarded.
-- `ActionRegister` is a map request `{type: 0x33, id, action_ids}`. `action_ids` is an array of registered action ids. Registration is correlated with `id` and answers `ok` or `error` (for example `SESSION_NOT_READY` or `PERMISSION_DENIED`). The bound scope and namespace are derived from the schema and the worker's resolved scopes; they are not carried on the wire.
+- `ActionReply` is the tuple `[0x32, id, execId, ok, payload]`. When `ok` is `true`, `payload` is a sparse field array of return fields. When `ok` is `false`, `payload` is an error tuple `[code, message]`. The `id` satisfies the standard client envelope but the server does not answer `ActionReply`. The server accepts a reply only from the worker the call was forwarded to; unknown or foreign replies are discarded. Workers send `ActionReply` only for synchronous actions; a reply received for an asynchronous execution id is discarded.
+- `ActionRegister` is the tuple `[0x33, id, action_ids]`. `action_ids` is an array of registered action ids. Registration is correlated with `id` and answers `ok` or `error` (for example `SESSION_NOT_READY` or `PERMISSION_DENIED`). The bound scope and namespace are derived from the schema and the worker's resolved scopes; they are not carried on the wire.
 - `0x31` is a server-only message type. Application clients sending it are rejected with `INVALID_MESSAGE_TYPE`.
 - `0x32` (`ActionReply`) is accepted only from the worker the call was forwarded to.
 - `0x33` (`ActionRegister`) is accepted from any client whose `$session` passes the action `register` rule.
@@ -269,7 +276,7 @@ A broken network path can leave the WebSocket open. Server and client liveness u
 
 **Client side.** A browser cannot emit a control Ping frame. It uses the correlated MessagePack `Ping` request (type `0x02`), which requires an established WebSocket but no resolved scope.
 
-- `Ping` contains only the common `type` and `id` fields. The server normally answers with correlated `ok`; a Ping rejected by its dedicated limit receives correlated `RATE_LIMITED`.
+- `Ping` is the two-element tuple `[0x02, id]`. The server normally answers with correlated `ok`; a Ping rejected by its dedicated limit receives correlated `RATE_LIMITED`.
 - Any correlated `ok`, `error`, `WriteCommitted`, or `WriteError` for a client-originated request proves a round trip. Server pushes and uncorrelated errors do not.
 
 The server fast path and limiter are specified in [Message Handler](./message-handler.md). Client probe scheduling is specified in the [TypeScript SDK](./typescript-sdk.md); its developer-visible behavior is defined in [Connection Management](../api-design/connection-management.md).

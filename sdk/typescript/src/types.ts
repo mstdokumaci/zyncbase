@@ -761,8 +761,6 @@ export interface WriteError {
 	id: number;
 	code: string;
 	message: string;
-	/** Always "write" — async writer-thread failures. Accept-phase failures are synchronous request errors. */
-	phase: "write";
 	/** Index of the failing operation within a StoreBatch, when identifiable. */
 	batchIndex?: number;
 }

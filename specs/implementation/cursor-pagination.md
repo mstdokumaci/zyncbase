@@ -102,7 +102,7 @@ Generated SQL depends only on table schema, canonical descriptors, field require
 - Active query subscriptions (`StoreSubscribe`) materialise real-time updates at the top of the collection view.
 - To paginate backward or fetch historically older elements, the SDK synthesises a query cursor based on the last row currently present in the client-side array.
 - A `StoreLoadMore` request uses this cursor to fetch the next batch from the database without disrupting the active subscription's push listener.
-- The SDK may include `table_index` with `StoreLoadMore` for response context, but the server resolves the retained query by `subId`.
+- The SDK keeps the response table index in local request context; the wire request carries only `subId` and `nextCursor`. The server resolves the retained query by `subId`.
 
 ---
 

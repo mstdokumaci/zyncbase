@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { decode } from "@msgpack/msgpack";
 import { ConnectionManager } from "./connection";
 import { WireMessageType } from "./connection_wire";
 import { packDocId } from "./doc_id";
 import {
 	connectManager,
+	decodeSent,
 	encodeToBuffer,
 	installMockFetchTicket,
 	MockWebSocket,
@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 function sentType(bytes: Uint8Array): number {
-	return (decode(bytes) as { type: number }).type;
+	return (decodeSent(bytes) as { type: number }).type;
 }
 
 async function useCanonicalDeltaSchema(
@@ -80,7 +80,7 @@ describe("ConnectionManager", () => {
 			mockWs.triggerOpen();
 			expect(manager.userId).toBeNull();
 
-			const storeAck = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const storeAck = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 				type: number;
 			};
@@ -316,7 +316,7 @@ describe("ConnectionManager", () => {
 				() => null,
 				(err: { code?: string }) => err.code,
 			);
-			const scope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const scope = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			mockWs.triggerMessage(
@@ -334,7 +334,7 @@ describe("ConnectionManager", () => {
 			const reconnected = manager.connect();
 			await tick();
 			mockWs.triggerOpen();
-			const store = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const store = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			const marker = mockWs.sentMessages.length;
@@ -342,7 +342,7 @@ describe("ConnectionManager", () => {
 			await new Promise((r) => setTimeout(r, 150));
 			const retried = mockWs.sentMessages
 				.slice(marker)
-				.map((message) => decode(message) as { type: number });
+				.map((message) => decodeSent(message) as { type: number });
 			expect(
 				retried.some(
 					(message) => message.type === WireMessageType.PresenceSetNamespace,
@@ -385,7 +385,7 @@ describe("ConnectionManager", () => {
 
 			const [firstScope, secondScope] = mockWs.sentMessages
 				.slice(1)
-				.map((bytes) => decode(bytes) as { id: number });
+				.map((bytes) => decodeSent(bytes) as { id: number });
 
 			// Acknowledge firstScope late (with a distinct userId)
 			mockWs.triggerMessage(
@@ -421,7 +421,9 @@ describe("ConnectionManager", () => {
 			await connectManager(manager, mockWs);
 			const first = manager.setPresenceNamespace("first");
 			first.catch(() => {});
-			const firstScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const firstScope = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 			};
 			mockWs.triggerMessage(
@@ -436,7 +438,9 @@ describe("ConnectionManager", () => {
 			await tick();
 
 			const second = manager.setPresenceNamespace("second");
-			const secondScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const secondScope = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 			};
 			ack(mockWs, secondScope.id);
@@ -445,7 +449,8 @@ describe("ConnectionManager", () => {
 
 			const namespaces = mockWs.sentMessages
 				.map(
-					(message) => decode(message) as { type: number; namespace?: string },
+					(message) =>
+						decodeSent(message) as { type: number; namespace?: string },
 				)
 				.filter(
 					(message) => message.type === WireMessageType.PresenceSetNamespace,
@@ -459,7 +464,9 @@ describe("ConnectionManager", () => {
 			await connectManager(manager, mockWs);
 			const first = manager.setPresenceNamespace("first");
 			first.catch(() => {});
-			const firstScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const firstScope = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 			};
 			mockWs.triggerMessage(
@@ -474,14 +481,18 @@ describe("ConnectionManager", () => {
 			await tick();
 
 			const second = manager.setPresenceNamespace("second");
-			const secondScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const secondScope = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 			};
 			ack(mockWs, secondScope.id);
 			await second;
 
 			const third = manager.setPresenceNamespace("first");
-			const thirdScope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const thirdScope = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 			};
 			ack(mockWs, thirdScope.id);
@@ -490,7 +501,8 @@ describe("ConnectionManager", () => {
 
 			const namespaces = mockWs.sentMessages
 				.map(
-					(message) => decode(message) as { type: number; namespace?: string },
+					(message) =>
+						decodeSent(message) as { type: number; namespace?: string },
 				)
 				.filter(
 					(message) => message.type === WireMessageType.PresenceSetNamespace,
@@ -514,7 +526,7 @@ describe("ConnectionManager", () => {
 				() => null,
 				(err: { code?: string }) => err.code,
 			);
-			const sharedRequest = decode(
+			const sharedRequest = decodeSent(
 				mockWs.sentMessages.at(-1) as Uint8Array,
 			) as { id: number };
 			mockWs.triggerMessage(
@@ -529,7 +541,7 @@ describe("ConnectionManager", () => {
 			await tick();
 
 			const switched = manager.setPresenceNamespace("other");
-			const scope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const scope = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			ack(mockWs, scope.id);
@@ -537,7 +549,7 @@ describe("ConnectionManager", () => {
 			await new Promise((r) => setTimeout(r, 100));
 
 			const sharedMessages = mockWs.sentMessages
-				.map((message) => decode(message) as { type: number })
+				.map((message) => decodeSent(message) as { type: number })
 				.filter(
 					(message) => message.type === WireMessageType.PresenceSetShared,
 				);
@@ -556,7 +568,7 @@ describe("ConnectionManager", () => {
 			const switched = manager.setPresenceNamespace("other");
 			const [initial, replacement] = mockWs.sentMessages
 				.slice(1)
-				.map((bytes) => decode(bytes) as { id: number });
+				.map((bytes) => decodeSent(bytes) as { id: number });
 			ack(mockWs, initial.id);
 			await tick();
 			expect(mockWs.sentMessages.map(sentType)).toEqual([
@@ -577,7 +589,7 @@ describe("ConnectionManager", () => {
 			await initial;
 
 			const rejected = manager.setPresenceNamespace("other");
-			const rejectedScope = decode(
+			const rejectedScope = decodeSent(
 				mockWs.sentMessages.at(-1) as Uint8Array,
 			) as {
 				id: number;
@@ -596,7 +608,7 @@ describe("ConnectionManager", () => {
 			expect(manager.getPresenceNamespace()).toBe("public");
 
 			const retried = manager.dispatch({ type: "PresenceSet", data: {} });
-			const presence = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const presence = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			expect(sentType(mockWs.sentMessages.at(-1) as Uint8Array)).toBe(
@@ -618,7 +630,7 @@ describe("ConnectionManager", () => {
 				() => null,
 				(err: { code?: string }) => err.code,
 			);
-			const scope = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const scope = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			expect(sentType(mockWs.sentMessages.at(-1) as Uint8Array)).toBe(
@@ -626,7 +638,9 @@ describe("ConnectionManager", () => {
 			);
 			ack(mockWs, scope.id);
 			await tick();
-			const firstAttempt = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const firstAttempt = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
 				id: number;
 			};
 			expect(sentType(mockWs.sentMessages.at(-1) as Uint8Array)).toBe(
@@ -647,7 +661,7 @@ describe("ConnectionManager", () => {
 			const reconnected = manager.connect();
 			await tick();
 			mockWs.triggerOpen();
-			const store = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const store = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			expect(sentType(mockWs.sentMessages.at(-1) as Uint8Array)).toBe(
@@ -660,7 +674,7 @@ describe("ConnectionManager", () => {
 			await new Promise((r) => setTimeout(r, 150));
 			const retried = mockWs.sentMessages
 				.slice(marker)
-				.map((message) => decode(message) as { type: number });
+				.map((message) => decodeSent(message) as { type: number });
 			expect(
 				retried.some(
 					(message) =>
@@ -730,7 +744,7 @@ describe("ConnectionManager", () => {
 			const seenPingIds = new Set<number>();
 			const findPing = () =>
 				mockWs.sentMessages
-					.map((bytes) => decode(bytes))
+					.map((bytes) => decodeSent(bytes))
 					.find(
 						(message): message is { type: number; id: number } =>
 							message !== null &&
@@ -781,8 +795,14 @@ describe("ConnectionManager", () => {
 				value: 2,
 			});
 
-			const msg1 = decode(mockWs.sentMessages[1]) as Record<string, unknown>;
-			const msg2 = decode(mockWs.sentMessages[2]) as Record<string, unknown>;
+			const msg1 = decodeSent(mockWs.sentMessages[1]) as Record<
+				string,
+				unknown
+			>;
+			const msg2 = decodeSent(mockWs.sentMessages[2]) as Record<
+				string,
+				unknown
+			>;
 
 			expect(msg1.id).toBe(2);
 			expect(msg2.id).toBe(3);
@@ -847,7 +867,7 @@ describe("ConnectionManager", () => {
 			new Promise((resolve) => setTimeout(resolve, ms));
 		const sentId = (mockWs: MockWebSocket, type: number): number | undefined =>
 			mockWs.sentMessages
-				.map((bytes) => decode(bytes) as { type: number; id: number })
+				.map((bytes) => decodeSent(bytes) as { type: number; id: number })
 				.find((message) => message.type === type)?.id;
 
 		test("resolves on WriteCommitted with the request id", async () => {
@@ -874,7 +894,6 @@ describe("ConnectionManager", () => {
 					id: 2,
 					code: "UNIQUE_CONSTRAINT_VIOLATED",
 					message: "duplicate",
-					phase: "write",
 					batchIndex: 0,
 				}),
 			);
@@ -1443,7 +1462,7 @@ describe("ConnectionManager", () => {
 			// Refresh succeeds; the server would immediately close with 4007.
 			const refreshing = manager.authRefresh("new-token");
 			await new Promise((resolve) => setTimeout(resolve, 0));
-			const sent = decode(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			const sent = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 				id: number;
 			};
 			mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: sent.id }));
@@ -1475,7 +1494,7 @@ describe("ConnectionManager", () => {
 
 			const refreshes = () =>
 				mockWs.sentMessages
-					.map((message) => decode(message) as { id: number; type: number })
+					.map((message) => decodeSent(message) as { id: number; type: number })
 					.filter((message) => message.type === WireMessageType.AuthRefresh);
 
 			const first = manager.authRefresh("token-a");

@@ -23,11 +23,18 @@ const testing = std.testing;
 const makeDeltaTestRecord = helpers.makeDeltaTestRecord;
 
 fn expectType(bytes: []const u8, parsed: msgpack.Payload, expected: MessageType) !void {
+    if (bytes.len == 0) return error.Truncated;
+    // Positional messages carry the type at index 0.
+    if (bytes[0] >= 0x90 and bytes[0] <= 0x9f) {
+        if (parsed != .arr or parsed.arr.len < 1) return error.NotArray;
+        try testing.expect(parsed.arr[0] == .uint);
+        try testing.expectEqual(expected, std.enums.fromInt(MessageType, parsed.arr[0].uint) orelse return error.TestExpectedError);
+        return;
+    }
     // Walk the top-level map structurally so only the "type" key at the top
     // level is located; nested payloads or truncated matches elsewhere in the
     // buffer cannot be mistaken for it. The value must be a one-byte positive
     // fixint (0x00-0x7f), never a uint8/16/32/64 marker (0xcc-0xcf).
-    if (bytes.len == 0) return error.Truncated;
     if (bytes[0] < 0x80 or bytes[0] > 0x8f) return error.NotFixMap;
     const map_size = bytes[0] & 0x0f;
     var idx: usize = 1;
@@ -243,22 +250,22 @@ test "encodeRecord: preserves nil positions and rejects wrong field count" {
     try testing.expectError(error.InternalError, wire_encode.encodeRecord(&output.writer, .{ .values = &no_values }, table_metadata));
 }
 
-test "encodeWriteCommitted: 19-byte map with type and request id" {
+test "encodeWriteCommitted: compact tuple with type and request id" {
     const allocator = std.heap.smp_allocator;
     const msg = try wire_encode.encodeWriteCommitted(allocator, 0x0102030405060708);
     defer allocator.free(msg);
-    try testing.expectEqual(@as(usize, 19), msg.len);
+    try testing.expectEqual(@as(usize, 11), msg.len);
 
     var reader: std.Io.Reader = .fixed(msg);
     const p = try msgpack.decode(allocator, &reader);
     defer p.free(allocator);
 
     try expectType(msg, p, .write_committed);
-    const id_val = (try p.mapGet("id")) orelse return error.MissingId;
-    try testing.expectEqual(@as(u64, 0x0102030405060708), id_val.uint);
+    try testing.expectEqual(@as(usize, 2), p.arr.len);
+    try testing.expectEqual(@as(u64, 0x0102030405060708), p.arr[1].uint);
 }
 
-test "encodeWriteError: 5-field map with phase=write, no batchIndex" {
+test "encodeWriteError: tuple carries code, message, and nil batchIndex" {
     const allocator = std.heap.smp_allocator;
     const wire_err = wire_errors.getWireError(error.PermissionDenied);
     const msg = try wire_encode.encodeWriteError(allocator, 42, wire_err, null);
@@ -269,14 +276,14 @@ test "encodeWriteError: 5-field map with phase=write, no batchIndex" {
     defer p.free(allocator);
 
     try expectType(msg, p, .write_error);
-    const id_val = (try p.mapGet("id")) orelse return error.MissingId;
-    try testing.expectEqual(@as(u64, 42), id_val.uint);
-    const phase_val = (try p.mapGet("phase")) orelse return error.MissingPhase;
-    try testing.expectEqualStrings("write", phase_val.str.value());
-    try testing.expect((try p.mapGet("batchIndex")) == null);
+    try testing.expectEqual(@as(usize, 5), p.arr.len);
+    try testing.expectEqual(@as(u64, 42), p.arr[1].uint);
+    try testing.expect(p.arr[2] == .str);
+    try testing.expect(p.arr[3] == .str);
+    try testing.expect(p.arr[4] == .nil);
 }
 
-test "encodeWriteError: 6-field map includes batchIndex when set" {
+test "encodeWriteError: batchIndex occupies the final slot" {
     const allocator = std.heap.smp_allocator;
     const wire_err = wire_errors.getWireError(error.PermissionDenied);
     const msg = try wire_encode.encodeWriteError(allocator, 42, wire_err, 2);
@@ -286,10 +293,8 @@ test "encodeWriteError: 6-field map includes batchIndex when set" {
     const p = try msgpack.decode(allocator, &reader);
     defer p.free(allocator);
 
-    const batch_idx = (try p.mapGet("batchIndex")) orelse return error.MissingBatchIndex;
-    try testing.expectEqual(@as(u64, 2), batch_idx.uint);
-    const phase_val = (try p.mapGet("phase")) orelse return error.MissingPhase;
-    try testing.expectEqualStrings("write", phase_val.str.value());
+    try testing.expectEqual(@as(usize, 5), p.arr.len);
+    try testing.expectEqual(@as(u64, 2), p.arr[4].uint);
 }
 
 test "store_delta_header: decodes to StoreDelta type" {

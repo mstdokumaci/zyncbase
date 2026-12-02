@@ -1009,7 +1009,8 @@ export class ConnectionManager {
 						code: msg.code,
 						message: msg.message,
 						details: {
-							phase: msg.phase,
+							// WriteError is always the writer phase; the wire omits it.
+							phase: "write",
 							...(msg.batchIndex !== undefined
 								? { batchIndex: msg.batchIndex }
 								: {}),

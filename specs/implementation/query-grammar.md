@@ -82,28 +82,19 @@ Canonicalization makes logically equivalent requests share subscription groups a
 | SDK Input Example | Wire Output Representation | Mapped Indexes & Operators |
 |:---|:---|:---|
 | `{ age: { gte: 18 }, status: { eq: 'active' } }` | `[[3, 4, 18], [4, 0, "active"]]` | `age = index 3`, `status = index 4` |
-| `{ priority: { eq: 'high' }, or: [ { status: { eq: 'active' } }, { status: { eq: 'pending' } } ] }` | `{"conditions": [[2, 0, "high"]], "orConditions": [[4, 0, "active"], [4, 0, "pending"]]}` | `priority = index 2`, `status = index 4` |
-| `{ deleted_at: { isNull: true } }` | `[[5, 11]]` | `deleted_at = index 5` |
-| `{ role: { in: ['admin', 'editor'] } }` | `[[6, 9, ["admin", "editor"]]]` | `role = index 6` |
-| `{ address: { city: { eq: 'NYC' } } }` | `[[7, 0, "NYC"]]` | Flat column: `address__city = index 7` |
-| `{ orderBy: [{ priority: 'asc' }, { created_at: 'desc' }], limit: 50, after: '...' }` | `{"orderBy": [[2, 0], [8, 1]], "limit": 50, "after": "..."}` | `priority = index 2`, `created_at = index 8` |
+| `{ priority: { eq: 'high' }, or: [ { status: { eq: 'active' } }, { status: { eq: 'pending' } } ] }` | `[[[2, 0, "high"]], [[4, 0, "active"], [4, 0, "pending"]]]` (conditions, orConditions slots) | `priority = index 2`, `status = index 4` |
+| `{ deleted_at: { isNull: true } }` | `[[[5, 11]], []]` (conditions, orConditions slots) | `deleted_at = index 5` |
+| `{ role: { in: ['admin', 'editor'] } }` | `[[[6, 9, ["admin", "editor"]]], []]` (conditions, orConditions slots) | `role = index 6` |
+| `{ address: { city: { eq: 'NYC' } } }` | `[[[7, 0, "NYC"]], []]` (conditions, orConditions slots) | Flat column: `address__city = index 7` |
+| `{ orderBy: [{ priority: 'asc' }, { created_at: 'desc' }], limit: 50, after: '...' }` | `[null, [[2, 0], [8, 1]], 50, "..."]` (orderBy, limit, after slots) | `priority = index 2`, `created_at = index 8` |
 
 ### Full Wire Message Layout (`StoreQuery`)
 
 ```json
-{
-  "type": 20,
-  "id": 6,
-  "table_index": 0,
-  "conditions": [[3, 4, 18], [4, 0, "active"]],
-  "orConditions": [[6, 0, "admin"], [6, 0, "editor"]],
-  "orderBy": [[2, 0], [8, 1]],
-  "limit": 50,
-  "after": "eyJpZCI6..."
-}
+[20, 6, 0, [[3, 4, 18], [4, 0, "active"]], [[6, 0, "admin"], [6, 0, "editor"]], [[2, 0], [8, 1]], 50, "eyJpZCI6..."]
 ```
 
-`type` is the numeric wire ID for `StoreQuery` from the [Message Type Registry](./wire-protocol.md#message-type-registry).
+`20` is the numeric wire ID for `StoreQuery` from the [Message Type Registry](./wire-protocol.md#message-type-registry); `6` is the request `id`. The remaining eight positions are `table_index`, `conditions`, `orConditions`, `orderBy`, `limit`, and `after`; absent `orderBy`/`limit`/`after` are `nil`.
 
 ---
 

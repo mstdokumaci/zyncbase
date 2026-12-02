@@ -48,7 +48,7 @@ test "basic query filter parsing" {
     });
     defer root.free(allocator);
 
-    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
     defer filter.deinit(allocator);
     const users_md = schema.table("users") orelse return error.UnknownTable;
     const age_index = users_md.fieldIndex("age") orelse return error.UnknownField;
@@ -80,7 +80,7 @@ test "query with orConditions" {
     });
     defer root.free(allocator);
 
-    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
     defer filter.deinit(allocator);
     const users_md = schema.table("users") orelse return error.UnknownTable;
     const role_index = users_md.fieldIndex("role") orelse return error.UnknownField;
@@ -115,7 +115,7 @@ test "query with orderBy and after" {
     });
     defer root.free(allocator);
 
-    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
     defer filter.deinit(allocator);
 
     try testing.expectEqual(created_at_index, filter.order_by[0].field_index);
@@ -141,7 +141,7 @@ test "query rejects invalid Base64 after cursor token" {
 
     try testing.expectError(
         error.InvalidMessageFormat,
-        query_parser.parseQueryFilter(allocator, &schema, tbl.index, root),
+        query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)),
     );
 }
 
@@ -162,7 +162,7 @@ test "isNull condition (no value tuple)" {
     });
     defer root.free(allocator);
 
-    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
     defer filter.deinit(allocator);
 
     try testing.expectEqual(@as(usize, 1), filter.predicate.conditions.?.len);
@@ -188,7 +188,7 @@ test "unknown field name (including flattened paths)" {
     });
     defer root.free(allocator);
 
-    try testing.expectError(error.UnknownField, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+    try testing.expectError(error.UnknownField, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
 }
 
 test "malformed after field (panic regression test)" {
@@ -207,7 +207,7 @@ test "malformed after field (panic regression test)" {
     malformed_after[1] = msgpack.Payload.uintToPayload(99); // Malformed: should be a string
     try root.mapPut("after", .{ .arr = malformed_after });
 
-    try testing.expectError(error.InvalidMessageFormat, query_parser.parseQueryFilter(allocator, &schema, schema.table("items").?.index, root));
+    try testing.expectError(error.InvalidMessageFormat, query_parser.parseQueryFilter(allocator, &schema, schema.table("items").?.index, qth.fieldsOf(root)));
 }
 
 test "in condition parses to typed array" {
@@ -233,7 +233,7 @@ test "in condition parses to typed array" {
     });
     defer root.free(allocator);
 
-    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
     defer filter.deinit(allocator);
 
     const conds = filter.predicate.conditions orelse return error.TestExpectedValue;
@@ -265,7 +265,7 @@ test "query normalization drops AND notIn empty set" {
     });
     defer root.free(allocator);
 
-    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
     defer filter.deinit(allocator);
 
     try testing.expectEqual(query_ast.PredicateState.conditional, filter.predicate.state);
@@ -293,7 +293,7 @@ test "in condition rejects non-array operand" {
     });
     defer root.free(allocator);
 
-    try testing.expectError(error.InvalidInOperand, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+    try testing.expectError(error.InvalidInOperand, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
 }
 
 test "in condition rejects nil element" {
@@ -319,7 +319,7 @@ test "in condition rejects nil element" {
     });
     defer root.free(allocator);
 
-    try testing.expectError(error.NullOperandUnsupported, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+    try testing.expectError(error.NullOperandUnsupported, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
 }
 
 test "contains on array field parses using element type" {
@@ -340,7 +340,7 @@ test "contains on array field parses using element type" {
     });
     defer root.free(allocator);
 
-    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
     defer filter.deinit(allocator);
 
     try testing.expectEqual(schema_types.FieldType.array, filter.predicate.conditions.?[0].field_type);
@@ -365,7 +365,7 @@ test "eq on array field rejects scalar operand" {
     });
     defer root.free(allocator);
 
-    try testing.expectError(error.TypeMismatch, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+    try testing.expectError(error.TypeMismatch, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
 }
 
 test "contains on text rejects non-string operand" {
@@ -385,7 +385,7 @@ test "contains on text rejects non-string operand" {
     });
     defer root.free(allocator);
 
-    try testing.expectError(error.InvalidOperandType, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+    try testing.expectError(error.InvalidOperandType, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
 }
 
 test "isNull with operand is rejected" {
@@ -411,7 +411,7 @@ test "isNull with operand is rejected" {
     conds[0] = .{ .arr = cond_arr };
     try root.mapPut("conditions", .{ .arr = conds });
 
-    try testing.expectError(error.UnexpectedOperand, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+    try testing.expectError(error.UnexpectedOperand, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
 }
 
 test "eq with nil operand is rejected" {
@@ -431,7 +431,7 @@ test "eq with nil operand is rejected" {
     });
     defer root.free(allocator);
 
-    try testing.expectError(error.NullOperandUnsupported, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+    try testing.expectError(error.NullOperandUnsupported, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
 }
 
 test "orderBy rejects invalid direction value" {
@@ -456,7 +456,7 @@ test "orderBy rejects invalid direction value" {
     outer[0] = .{ .arr = order_arr };
     try root.mapPut("orderBy", .{ .arr = outer });
 
-    try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl_items.index, root));
+    try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl_items.index, qth.fieldsOf(root)));
 }
 
 test "after is parsed using final orderBy regardless of map insertion order" {
@@ -482,7 +482,7 @@ test "after is parsed using final orderBy regardless of map insertion order" {
     // Insert orderBy AFTER after to prove decoding waits for the canonical order.
     try putOrderBy(allocator, &root, &.{.{ created_at_index, 1 }});
 
-    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl_items.index, root);
+    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl_items.index, qth.fieldsOf(root));
     defer filter.deinit(allocator);
 
     try testing.expectEqual(@as(i64, 42), filter.after.?.values[0].scalar.integer);
@@ -550,7 +550,7 @@ test "canonical order: omitted becomes [created_at ASC]" {
     const root = try qth.createQueryFilterPayload(allocator, tbl, .{});
     defer root.free(allocator);
 
-    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
     defer filter.deinit(allocator);
 
     try testing.expectEqual(@as(usize, 1), filter.order_by.len);
@@ -576,7 +576,7 @@ test "canonical order: mixed-direction clauses preserve order and end with hidde
     });
     defer root.free(allocator);
 
-    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+    var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
     defer filter.deinit(allocator);
 
     try testing.expectEqual(@as(usize, 3), filter.order_by.len);
@@ -601,7 +601,7 @@ test "canonical order: explicit final id ASC is not duplicated; id DESC retained
             .orderBy = .{.{ "id", @as(usize, 0) }},
         });
         defer root.free(allocator);
-        var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+        var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
         defer filter.deinit(allocator);
         try testing.expectEqual(@as(usize, 1), filter.order_by.len);
         try testing.expectEqual(schema_system.id_field_index, filter.order_by[0].field_index);
@@ -614,7 +614,7 @@ test "canonical order: explicit final id ASC is not duplicated; id DESC retained
             .orderBy = .{.{ "id", @as(usize, 1) }},
         });
         defer root.free(allocator);
-        var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+        var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
         defer filter.deinit(allocator);
         try testing.expectEqual(@as(usize, 1), filter.order_by.len);
         try testing.expect(filter.order_by[0].desc);
@@ -634,7 +634,7 @@ test "canonical order: id before another clause is rejected" {
     defer root.free(allocator);
     try putOrderBy(allocator, &root, &.{ .{ id_index, 0 }, .{ priority_index, 0 } });
 
-    try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+    try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
 }
 
 test "canonical order: created_at before another clause is rejected" {
@@ -650,7 +650,7 @@ test "canonical order: created_at before another clause is rejected" {
     defer root.free(allocator);
     try putOrderBy(allocator, &root, &.{ .{ created_at_index, 0 }, .{ priority_index, 0 } });
 
-    try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+    try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
 }
 
 test "structural hash includes table, ordered SQL shape, and limit value but not cursor values" {
@@ -673,7 +673,7 @@ test "structural hash includes table, ordered SQL shape, and limit value but not
         ) !query_ast.QueryFilter {
             const payload = try qth.createQueryFilterPayload(alloc, table, params);
             defer payload.free(alloc);
-            return query_parser.parseQueryFilter(alloc, source_schema, table.index, payload);
+            return query_parser.parseQueryFilter(alloc, source_schema, table.index, qth.fieldsOf(payload));
         }
     };
 
@@ -759,7 +759,7 @@ test "sort rejects: empty array, duplicates, ninth clause, unknown field, array 
         var root = msgpack.Payload.mapPayload(allocator);
         defer root.free(allocator);
         try root.mapPut("orderBy", try emptyArrayPayload(allocator));
-        try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+        try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
     }
 
     // Duplicate field
@@ -767,7 +767,7 @@ test "sort rejects: empty array, duplicates, ninth clause, unknown field, array 
         var root = msgpack.Payload.mapPayload(allocator);
         defer root.free(allocator);
         try putOrderBy(allocator, &root, &.{ .{ a_index, 0 }, .{ b_index, 1 }, .{ a_index, 0 } });
-        try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+        try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
     }
 
     // Ninth client clause
@@ -787,7 +787,7 @@ test "sort rejects: empty array, duplicates, ninth clause, unknown field, array 
         var root = msgpack.Payload.mapPayload(allocator);
         defer root.free(allocator);
         try putOrderBy(allocator, &root, &clauses);
-        try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+        try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
     }
 
     // Unknown field index
@@ -795,7 +795,7 @@ test "sort rejects: empty array, duplicates, ninth clause, unknown field, array 
         var root = msgpack.Payload.mapPayload(allocator);
         defer root.free(allocator);
         try putOrderBy(allocator, &root, &.{.{ a_index + 100, 0 }});
-        try testing.expectError(error.UnknownField, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+        try testing.expectError(error.UnknownField, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
     }
 
     // Array field sort → UnsupportedSortFieldType
@@ -803,7 +803,7 @@ test "sort rejects: empty array, duplicates, ninth clause, unknown field, array 
         var root = msgpack.Payload.mapPayload(allocator);
         defer root.free(allocator);
         try putOrderBy(allocator, &root, &.{.{ tags_index, 0 }});
-        try testing.expectError(error.UnsupportedSortFieldType, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+        try testing.expectError(error.UnsupportedSortFieldType, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
     }
 
     // Non-array orderBy value
@@ -811,7 +811,7 @@ test "sort rejects: empty array, duplicates, ninth clause, unknown field, array 
         var root = msgpack.Payload.mapPayload(allocator);
         defer root.free(allocator);
         try root.mapPut("orderBy", msgpack.Payload.uintToPayload(a_index));
-        try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+        try testing.expectError(error.InvalidSortFormat, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
     }
 }
 
@@ -833,7 +833,7 @@ test "bytes field query conditions and ordering" {
         var root = msgpack.Payload.mapPayload(allocator);
         defer root.free(allocator);
         try putOrderBy(allocator, &root, &.{.{ raw_index, 0 }});
-        try testing.expectError(error.UnsupportedSortFieldType, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+        try testing.expectError(error.UnsupportedSortFieldType, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
     }
 
     // 2. eq / ne / isNull / isNotNull with bytes succeed
@@ -848,7 +848,7 @@ test "bytes field query conditions and ordering" {
         });
         defer root.free(allocator);
 
-        var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+        var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
         defer filter.deinit(allocator);
 
         const conds = filter.predicate.conditions orelse return error.TestExpectedValue;
@@ -868,7 +868,7 @@ test "bytes field query conditions and ordering" {
         });
         defer root.free(allocator);
 
-        try testing.expectError(error.UnsupportedOperatorForFieldType, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+        try testing.expectError(error.UnsupportedOperatorForFieldType, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
     }
 
     // 4. in condition on bytes field is rejected
@@ -885,7 +885,7 @@ test "bytes field query conditions and ordering" {
         conds[0] = msgpack.Payload{ .arr = cond };
         try root.mapPut("conditions", msgpack.Payload{ .arr = conds });
 
-        try testing.expectError(error.UnsupportedOperatorForFieldType, query_parser.parseQueryFilter(allocator, &schema, tbl.index, root));
+        try testing.expectError(error.UnsupportedOperatorForFieldType, query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root)));
     }
 }
 
@@ -1130,7 +1130,7 @@ test "property: random valid query filters" {
             outer[0] = .{ .arr = order_arr };
             try root.mapPut("orderBy", .{ .arr = outer });
         }
-        var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+        var filter = try query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
         filter.deinit(allocator);
     }
 }
@@ -1163,7 +1163,7 @@ test "property: reject unknown field names" {
         defer schema.deinit();
 
         const tbl = schema.table("items") orelse return error.TestExpectedValue;
-        const result = query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+        const result = query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
         try testing.expectError(error.UnknownField, result);
     }
 }
@@ -1248,15 +1248,16 @@ test "parseWritePrecondition: accepts conditions and orConditions" {
     });
     defer payload.free(allocator);
 
-    var predicate = try query_parser.parseWritePrecondition(allocator, &schema, tbl.index, payload);
+    const precondition = try qth.toWritePrecondition(allocator, payload);
+    defer precondition.free(allocator);
+    var predicate = try query_parser.parseWritePrecondition(allocator, &schema, tbl.index, precondition);
     defer predicate.deinit(allocator);
-
     try testing.expectEqual(@as(usize, 1), predicate.conditions.?.len);
     try testing.expectEqual(@as(usize, 1), predicate.or_clauses.?.len);
     try testing.expectEqual(@as(usize, 2), predicate.or_clauses.?[0].len);
 }
 
-test "parseWritePrecondition: rejects orderBy and empty predicates" {
+test "parseWritePrecondition: rejects malformed slots and empty predicates" {
     const allocator = std.testing.allocator;
     var schema = try schema_helpers.createTestSchema(allocator, &[_]schema_helpers.TableDef{.{
         .name = "users",
@@ -1266,16 +1267,17 @@ test "parseWritePrecondition: rejects orderBy and empty predicates" {
     defer schema.deinit();
     const tbl = schema.table("users") orelse return error.TestExpectedValue;
 
-    const with_order = try qth.createQueryFilterPayload(allocator, tbl, .{
-        .conditions = .{.{ "age", 4, 18 }},
-        .orderBy = .{.{ "age", 0 }},
-    });
-    defer with_order.free(allocator);
-    try testing.expectError(error.InvalidConditionFormat, query_parser.parseWritePrecondition(allocator, &schema, tbl.index, with_order));
+    const malformed = try allocator.alloc(msgpack.Payload, 2);
+    defer allocator.free(malformed);
+    malformed[0] = msgpack.Payload.uintToPayload(1); // not an array
+    malformed[1] = .{ .arr = &.{} };
+    try testing.expectError(error.InvalidConditionFormat, query_parser.parseWritePrecondition(allocator, &schema, tbl.index, .{ .arr = malformed }));
 
     var empty = msgpack.Payload.mapPayload(allocator);
     defer empty.free(allocator);
-    try testing.expectError(error.EmptyPrecondition, query_parser.parseWritePrecondition(allocator, &schema, tbl.index, empty));
+    const empty_precondition = try qth.toWritePrecondition(allocator, empty);
+    defer empty_precondition.free(allocator);
+    try testing.expectError(error.EmptyPrecondition, query_parser.parseWritePrecondition(allocator, &schema, tbl.index, empty_precondition));
 }
 
 test "parseWritePrecondition: rejects always-true and over-limit predicates" {
@@ -1300,7 +1302,9 @@ test "parseWritePrecondition: rejects always-true and over-limit predicates" {
         tuple[2] = .{ .arr = &.{} };
         conds[0] = .{ .arr = tuple };
         try map.mapPut("conditions", .{ .arr = conds });
-        try testing.expectError(error.InvalidPrecondition, query_parser.parseWritePrecondition(allocator, &schema, tbl.index, map));
+        const precondition = try qth.toWritePrecondition(allocator, map);
+        defer precondition.free(allocator);
+        try testing.expectError(error.InvalidPrecondition, query_parser.parseWritePrecondition(allocator, &schema, tbl.index, precondition));
     }
 
     // 33 conditions exceeds the write cap.
@@ -1316,7 +1320,9 @@ test "parseWritePrecondition: rejects always-true and over-limit predicates" {
             cond.* = .{ .arr = tuple };
         }
         try map.mapPut("conditions", .{ .arr = conds });
-        try testing.expectError(error.PreconditionTooLarge, query_parser.parseWritePrecondition(allocator, &schema, tbl.index, map));
+        const precondition = try qth.toWritePrecondition(allocator, map);
+        defer precondition.free(allocator);
+        try testing.expectError(error.PreconditionTooLarge, query_parser.parseWritePrecondition(allocator, &schema, tbl.index, precondition));
     }
 }
 
@@ -1348,7 +1354,7 @@ test "parseQueryFilter: limit is range-checked before narrowing" {
         defer root.free(allocator);
         try root.mapPut("limit", case.value orelse try msgpack.Payload.strToPayload("5", allocator));
 
-        const result = query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+        const result = query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
         if (case.expected) |expected_limit| {
             var filter = try result;
             defer filter.deinit(allocator);
@@ -1418,7 +1424,7 @@ test "parseQueryFilter: caps client conditions and in/notIn operand items" {
     }) |case| {
         const root = try conditionFilter(allocator, age_idx, case.and_count, case.or_count);
         defer root.free(allocator);
-        const result = query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+        const result = query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
         if (case.accepted) {
             var filter = try result;
             filter.deinit(allocator);
@@ -1433,7 +1439,7 @@ test "parseQueryFilter: caps client conditions and in/notIn operand items" {
     }) |case| {
         const root = try inFilter(allocator, age_idx, case.count);
         defer root.free(allocator);
-        const result = query_parser.parseQueryFilter(allocator, &schema, tbl.index, root);
+        const result = query_parser.parseQueryFilter(allocator, &schema, tbl.index, qth.fieldsOf(root));
         if (case.accepted) {
             var filter = try result;
             filter.deinit(allocator);
