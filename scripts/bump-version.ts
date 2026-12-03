@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { isSemver } from "./version.ts";
 
@@ -31,3 +32,8 @@ for (const path of files) {
 }
 
 console.log(`Bumped all packages to ${version}.`);
+
+const install = spawnSync("bun", ["install", "--lockfile-only"], {
+	stdio: "inherit",
+});
+process.exit(install.status ?? 1);
