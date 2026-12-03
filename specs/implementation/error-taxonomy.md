@@ -5,7 +5,7 @@ This document maps internal errors to the public codes defined in [API Error Han
 ## Source Files
 
 - `src/wire/errors.zig` owns server-side mapping from Zig errors to public wire codes.
-- `sdk/typescript/src/errors.ts` owns the SDK `ErrorCodes`, category derivation, retryability, and `ZyncBaseError` shape.
+- `sdk/typescript/client/src/errors.ts` owns the SDK `ErrorCodes`, category derivation, retryability, and `ZyncBaseError` shape.
 - `src/wire/encode.zig` owns the encoded error response and write-error push payloads.
 - `src/message_handler.zig` owns request error propagation for WebSocket operations.
 

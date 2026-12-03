@@ -1,8 +1,8 @@
-import { createHmac } from "node:crypto";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
 import { format } from "node:util";
+import { mintToken } from "@zyncbase/backend";
 
 const DATA_DIR = "tests/e2e/data";
 const ARTIFACT_DIR = "test-artifacts/e2e";
@@ -27,19 +27,12 @@ export function createTestJwt(
 	subject: string,
 	extraClaims: Record<string, unknown> = {},
 ): string {
-	const now = Math.floor(Date.now() / 1000);
-	const encode = (value: unknown) =>
-		Buffer.from(JSON.stringify(value)).toString("base64url");
-	const unsigned = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({
+	return mintToken({
+		secret,
 		sub: subject,
-		iat: now,
-		exp: now + 600,
-		...extraClaims,
-	})}`;
-	const signature = createHmac("sha256", secret)
-		.update(unsigned)
-		.digest("base64url");
-	return `${unsigned}.${signature}`;
+		claims: extraClaims,
+		ttlSeconds: 600,
+	});
 }
 
 type RunningServer = {

@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import * as Y from "yjs";
+import {
+	clearInheritedRuntimeEnv,
+	decodeJwt,
+	eventually,
+	freePort,
+} from "../shared/test-helpers";
 import { cursorFromPresence, cursorToPresence } from "./editor/cursor-presence";
 import { assembleChanges } from "./history-data";
 import { startVersoServer } from "./server";
@@ -15,20 +20,6 @@ import {
 	pageNamespace,
 	STORE_NAMESPACE,
 } from "./shared";
-
-async function freePort(): Promise<number> {
-	const server = createServer();
-	await new Promise<void>((resolve, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", resolve);
-	});
-	const address = server.address();
-	if (!address || typeof address === "string") throw new Error("No port");
-	await new Promise<void>((resolve, reject) =>
-		server.close((error) => (error ? reject(error) : resolve())),
-	);
-	return address.port;
-}
 
 async function session(port: number, email: string) {
 	const response = await fetch(`http://127.0.0.1:${port}/session`, {
@@ -41,11 +32,7 @@ async function session(port: number, email: string) {
 }
 
 function claims(token: string): { sub?: string; workspace?: string } {
-	const payload = token.split(".")[1] ?? "";
-	return JSON.parse(Buffer.from(payload, "base64url").toString()) as {
-		sub?: string;
-		workspace?: string;
-	};
+	return decodeJwt(token) as { sub?: string; workspace?: string };
 }
 
 function clientFor(port: number, token: string): AppClient {
@@ -55,19 +42,6 @@ function clientFor(port: number, token: string): AppClient {
 		storeNamespace: STORE_NAMESPACE,
 		presenceNamespace: STORE_NAMESPACE,
 	}) as AppClient;
-}
-
-async function eventually(
-	label: string,
-	check: () => boolean | Promise<boolean>,
-	timeoutMs = 10_000,
-) {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (await check()) return;
-		await Bun.sleep(50);
-	}
-	throw new Error(`Timed out: ${label}`);
 }
 
 async function createPage(
@@ -90,6 +64,8 @@ async function createPage(
 	]);
 	return id;
 }
+
+clearInheritedRuntimeEnv();
 
 const dataDir = await mkdtemp(join(tmpdir(), "verso-smoke-"));
 const appPort = await freePort();

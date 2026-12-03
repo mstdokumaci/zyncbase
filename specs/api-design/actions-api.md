@@ -125,11 +125,19 @@ A worker is a client that handles actions. A backend service becomes a worker by
 Calling `server.actions.handle()` registers the handler locally and sends `ActionRegister` to the server. It returns a promise that resolves when the server accepts the registration. Registration requires the connection to be established with the action's bound scope ready; calling `handle()` before that throws `SESSION_NOT_READY`.
 
 ```typescript
+import { mintToken } from '@zyncbase/backend';
 import { createClient } from '@zyncbase/client';
 
 const server = createClient({
   url: 'ws://localhost:4000',
-  auth: { token: process.env.ZYNCBASE_SERVICE_KEY },
+  auth: {
+    tokenProvider: async () =>
+      mintToken({
+        secret: process.env.ZYNCBASE_JWT_SECRET!,
+        sub: 'service:room:1',
+        claims: { role: 'service' },
+      }),
+  },
   storeNamespace: 'room:1',
   presenceNamespace: 'room:1:document:lobby',
 });

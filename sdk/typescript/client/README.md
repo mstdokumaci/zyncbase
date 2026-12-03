@@ -90,6 +90,11 @@ Generic helpers should be parameterized (`Store<S>`, `ZyncBaseClient<S>`) rather
 
 Generated files are the single source of truth for client types; commit them and gate drift with `--check`.
 
+## Server-side helpers
+
+Server-only helpers such as `mintToken` and action-worker lifecycle moved to
+[`@zyncbase/backend`](../backend/README.md). This package stays browser-safe.
+
 ## React
 
 React 19 bindings ship in the same package under the `/react` subpath:

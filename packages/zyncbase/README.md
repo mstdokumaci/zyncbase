@@ -11,6 +11,7 @@ both are released at the same version:
 
 ```sh
 bun add --exact zyncbase @zyncbase/client
+bun add --exact @zyncbase/backend   # workers/backends only
 bunx zyncbase --config zyncbase.json
 ```
 
@@ -18,6 +19,54 @@ To try it without a project:
 
 ```sh
 bunx zyncbase@latest --help
+```
+
+## Development command
+
+`zyncbase dev` starts a local ZyncBase, waits for readiness, injects the
+environment below into an app command, and stops both on exit:
+
+```sh
+zyncbase dev --schema ./schema.json --authorization ./authorization.json -- bun run server.ts
+```
+
+The app command can also start ZyncBase itself through `zyncbase/dev`; if
+`ZYNCBASE_URL` is set, `startZyncBase` connects to that server instead of
+spawning another one.
+
+```ts
+import { startZyncBase } from "zyncbase/dev";
+
+const runtime = await startZyncBase({
+	name: "my-app",
+	schema: "./schema.json",
+	authorization: "./authorization.json",
+});
+```
+
+`startZyncBase` returns `host`, `port`, `origins`, `dataDir`, `databasePort`,
+`databaseUrl`, `jwtSecret`, `tls`, `config`, `external`, `exited`, and `stop`.
+
+### Development environment
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8080` | App HTTP listener injected into the app command. |
+| `HOST` | `127.0.0.1` | Bind address for the app and ZyncBase. |
+| `ORIGINS` | `http://localhost:$PORT` | Exact browser origins, comma-separated. |
+| `ZYNCBASE_PORT` | `3001` | ZyncBase listener. |
+| `ZYNCBASE_HOST` | `$HOST` | ZyncBase bind address. |
+| `ZYNCBASE_DATA_DIR` | `data/<name>` | Persistent ZyncBase data. |
+| `ZYNCBASE_SERVER_BIN` | `zig-out/bin/zyncbase` or `zyncbase` in `PATH` | ZyncBase executable. |
+| `ZYNCBASE_JWT_SECRET` | random per start | Stable JWT signing secret when set. |
+| `ZYNCBASE_URL` | unset | Connect to an external ZyncBase instead of spawning one. |
+| `ZYNCBASE_QUIET` | unset | `1` silences the child process. |
+| `TLS_CERT`, `TLS_KEY` | unset | Enable TLS for both listeners. Set both. |
+
+For LAN access, bind both listeners:
+
+```sh
+HOST=0.0.0.0 ORIGINS="http://localhost:8080,http://192.168.1.20:8080" zyncbase dev --schema ./schema.json -- bun run server.ts
 ```
 
 ## Environment

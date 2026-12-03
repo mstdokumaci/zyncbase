@@ -11,7 +11,7 @@ import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import { startYjsCompactor } from "@zyncbase/client/yjs/compactor";
 import * as Y from "yjs";
 
-import { FakeClient } from "../../../sdk/typescript/src/yjs/test-helpers.js";
+import { FakeClient } from "../../../sdk/typescript/client/src/yjs/test-helpers.js";
 import { createTestJwt } from "./harness";
 
 type Row = Record<string, unknown>;
@@ -98,7 +98,7 @@ function sourceUpdates(texts: string[]): Uint8Array[] {
  */
 async function runPackageChecks(): Promise<void> {
 	const entry = readFileSync(
-		join(import.meta.dir, "../../../sdk/typescript/dist/yjs/index.js"),
+		join(import.meta.dir, "../../../sdk/typescript/client/dist/yjs/index.js"),
 		"utf8",
 	);
 	expect(entry).toMatch(/from\s+["']yjs["']/);

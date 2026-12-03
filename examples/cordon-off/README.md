@@ -37,22 +37,27 @@ Build an uploadable browser directory with `bun run demo:game:build`. Its output
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `GAME_ORIGIN` | `http://localhost:8080` | Exact browser origin; use `https://game.example.com` in deployment. |
-| `GAME_HOST` | `127.0.0.1` | Bind address for both VM listeners. Use `::` for IPv6 deployment. |
-| `GAME_PORT` | `8081` | Bun login/health port. Deployment example: `8444`. |
-| `GAME_DB_PORT` | `3001` | ZyncBase ticket/WebSocket port. Deployment example: `8443`. |
-| `GAME_TLS_CERT`, `GAME_TLS_KEY` | Unset | PEM certificate and key for both listeners. Set both to enable TLS. |
+| `ORIGINS` | `http://localhost:8080` | Exact browser origin; use `https://game.example.com` in deployment. |
+| `HOST` | `127.0.0.1` | Bind address for both VM listeners. Use `::` for IPv6 deployment. |
+| `PORT` | `8081` | Bun login/health port. Deployment example: `8444`. |
+| `ZYNCBASE_PORT` | `3001` | ZyncBase ticket/WebSocket port. Deployment example: `8443`. |
+| `TLS_CERT`, `TLS_KEY` | Unset | PEM certificate and key for both listeners. Set both to enable TLS. |
 | `NODE_EXTRA_CA_CERTS` | Unset | CA PEM trusted by the simulation's HTTPS/WSS client. |
-| `GAME_DATA_DIR` | `<repo>/data/cordon-off` | Persistent game data. Run one simulation against a data directory. |
-| `GAME_SERVER_BIN` | `<repo>/zig-out/bin/zyncbase` | Prebuilt ZyncBase executable. |
+| `ZYNCBASE_DATA_DIR` | `<repo>/data/cordon-off` | Persistent game data. Run one simulation against a data directory. |
+| `ZYNCBASE_SERVER_BIN` | `<repo>/zig-out/bin/zyncbase` | Prebuilt ZyncBase executable. |
 | `GAME_ROUND_MS` | `3600000` | Round boundary period; the default aligns with the top of each UTC hour. |
 | `GAME_IDLE_WIPE_MS` | `600000` | Restart a quiet world after this long with no players; `0` disables. |
 | `GAME_ASSETS_DIR` | `examples/cordon-off/dist` | Browser assets plus generated history; the Worker publish directory. |
 | `GAME_DEPLOY` | Unset | `0` disables the hash-gated Worker publish. |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Unset | Set both to deploy changed assets at boot (see below). |
-| `GAME_DEV_PORT` | `8080` | Development router port, used only by `demo:game:dev`. |
+| `DEV_PORT` | `8080` | Development router port, used only by `demo:game:dev`. |
 
-With TLS, the simulation connects to the hostname from `GAME_ORIGIN` on `GAME_DB_PORT`. Map that hostname to `::1` in the VM's `/etc/hosts` so simulation traffic stays local while certificate verification stays enabled. Without TLS it connects to `127.0.0.1`.
+The common variables (`ORIGINS`, `HOST`, `PORT`, `ZYNCBASE_*`, `TLS_*`) use the
+same contract as the other examples; see [the shared README](../shared/README.md).
+With TLS, the simulation connects to the hostname from `ORIGINS` on
+`ZYNCBASE_PORT`. Map that hostname to `::1` in the VM's `/etc/hosts` so simulation
+traffic stays local while certificate verification stays enabled. Without TLS it
+connects to `127.0.0.1`.
 
 Changing the hostname requires restarting with the matching origin. Player tokens last 24 hours; a server restart or expired token requires rejoining. The round rollover restarts the server by design, so players rejoin through the lobby for the next round.
 

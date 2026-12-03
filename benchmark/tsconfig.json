@@ -10,11 +10,7 @@
 		"verbatimModuleSyntax": true,
 		"noEmit": true,
 		"strict": true,
-		"skipLibCheck": true,
-		"baseUrl": "..",
-		"paths": {
-			"@zyncbase/client": ["sdk/typescript/src/index.ts"]
-		}
+		"skipLibCheck": true
 	},
 	"include": ["**/*.ts"]
 }

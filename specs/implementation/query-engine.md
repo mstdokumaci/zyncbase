@@ -64,7 +64,7 @@ SQL lowering (`filter_sql.zig`) and in-memory evaluation (`eval.zig`) implement 
 
 ### Client Evaluation
 
-The SDK evaluates the same rules for its optimistic overlay (ADR-018): `sdk/typescript/src/filter_eval.ts` decides whether a locally changed record belongs in a view. A filter matches when every `conditions` entry holds and, when `orConditions` is present, at least one of them holds.
+The SDK evaluates the same rules for its optimistic overlay (ADR-018): `sdk/typescript/client/src/filter_eval.ts` decides whether a locally changed record belongs in a view. A filter matches when every `conditions` entry holds and, when `orConditions` is present, at least one of them holds.
 
 | Operator | Holds when the field is non-null and… |
 |---|---|
@@ -75,7 +75,7 @@ The SDK evaluates the same rules for its optimistic overlay (ADR-018): `sdk/type
 | `in` / `notIn` | the value is / is not a member; `in []` holds for no row and `notIn []` for every row, NULL included |
 | `isNull` / `isNotNull` | the field is / is not NULL or absent (no non-null requirement) |
 
-The vectors in `sdk/typescript/src/filter_eval.vectors.ts` are the conformance suite: `filter_eval.test.ts` runs them against the evaluator, and the e2e suite `tests/e2e/src/test-filter-conformance.ts` runs them against a live server's snapshot (SQL) and delta (in-memory) paths.
+The vectors in `sdk/typescript/client/src/filter_eval.vectors.ts` are the conformance suite: `filter_eval.test.ts` runs them against the evaluator, and the e2e suite `tests/e2e/src/test-filter-conformance.ts` runs them against a live server's snapshot (SQL) and delta (in-memory) paths.
 
 ## Invariants
 

@@ -257,10 +257,10 @@ try {
 		server = Bun.spawn(serverArgs, {
 			env: {
 				...process.env,
-				GAME_ORIGIN: url,
-				GAME_PORT: String(port + 1),
-				GAME_DB_PORT: String(port + 2),
-				GAME_DATA_DIR: join(output, "data"),
+				ORIGINS: url,
+				PORT: String(port + 1),
+				ZYNCBASE_PORT: String(port + 2),
+				ZYNCBASE_DATA_DIR: join(output, "data"),
 				GAME_PROFILE_OUTPUT: join(output, "server.json"),
 				// Profiling ramp: admit quickly instead of pacing 1024
 				// sessions over ten minutes at the public demo budget,

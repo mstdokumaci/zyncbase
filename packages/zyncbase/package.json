@@ -12,6 +12,12 @@
 		"lib",
 		"checksums.json"
 	],
+	"exports": {
+		"./dev": {
+			"types": "./lib/dev.d.ts",
+			"import": "./lib/dev.js"
+		}
+	},
 	"engines": {
 		"node": ">=20"
 	},

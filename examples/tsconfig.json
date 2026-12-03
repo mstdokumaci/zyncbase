@@ -4,23 +4,23 @@
 		"module": "Preserve",
 		"moduleDetection": "force",
 		"moduleResolution": "bundler",
-		"lib": ["ESNext", "DOM", "DOM.Iterable", "DOM.AsyncIterable", "WebWorker"],
-		"types": ["bun"],
+		"lib": [
+			"ESNext",
+			"DOM",
+			"DOM.Iterable",
+			"DOM.AsyncIterable",
+			"WebWorker"
+		],
+		"types": [
+			"bun"
+		],
 		"jsx": "react-jsx",
 		"noEmit": true,
 		"strict": true,
-		"skipLibCheck": true,
-		"baseUrl": "..",
-		"paths": {
-			"@zyncbase/client": ["sdk/typescript/src/index.ts"],
-			"@zyncbase/client/react": ["sdk/typescript/src/react/index.ts"],
-			"@zyncbase/client/yjs": ["sdk/typescript/src/yjs/index.ts"],
-			"@zyncbase/client/yjs/compactor": [
-				"sdk/typescript/src/yjs/compactor/index.ts"
-			]
-		}
+		"skipLibCheck": true
 	},
 	"include": [
+		"shared/**/*.ts",
 		"cordon-off/**/*.ts",
 		"quorum/**/*.ts",
 		"quorum/**/*.tsx",

@@ -1,10 +1,12 @@
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: action handlers are linear protocol sequences with explicit guards.
+
+import { type ActionWorker, createActionWorker } from "@zyncbase/backend";
 import {
 	type ActionContext,
 	ActionError,
 	type BatchOperation,
-	createClient,
 	ErrorCodes,
+	type ZyncBaseClient,
 	ZyncBaseError,
 } from "@zyncbase/client";
 import type {
@@ -35,8 +37,10 @@ import {
 	roomNamespace,
 } from "./shared";
 
-type WorkerClient = ReturnType<
-	typeof createClient<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>
+type WorkerClient = ZyncBaseClient<
+	ZyncBaseSchema,
+	ZyncBaseActions,
+	ZyncBasePresence
 >;
 
 export interface WorkerHandle {
@@ -153,29 +157,28 @@ export async function startWorker(options: {
 	tokenProvider: () => Promise<string>;
 }): Promise<WorkerHandle> {
 	const code = options.code;
-	const client = createClient<
-		ZyncBaseSchema,
-		ZyncBaseActions,
-		ZyncBasePresence
-	>({
-		url: options.url,
-		auth: { tokenProvider: options.tokenProvider },
-		storeNamespace: roomNamespace(options.code),
-	});
-
-	let connected = false;
-	for (let attempt = 0; attempt < 100 && !connected; attempt++) {
+	let worker:
+		| ActionWorker<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>
+		| undefined;
+	for (let attempt = 0; attempt < 100 && !worker; attempt++) {
 		try {
-			await client.connect();
-			connected = true;
+			worker = await createActionWorker<
+				ZyncBaseSchema,
+				ZyncBaseActions,
+				ZyncBasePresence
+			>({
+				url: options.url,
+				auth: { tokenProvider: options.tokenProvider },
+				storeNamespace: roomNamespace(options.code),
+			});
 		} catch {
 			await sleep(100);
 		}
 	}
-	if (!connected) {
-		client.disconnect();
+	if (!worker) {
 		throw new Error("Quorum worker could not connect to ZyncBase");
 	}
+	const client = worker.client;
 
 	async function roomByCode(code: string): Promise<RoomRow | null> {
 		const rows = await client.store.query(ROOM_COLLECTION, {
@@ -1209,7 +1212,7 @@ export async function startWorker(options: {
 	return {
 		client,
 		stop: async () => {
-			await client.disconnect();
+			await worker.stop();
 		},
 	};
 }

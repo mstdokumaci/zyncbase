@@ -50,6 +50,7 @@ export async function joinWorkspace(input: Identity): Promise<VersoSession> {
 	});
 	const body = (await response.json().catch(() => ({}))) as {
 		token?: string;
+		database_url?: string;
 		error?: string;
 	};
 	if (!response.ok || !body.token) {
@@ -61,7 +62,7 @@ export async function joinWorkspace(input: Identity): Promise<VersoSession> {
 		color: input.color,
 	};
 	const client = createClient({
-		url: websocketUrl(),
+		url: body.database_url ?? websocketUrl(),
 		auth: { token: body.token },
 		storeNamespace: STORE_NAMESPACE,
 		presenceNamespace: STORE_NAMESPACE,
