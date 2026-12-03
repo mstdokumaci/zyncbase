@@ -29,6 +29,9 @@ A data directory written by a ZyncBase build from before schema migrations is re
 
 Stop with Ctrl+C.
 
+Runtime settings use the shared `PORT`, `HOST`, `ORIGINS`, and `ZYNCBASE_*`
+variables; see [the shared README](../shared/README.md).
+
 ### The 60-second demo
 
 1. Enter a name and press **Try the demo**. A room is seeded with four sample members, eight ideas, and twenty pre-cast votes.
@@ -111,8 +114,8 @@ This is the part a whiteboard sticker vote cannot guarantee: the reveal is a tra
 | `schema.json` | Rooms, members, private budgets/ballots, frozen results, decisions, actions, presence |
 | `authorization.json` | Room-scoped namespace; service-only writes; private budget/ballot reads |
 | `worker.ts` | Action handlers, ballot ledger, close/reveal, demo seed |
-| `server.ts` | JWT minting, ZyncBase spawn, room worker pool, `/session`, `/health` |
-| `dev.ts` | Local edge: SPA assets, `/session`/`/health`, `/auth/ticket`, `/ws` |
+| `server.ts` | ZyncBase runtime, room worker pool, `/session`, `/health`, static assets |
+| `dev.ts` | Builds the browser bundle and starts the app server |
 | `app.tsx` | Landing, create/join, session gate |
 | `room.tsx` | Phase UI: collect, vote, results, discuss, summary |
 | `session.ts` | Server-issued identity credential, token exchange, client creation |
@@ -128,7 +131,7 @@ This is the part a whiteboard sticker vote cannot guarantee: the reveal is a tra
 bun run test:quorum
 ```
 
-This checks generated types, runs the unit/integration/UI tests, and runs the two-client smoke. The integration tests start a real ZyncBase in a temporary data directory. The UI test starts the dev edge and clicks through the demo in happy-dom with native WebSocket and fetch.
+This checks generated types, runs the unit/integration/UI tests, and runs the two-client smoke. The integration tests start a real ZyncBase in a temporary data directory. The UI test starts the app server and clicks through the demo in happy-dom with native WebSocket and fetch.
 
 ```sh
 bun run typecheck:examples

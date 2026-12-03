@@ -15,18 +15,21 @@ To open the demo from another machine on your network:
 
 ```sh
 LAN_IP=$(ipconfig getifaddr en0)   # your LAN address; `ip -4 addr` on Linux
-VERSO_HOST=0.0.0.0 \
-VERSO_ORIGINS="http://localhost:8080,http://$LAN_IP:8080" \
+HOST=0.0.0.0 \
+ORIGINS="http://localhost:8080,http://$LAN_IP:8080" \
   bun run demo:verso:dev
 ```
 
-`VERSO_HOST` is the interface the edge binds; it defaults to `127.0.0.1`, so
-nothing is exposed unless you ask. `VERSO_ORIGINS` is an exact-match,
-comma-separated allowlist; it feeds both the app server's `Origin` check and
-ZyncBase's `allowedOrigins`. Only the edge listens on the network: the app
-server and ZyncBase stay on loopback and are reached through its `/auth/ticket`
-and `/ws` proxies. macOS asks for incoming-connection permission the first time.
-Identity is claimed, so anyone who can reach the URL can edit every page.
+`HOST` is the bind address for both the app server and ZyncBase; it defaults
+to `127.0.0.1`, so nothing is exposed unless you ask. `ORIGINS` is an
+exact-match, comma-separated allowlist; it feeds both the app server's `Origin`
+check and ZyncBase's `allowedOrigins`. Two ports are exposed: the app on
+`8080` and ZyncBase on `3001`, so open `http://$LAN_IP:8080` and allow both
+through the firewall. Identity is claimed, so anyone who can reach the URL can
+edit every page.
+
+Runtime settings use the shared `PORT`, `HOST`, `ORIGINS`, and `ZYNCBASE_*`
+variables; see [the shared README](../shared/README.md).
 
 The demo uses one workspace (`verso:main`) and one claimed identity per browser
 tab: open a second window, enter a different email, and you are a second person
@@ -90,7 +93,7 @@ The SDK ships the Yjs collections as `yjs_documents`, `yjs_updates`, and
 `yjs_snapshots`. This example names them `pages`, `page_changes`, and
 `page_snapshots` through the `collections` option on both the provider and the
 compactor, and copies the matching schema fragment into `schema.json`. The
-defaults still work exactly as documented in `sdk/typescript/README.md`; this is
+defaults still work exactly as documented in `sdk/typescript/client/README.md`; this is
 the same provider with better domain names. If the SDK's Yjs schema ever gains a
 field, this copy has to gain it too.
 
@@ -144,8 +147,8 @@ their `users.id` and the guard passes. Pages stay open to everyone on purpose.
 
 | File | Purpose |
 |---|---|
-| `server.ts` | ZyncBase process, compactor, `/session`, and the welcome seed |
-| `dev.ts` | Static assets plus `/session`, `/auth/ticket`, and `/ws` proxying |
+| `server.ts` | ZyncBase runtime, compactor, `/session`, static assets, and the welcome seed |
+| `dev.ts` | Builds the browser bundle and starts the app server |
 | `schema.json` | `users` profiles + `pages` tree + `page_changes`/`page_snapshots` + presence fields |
 | `authorization.json` | Workspace namespace and collection rules |
 | `workspace.tsx` | Sidebar tree, routing (`#/<pageId>`), empty states |

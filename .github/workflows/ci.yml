@@ -71,13 +71,13 @@ jobs:
         run: bun run typecheck
 
       - name: Test TypeScript SDK
-        run: bun test sdk
+        run: bun run test:sdk
 
       - name: Test npm launcher
         run: bun test packages/zyncbase
 
       - name: Build TypeScript SDK
-        run: bun run --filter @zyncbase/client build
+        run: bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build
 
       - name: Run TypeScript E2E tests
         run: bun run test:e2e

@@ -70,7 +70,7 @@ The ZyncBase name and logo are trademarks of Mustafa Dokumacı. The software
 licences grant no trademark rights beyond identifying ZyncBase as the software's
 origin — and, under Apache, reproducing the contents of a NOTICE file. See the
 Trademarks clause of the [FSL](../../LICENSE) and section 6 of the
-[Apache License](../../sdk/typescript/LICENSE).
+[Apache License](../../sdk/typescript/client/LICENSE).
 
 You may:
 

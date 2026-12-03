@@ -1,0 +1,22 @@
+{
+	"compilerOptions": {
+		"target": "ESNext",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"esModuleInterop": true,
+		"lib": ["ESNext", "DOM"],
+		"types": ["bun"],
+		"strict": true,
+		"declaration": true,
+		"declarationDir": "dist",
+		"outDir": "dist",
+		"rootDir": "src",
+		"skipLibCheck": true,
+		"baseUrl": "../..",
+		"paths": {
+			"@zyncbase/client": ["sdk/typescript/client/src/index.ts"]
+		}
+	},
+	"include": ["src/**/*"],
+	"exclude": ["dist", "src/**/*.test.ts"]
+}

@@ -2,17 +2,19 @@
 
 One tag drives the whole release. `.github/workflows/release.yml` runs on `v*`
 tags, builds the four server binaries, attaches them to the GitHub Release, and
-publishes `zyncbase` and `@zyncbase/client` to npm with provenance.
+publishes `zyncbase`, `@zyncbase/client`, and `@zyncbase/backend` to npm with provenance.
 
 ## Cutting a release
 
-1. Bump the version in **both** packages and commit:
+1. Bump the version in **all three** packages and commit:
 
-   - `sdk/typescript/package.json` (`@zyncbase/client`)
+   - `sdk/typescript/client/package.json` (`@zyncbase/client`)
+   - `sdk/typescript/backend/package.json` (`@zyncbase/backend`)
    - `packages/zyncbase/package.json` (`zyncbase`)
 
-   They must match the tag. The workflow's verify job fails in seconds if either
-   disagrees, before any build runs.
+   They must match the tag. The workflow's verify job fails in seconds if any
+   disagrees, before any build runs. When the client minor version changes,
+   update `@zyncbase/backend`'s `peerDependencies["@zyncbase/client"]` range too.
 
 2. Tag the bump commit and push:
 
@@ -51,15 +53,16 @@ on npmjs.com: GitHub owner `mstdokumaci`, repository `zyncbase`, workflow
 `release.yml`, environment blank. No `NPM_TOKEN` secret is used.
 
 The first publish of a new package has to be manual, because trusted publishing
-is configured on an existing package. Both packages exist now, so CI handles
-every subsequent release.
+is configured on an existing package. `@zyncbase/backend` still needs that first
+manual publish; once it exists on npm, CI handles every subsequent release.
 
 ## Local dry runs
 
 ```bash
-(cd sdk/typescript && bun run build && npm pack --dry-run)
+(cd sdk/typescript/client && bun run build && npm pack --dry-run)
+(cd sdk/typescript/backend && bun run build && npm pack --dry-run)
 (cd packages/zyncbase && npm pack --dry-run)
 ```
 
-Both tarballs must include their `LICENSE`; it is checked into each package
+All tarballs must include their `LICENSE`; it is checked into each package
 directory because npm only auto-includes a LICENSE in the package root.

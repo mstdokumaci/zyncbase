@@ -7,10 +7,10 @@ import {
 	test,
 } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@zyncbase/client";
+import { freePort } from "../shared/test-helpers";
 import type {
 	ZyncBaseActions,
 	ZyncBasePresence,
@@ -28,20 +28,6 @@ let databasePort: number;
 const clients: ReturnType<
 	typeof createClient<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>
 >[] = [];
-
-async function freePort(): Promise<number> {
-	const probe = createServer();
-	await new Promise<void>((resolve, reject) => {
-		probe.once("error", reject);
-		probe.listen(0, "127.0.0.1", resolve);
-	});
-	const address = probe.address();
-	if (!address || typeof address === "string") throw new Error("No port");
-	await new Promise<void>((resolve, reject) =>
-		probe.close((error) => (error ? reject(error) : resolve())),
-	);
-	return address.port;
-}
 
 interface Identity {
 	credential: string;

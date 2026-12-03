@@ -2,7 +2,7 @@ import type { JsonValue, SubscriptionHandle } from "@zyncbase/client";
 import {
 	FILTER_VECTOR_RECORDS,
 	FILTER_VECTORS,
-} from "../../../sdk/typescript/src/filter_eval.vectors";
+} from "../../../sdk/typescript/client/src/filter_eval.vectors";
 import { ZyncBaseClient } from "./client";
 
 const COLLECTION = "vectors";

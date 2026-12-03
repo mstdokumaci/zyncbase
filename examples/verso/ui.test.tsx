@@ -1,41 +1,23 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { freePort, waitForHttp } from "../shared/test-helpers";
 
 setDefaultTimeout(120_000);
 
 const NativeFetch = globalThis.fetch;
 const NativeWebSocket = globalThis.WebSocket;
 
-async function freePort(): Promise<number> {
-	const probe = createServer();
-	await new Promise<void>((resolve, reject) => {
-		probe.once("error", reject);
-		probe.listen(0, "127.0.0.1", resolve);
-	});
-	const address = probe.address();
-	if (!address || typeof address === "string") throw new Error("No port");
-	await new Promise<void>((resolve, reject) =>
-		probe.close((error) => (error ? reject(error) : resolve())),
-	);
-	return address.port;
-}
-
-const [EDGE_PORT, APP_PORT, DATABASE_PORT] = await Promise.all([
-	freePort(),
-	freePort(),
-	freePort(),
-]);
+const [APP_PORT, DATABASE_PORT] = await Promise.all([freePort(), freePort()]);
 const DATA_DIR = await mkdtemp(join(tmpdir(), "verso-ui-"));
 
-GlobalRegistrator.register({ url: `http://localhost:${EDGE_PORT}/` });
+GlobalRegistrator.register({ url: `http://localhost:${APP_PORT}/` });
 globalThis.WebSocket = NativeWebSocket;
 globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 	if (typeof input === "string" && input.startsWith("/")) {
-		return NativeFetch(`http://localhost:${EDGE_PORT}${input}`, init);
+		return NativeFetch(`http://localhost:${APP_PORT}${input}`, init);
 	}
 	return NativeFetch(input, init);
 }) as typeof fetch;
@@ -46,18 +28,6 @@ const { render, screen, fireEvent, waitFor, cleanup } = await import(
 const { createElement } = await import("react");
 const { App } = await import("./app");
 
-async function waitForHealth(port: number): Promise<void> {
-	const deadline = Date.now() + 60_000;
-	while (Date.now() < deadline) {
-		try {
-			const response = await fetch(`http://127.0.0.1:${port}/health`);
-			if (response.ok) return;
-		} catch {}
-		await Bun.sleep(200);
-	}
-	throw new Error("Verso dev server did not become ready");
-}
-
 let dev: Bun.Subprocess | undefined;
 
 beforeAll(async () => {
@@ -65,15 +35,17 @@ beforeAll(async () => {
 		cwd: process.cwd(),
 		env: {
 			...process.env,
-			VERSO_DEV_PORT: String(EDGE_PORT),
-			VERSO_PORT: String(APP_PORT),
-			VERSO_DB_PORT: String(DATABASE_PORT),
-			VERSO_DATA_DIR: DATA_DIR,
+			PORT: String(APP_PORT),
+			ZYNCBASE_PORT: String(DATABASE_PORT),
+			ZYNCBASE_DATA_DIR: DATA_DIR,
 		},
 		stdout: "ignore",
 		stderr: "ignore",
 	});
-	await waitForHealth(EDGE_PORT);
+	await waitForHttp(`http://127.0.0.1:${APP_PORT}/health`, {
+		timeoutMs: 60_000,
+		label: "Verso dev server",
+	});
 });
 
 afterAll(async () => {

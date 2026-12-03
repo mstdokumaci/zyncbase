@@ -104,41 +104,51 @@ function run(binary) {
 	child.on("exit", (code) => process.exit(code ?? 1));
 }
 
-const version = readJson(new URL("../package.json", import.meta.url)).version;
-const suffix = resolveAsset(process.platform, process.arch);
+async function resolveBinary() {
+	const version = readJson(new URL("../package.json", import.meta.url)).version;
+	const suffix = resolveAsset(process.platform, process.arch);
 
-if (!suffix) {
-	console.error(
-		`zyncbase: no binary for ${process.platform}/${process.arch} (macOS and Linux only)`,
-	);
-	process.exit(1);
-}
+	if (!suffix) {
+		console.error(
+			`zyncbase: no binary for ${process.platform}/${process.arch} (macOS and Linux only)`,
+		);
+		process.exit(1);
+	}
 
-let binary = process.env.ZYNCBASE_BINARY;
-if (!binary) {
-	// Releases are glibc builds. Reject only musl-only hosts: a glibc host may
-	// also carry musl for cross-compiling, and the release still runs there.
-	if (process.platform === "linux") {
-		const musl = muslLoaderPath(process.arch);
-		const glibc = glibcLoaderPaths(process.arch);
-		if (musl && existsSync(musl) && !glibc.some((path) => existsSync(path))) {
+	let binary = process.env.ZYNCBASE_BINARY;
+	if (!binary) {
+		// Releases are glibc builds. Reject only musl-only hosts: a glibc host may
+		// also carry musl for cross-compiling, and the release still runs there.
+		if (process.platform === "linux") {
+			const musl = muslLoaderPath(process.arch);
+			const glibc = glibcLoaderPaths(process.arch);
+			if (musl && existsSync(musl) && !glibc.some((path) => existsSync(path))) {
+				console.error(
+					"zyncbase: musl/Alpine is not supported (releases are glibc builds); build from source instead",
+				);
+				process.exit(1);
+			}
+		}
+		const base =
+			process.env.ZYNCBASE_RELEASE_BASE_URL || `${RELEASES_URL}/v${version}`;
+		try {
+			binary = await install(suffix, version, base);
+		} catch (err) {
+			console.error(`zyncbase: install failed: ${err.message}`);
 			console.error(
-				"zyncbase: musl/Alpine is not supported (releases are glibc builds); build from source instead",
+				`zyncbase: download it manually from ${RELEASES_URL}/v${version}`,
 			);
 			process.exit(1);
 		}
 	}
-	const base =
-		process.env.ZYNCBASE_RELEASE_BASE_URL || `${RELEASES_URL}/v${version}`;
-	try {
-		binary = await install(suffix, version, base);
-	} catch (err) {
-		console.error(`zyncbase: install failed: ${err.message}`);
-		console.error(
-			`zyncbase: download it manually from ${RELEASES_URL}/v${version}`,
-		);
-		process.exit(1);
-	}
+	return binary;
 }
 
-run(binary);
+const command = process.argv[2];
+const binary = await resolveBinary();
+if (command === "dev") {
+	const { runDevCli } = await import("../lib/dev.js");
+	await runDevCli(process.argv.slice(3), { serverBin: binary });
+} else {
+	run(binary);
+}

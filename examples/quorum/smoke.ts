@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@zyncbase/client";
+import { freePort } from "../shared/test-helpers";
 import type {
 	ZyncBaseActions,
 	ZyncBasePresence,
@@ -11,20 +11,6 @@ import type {
 } from "./schema-types";
 import { startQuorumServer } from "./server";
 import { generateRoomCode, roomNamespace } from "./shared";
-
-async function freePort(): Promise<number> {
-	const server = createServer();
-	await new Promise<void>((resolve, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", resolve);
-	});
-	const address = server.address();
-	if (!address || typeof address === "string") throw new Error("No port");
-	await new Promise<void>((resolve, reject) =>
-		server.close((error) => (error ? reject(error) : resolve())),
-	);
-	return address.port;
-}
 
 async function session(port: number, room: string) {
 	const response = await fetch(`http://127.0.0.1:${port}/session`, {

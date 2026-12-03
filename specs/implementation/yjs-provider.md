@@ -1,6 +1,6 @@
 # Yjs Provider
 
-**Source files**: `sdk/typescript/src/yjs/{provider,storage,awareness,index}.ts`
+**Source files**: `sdk/typescript/client/src/yjs/{provider,storage,awareness,index}.ts`
 
 The Yjs provider persists a `Y.Doc` in ZyncBase. Yjs updates are stored as
 append-only rows, and a separate compactor folds them into chunked snapshots.
@@ -234,13 +234,13 @@ large chunks risk `MESSAGE_TOO_LARGE` and reduce headroom for row overhead.
 
 ## Tests
 
-- `sdk/typescript/src/yjs/storage.test.ts`: chunk split/assembly edge cases.
-- `sdk/typescript/src/yjs/provider.test.ts`: lifecycle, snapshot and history
+- `sdk/typescript/client/src/yjs/storage.test.ts`: chunk split/assembly edge cases.
+- `sdk/typescript/client/src/yjs/provider.test.ts`: lifecycle, snapshot and history
   paging, snapshot plus retained updates, a chunked update straddling the
   compaction watermark, multi-part commit gating, write retry/chunking, header
   re-read race, reconnect snapshot reload, connection isolation, and the
   opt-in awareness lifecycle.
-- `sdk/typescript/src/yjs/awareness.test.ts`: local mapping and leaf clearing,
+- `sdk/typescript/client/src/yjs/awareness.test.ts`: local mapping and leaf clearing,
   remote state application and removal, timeout refresh, namespace guard, and
   one-bridge-per-client.
 - `tests/e2e/src/test-yjs.ts`: real-server cross-client sync, forced chunking,

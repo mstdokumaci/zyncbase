@@ -1,24 +1,23 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import {
-	createServer,
-	type IncomingMessage,
-	type ServerResponse,
-} from "node:http";
-import { connect } from "node:net";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { mintToken } from "@zyncbase/backend";
 import { createClient } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import { startYjsCompactor } from "@zyncbase/client/yjs/compactor";
 import * as Y from "yjs";
+import { startZyncBase } from "zyncbase/dev";
+import {
+	createAppServer,
+	databaseUrlFor,
+	isAllowedOrigin,
+	readJsonObject,
+	requestPath,
+	sendJson,
+} from "../shared/http";
+import { type StaticAssets, serveStatic } from "../shared/static";
 import { writeWelcome } from "./seed";
 import { type AppClient, collections, STORE_NAMESPACE } from "./shared";
 
-const DEFAULT_PORT = 8081;
-const DEFAULT_DATABASE_PORT = 3001;
-const DEFAULT_ORIGIN = "http://localhost:8080";
-const ROOT = resolve(import.meta.dir, "../..");
 const WORKSPACE = "main";
 const WELCOME_SLUG = "welcome";
 
@@ -31,7 +30,9 @@ export interface VersoServerOptions {
 	origins?: readonly string[];
 	dataDir?: string;
 	serverBin?: string;
+	assetsDir?: string;
 	quiet?: boolean;
+	reset?: boolean;
 	/** Compactor pass interval; tests shorten it. */
 	compactorIntervalMs?: number;
 }
@@ -43,31 +44,12 @@ export interface VersoServerHandle {
 	stop: () => Promise<void>;
 }
 
-function reply(res: ServerResponse, status: number, body: unknown) {
-	res.writeHead(status, {
-		"Content-Type": "application/json",
-		"Cache-Control": "no-store",
-	});
-	res.end(JSON.stringify(body));
-}
-
-async function readJson(
-	req: IncomingMessage,
-): Promise<Record<string, unknown>> {
-	const chunks: Buffer[] = [];
-	let size = 0;
-	for await (const chunk of req) {
-		size += chunk.length;
-		if (size > 2048) throw new Error("Request too large");
-		chunks.push(Buffer.from(chunk));
-	}
-	if (size === 0) return {};
-	const value: unknown = JSON.parse(Buffer.concat(chunks).toString());
-	if (!value || typeof value !== "object" || Array.isArray(value)) {
-		throw new Error("Expected a JSON object");
-	}
-	return value as Record<string, unknown>;
-}
+const ASSETS: StaticAssets = new Map([
+	["/", ["index.html", "text/html"]],
+	["/client.js", ["client.js", "text/javascript"]],
+	["/style.css", ["style.css", "text/css"]],
+	["/favicon.svg", ["favicon.svg", "image/svg+xml"]],
+]);
 
 /**
  * Claimed identity: the same email always resolves to the same user id, so two
@@ -84,35 +66,6 @@ export function subjectForEmail(email: string): string {
 
 export function normalizeEmail(value: string): string {
 	return value.trim().toLowerCase();
-}
-
-/** Comma-separated origins; the first one is also the URL base. */
-export function parseOrigins(value: string | undefined): string[] {
-	return (value ?? "")
-		.split(",")
-		.map((entry) => entry.trim())
-		.filter((entry) => entry.length > 0);
-}
-
-async function waitForDatabase(port: number, deadline: number): Promise<void> {
-	while (Date.now() < deadline) {
-		const open = await new Promise<boolean>((resolveOpen) => {
-			const socket = connect({ host: "127.0.0.1", port });
-			socket.setTimeout(250);
-			socket.once("connect", () => {
-				socket.destroy();
-				resolveOpen(true);
-			});
-			socket.once("error", () => resolveOpen(false));
-			socket.once("timeout", () => {
-				socket.destroy();
-				resolveOpen(false);
-			});
-		});
-		if (open) return;
-		await Bun.sleep(100);
-	}
-	throw new Error("ZyncBase did not accept connections");
 }
 
 async function ensureWelcome(client: AppClient): Promise<void> {
@@ -148,77 +101,46 @@ async function ensureWelcome(client: AppClient): Promise<void> {
 export async function startVersoServer(
 	options: VersoServerOptions = {},
 ): Promise<VersoServerHandle> {
-	const port = options.port ?? DEFAULT_PORT;
-	const databasePort = options.databasePort ?? DEFAULT_DATABASE_PORT;
-	const host = options.host ?? "127.0.0.1";
-	const configured = options.origins ?? parseOrigins(process.env.VERSO_ORIGINS);
-	const origins = configured.length > 0 ? [...configured] : [DEFAULT_ORIGIN];
-	const origin = origins[0] ?? DEFAULT_ORIGIN;
-	const dataDir = resolve(options.dataDir ?? join(ROOT, "data/verso"));
-	const serverBin =
-		options.serverBin ??
-		process.env.VERSO_SERVER_BIN ??
-		join(ROOT, "zig-out/bin/zyncbase");
-	const quiet = options.quiet === true;
-	const secret = randomBytes(32).toString("hex");
-
-	const nowSeconds = () => Math.floor(Date.now() / 1000);
-	const encode = (value: unknown) =>
-		Buffer.from(JSON.stringify(value)).toString("base64url");
-	function token(sub: string) {
-		const issued = nowSeconds();
-		const payload = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({
-			sub,
-			workspace: WORKSPACE,
-			iat: issued,
-			exp: issued + 86_400,
-		})}`;
-		return `${payload}.${createHmac("sha256", secret).update(payload).digest("base64url")}`;
-	}
-
-	await mkdir(dataDir, { recursive: true });
-	const runtime = await mkdtemp(join(tmpdir(), "verso-"));
-	const configPath = join(runtime, "config.json");
-	await writeFile(
-		configPath,
-		JSON.stringify({
-			server: { host, port: databasePort, idleTimeoutSeconds: 10 },
-			dataDir,
-			schema: join(import.meta.dir, "schema.json"),
-			authorization: join(import.meta.dir, "authorization.json"),
-			authentication: {
-				jwt: { secret, algorithm: "HS256" },
-				session: {
-					claims: { sub: "external", workspace: "workspace" },
-				},
-			},
-			security: {
-				allowedOrigins: origins,
-				allowLocalhost: true,
-				maxConnections: 256,
-				maxMessagesPerSecond: 2000,
-				maxMessageSize: 1_048_576,
-			},
-		}),
-		{ mode: 0o600 },
-	);
-
-	const database = Bun.spawn([serverBin, "--config", configPath], {
-		cwd: ROOT,
-		stdout: quiet ? "ignore" : "inherit",
-		stderr: quiet ? "ignore" : "inherit",
-		detached: true,
+	const runtime = await startZyncBase({
+		name: "verso",
+		schema: join(import.meta.dir, "schema.json"),
+		authorization: join(import.meta.dir, "authorization.json"),
+		claims: { sub: "external", workspace: "workspace" },
+		security: {
+			maxConnections: 256,
+			maxMessagesPerSecond: 2000,
+			maxMessageSize: 1_048_576,
+		},
+		port: options.port,
+		databasePort: options.databasePort,
+		host: options.host,
+		origins:
+			options.origins && options.origins.length > 0
+				? [...options.origins]
+				: undefined,
+		dataDir: options.dataDir,
+		serverBin: options.serverBin,
+		quiet: options.quiet,
+		reset: options.reset,
 	});
+	const assetsDir = options.assetsDir ?? join(import.meta.dir, "dist");
+	const quiet = options.quiet === true;
+	const mint = (sub: string) =>
+		mintToken({
+			secret: runtime.jwtSecret,
+			sub,
+			claims: { workspace: WORKSPACE },
+			ttlSeconds: 86_400,
+		});
 
 	const client = createClient({
-		url: `ws://127.0.0.1:${databasePort}/ws`,
-		auth: { token: token("service:compactor") },
+		url: runtime.databaseUrl,
+		auth: { token: mint("service:compactor") },
 		storeNamespace: STORE_NAMESPACE,
 		presenceNamespace: STORE_NAMESPACE,
 		reconnect: false,
 		maxReconnectAttempts: 3,
 	}) as AppClient;
-	await waitForDatabase(databasePort, Date.now() + 30_000);
 	await client.connect();
 	await ensureWelcome(client);
 
@@ -235,16 +157,17 @@ export async function startVersoServer(
 	let logins = 0;
 	let loginWindow = Date.now();
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: request routing and session minting stay in one place.
-	const server = createServer(async (req, res) => {
+	const server = await createAppServer(runtime.tls, async (req, res) => {
 		try {
-			const path = new URL(req.url ?? "/", origin).pathname;
+			const path = requestPath(req);
 			res.setHeader("X-Content-Type-Options", "nosniff");
 			res.setHeader("Referrer-Policy", "no-referrer");
-			if (req.headers.origin && !origins.includes(req.headers.origin)) {
-				return reply(res, 403, { error: "Origin is not allowed" });
+			if (!isAllowedOrigin(req, runtime.origins)) {
+				return sendJson(res, 403, { error: "Origin is not allowed" });
 			}
+			if (await serveStatic(res, path, assetsDir, ASSETS)) return;
 			if (path === "/health") {
-				return reply(res, 200, { ready: true, now: Date.now() });
+				return sendJson(res, 200, { ready: true, now: Date.now() });
 			}
 			if (path === "/session" && req.method === "POST") {
 				if (Date.now() - loginWindow > 60_000) {
@@ -252,31 +175,41 @@ export async function startVersoServer(
 					loginWindow = Date.now();
 				}
 				if (++logins > 240) {
-					return reply(res, 429, { error: "Please wait a minute" });
+					return sendJson(res, 429, { error: "Please wait a minute" });
 				}
-				const input = await readJson(req);
+				const input = await readJsonObject(req);
 				if (typeof input.email !== "string" || input.email.length > 200) {
-					return reply(res, 400, { error: "Enter an email address" });
+					return sendJson(res, 400, { error: "Enter an email address" });
 				}
 				const email = normalizeEmail(input.email);
 				if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-					return reply(res, 400, { error: "That is not an email address" });
+					return sendJson(res, 400, {
+						error: "That is not an email address",
+					});
 				}
-				return reply(res, 200, {
-					token: token(subjectForEmail(email)),
+				return sendJson(res, 200, {
+					token: mint(subjectForEmail(email)),
+					database_url: runtime.external
+						? runtime.databaseUrl
+						: databaseUrlFor(req, runtime.databasePort),
 					email,
 				});
 			}
-			return reply(res, 404, { error: "Not found" });
+			return sendJson(res, 404, { error: "Not found" });
 		} catch (error) {
 			if (!res.headersSent) {
-				reply(res, 400, {
+				sendJson(res, 400, {
 					error: error instanceof Error ? error.message : "Invalid request",
 				});
 			} else {
 				res.destroy();
 			}
 		}
+	}).catch(async (error) => {
+		await compactor.stop().catch(() => {});
+		client.disconnect();
+		await runtime.stop();
+		throw error;
 	});
 
 	let stopping = false;
@@ -288,26 +221,24 @@ export async function startVersoServer(
 		await new Promise<void>((resolveClose) =>
 			server.close(() => resolveClose()),
 		);
-		database.kill("SIGINT");
-		await database.exited.catch(() => {});
-		await rm(runtime, { recursive: true, force: true }).catch(() => {});
+		await runtime.stop();
 	};
 
 	try {
 		await new Promise<void>((resolveListen, reject) => {
 			server.once("error", reject);
-			server.listen(port, host, resolveListen);
+			server.listen(runtime.port, runtime.host, resolveListen);
 		});
 	} catch (error) {
-		// The compactor, client, and database are already running; a failed bind
-		// must not leave them behind.
+		// The compactor and client are already running; a failed bind must not
+		// leave them behind.
 		await shutdown();
 		throw error;
 	}
 
 	return {
-		port,
-		databasePort,
+		port: runtime.port,
+		databasePort: runtime.databasePort,
 		client,
 		stop: shutdown,
 	};
@@ -315,9 +246,7 @@ export async function startVersoServer(
 
 if (import.meta.main) {
 	const handle = await startVersoServer({
-		port: Number(process.env.VERSO_PORT ?? DEFAULT_PORT),
-		databasePort: Number(process.env.VERSO_DB_PORT ?? DEFAULT_DATABASE_PORT),
-		dataDir: process.env.VERSO_DATA_DIR,
+		reset: process.argv.includes("--reset"),
 	});
 	console.log(
 		`Verso app on ${handle.port}, ZyncBase on ${handle.databasePort}`,

@@ -105,42 +105,59 @@ function websocketUrl(): string {
 	return `${protocol}//${location.host}/ws`;
 }
 
+interface SessionResponse {
+	token: string;
+	credential?: string;
+	database_url?: string;
+}
+
+async function requestSession(
+	code: string,
+	connectionAttempt: number,
+): Promise<SessionResponse> {
+	for (let retry = 0; retry < 2; retry++) {
+		const credential = storedCredential();
+		const response = await fetch("/session", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				room: code,
+				...(credential ? { credential } : {}),
+			}),
+		});
+		if (response.status === 401 && credential) {
+			if (connectionAttempt === connectAttempts) forgetCredential();
+			continue;
+		}
+		if (!response.ok) {
+			let message = "Could not start the room";
+			try {
+				const body = (await response.json()) as { error?: string };
+				if (body.error) message = body.error;
+			} catch {}
+			throw new Error(message);
+		}
+		const body = (await response.json()) as Partial<SessionResponse>;
+		if (body.credential && connectionAttempt === connectAttempts) {
+			rememberCredential(body.credential);
+		}
+		if (!body.token) throw new Error("The room returned no session");
+		return body as SessionResponse;
+	}
+	throw new Error("Could not start the room");
+}
+
 export async function connectRoom(code: string): Promise<AppClient> {
 	const connectionAttempt = ++connectAttempts;
+	const initial = await requestSession(code, connectionAttempt);
+	let nextToken: string | undefined = initial.token;
 	const tokenProvider = async (): Promise<string> => {
-		for (let retry = 0; retry < 2; retry++) {
-			const credential = storedCredential();
-			const response = await fetch("/session", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					room: code,
-					...(credential ? { credential } : {}),
-				}),
-			});
-			if (response.status === 401 && credential) {
-				if (connectionAttempt === connectAttempts) forgetCredential();
-				continue;
-			}
-			if (!response.ok) {
-				let message = "Could not start the room";
-				try {
-					const body = (await response.json()) as { error?: string };
-					if (body.error) message = body.error;
-				} catch {}
-				throw new Error(message);
-			}
-			const body = (await response.json()) as {
-				token?: string;
-				credential?: string;
-			};
-			if (body.credential && connectionAttempt === connectAttempts) {
-				rememberCredential(body.credential);
-			}
-			if (!body.token) throw new Error("The room returned no session");
-			return body.token;
+		if (nextToken) {
+			const token = nextToken;
+			nextToken = undefined;
+			return token;
 		}
-		throw new Error("Could not start the room");
+		return (await requestSession(code, connectionAttempt)).token;
 	};
 
 	const client = createClient<
@@ -148,7 +165,7 @@ export async function connectRoom(code: string): Promise<AppClient> {
 		ZyncBaseActions,
 		ZyncBasePresence
 	>({
-		url: websocketUrl(),
+		url: initial.database_url ?? websocketUrl(),
 		auth: { tokenProvider },
 		storeNamespace: roomNamespace(code),
 		presenceNamespace: roomNamespace(code),

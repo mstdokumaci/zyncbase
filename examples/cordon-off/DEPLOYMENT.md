@@ -64,13 +64,13 @@ Create `/home/freebsd/.cordon-off/run.sh` with:
 #/bin/sh
 set -eu
 cd /home/freebsd/zyncbase
-export GAME_ORIGIN=https://game.ulkeler.com
-export GAME_HOST=0.0.0.0
-export GAME_PORT=8444
-export GAME_DB_PORT=8443
-export GAME_DATA_DIR=/home/freebsd/zyncbase/data/cordon-off
-export GAME_TLS_CERT=/home/freebsd/.cordon-off/origin.pem
-export GAME_TLS_KEY=/home/freebsd/.cordon-off/origin.key
+export ORIGINS=https://game.ulkeler.com
+export HOST=0.0.0.0
+export PORT=8444
+export ZYNCBASE_PORT=8443
+export ZYNCBASE_DATA_DIR=/home/freebsd/zyncbase/data/cordon-off
+export TLS_CERT=/home/freebsd/.cordon-off/origin.pem
+export TLS_KEY=/home/freebsd/.cordon-off/origin.key
 export NODE_EXTRA_CA_CERTS=/home/freebsd/.cordon-off/origin-ca.pem
 export CLOUDFLARE_API_TOKEN=...
 export CLOUDFLARE_ACCOUNT_ID=...

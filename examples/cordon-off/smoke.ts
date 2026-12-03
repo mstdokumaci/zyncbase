@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient, type DocumentRowOf } from "@zyncbase/client";
+import { freePort } from "../shared/test-helpers";
 import { buildBrowser } from "./build";
 import { startLocalEdge } from "./dev";
 import type { ZyncBaseActions, ZyncBaseSchema } from "./schema-types";
@@ -20,20 +20,6 @@ import {
 } from "./shared";
 
 type RosterRow = DocumentRowOf<ZyncBaseSchema, "users">;
-
-async function freePort() {
-	const server = createServer();
-	await new Promise<void>((resolve, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", resolve);
-	});
-	const address = server.address();
-	if (!address || typeof address === "string") throw new Error("No port");
-	await new Promise<void>((resolve, reject) =>
-		server.close((error) => (error ? reject(error) : resolve())),
-	);
-	return address.port;
-}
 
 async function eventually<T>(
 	check: () => Promise<T>,
@@ -114,16 +100,16 @@ function spawnGame(reset: boolean, env: Record<string, string>) {
 				GAME_IDLE_WIPE_MS: "0",
 				GAME_ASSETS_DIR: assets,
 				...env,
-				GAME_PORT: String(authPort),
-				GAME_DB_PORT: String(databasePort),
-				GAME_HOST: useTls ? "::" : "127.0.0.1",
-				GAME_TLS_CERT: useTls ? certFile : "",
-				GAME_TLS_KEY: useTls ? keyFile : "",
+				PORT: String(authPort),
+				ZYNCBASE_PORT: String(databasePort),
+				HOST: useTls ? "::" : "127.0.0.1",
+				TLS_CERT: useTls ? certFile : "",
+				TLS_KEY: useTls ? keyFile : "",
 				NODE_EXTRA_CA_CERTS: useTls
 					? certFile
 					: process.env.NODE_EXTRA_CA_CERTS,
-				GAME_DATA_DIR: dataDir,
-				GAME_ORIGIN: origin,
+				ZYNCBASE_DATA_DIR: dataDir,
+				ORIGINS: origin,
 			},
 			stdout: "pipe",
 			stderr: "pipe",

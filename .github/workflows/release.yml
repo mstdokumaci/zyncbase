@@ -38,7 +38,7 @@ jobs:
       # therefore shares the tag's version.
       - name: Check tag matches package.json
         run: |
-          for dir in sdk/typescript packages/zyncbase; do
+          for dir in sdk/typescript/client sdk/typescript/backend packages/zyncbase; do
             pkg=$(node -p "require('./$dir/package.json').version")
             [ "v$pkg" = "$GITHUB_REF_NAME" ] || {
               echo "$dir: tag $GITHUB_REF_NAME != package.json v$pkg"
@@ -171,7 +171,7 @@ jobs:
           npm publish --provenance --tag "$tag"
 
   publish-sdk:
-    name: Publish @zyncbase/client
+    name: Publish TypeScript packages
     needs: release
     runs-on: ubuntu-latest
     permissions:
@@ -195,16 +195,23 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Test SDK
-        run: bun test sdk
+        run: bun run test:sdk
 
       - name: Build SDK
-        run: bun run --filter @zyncbase/client build
+        run: bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build
 
       # Trusted publishing: no NODE_AUTH_TOKEN. npm >= 11.5.1 exchanges the
       # OIDC token itself and attests provenance automatically.
       # Prereleases go to `next` so a rehearsal can never shadow `latest`.
       - name: Publish to npm
-        working-directory: sdk/typescript
+        working-directory: sdk/typescript/client
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          if [[ "$pkg" == *-* ]]; then tag=next; else tag=latest; fi
+          npm publish --provenance --tag "$tag"
+
+      - name: Publish @zyncbase/backend to npm
+        working-directory: sdk/typescript/backend
         run: |
           pkg=$(node -p "require('./package.json').version")
           if [[ "$pkg" == *-* ]]; then tag=next; else tag=latest; fi
