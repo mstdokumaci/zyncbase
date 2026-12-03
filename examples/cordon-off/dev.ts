@@ -171,12 +171,14 @@ async function serveHistory(
 }
 
 if (import.meta.main) {
-	if (process.env.GAME_TLS_CERT || process.env.GAME_TLS_KEY)
+	if (process.env.TLS_CERT || process.env.TLS_KEY)
 		throw new Error("Use demo:game:start for deployment with TLS");
+	const authPort = Number(process.env.PORT ?? 8081);
+	const databasePort = Number(process.env.ZYNCBASE_PORT ?? 3001);
 	const edge = await startLocalEdge({
-		port: Number(process.env.GAME_DEV_PORT ?? 8080),
-		authPort: Number(process.env.GAME_PORT ?? 8081),
-		databasePort: Number(process.env.GAME_DB_PORT ?? 3001),
+		port: Number(process.env.DEV_PORT ?? 8080),
+		authPort,
+		databasePort,
 		assets: await buildBrowser(),
 	});
 	let game: Bun.Subprocess | undefined;
@@ -194,8 +196,10 @@ if (import.meta.main) {
 			{
 				env: {
 					...process.env,
-					GAME_HOST: "127.0.0.1",
-					GAME_ORIGIN: `http://localhost:${edge.port}`,
+					PORT: String(authPort),
+					ZYNCBASE_PORT: String(databasePort),
+					HOST: "127.0.0.1",
+					ORIGINS: `http://localhost:${edge.port}`,
 				},
 				stdout: "inherit",
 				stderr: "inherit",

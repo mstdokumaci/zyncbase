@@ -8,28 +8,28 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 
 | File | Responsibility |
 |------|----------------|
-| `sdk/typescript/src/client.ts` | Public `ZyncBaseClient` composition, recovery orchestration (`connect()` resolves at `synced`, after replay), and `createClient`. |
-| `sdk/typescript/src/connection.ts` | WebSocket lifecycle, auth ticket acquisition, reconnect, namespace coordination, and outbound dispatch. |
-| `sdk/typescript/src/connection_wire.ts` | MessagePack wire encoding/decoding, request ids, response demux, and server push handling. |
-| `sdk/typescript/src/pending_requests.ts` | Pending request registry, timeout handling, and write-outcome correlation. |
-| `sdk/typescript/src/store.ts` | Public store API, subscription registry (keyed sharing, readiness queue, grace teardown), and namespace-aware store connection wrapper. |
-| `sdk/typescript/src/store_wire.ts` | Store command construction for set/remove/create/get/query/batch/listen/subscribe/loadMore. |
-| `sdk/typescript/src/subscriptions.ts` | Local materialized views, listen projections, sorting, pagination, delta application, and overlay delivery. |
-| `sdk/typescript/src/optimistic.ts` | Pending local writes (`PendingWrites`): overlay ops built from sent write messages, apply and settle rules. |
-| `sdk/typescript/src/filter_eval.ts` | Client filter evaluator deciding overlay membership in views; vectors in `filter_eval.vectors.ts`. |
-| `sdk/typescript/src/value_order.ts` | Server value order: UTF-8 text, packed doc ids, sorted-set arrays. |
-| `sdk/typescript/src/presence.ts` | Public presence API, user/shared subscriptions, and presence event delivery. |
-| `sdk/typescript/src/schema_dictionary.ts` | `SchemaSync` dictionary decoding and integer table/field lookup. |
-| `sdk/typescript/src/errors.ts` | SDK `ErrorCodes`, `ZyncBaseError`, category derivation, and retryability. |
-| `sdk/typescript/src/retry_policy.ts` | Reconnect/request retry policy. |
-| `sdk/typescript/src/path.ts` | Path normalization plus flatten/unflatten helpers. |
-| `sdk/typescript/src/doc_id.ts`, `sdk/typescript/src/uuid.ts` | Document id validation, packing/unpacking, and UUIDv7 generation. |
-| `sdk/typescript/src/auth.ts`, `sdk/typescript/src/anonymous.ts` | Auth endpoint derivation and anonymous subject helpers. |
-| `sdk/typescript/src/react/index.ts` | React provider, hook factory, query/listen subscriptions, action binding, and presence sharing. Public hook behavior is defined in [React API](../api-design/react-api.md). |
-| `sdk/typescript/src/react/hooks.test.ts` | React hook lifecycle and behavior tests. |
-| `sdk/typescript/src/types.ts` | Public SDK types and interfaces. |
-| `sdk/typescript/src/index.ts` | Public export barrel. |
-| `sdk/typescript/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop). |
+| `sdk/typescript/client/src/client.ts` | Public `ZyncBaseClient` composition, recovery orchestration (`connect()` resolves at `synced`, after replay), and `createClient`. |
+| `sdk/typescript/client/src/connection.ts` | WebSocket lifecycle, auth ticket acquisition, reconnect, namespace coordination, and outbound dispatch. |
+| `sdk/typescript/client/src/connection_wire.ts` | MessagePack wire encoding/decoding, request ids, response demux, and server push handling. |
+| `sdk/typescript/client/src/pending_requests.ts` | Pending request registry, timeout handling, and write-outcome correlation. |
+| `sdk/typescript/client/src/store.ts` | Public store API, subscription registry (keyed sharing, readiness queue, grace teardown), and namespace-aware store connection wrapper. |
+| `sdk/typescript/client/src/store_wire.ts` | Store command construction for set/remove/create/get/query/batch/listen/subscribe/loadMore. |
+| `sdk/typescript/client/src/subscriptions.ts` | Local materialized views, listen projections, sorting, pagination, delta application, and overlay delivery. |
+| `sdk/typescript/client/src/optimistic.ts` | Pending local writes (`PendingWrites`): overlay ops built from sent write messages, apply and settle rules. |
+| `sdk/typescript/client/src/filter_eval.ts` | Client filter evaluator deciding overlay membership in views; vectors in `filter_eval.vectors.ts`. |
+| `sdk/typescript/client/src/value_order.ts` | Server value order: UTF-8 text, packed doc ids, sorted-set arrays. |
+| `sdk/typescript/client/src/presence.ts` | Public presence API, user/shared subscriptions, and presence event delivery. |
+| `sdk/typescript/client/src/schema_dictionary.ts` | `SchemaSync` dictionary decoding and integer table/field lookup. |
+| `sdk/typescript/client/src/errors.ts` | SDK `ErrorCodes`, `ZyncBaseError`, category derivation, and retryability. |
+| `sdk/typescript/client/src/retry_policy.ts` | Reconnect/request retry policy. |
+| `sdk/typescript/client/src/path.ts` | Path normalization plus flatten/unflatten helpers. |
+| `sdk/typescript/client/src/doc_id.ts`, `sdk/typescript/client/src/uuid.ts` | Document id validation, packing/unpacking, and UUIDv7 generation. |
+| `sdk/typescript/client/src/auth.ts`, `sdk/typescript/client/src/anonymous.ts` | Auth endpoint derivation and anonymous subject helpers. |
+| `sdk/typescript/client/src/react/index.ts` | React provider, hook factory, query/listen subscriptions, action binding, and presence sharing. Public hook behavior is defined in [React API](../api-design/react-api.md). |
+| `sdk/typescript/client/src/react/hooks.test.ts` | React hook lifecycle and behavior tests. |
+| `sdk/typescript/client/src/types.ts` | Public SDK types and interfaces. |
+| `sdk/typescript/client/src/index.ts` | Public export barrel. |
+| `sdk/typescript/client/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop). |
 
 ## Important Types
 
@@ -49,11 +49,25 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 
 ## Typed Client
 
-`createClient<S, A, P>(...)` binds the client to aliases generated by `sdk/typescript/cli/generate.ts` from `schema.json`. The generated module contains `ZyncBaseSchema`, `ZyncBaseActions`, `ZyncBasePresence`, and `schemaVersion`. `types.ts` derives path, query, action, and presence types from those aliases. Public behavior is documented by the relevant [API specs](../api-design/README.md).
+`createClient<S, A, P>(...)` binds the client to aliases generated by `sdk/typescript/client/cli/generate.ts` from `schema.json`. The generated module contains `ZyncBaseSchema`, `ZyncBaseActions`, `ZyncBasePresence`, and `schemaVersion`. `types.ts` derives path, query, action, and presence types from those aliases. Public behavior is documented by the relevant [API specs](../api-design/README.md).
 
 - `SchemaLike` is the fallback for clients without generated aliases. It permits string paths, JSON values, and dynamic action and presence data.
 - Generic helpers should use the same schema parameters as the client they accept, such as `Store<S>` or `ZyncBaseClient<S, A, P>`.
 - Commit generated aliases with their schema. Run `bunx -p @zyncbase/client zyncbase-generate --check` in CI and `bunx -p @zyncbase/client zyncbase-generate --watch` during development. The server applies pending [schema migrations](./schema-migrations.md) when it starts with the new schema.
+
+## Backend Package
+
+`sdk/typescript/backend/` is the server-side companion package
+(`@zyncbase/backend`). It stays Node/Bun-only and depends on the client package.
+
+| File | Responsibility |
+|------|----------------|
+| `src/mint.ts` | `mintToken`: HS256 JWT signing for the ticket exchange. |
+| `src/worker.ts` | `createActionWorker` and `registerActionHandlers`: connect a worker and register typed handler maps. |
+| `src/worker-pool.ts` | Lazy per-namespace workers with cap, idle sweep, eviction guard, and stop-all. |
+
+The backend package does not own process startup, config generation, HTTP
+serving, or static assets. Those belong to `zyncbase/dev` and the application.
 
 ## React Bindings
 
@@ -136,6 +150,6 @@ Contract: [ADR-018](../architecture/adrs.md#adr-018-mutation-outcomes-and-optimi
 
 - A wire message change must update `connection_wire.ts` (registry + encode/decode), server `src/wire/*`, [Wire Protocol](./wire-protocol.md), and relevant tests together.
 - A public API type change must update `types.ts` and `index.ts` exports together.
-- SDK distribution changes must keep `sdk/typescript/src/index.ts`, emitted declarations, and the CLI build entry aligned.
+- SDK distribution changes must keep `sdk/typescript/client/src/index.ts`, emitted declarations, and the CLI build entry aligned.
 - Store and presence APIs stay separate; do not reintroduce presence through store paths.
 - SDK docs should name modules/types and responsibilities, not mirror implementation code.

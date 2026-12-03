@@ -8,7 +8,7 @@ live core where they meet. Use the files in this folder as they are.
 | File | Use it for |
 |---|---|
 | `lockup-on-dark.svg`, `lockup-on-light.svg` | The primary logo: README headers, site navigation, slides. |
-| `lockup-card.svg`, `lockup-client-card.svg` | The logo, and the crystal with "@zyncbase/client", on an Ink card. They head the npm READMEs: npm has a light and a dark theme, and a README image can't tell which one is active. |
+| `lockup-card.svg`, `lockup-client-card.svg`, `lockup-backend-card.svg` | The logo, and the crystal with "@zyncbase/client" or "@zyncbase/backend", on an Ink card. They head the npm READMEs: npm has a light and a dark theme, and a README image can't tell which one is active. |
 | `mark-on-dark.svg`, `mark-on-light.svg` | The crystal alone, where the name is already visible. 24 px and up. |
 | `mark-mono-white.svg`, `mark-mono-ink.svg` | One-colour use: print, photos, coloured backgrounds. |
 | `favicon.svg` | Browser tabs. Follows the system light/dark setting. |
@@ -70,7 +70,7 @@ The ZyncBase name and logo are trademarks of Mustafa Dokumacı. The software
 licences grant no trademark rights beyond identifying ZyncBase as the software's
 origin — and, under Apache, reproducing the contents of a NOTICE file. See the
 Trademarks clause of the [FSL](../../LICENSE) and section 6 of the
-[Apache License](../../sdk/typescript/LICENSE).
+[Apache License](../../sdk/typescript/client/LICENSE).
 
 You may:
 

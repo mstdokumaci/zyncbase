@@ -23,7 +23,7 @@ This document is the canonical implementation contract for ZyncBase's WebSocket 
 | `src/wire/msgpack_skip.zig`, `src/msgpack_utils.zig` | MessagePack skip helpers, parser limits, and low-level decoding utilities. |
 | `src/typed/doc_id.zig` | 16-byte document id packing and parsing used by binary wire fields. |
 | `src/message_handler.zig` | Message classification, scoped-session gates, and route dispatch. |
-| `sdk/typescript/src/connection_wire.ts` | SDK-side wire encoding/decoding boundary. |
+| `sdk/typescript/client/src/connection_wire.ts` | SDK-side wire encoding/decoding boundary. |
 
 ## Important Types
 
@@ -93,7 +93,7 @@ Complete server-to-client store records are encoded as **positional arrays**.
 
 Every top-level message carries a fixed numeric `type` ID. The registry is the
 single source of truth shared by the Zig enum (`src/wire/message_type.zig`),
-the SDK registry (`sdk/typescript/src/connection_wire.ts`), and this spec.
+the SDK registry (`sdk/typescript/client/src/connection_wire.ts`), and this spec.
 All IDs are ≤ `0x7f` so MessagePack encodes them as a one-byte positive
 fixint.
 
@@ -317,8 +317,8 @@ Client-initiated closes carry no ZyncBase code. A client closing its own socket 
 ## Extensibility
 
 - Additive fields are allowed when older decoders can safely ignore them.
-- New message types must be added to `MessageType` (`src/wire/message_type.zig`), the message routing switch in `src/message_handler.zig`, the SDK registry in `sdk/typescript/src/connection_wire.ts`, this file, and the [Message Type Registry](#message-type-registry) in the same change.
-- New public errors must be added to `src/wire/errors.zig`, `sdk/typescript/src/errors.ts`, and [Error Taxonomy](./error-taxonomy.md).
+- New message types must be added to `MessageType` (`src/wire/message_type.zig`), the message routing switch in `src/message_handler.zig`, the SDK registry in `sdk/typescript/client/src/connection_wire.ts`, this file, and the [Message Type Registry](#message-type-registry) in the same change.
+- New public errors must be added to `src/wire/errors.zig`, `sdk/typescript/client/src/errors.ts`, and [Error Taxonomy](./error-taxonomy.md).
 - Breaking wire changes are acceptable during the current green-field stage, but the docs and SDK must move in the same commit.
 
 ## Related Specifications

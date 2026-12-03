@@ -67,11 +67,13 @@ below:
 }
 ```
 
-Install the server launcher and the client together; both are released at the
-same version, so update them together and keep their versions equal:
+Install the server launcher and the client together; add the backend package when
+you run action workers or mint JWTs. All packages are released at the same
+version, so update them together and keep their versions equal:
 
 ```sh
 bun add --exact zyncbase @zyncbase/client
+bun add --exact @zyncbase/backend   # worker/backends only
 ```
 
 Run the server. bunx uses the installed launcher, which downloads the matching
@@ -125,7 +127,8 @@ await client.presence.subscribe((users) => {
 // Client
 const result = await client.actions.call("checkout", { cart_id: "cart_1" });
 
-// Worker (a backend client with the 'register' grant)
+// Worker (a backend client with the 'register' grant; mint its JWT with
+// mintToken from @zyncbase/backend)
 await server.actions.handle("checkout", async (ctx, params) => {
 	await server.store.increment(["users", ctx.userId, "coins"], -100, {
 		if: { coins: { gte: 100 } },
@@ -147,7 +150,7 @@ function Tasks() {
 }
 ```
 
-See [sdk/typescript/README.md](sdk/typescript/README.md) for typed schemas,
+See [sdk/typescript/client/README.md](sdk/typescript/client/README.md) for typed schemas,
 Yjs integration, and the full API.
 
 ## Examples
@@ -237,7 +240,7 @@ with predictable cost and no per-operation billing.
 | Build from source | [BUILD.md](BUILD.md) |
 | Deploy, back up, restore, migrate | [OPERATIONS.md](OPERATIONS.md) |
 | See benchmark results and caveats | [benchmark/README.md](benchmark/README.md) |
-| Use the TypeScript SDK | [sdk/typescript/README.md](sdk/typescript/README.md) |
+| Use the TypeScript SDK | [sdk/typescript/client/README.md](sdk/typescript/client/README.md) |
 | Try a complete app | [examples/](examples/) |
 | Understand the internals | [specs/README.md](specs/README.md) |
 | Contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
@@ -257,7 +260,7 @@ ZyncBase is licensed under the
 - **Every release becomes Apache 2.0** two years after it is published.
 - The `zyncbase` npm launcher and the release binaries ship under the same
   terms.
-- **TypeScript SDK** (`sdk/typescript/`): **Apache License 2.0** — see
-  [sdk/typescript/LICENSE](sdk/typescript/LICENSE).
+- **TypeScript SDKs** (`sdk/typescript/client/` and `sdk/typescript/backend/`): **Apache License 2.0** — see
+  [sdk/typescript/client/LICENSE](sdk/typescript/client/LICENSE).
 
 For full terms, see [LICENSE](LICENSE).

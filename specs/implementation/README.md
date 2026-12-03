@@ -38,7 +38,7 @@ Canonical catalogs:
 - ADRs remain the source of truth for architectural decisions. When behavior changes because of a decision, update `specs/architecture/adrs.md` first, then update the affected implementation specs.
 - Every implementation spec should name the source files/types it describes. A code change that renames, removes, or changes one of those types should update the matching doc in the same change.
 - Public contracts should be documented as tables or bullets. Use code fences only for stable external examples such as JSON config, wire payload examples, SQL shape, or command lines.
-- Public error codes belong in [API Error Handling](../api-design/error-handling.md). Update `src/wire/errors.zig`, `sdk/typescript/src/errors.ts`, and [Error Taxonomy](./error-taxonomy.md) in the same change.
+- Public error codes belong in [API Error Handling](../api-design/error-handling.md). Update `src/wire/errors.zig`, `sdk/typescript/client/src/errors.ts`, and [Error Taxonomy](./error-taxonomy.md) in the same change.
 
 ## Cross-Cutting Ownership
 
@@ -58,7 +58,7 @@ Each owner file documents the full flow; other files link rather than duplicate.
 ## Testing Expectations
 
 - Wire protocol changes require E2E test updates in `tests/e2e/`.
-- New error codes require updates to [API Error Handling](../api-design/error-handling.md), `src/wire/errors.zig`, `sdk/typescript/src/errors.ts`, and [Error Taxonomy](./error-taxonomy.md).
+- New error codes require updates to [API Error Handling](../api-design/error-handling.md), `src/wire/errors.zig`, `sdk/typescript/client/src/errors.ts`, and [Error Taxonomy](./error-taxonomy.md).
 - Performance-sensitive changes (buffer sizes, timeouts, batch limits) should include benchmark coverage or justification.
 - Threading changes require sanitizer coverage; data-race freedom is part of the API contract. See [Sanitizers](./sanitizers.md).
 
