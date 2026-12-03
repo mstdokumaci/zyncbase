@@ -5,6 +5,8 @@
 	],
 	"scripts": {
 		"specs:check": "bun scripts/check-specs.js",
+		"release:check": "bun scripts/release-check.ts",
+		"release:bump": "bun scripts/bump-version.ts && bun install --lockfile-only",
 		"demo:game": "bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build && zig build -Doptimize=ReleaseFast && bun run demo:game:dev",
 		"demo:game:dev": "bun examples/cordon-off/dev.ts",
 		"demo:game:build": "bun run generate:check && bun run typecheck:examples && bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build && bun examples/cordon-off/build.ts",

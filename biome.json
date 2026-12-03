@@ -13,6 +13,8 @@
 			"benchmark/**",
 			"!!benchmark/corpus",
 			"!!benchmark/artifacts",
+			"scripts/release-check.ts",
+			"scripts/bump-version.ts",
 			"examples/shared/**",
 			"examples/cordon-off/**",
 			"examples/quorum/**",

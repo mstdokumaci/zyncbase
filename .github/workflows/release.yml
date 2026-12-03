@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   verify:
     name: Verify tag
@@ -29,22 +33,16 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-node@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: 24.x
+          bun-version: latest
 
       # The tag is the input, never the output: bump the package versions in a
       # commit, then tag that commit. Every published artifact of a release
       # therefore shares the tag's version.
-      - name: Check tag matches package.json
-        run: |
-          for dir in sdk/typescript/client sdk/typescript/backend packages/zyncbase; do
-            pkg=$(node -p "require('./$dir/package.json').version")
-            [ "v$pkg" = "$GITHUB_REF_NAME" ] || {
-              echo "$dir: tag $GITHUB_REF_NAME != package.json v$pkg"
-              exit 1
-            }
-          done
+      - name: Check release versions
+        run: bun scripts/release-check.ts --tag "$GITHUB_REF_NAME"
 
   build:
     name: Build (${{ matrix.target }})
@@ -132,46 +130,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Runs last: assets can be deleted and rebuilt, a published npm version cannot.
-  publish-server:
-    name: Publish zyncbase
-    needs: release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write # npm trusted publishing (OIDC) + provenance
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.x
-          registry-url: "https://registry.npmjs.org"
-
-      - name: Download release artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      # Hash the same bytes the release job uploaded, so the launcher in this
-      # package verifies against exactly what GitHub serves.
-      - name: Compute checksums
-        run: node packages/zyncbase/scripts/checksums.mjs artifacts
-
-      # Trusted publishing: no NODE_AUTH_TOKEN. npm >= 11.5.1 exchanges the
-      # OIDC token itself and attests provenance automatically.
-      # Prereleases go to `next` so a rehearsal can never shadow `latest`.
-      - name: Publish to npm
-        working-directory: packages/zyncbase
-        run: |
-          pkg=$(node -p "require('./package.json').version")
-          if [[ "$pkg" == *-* ]]; then tag=next; else tag=latest; fi
-          npm publish --provenance --tag "$tag"
-
-  publish-sdk:
-    name: Publish TypeScript packages
+  # One job publishes all three packages in a deterministic order. The
+  # version check above guarantees they share the tag. If NPM_TOKEN is set,
+  # stable releases are staged under `next` and promoted to `latest` only
+  # after all three publish; otherwise they go straight to `latest`.
+  publish:
+    name: Publish npm packages
     needs: release
     runs-on: ubuntu-latest
     permissions:
@@ -200,20 +164,71 @@ jobs:
       - name: Build SDK
         run: bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build
 
-      # Trusted publishing: no NODE_AUTH_TOKEN. npm >= 11.5.1 exchanges the
-      # OIDC token itself and attests provenance automatically.
-      # Prereleases go to `next` so a rehearsal can never shadow `latest`.
-      - name: Publish to npm
-        working-directory: sdk/typescript/client
-        run: |
-          pkg=$(node -p "require('./package.json').version")
-          if [[ "$pkg" == *-* ]]; then tag=next; else tag=latest; fi
-          npm publish --provenance --tag "$tag"
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
 
-      - name: Publish @zyncbase/backend to npm
-        working-directory: sdk/typescript/backend
-        run: |
-          pkg=$(node -p "require('./package.json').version")
-          if [[ "$pkg" == *-* ]]; then tag=next; else tag=latest; fi
-          npm publish --provenance --tag "$tag"
+      # Hash the same bytes the release job uploaded, so the launcher in this
+      # package verifies against exactly what GitHub serves.
+      - name: Compute checksums
+        run: bun packages/zyncbase/scripts/checksums.mjs artifacts
 
+      - name: Publish and verify npm packages
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(bun -p "require('./sdk/typescript/client/package.json').version")
+
+          if [[ "$version" == *-* ]]; then
+            stage_tag=next
+            promote=false
+          elif [[ -n "${NPM_TOKEN:-}" ]]; then
+            stage_tag=next
+            promote=true
+          else
+            stage_tag=latest
+            promote=false
+          fi
+
+          # Trusted publishing requires the package to exist on npm. The first
+          # publish of @zyncbase/backend is a manual prerequisite.
+          for pkg in @zyncbase/client @zyncbase/backend zyncbase; do
+            if ! npm view "$pkg" version >/dev/null 2>&1; then
+              echo "$pkg has never been published; publish it manually first"
+              exit 1
+            fi
+          done
+
+          publish_package() {
+            name="$1"
+            dir="$2"
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version already exists; skipping publish"
+            else
+              (cd "$dir" && npm publish --provenance --tag "$stage_tag")
+            fi
+          }
+
+          publish_package @zyncbase/client sdk/typescript/client
+          publish_package @zyncbase/backend sdk/typescript/backend
+          publish_package zyncbase packages/zyncbase
+
+          if [[ "$promote" == true ]]; then
+            NODE_AUTH_TOKEN="$NPM_TOKEN" npm dist-tag add "@zyncbase/client@$version" latest
+            NODE_AUTH_TOKEN="$NPM_TOKEN" npm dist-tag add "@zyncbase/backend@$version" latest
+            NODE_AUTH_TOKEN="$NPM_TOKEN" npm dist-tag add "zyncbase@$version" latest
+          fi
+
+          check_tag=latest
+          if [[ "$version" == *-* ]]; then check_tag=next; fi
+          for pkg in @zyncbase/client @zyncbase/backend zyncbase; do
+            actual=$(npm view "$pkg" "dist-tags.$check_tag")
+            if [[ "$actual" != "$version" ]]; then
+              echo "$pkg $check_tag=$actual, expected $version"
+              exit 1
+            fi
+          done

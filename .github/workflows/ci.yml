@@ -64,6 +64,9 @@ jobs:
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check release versions
+        run: bun scripts/release-check.ts
+
       - name: Check TypeScript formatting and lint
         run: bunx biome check --error-on-warnings
 
