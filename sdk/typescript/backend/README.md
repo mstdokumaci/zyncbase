@@ -163,8 +163,13 @@ own, and two calls can interleave. These rules keep handlers correct anyway:
   `retryOnConflict` reruns the whole read-decide-write step; `isConflict`
   recognises the error once the attempts run out.
 - **Make timed-out calls safe to repeat.** A timed-out call may already have
-  run. Have the caller send a request ID and use it as the ID of anything the
-  handler creates, so a retry rewrites the same document instead of adding one.
+  run. Have the caller generate a request ID with `client.utils.id()`. Use it
+  as the ID of documents the handler creates, so a retry rewrites the same row.
+  For increments and other effects, add a ledger row whose `request_id` field
+  has a unique constraint, in the same batch as the effect. A retry then fails
+  with `UNIQUE_CONSTRAINT_VIOLATED` and the batch rolls back; treat that as
+  "already applied". An `if` guard can't do this, because a conditional `set`
+  only updates existing rows.
 - **Don't rely on a single worker per namespace.** Nothing on the server
   enforces it; guarded batches stay correct however many workers run.
 

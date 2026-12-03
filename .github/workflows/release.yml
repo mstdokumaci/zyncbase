@@ -216,6 +216,17 @@ jobs:
           # Promotion runs only after all three publishes succeed. Re-running
           # the job skips published versions and re-applies these idempotent tags.
           if [[ "$promote" == true ]]; then
+            # A re-run of an old tag must not move `latest` backwards.
+            for pkg in @zyncbase/client @zyncbase/backend zyncbase; do
+              current=$(npm view "$pkg" dist-tags.latest)
+              if [[ "$current" != "$version" ]]; then
+                newest=$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)
+                if [[ "$newest" == "$current" ]]; then
+                  echo "$pkg latest=$current is newer than $version; refusing to promote"
+                  exit 1
+                fi
+              fi
+            done
             npm dist-tag add "@zyncbase/client@$version" latest
             npm dist-tag add "@zyncbase/backend@$version" latest
             npm dist-tag add "zyncbase@$version" latest

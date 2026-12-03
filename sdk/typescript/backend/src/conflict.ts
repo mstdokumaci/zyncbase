@@ -1,7 +1,7 @@
 import { ErrorCodes, ZyncBaseError } from "@zyncbase/client";
 
 export interface RetryOnConflictOptions {
-	/** Total runs, including the first. Defaults to 4. */
+	/** Total runs, including the first. Must be a positive integer. Defaults to 4. */
 	attempts?: number;
 }
 
@@ -24,6 +24,11 @@ export async function retryOnConflict<T>(
 	options: RetryOnConflictOptions = {},
 ): Promise<T> {
 	const attempts = options.attempts ?? 4;
+	if (!Number.isInteger(attempts) || attempts < 1) {
+		throw new RangeError(
+			"retryOnConflict: attempts must be a positive integer",
+		);
+	}
 	for (let run = 1; ; run++) {
 		try {
 			return await attempt();

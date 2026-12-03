@@ -35,6 +35,21 @@ describe("retryOnConflict", () => {
 		expect(runs).toBe(2);
 	});
 
+	test("rejects an invalid attempts limit before running the step", async () => {
+		for (const attempts of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+			let runs = 0;
+			await expect(
+				retryOnConflict(
+					async () => {
+						runs++;
+					},
+					{ attempts },
+				),
+			).rejects.toThrow("positive integer");
+			expect(runs).toBe(0);
+		}
+	});
+
 	test("passes other errors through without retrying", async () => {
 		let runs = 0;
 		const failure = new Error("boom");
