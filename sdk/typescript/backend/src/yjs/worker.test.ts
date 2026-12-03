@@ -1,21 +1,33 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
 
-import * as Y from "yjs";
+import { ZyncBaseError } from "@zyncbase/client";
 import {
 	ChunkAssembler,
 	chunkPayload,
 	YJS_DOCUMENTS_COLLECTION,
 	YJS_SNAPSHOTS_COLLECTION,
 	YJS_UPDATES_COLLECTION,
-} from "../storage.js";
+} from "@zyncbase/client/yjs";
+import * as Y from "yjs";
+// Test-only import of the client's Yjs fakes; tests are not built or published.
 import {
 	asClient,
 	FakeClient,
 	type FakeRow,
 	waitFor,
-} from "../test-helpers.js";
+} from "../../../client/src/yjs/test-helpers.js";
 import { startYjsCompactor } from "./index.js";
 import { YjsCompactor } from "./worker.js";
+
+// The fakes come from client source while this package resolves the built
+// client, so fake errors must use the same ZyncBaseError class as the compactor.
+function fakeClient(): FakeClient {
+	const client = new FakeClient();
+	client.store.setErrorFactory((code) =>
+		ZyncBaseError.fromServerResponse({ code, message: code }),
+	);
+	return client;
+}
 
 const DOCUMENTS = YJS_DOCUMENTS_COLLECTION;
 const SNAPSHOTS = YJS_SNAPSHOTS_COLLECTION;
@@ -257,7 +269,7 @@ function makeWorker(
 
 describe("YjsCompactor", () => {
 	test("compacts updates into a snapshot and cleans covered rows", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		const updates = incrementalUpdates(["hello", " world"]);
 		seedHeader(client);
 		seedUpdate(client, DOC_ID, "u0", updates[0] as Uint8Array, 1);
@@ -286,7 +298,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("does nothing when a document has no updates", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		const worker = makeWorker(client);
 
@@ -299,7 +311,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("keeps incomplete chunks and clamps the watermark", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		const updates = incrementalUpdates(["a", "b".repeat(30)]);
 		seedHeader(client);
 		seedUpdate(client, DOC_ID, "a", updates[0] as Uint8Array);
@@ -347,7 +359,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("keeps retrying while an incomplete group remains", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		const updates = incrementalUpdates(["a", "b".repeat(30)]);
 		seedHeader(client);
 		seedUpdate(client, DOC_ID, "a", updates[0] as Uint8Array);
@@ -392,7 +404,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("abandons an uncommitted multi-part group", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		const update = incrementalUpdates(["x".repeat(30)])[0] as Uint8Array;
 		const parts = chunkPayload(update, 8);
@@ -417,7 +429,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("keeps parts when the publisher commits before abandonment", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		const update = incrementalUpdates(["x".repeat(30)])[0] as Uint8Array;
 		const parts = chunkPayload(update, 8);
@@ -462,7 +474,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("keeps an active uncommitted group for a later pass", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		const update = incrementalUpdates(["x".repeat(30)])[0] as Uint8Array;
 		const parts = chunkPayload(update, 8);
@@ -487,7 +499,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("keeps a committed group that follows more than 512 pending groups", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		const update = incrementalUpdates(["committed"])[0] as Uint8Array;
 		const parts = chunkPayload(update, 4);
@@ -534,7 +546,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("retains a committed group with a missing part", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		const update = incrementalUpdates(["z".repeat(30)])[0] as Uint8Array;
 		const parts = chunkPayload(update, 8);
@@ -558,7 +570,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("does not seal a group whose commit row lacks committed true", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		const update = incrementalUpdates(["q".repeat(30)])[0] as Uint8Array;
 		const parts = chunkPayload(update, 8);
@@ -588,7 +600,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("retries after a compaction version conflict", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		const first = incrementalUpdates(["a"]);
 		seedUpdate(client, DOC_ID, "a", first[0] as Uint8Array, 1);
@@ -625,7 +637,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("compacts an update that arrives after a conflict", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		const updates = incrementalUpdates(["a", "b"]);
 		seedUpdate(client, DOC_ID, "a", updates[0] as Uint8Array, 1);
@@ -653,7 +665,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("protects a pending snapshot generation at the current version", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		const current = "snap-current";
 		const pending = "snap-pending";
 		seedHeader(client, DOC_ID, {
@@ -678,7 +690,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("aborts snapshot cleanup when the header changes", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		const current = "snap-current";
 		const old = "snap-old";
 		seedHeader(client, DOC_ID, {
@@ -705,7 +717,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("skips commit and cleanup when stopped during a multi-part write", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		seedUpdate(
 			client,
@@ -738,7 +750,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("processes multiple namespaces independently", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		await client.setStoreNamespace("a");
 		seedHeader(client, "doc-a");
 		seedUpdate(
@@ -770,7 +782,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("resumes from its update cursor across passes", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		const updates = incrementalUpdates(["a", "b"]);
 		seedHeader(client);
 		seedUpdate(client, DOC_ID, "a", updates[0] as Uint8Array, 1);
@@ -792,7 +804,7 @@ describe("YjsCompactor", () => {
 	});
 
 	test("starts and stops the long-running worker", async () => {
-		const client = new FakeClient();
+		const client = fakeClient();
 		seedHeader(client);
 		seedUpdate(
 			client,

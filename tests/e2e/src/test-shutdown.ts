@@ -38,7 +38,7 @@ function writeConfig(ctx: E2ETestContext, name: string): string {
 			schema: ctx.schemaPath("schema-sync.json"),
 			authentication: {
 				anonymous: { enabled: true },
-				ticket: { secret: "e2e-test-ticket-secret-32bytes!" },
+				ticket: { secret: "e2e-test-ticket-secret-32-bytes!" },
 			},
 		}),
 	);

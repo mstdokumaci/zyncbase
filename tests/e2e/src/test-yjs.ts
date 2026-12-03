@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { startYjsCompactor } from "@zyncbase/backend/yjs";
 import {
 	createClient,
 	type SchemaLike,
@@ -8,7 +9,6 @@ import {
 	ZyncBaseError,
 } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
-import { startYjsCompactor } from "@zyncbase/client/yjs/compactor";
 import * as Y from "yjs";
 
 import { FakeClient } from "../../../sdk/typescript/client/src/yjs/test-helpers.js";

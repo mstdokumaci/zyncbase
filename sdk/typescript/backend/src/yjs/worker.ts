@@ -1,19 +1,18 @@
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: the compactor is a linear scan/commit/cleanup state machine with explicit guards.
 
-import * as Y from "yjs";
-
-import type { ZyncBaseClient } from "../../client.js";
-import { ErrorCodes, ZyncBaseError } from "../../errors.js";
-import type {
-	BatchOperation,
-	CollectionsOf,
-	JsonValue,
-	QueryOptions,
-	SchemaLike,
-	SortClause,
-	Store,
-} from "../../types.js";
-import { generateUUIDv7 } from "../../uuid.js";
+import {
+	type BatchOperation,
+	type CollectionsOf,
+	ErrorCodes,
+	generateUUIDv7,
+	type JsonValue,
+	type QueryOptions,
+	type SchemaLike,
+	type SortClause,
+	type Store,
+	type ZyncBaseClient,
+	ZyncBaseError,
+} from "@zyncbase/client";
 import {
 	ChunkAssembler,
 	chunkPayload,
@@ -21,7 +20,9 @@ import {
 	YJS_DOCUMENTS_COLLECTION,
 	YJS_SNAPSHOTS_COLLECTION,
 	YJS_UPDATES_COLLECTION,
-} from "../storage.js";
+} from "@zyncbase/client/yjs";
+import * as Y from "yjs";
+import { isConflict } from "../conflict.js";
 
 export type YjsCompactorPhase =
 	| "pass"
@@ -167,13 +168,6 @@ function isResponseTooLarge(error: unknown): boolean {
 	return (
 		error instanceof ZyncBaseError &&
 		error.code === ErrorCodes.RESPONSE_TOO_LARGE
-	);
-}
-
-function isPreconditionFailed(error: unknown): boolean {
-	return (
-		error instanceof ZyncBaseError &&
-		error.code === ErrorCodes.PRECONDITION_FAILED
 	);
 }
 
@@ -702,7 +696,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 					},
 				]);
 			} catch (error) {
-				if (isPreconditionFailed(error)) {
+				if (isConflict(error)) {
 					return {
 						status: "conflict",
 						incomplete: activeIncomplete.length > 0,
@@ -1047,7 +1041,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 			try {
 				await this.store.batch(operations);
 			} catch (error) {
-				if (isPreconditionFailed(error)) return false;
+				if (isConflict(error)) return false;
 				throw error;
 			}
 			if (this.stopped) return false;
@@ -1066,7 +1060,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 			]);
 			return true;
 		} catch (error) {
-			if (isPreconditionFailed(error)) return false;
+			if (isConflict(error)) return false;
 			throw error;
 		}
 	}

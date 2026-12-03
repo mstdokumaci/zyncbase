@@ -7,6 +7,8 @@ export type {
 	AuthConfig,
 } from "@zyncbase/client";
 export { ActionError } from "@zyncbase/client";
+export type { RetryOnConflictOptions } from "./conflict.js";
+export { isConflict, retryOnConflict } from "./conflict.js";
 export type { MintTokenOptions } from "./mint.js";
 export { mintToken } from "./mint.js";
 export type {

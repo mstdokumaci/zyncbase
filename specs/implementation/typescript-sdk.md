@@ -62,9 +62,11 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 
 | File | Responsibility |
 |------|----------------|
-| `src/mint.ts` | `mintToken`: HS256 JWT signing for the ticket exchange. |
+| `src/mint.ts` | `mintToken`: HS256 JWT signing for the ticket exchange; requires a secret of at least 32 bytes. |
 | `src/worker.ts` | `createActionWorker` and `registerActionHandlers`: connect a worker and register typed handler maps. |
 | `src/worker-pool.ts` | Lazy per-namespace workers with cap, idle sweep, eviction guard, and stop-all. |
+| `src/conflict.ts` | `retryOnConflict` and `isConflict`: rerun a guarded read-decide-write step on `PRECONDITION_FAILED`. |
+| `src/yjs/index.ts`, `src/yjs/worker.ts` | `@zyncbase/backend/yjs`: the [Yjs compactor](./yjs-compactor.md). A separate entry so the package root never imports `yjs`. |
 
 The backend package does not own process startup, config generation, HTTP
 serving, or static assets. Those belong to `zyncbase/dev` and the application.

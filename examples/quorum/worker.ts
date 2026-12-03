@@ -1,6 +1,10 @@
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: action handlers are linear protocol sequences with explicit guards.
 
-import { type ActionWorker, createActionWorker } from "@zyncbase/backend";
+import {
+	createActionWorker,
+	isConflict,
+	retryOnConflict,
+} from "@zyncbase/backend";
 import {
 	type ActionContext,
 	ActionError,
@@ -70,13 +74,6 @@ const DEMO_TEXTS = [
 
 function sleep(ms: number) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function isPrecondition(error: unknown): boolean {
-	return (
-		error instanceof ZyncBaseError &&
-		error.code === ErrorCodes.PRECONDITION_FAILED
-	);
 }
 
 function isUnique(error: unknown): boolean {
@@ -157,27 +154,16 @@ export async function startWorker(options: {
 	tokenProvider: () => Promise<string>;
 }): Promise<WorkerHandle> {
 	const code = options.code;
-	let worker:
-		| ActionWorker<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>
-		| undefined;
-	for (let attempt = 0; attempt < 100 && !worker; attempt++) {
-		try {
-			worker = await createActionWorker<
-				ZyncBaseSchema,
-				ZyncBaseActions,
-				ZyncBasePresence
-			>({
-				url: options.url,
-				auth: { tokenProvider: options.tokenProvider },
-				storeNamespace: roomNamespace(options.code),
-			});
-		} catch {
-			await sleep(100);
-		}
-	}
-	if (!worker) {
-		throw new Error("Quorum worker could not connect to ZyncBase");
-	}
+	// connect() retries with the client's backoff until the server is reachable.
+	const worker = await createActionWorker<
+		ZyncBaseSchema,
+		ZyncBaseActions,
+		ZyncBasePresence
+	>({
+		url: options.url,
+		auth: { tokenProvider: options.tokenProvider },
+		storeNamespace: roomNamespace(options.code),
+	});
 	const client = worker.client;
 
 	async function roomByCode(code: string): Promise<RoomRow | null> {
@@ -609,7 +595,7 @@ export async function startWorker(options: {
 					};
 				}
 			}
-			if (isPrecondition(error)) {
+			if (isConflict(error)) {
 				const fresh = await roomByCode(code);
 				if (fresh && isReadOnlyPhase(fresh.phase)) {
 					return {
@@ -679,7 +665,7 @@ export async function startWorker(options: {
 				},
 			]);
 		} catch (error) {
-			if (isPrecondition(error)) {
+			if (isConflict(error)) {
 				const fresh = await roomByCode(code);
 				if (fresh && fresh.phase !== "collect") throw phaseError(fresh);
 				throw new ActionError("CARD_LIMIT", "This room has too many ideas");
@@ -725,7 +711,7 @@ export async function startWorker(options: {
 				},
 			]);
 		} catch (error) {
-			if (isPrecondition(error)) {
+			if (isConflict(error)) {
 				const fresh = await roomByCode(code);
 				if (fresh && fresh.phase !== "collect") throw phaseError(fresh);
 				throw new ActionError("CARD_NOT_FOUND", "That idea is gone");
@@ -776,7 +762,7 @@ export async function startWorker(options: {
 				},
 			]);
 		} catch (error) {
-			if (isPrecondition(error)) {
+			if (isConflict(error)) {
 				const fresh = await roomByCode(code);
 				if (fresh) throw phaseError(fresh);
 			}
@@ -786,17 +772,16 @@ export async function startWorker(options: {
 	});
 
 	await client.actions.handle("extend_vote", async (ctx, params) => {
-		for (let attempt = 0; attempt < 4; attempt++) {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-			requireHost(room, ctx);
-			if (room.phase !== "vote") throw phaseError(room);
-			const observed = room.vote_ends_at ?? 0;
-			const now = Date.now();
-			const endsAt =
-				Math.max(observed, now) + clampDuration(params.duration_ms);
-			try {
+		try {
+			return await retryOnConflict(async () => {
+				const room = await roomByCode(code);
+				if (!room)
+					throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+				requireHost(room, ctx);
+				if (room.phase !== "vote") throw phaseError(room);
+				const observed = room.vote_ends_at ?? 0;
+				const endsAt =
+					Math.max(observed, Date.now()) + clampDuration(params.duration_ms);
 				await client.store.set(
 					[ROOM_COLLECTION, room.id, "vote_ends_at"],
 					endsAt,
@@ -805,14 +790,14 @@ export async function startWorker(options: {
 					},
 				);
 				return { vote_ends_at: endsAt };
-			} catch (error) {
-				if (!isPrecondition(error)) throw error;
-			}
+			});
+		} catch (error) {
+			if (!isConflict(error)) throw error;
+			throw new ActionError(
+				"EXTEND_CONFLICT",
+				"The vote deadline changed; try again",
+			);
 		}
-		throw new ActionError(
-			"EXTEND_CONFLICT",
-			"The vote deadline changed; try again",
-		);
 	});
 
 	await client.actions.handle("cast_vote", async (ctx, params) => {
@@ -903,7 +888,7 @@ export async function startWorker(options: {
 				},
 			]);
 		} catch (error) {
-			if (isPrecondition(error)) {
+			if (isConflict(error)) {
 				const fresh = await roomByCode(code);
 				if (fresh && fresh.phase !== "vote") throw phaseError(fresh);
 				throw new ActionError(
@@ -964,7 +949,7 @@ export async function startWorker(options: {
 				},
 			]);
 		} catch (error) {
-			if (isPrecondition(error)) {
+			if (isConflict(error)) {
 				const fresh = await roomByCode(code);
 				if (fresh && fresh.phase !== "vote") throw phaseError(fresh);
 				throw new ActionError(
@@ -1076,7 +1061,7 @@ export async function startWorker(options: {
 				await client.store.batch(resultOperations);
 				return { closed: true, results_count: ranked.length };
 			} catch (error) {
-				if (isPrecondition(error)) continue;
+				if (isConflict(error)) continue;
 				throw error;
 			}
 		}
@@ -1109,7 +1094,7 @@ export async function startWorker(options: {
 				},
 			]);
 		} catch (error) {
-			if (isPrecondition(error)) {
+			if (isConflict(error)) {
 				const fresh = await roomByCode(code);
 				if (fresh) throw phaseError(fresh);
 			}
@@ -1142,7 +1127,7 @@ export async function startWorker(options: {
 				{ if: { phase: { eq: "discuss" } } },
 			);
 		} catch (error) {
-			if (isPrecondition(error)) {
+			if (isConflict(error)) {
 				const fresh = await roomByCode(code);
 				if (fresh) throw phaseError(fresh);
 			}
@@ -1181,7 +1166,7 @@ export async function startWorker(options: {
 				},
 			]);
 		} catch (error) {
-			if (isPrecondition(error)) {
+			if (isConflict(error)) {
 				const fresh = await roomByCode(code);
 				if (fresh) throw phaseError(fresh);
 			}
@@ -1200,7 +1185,7 @@ export async function startWorker(options: {
 				if: { phase: { in: ["results", "discuss"] } },
 			});
 		} catch (error) {
-			if (isPrecondition(error)) {
+			if (isConflict(error)) {
 				const fresh = await roomByCode(code);
 				if (fresh) throw phaseError(fresh);
 			}

@@ -1,6 +1,11 @@
 # Yjs Compactor
 
-**Source files**: `sdk/typescript/client/src/yjs/compactor/index.ts`, `sdk/typescript/client/src/yjs/compactor/worker.ts`
+**Source files**: `sdk/typescript/backend/src/yjs/index.ts`, `sdk/typescript/backend/src/yjs/worker.ts`
+
+**Package**: `@zyncbase/backend/yjs`. It reads and writes the chunk format
+through the public `ChunkAssembler`, `chunkPayload`, and `parseCommitted` from
+`@zyncbase/client/yjs`, so the provider and the compactor share one definition
+of the stored layout.
 
 The compactor is a long-running worker that folds `yjs_updates` rows into the
 chunked snapshot stored in `yjs_snapshots` and commits the snapshot pointer on
@@ -145,7 +150,7 @@ and documents that no longer receive updates.
 
 ## Tests
 
-- `sdk/typescript/client/src/yjs/compactor/worker.test.ts`: snapshot creation and header
+- `sdk/typescript/backend/src/yjs/worker.test.ts`: snapshot creation and header
   commit, no-op docs, incomplete chunk clamping, version conflict retry,
   namespace isolation, cursor resumption, start/stop.
 - `tests/e2e/src/test-yjs.ts`: real-server compaction, update cleanup, fresh

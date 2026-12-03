@@ -342,46 +342,9 @@ chunks risk `MESSAGE_TOO_LARGE`.
 
 ### Compactor
 
-The generic long-running compactor ships under `/yjs/compactor`. It is
-editor-agnostic: ProseMirror, Tiptap, and any other Yjs editor just supply the
-`Y.Doc` content. Create a dedicated service client, connect it, and start the
-worker in the app server or a background Bun worker:
-
-```ts
-import { startYjsCompactor } from "@zyncbase/client/yjs/compactor";
-
-const compactorClient = createClient<ZyncBaseSchema>({
-	url: "ws://localhost:3000",
-	auth: { tokenProvider: serviceToken },
-});
-await compactorClient.connect();
-
-const compactor = startYjsCompactor(compactorClient, {
-	// Omit to use the client's current store namespace.
-	namespaces: () => activeNamespaces(),
-	intervalMs: 30_000,
-	updateRetentionMs: 24 * 60 * 60_000,
-	snapshotRetentionMs: 60 * 60_000,
-});
-
-// shutdown
-await compactor.stop();
-```
-
-- Discovers work by scanning `yjs_updates.created_at` with a cursor, then reads
-  the updates above each document's watermark.
-- Writes a chunked snapshot, then commits the header pointer and watermark with
-  a `compaction_version` compare-and-swap.
-- Incomplete update groups are retried and hold the watermark back. A group
-  whose commit row explicitly says `committed = true` is retained even if a part
-  is missing; abandoned uncommitted groups are reclaimed after retention.
-- Deletes covered updates and old snapshot generations after the configured
-  retention.
-- Use a dedicated client when `namespaces` is set; the worker switches the
-  client's store namespace.
-- Run one worker per database, or more; the version guard keeps instances safe.
-- `compaction_version` is required on every `yjs_documents` header. Start it at
-  `0`.
+The compactor folds updates into snapshots on the server side, so it ships in
+`@zyncbase/backend/yjs`. See the
+[backend README](../backend/README.md#yjs-compactor).
 
 ### Operational notes
 

@@ -254,7 +254,7 @@ test "ConfigLoader parses auth config" {
     const schema_file = try std.fs.path.join(allocator, &.{ context.test_dir, "auth-schema.json" });
     defer allocator.free(schema_file);
 
-    const final_config_content = try std.mem.concat(allocator, u8, &.{ "{\"authentication\": {\"jwt\": {\"secret\": \"my-secret-key\", \"algorithm\": \"HS512\", \"issuer\": \"zyncbase\", \"audience\": \"api\"}}, \"schema\": \"", context.test_dir, "/auth-schema.json\"}" });
+    const final_config_content = try std.mem.concat(allocator, u8, &.{ "{\"authentication\": {\"jwt\": {\"secret\": \"hs512-test-secret-0123456789abcdef0123456789abcdef0123456789abcdef\", \"algorithm\": \"HS512\", \"issuer\": \"zyncbase\", \"audience\": \"api\"}}, \"schema\": \"", context.test_dir, "/auth-schema.json\"}" });
     defer allocator.free(final_config_content);
 
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = temp_file, .data = final_config_content });
@@ -265,7 +265,7 @@ test "ConfigLoader parses auth config" {
 
     // Verify auth config (JWT validation only - Hook Server is managed by CLI)
     try std.testing.expect(config.authentication.jwt_secret != null);
-    try std.testing.expectEqualStrings("my-secret-key", config.authentication.jwt_secret.?);
+    try std.testing.expectEqualStrings("hs512-test-secret-0123456789abcdef0123456789abcdef0123456789abcdef", config.authentication.jwt_secret.?);
     try std.testing.expectEqualStrings("HS512", config.authentication.jwt_algorithm);
     try std.testing.expect(config.authentication.jwt_issuer != null);
     try std.testing.expectEqualStrings("zyncbase", config.authentication.jwt_issuer.?);
@@ -415,7 +415,7 @@ test "config: env var substitution" {
     defer environ.deinit();
     try environ.put("TEST_PORT", "8080");
     try environ.put("TEST_HOST", "192.168.1.1");
-    try environ.put("TEST_JWT_SECRET", "test-secret-key");
+    try environ.put("TEST_JWT_SECRET", "test-secret-key-at-least-32-bytes");
     try environ.put("TEST_DATA_DIR", context.test_dir);
 
     const temp_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-config-env-vars.json" });
@@ -451,7 +451,7 @@ test "config: env var substitution" {
     try std.testing.expectEqual(@as(u16, 8080), config.server.port);
     try std.testing.expectEqualStrings("192.168.1.1", config.server.host);
     try std.testing.expect(config.authentication.jwt_secret != null);
-    try std.testing.expectEqualStrings("test-secret-key", config.authentication.jwt_secret.?);
+    try std.testing.expectEqualStrings("test-secret-key-at-least-32-bytes", config.authentication.jwt_secret.?);
     try std.testing.expectEqualStrings(context.test_dir, config.data_dir);
 }
 
@@ -677,6 +677,49 @@ test "config: validation - zero ticket ttl" {
 
     const result = loadConfig(allocator, temp_file_path);
     try std.testing.expectError(error.InvalidTicketTtl, result);
+}
+
+test "config: validation - short HMAC secrets" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-short-secrets");
+    defer context.deinit();
+
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-schema-short-secrets.json" });
+    defer allocator.free(schema_file_path);
+
+    const secret_32 = "0123456789abcdef0123456789abcdef";
+    const cases = [_]struct { auth: []const u8, expected: ?anyerror }{
+        // HS256 needs 32 bytes, HS512 needs 64.
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32[0..31] ++ "\" }", .expected = error.JwtSecretTooShort },
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ "\" }", .expected = null },
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ "\", \"algorithm\": \"HS512\" }", .expected = error.JwtSecretTooShort },
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ secret_32 ++ "\", \"algorithm\": \"HS512\" }", .expected = null },
+        .{ .auth = "\"ticket\": { \"secret\": \"" ++ secret_32[0..31] ++ "\" }", .expected = error.TicketSecretTooShort },
+        .{ .auth = "\"ticket\": { \"secret\": \"" ++ secret_32 ++ "\" }", .expected = null },
+    };
+
+    for (cases, 0..) |case, i| {
+        const config_content = try std.fmt.allocPrint(allocator,
+            \\{{
+            \\  "authentication": {{ {s} }},
+            \\  "schema": "{s}"
+            \\}}
+        , .{ case.auth, schema_file_path });
+        defer allocator.free(config_content);
+
+        const name = try std.fmt.allocPrint(allocator, "test-config-short-secrets-{d}.json", .{i});
+        defer allocator.free(name);
+        const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, name, schema_file_path, config_content);
+        defer allocator.free(temp_file_path);
+
+        if (case.expected) |expected| {
+            try std.testing.expectError(expected, loadConfig(allocator, temp_file_path));
+        } else {
+            var config = try loadConfig(allocator, temp_file_path);
+            config.deinit();
+        }
+    }
 }
 
 test "config: parses session token grace period" {
@@ -992,7 +1035,7 @@ test "config: load - complete config" {
         \\  }},
         \\  "authentication": {{
         \\    "jwt": {{
-        \\      "secret": "my-secret-key",
+        \\      "secret": "hs512-test-secret-0123456789abcdef0123456789abcdef0123456789abcdef",
         \\      "algorithm": "HS512",
         \\      "issuer": "zyncbase",
         \\      "audience": "api"
@@ -1034,7 +1077,7 @@ test "config: load - complete config" {
     try std.testing.expectEqualStrings("127.0.0.1", config.server.host);
 
     try std.testing.expect(config.authentication.jwt_secret != null);
-    try std.testing.expectEqualStrings("my-secret-key", config.authentication.jwt_secret.?);
+    try std.testing.expectEqualStrings("hs512-test-secret-0123456789abcdef0123456789abcdef0123456789abcdef", config.authentication.jwt_secret.?);
     try std.testing.expectEqualStrings("HS512", config.authentication.jwt_algorithm);
     try std.testing.expect(config.authentication.jwt_issuer != null);
     try std.testing.expectEqualStrings("zyncbase", config.authentication.jwt_issuer.?);

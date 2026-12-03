@@ -58,7 +58,7 @@ const runtime = await startZyncBase({
 | `ZYNCBASE_HOST` | `$HOST` | ZyncBase bind address. |
 | `ZYNCBASE_DATA_DIR` | `data/<name>` | Persistent ZyncBase data. |
 | `ZYNCBASE_SERVER_BIN` | `zig-out/bin/zyncbase` or `zyncbase` in `PATH` | ZyncBase executable. |
-| `ZYNCBASE_JWT_SECRET` | random per start | Stable JWT signing secret when set. |
+| `ZYNCBASE_JWT_SECRET` | random per start | Stable JWT signing secret when set. At least 32 bytes. |
 | `ZYNCBASE_URL` | unset | Connect to an external ZyncBase instead of spawning one. |
 | `ZYNCBASE_QUIET` | unset | `1` silences the child process. |
 | `TLS_CERT`, `TLS_KEY` | unset | Enable TLS for both listeners. Set both. |

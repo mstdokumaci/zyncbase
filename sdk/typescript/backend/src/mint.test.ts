@@ -67,6 +67,12 @@ describe("mintToken", () => {
 
 	test("rejects invalid input", () => {
 		expect(() => mintToken({ secret: "", sub: "user-1" })).toThrow();
+		expect(() => mintToken({ secret: "x".repeat(31), sub: "user-1" })).toThrow(
+			"at least 32 bytes",
+		);
+		expect(() =>
+			mintToken({ secret: "x".repeat(32), sub: "user-1" }),
+		).not.toThrow();
 		expect(() => mintToken({ secret: SECRET, sub: "" })).toThrow();
 		expect(() =>
 			mintToken({ secret: SECRET, sub: "user-1", ttlSeconds: 0 }),

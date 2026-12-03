@@ -132,9 +132,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # One job publishes all three packages in a deterministic order. The
-  # version check above guarantees they share the tag. If NPM_TOKEN is set,
-  # stable releases are staged under `next` and promoted to `latest` only
-  # after all three publish; otherwise they go straight to `latest`.
+  # version check above guarantees they share the tag. Every release is
+  # staged under `next`; stable releases are promoted to `latest` only after
+  # all three publish. Both steps use OIDC, so no npm token is stored.
   publish:
     name: Publish npm packages
     needs: release
@@ -150,6 +150,10 @@ jobs:
         with:
           node-version: 24.x
           registry-url: "https://registry.npmjs.org"
+
+      # OIDC dist-tag changes need npm 11.21.0+; don't rely on the bundled npm.
+      - name: Pin npm
+        run: npm install -g npm@11.21.0 && npm --version
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -177,26 +181,17 @@ jobs:
         run: bun packages/zyncbase/scripts/checksums.mjs artifacts
 
       - name: Publish and verify npm packages
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           version=$(bun -p "require('./sdk/typescript/client/package.json').version")
 
-          if [[ "$version" == *-* ]]; then
-            stage_tag=next
-            promote=false
-          elif [[ -n "${NPM_TOKEN:-}" ]]; then
-            stage_tag=next
-            promote=true
-          else
-            stage_tag=latest
-            promote=false
-          fi
+          stage_tag=next
+          promote=true
+          if [[ "$version" == *-* ]]; then promote=false; fi
 
-          # Trusted publishing requires the package to exist on npm. The first
-          # publish of @zyncbase/backend is a manual prerequisite.
+          # Trusted publishing requires the package to exist on npm, so fail
+          # early if a newly added package was never published manually.
           for pkg in @zyncbase/client @zyncbase/backend zyncbase; do
             if ! npm view "$pkg" version >/dev/null 2>&1; then
               echo "$pkg has never been published; publish it manually first"
@@ -218,10 +213,23 @@ jobs:
           publish_package @zyncbase/backend sdk/typescript/backend
           publish_package zyncbase packages/zyncbase
 
+          # Promotion runs only after all three publishes succeed. Re-running
+          # the job skips published versions and re-applies these idempotent tags.
           if [[ "$promote" == true ]]; then
-            NODE_AUTH_TOKEN="$NPM_TOKEN" npm dist-tag add "@zyncbase/client@$version" latest
-            NODE_AUTH_TOKEN="$NPM_TOKEN" npm dist-tag add "@zyncbase/backend@$version" latest
-            NODE_AUTH_TOKEN="$NPM_TOKEN" npm dist-tag add "zyncbase@$version" latest
+            # A re-run of an old tag must not move `latest` backwards.
+            for pkg in @zyncbase/client @zyncbase/backend zyncbase; do
+              current=$(npm view "$pkg" dist-tags.latest)
+              if [[ "$current" != "$version" ]]; then
+                newest=$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)
+                if [[ "$newest" == "$current" ]]; then
+                  echo "$pkg latest=$current is newer than $version; refusing to promote"
+                  exit 1
+                fi
+              fi
+            done
+            npm dist-tag add "@zyncbase/client@$version" latest
+            npm dist-tag add "@zyncbase/backend@$version" latest
+            npm dist-tag add "zyncbase@$version" latest
           fi
 
           check_tag=latest
