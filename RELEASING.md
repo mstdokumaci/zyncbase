@@ -9,7 +9,7 @@ publishes `zyncbase`, `@zyncbase/client`, and `@zyncbase/backend` to npm with pr
 1. Bump all package versions with one command and commit:
 
    ```bash
-   bun run release:bump 0.3.3
+   bun run release:bump 0.4.0
    bun run release:check
    ```
 
@@ -20,8 +20,8 @@ publishes `zyncbase`, `@zyncbase/client`, and `@zyncbase/backend` to npm with pr
 2. Tag the bump commit and push:
 
    ```bash
-   git tag v0.3.3
-   git push origin HEAD v0.3.3
+   git tag v0.4.0
+   git push origin HEAD v0.4.0
    ```
 
 3. The workflow runs `verify → build → release → publish`.
@@ -29,7 +29,7 @@ publishes `zyncbase`, `@zyncbase/client`, and `@zyncbase/backend` to npm with pr
 Creating the release from the GitHub UI also works: publishing it creates the
 tag and triggers the workflow, which fills the empty release.
 
-Prerelease tags (anything containing `-`, e.g. `v0.3.3-rc.1`) create a GitHub
+Prerelease tags (anything containing `-`, e.g. `v0.4.0-rc.1`) create a GitHub
 pre-release and publish to npm's `next` dist-tag instead of `latest`.
 
 ## Rules
