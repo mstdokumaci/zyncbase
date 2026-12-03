@@ -190,8 +190,8 @@ jobs:
           promote=true
           if [[ "$version" == *-* ]]; then promote=false; fi
 
-          # Trusted publishing requires the package to exist on npm. The first
-          # publish of @zyncbase/backend is a manual prerequisite.
+          # Trusted publishing requires the package to exist on npm, so fail
+          # early if a newly added package was never published manually.
           for pkg in @zyncbase/client @zyncbase/backend zyncbase; do
             if ! npm view "$pkg" version >/dev/null 2>&1; then
               echo "$pkg has never been published; publish it manually first"

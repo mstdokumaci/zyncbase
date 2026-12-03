@@ -188,6 +188,22 @@ test "ReplayGuard: an idle guard clears both generations after two lifetimes" {
     try testing.expectEqual(@as(usize, 2), guard.generations[0].count() + guard.generations[1].count());
 }
 
+test "TicketExchange: init rejects a secret shorter than 32 bytes" {
+    // std.testing.allocator also proves the early return leaks nothing.
+    try testing.expectError(error.TicketSecretTooShort, TicketExchange.init(
+        testing.io,
+        std.testing.allocator,
+        "0123456789abcdef0123456789abcde", // 31 bytes
+        60,
+        null,
+        false,
+        null,
+        false,
+        &empty_claims_mapping,
+        &any_origin,
+    ));
+}
+
 test "TicketExchange: a ticket id that is not 32 hex digits is invalid" {
     const allocator = std.testing.allocator;
     const exchange = try TicketExchange.init(
