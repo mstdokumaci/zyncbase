@@ -379,6 +379,10 @@ function killProcess(child, signal) {
 
 /** CLI entry for `zyncbase dev`; the launcher passes the resolved binary. */
 export async function runDevCli(args, options = {}) {
+	if (args[0] === "--help" || args[0] === "-h") {
+		console.log(DEV_USAGE);
+		return;
+	}
 	const { flags, command } = parseDevArgs(args);
 	if (!flags.schema) throw new Error(`--schema is required\n\n${DEV_USAGE}`);
 	const runtime = await startZyncBase({

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { isSemver } from "./version.ts";
 
 const packages = [
 	["sdk/typescript/client/package.json", "@zyncbase/client"],
@@ -15,6 +16,12 @@ const loaded = packages.map(([path, name]) => {
 	const json = JSON.parse(readFileSync(path, "utf8"));
 	return { path, name, json };
 });
+
+for (const entry of loaded) {
+	if (typeof entry.json.version !== "string" || !isSemver(entry.json.version)) {
+		fail(`${entry.path} has invalid version ${String(entry.json.version)}`);
+	}
+}
 
 const versions = new Set(loaded.map((entry) => entry.json.version));
 if (versions.size !== 1) {
@@ -34,7 +41,9 @@ const tagIndex = process.argv.indexOf("--tag");
 const tag = tagIndex >= 0 ? process.argv[tagIndex + 1] : undefined;
 if (tag !== undefined) {
 	const expected = tag.startsWith("v") ? tag.slice(1) : tag;
-	if (version !== expected) {
+	if (!isSemver(expected)) {
+		fail(`tag ${tag} is not a valid SemVer version`);
+	} else if (version !== expected) {
 		fail(`tag ${tag} does not match package version ${version}`);
 	}
 }

@@ -64,6 +64,20 @@ export function requestPath(
 	return new URL(req.url ?? "/", base).pathname;
 }
 
+/** Browser-facing app URL; wildcard/loopback binds display as localhost. */
+export function appUrl(host: string, port: number, secure: boolean): string {
+	const wildcard = host === "0.0.0.0" || host === "::" || host === "[::]";
+	const loopback =
+		host === "localhost" ||
+		host === "127.0.0.1" ||
+		host === "::1" ||
+		host === "[::1]";
+	const name = wildcard || loopback ? "localhost" : host;
+	const urlHost =
+		name.includes(":") && !name.startsWith("[") ? `[${name}]` : name;
+	return `${secure ? "https" : "http"}://${urlHost}:${port}`;
+}
+
 /** Requests without an Origin are non-browser clients and are allowed. */
 export function isAllowedOrigin(
 	req: IncomingMessage,

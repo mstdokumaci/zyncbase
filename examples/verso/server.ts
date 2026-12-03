@@ -7,6 +7,7 @@ import { startYjsCompactor } from "@zyncbase/client/yjs/compactor";
 import * as Y from "yjs";
 import { startZyncBase } from "zyncbase/dev";
 import {
+	appUrl,
 	createAppServer,
 	databaseUrlFor,
 	isAllowedOrigin,
@@ -269,7 +270,7 @@ export async function startVersoServer(
 	return {
 		port: runtime.port,
 		databasePort: runtime.databasePort,
-		url: `${runtime.tls ? "https" : "http"}://localhost:${runtime.port}`,
+		url: appUrl(runtime.host, runtime.port, runtime.tls !== undefined),
 		client: appClient,
 		stop: shutdown,
 	};

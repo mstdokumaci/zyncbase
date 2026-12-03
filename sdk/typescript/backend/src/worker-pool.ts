@@ -129,6 +129,9 @@ export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 			return;
 		}
 		if (!(await canRetire(key, pending, worker, cutoff))) return;
+		if ((lastSeen.get(key) ?? 0) > cutoff || workers.get(key) !== pending) {
+			return;
+		}
 		workers.delete(key);
 		lastSeen.delete(key);
 		await retire(worker, key);

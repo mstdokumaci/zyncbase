@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { createActionWorkerPool, mintToken } from "@zyncbase/backend";
 import { startZyncBase } from "zyncbase/dev";
 import {
+	appUrl,
 	createAppServer,
 	databaseUrlFor,
 	isAllowedOrigin,
@@ -276,7 +277,7 @@ export async function startQuorumServer(
 	return {
 		port: runtime.port,
 		databasePort: runtime.databasePort,
-		url: `${runtime.tls ? "https" : "http"}://localhost:${runtime.port}`,
+		url: appUrl(runtime.host, runtime.port, runtime.tls !== undefined),
 		stop,
 	};
 }

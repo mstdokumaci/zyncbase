@@ -1,8 +1,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { isSemver } from "./version.ts";
 
 const version = process.argv[2];
-if (!version || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
-	console.error("Usage: bun run release:bump <major.minor.patch>");
+if (!version || !isSemver(version)) {
+	console.error("Usage: bun run release:bump <semver>");
 	process.exit(1);
 }
 

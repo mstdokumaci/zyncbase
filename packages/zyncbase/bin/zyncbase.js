@@ -155,9 +155,21 @@ function resolveDevBinary() {
 
 const command = process.argv[2];
 if (command === "dev") {
-	const binary = resolveDevBinary() ?? (await resolveBinary());
+	const args = process.argv.slice(3);
 	const { runDevCli } = await import("../lib/dev.js");
-	await runDevCli(process.argv.slice(3), { serverBin: binary });
+	try {
+		if (args[0] === "--help" || args[0] === "-h") {
+			await runDevCli(args);
+		} else {
+			const binary = resolveDevBinary() ?? (await resolveBinary());
+			await runDevCli(args, { serverBin: binary });
+		}
+	} catch (error) {
+		console.error(
+			`zyncbase dev: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		process.exitCode = 1;
+	}
 } else {
 	const binary = await resolveBinary();
 	run(binary);
