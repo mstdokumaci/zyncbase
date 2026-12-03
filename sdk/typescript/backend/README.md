@@ -1,4 +1,4 @@
-# @zyncbase/backend
+<h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-backend-card.svg" alt="ZyncBase - @zyncbase/backend" height="72"></h1>
 
 Server-side helpers for ZyncBase application backends. This package is
 Node/Bun-only; browser code imports `@zyncbase/client` instead.
