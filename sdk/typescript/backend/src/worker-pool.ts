@@ -117,9 +117,9 @@ export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 		key: K,
 		entry: PooledWorker,
 		cutoff: number,
+		generation: number,
 	): Promise<void> {
 		if ((lastSeen.get(key) ?? 0) > cutoff) return;
-		const generation = entry.generation;
 		const worker = await resolvePending(entry.pending, key);
 		if (!worker) {
 			if (workers.get(key) === entry) {
@@ -144,8 +144,11 @@ export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 	async function sweep(): Promise<void> {
 		if (stopping) return;
 		const cutoff = Date.now() - idleMs;
-		for (const [key, entry] of [...workers]) {
-			await retireIdle(key, entry, cutoff);
+		const snapshot = [...workers].map(
+			([key, entry]) => [key, entry, entry.generation] as const,
+		);
+		for (const [key, entry, generation] of snapshot) {
+			await retireIdle(key, entry, cutoff, generation);
 		}
 	}
 

@@ -31,16 +31,20 @@ function parseOrigins(value) {
 		.filter((entry) => entry.length > 0);
 }
 
-function readOrigins(value, port, scheme = "http") {
-	const origins = parseOrigins(value);
-	if (origins.length === 0) return [`${scheme}://localhost:${port}`];
+function validateOrigins(origins) {
 	for (const origin of origins) {
 		const url = new URL(origin);
 		if (url.protocol !== "http:" && url.protocol !== "https:") {
 			throw new Error(`ORIGINS entry must be http(s): ${origin}`);
 		}
 	}
-	return origins;
+	return [...origins];
+}
+
+function readOrigins(value, port, scheme = "http") {
+	const origins = parseOrigins(value);
+	if (origins.length === 0) return [`${scheme}://localhost:${port}`];
+	return validateOrigins(origins);
 }
 
 function readTls(options) {
@@ -120,9 +124,9 @@ function resolveRuntimeSettings(options) {
 	const port = portValue(options.port ?? env("PORT"), 8080, "PORT");
 	const host = options.host ?? env("HOST") ?? "127.0.0.1";
 	const tls = readTls(options);
-	const origins =
-		options.origins ??
-		readOrigins(env("ORIGINS"), port, tls ? "https" : "http");
+	const origins = options.origins
+		? validateOrigins(options.origins)
+		: readOrigins(env("ORIGINS"), port, tls ? "https" : "http");
 	const databasePort = portValue(
 		options.databasePort ?? env("ZYNCBASE_PORT"),
 		3001,
