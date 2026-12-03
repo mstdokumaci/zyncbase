@@ -1,5 +1,6 @@
 const std = @import("std");
 
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 const schema_helpers = @import("../schema/test_helpers.zig");
 const ConfigLoader = @import("loader.zig").ConfigLoader;
 const Config = @import("state.zig").Config;
@@ -22,10 +23,17 @@ fn writeConfigWithSchema(
     return temp_file_path;
 }
 
+/// Loads without logging: the test runner fails any test that logs an error.
 fn loadConfig(allocator: std.mem.Allocator, path: []const u8) !Config {
+    var diag = Diagnostics.init(allocator);
+    defer diag.deinit();
+    return loadConfigDiag(allocator, path, &diag);
+}
+
+fn loadConfigDiag(allocator: std.mem.Allocator, path: []const u8, diag: *Diagnostics) !Config {
     var environ = try std.testing.environ.createMap(allocator);
     defer environ.deinit();
-    return ConfigLoader.load(std.testing.io, &environ, allocator, path);
+    return ConfigLoader.loadWithDiagnostics(std.testing.io, &environ, allocator, path, diag);
 }
 
 test "ConfigLoader loads defaults when file not found" {
@@ -840,28 +848,29 @@ test "config: max query response size defaults to 8 MiB and is overridable" {
     }
 }
 
-// Logging configuration properties
-// Invariant: Missing schema file falls back to the implicit users-only schema.
-test "config: missing schema file is allowed" {
+// Invariant: a missing default schema falls back to the implicit users-only
+// schema, but a schema path the config names must exist.
+test "config: missing schema file is allowed only when not configured" {
     const allocator = std.heap.smp_allocator;
 
     var context = try schema_helpers.TestContext.init(allocator, "config-missing-schema");
     defer context.deinit();
 
-    const temp_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-config-missing-schema.json" });
-    defer allocator.free(temp_file_path);
+    const default_path = try std.fs.path.join(allocator, &.{ context.test_dir, "default-schema.json" });
+    defer allocator.free(default_path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = default_path, .data = "{}" });
+    var defaulted = try loadConfig(allocator, default_path);
+    defer defaulted.deinit();
+    try std.testing.expectEqualStrings("./schema.json", defaulted.schema_file);
+    try std.testing.expect(!defaulted.schema_file_explicit);
 
-    const config_content =
-        \\{
-        \\  "schema": "/nonexistent/schema.json"
-        \\}
-    ;
-
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = temp_file_path, .data = config_content });
-    var config = try loadConfig(allocator, temp_file_path);
-    defer config.deinit();
-    try std.testing.expectEqualStrings("/nonexistent/schema.json", config.schema_file);
-    try std.testing.expect(config.schema_content == null);
+    const explicit_path = try std.fs.path.join(allocator, &.{ context.test_dir, "explicit-schema.json" });
+    defer allocator.free(explicit_path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = explicit_path, .data = "{\"schema\": \"/nonexistent/schema.json\"}" });
+    var diag = Diagnostics.init(allocator);
+    defer diag.deinit();
+    try std.testing.expectError(error.SchemaFileNotFound, loadConfigDiag(allocator, explicit_path, &diag));
+    try std.testing.expectEqualStrings("schema file \"/nonexistent/schema.json\" not found", diag.items()[0]);
 }
 
 test "config: file existence validation - auth rules file not found" {
@@ -1166,4 +1175,75 @@ test "config: inline schemas default to ./migrations" {
     const dir = try config.migrationsDir(allocator);
     defer allocator.free(dir);
     try std.testing.expectEqualStrings("./migrations", dir);
+}
+
+test "config: errors name the offending key or value" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-diagnostics");
+    defer context.deinit();
+
+    const cases = [_]struct { content: []const u8, expected: anyerror, line: []const u8 }{
+        .{ .content = "{\"servr\": {}}", .expected = error.UnknownConfigKey, .line = "unknown key \"servr\"" },
+        .{ .content = "{\"security\": {\"allowedOrign\": []}}", .expected = error.UnknownConfigKey, .line = "unknown key \"allowedOrign\"" },
+        .{ .content = "{\"server\": {\"port\": \"3000\"}}", .expected = error.TypeMismatch, .line = "\"port\" must be an integer" },
+        .{ .content = "{\"server\": {\"port\": 70000}}", .expected = error.InvalidPort, .line = "\"port\" must be between 1 and 65535, got 70000" },
+        .{ .content = "{\"logging\": {\"level\": \"verbose\"}}", .expected = error.InvalidLogLevel, .line = "unknown log level \"verbose\"; use debug, info, warn, or error" },
+        .{ .content = "{\"security\": {\"allowedOrigins\": [\"example.com\"]}}", .expected = error.InvalidAllowedOrigin, .line = "invalid origin \"example.com\"; use an exact origin like \"https://app.example.com\"" },
+        .{ .content = "{\"authentication\": {\"session\": {\"claims\": {\"uid\": \"userId\"}}}}", .expected = error.ReservedSessionClaim, .line = "claim \"uid\" cannot map to the built-in \"$session.userId\"" },
+        .{ .content = "{\"performance\": {\"batchSize\": 0}}", .expected = error.InvalidBatchSize, .line = "\"batchSize\" must be greater than 0" },
+        .{ .content = "{\n  \"server\": {\n    \"port\": 3000,\n  }\n}", .expected = error.SyntaxError, .line = ":4:3: invalid JSON" },
+    };
+
+    for (cases, 0..) |case, i| {
+        const name = try std.fmt.allocPrint(allocator, "case-{d}.json", .{i});
+        defer allocator.free(name);
+        const path = try std.fs.path.join(allocator, &.{ context.test_dir, name });
+        defer allocator.free(path);
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = case.content });
+
+        var diag = Diagnostics.init(allocator);
+        defer diag.deinit();
+        try std.testing.expectError(case.expected, loadConfigDiag(allocator, path, &diag));
+        try std.testing.expectEqual(@as(usize, 1), diag.items().len);
+        try std.testing.expectEqualStrings(case.line, diag.items()[0]);
+    }
+}
+
+test "config: a short JWT secret is reported without its value" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-secret-diagnostics");
+    defer context.deinit();
+
+    const path = try std.fs.path.join(allocator, &.{ context.test_dir, "short-secret.json" });
+    defer allocator.free(path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{
+        .sub_path = path,
+        .data = "{\"authentication\": {\"jwt\": {\"secret\": \"sixty-four-bytes-is-what-hs512-needs\", \"algorithm\": \"HS512\"}}}",
+    });
+
+    var diag = Diagnostics.init(allocator);
+    defer diag.deinit();
+    try std.testing.expectError(error.JwtSecretTooShort, loadConfigDiag(allocator, path, &diag));
+    try std.testing.expectEqualStrings("authentication.jwt.secret must be at least 64 bytes for HS512", diag.items()[0]);
+    try std.testing.expect(std.mem.indexOf(u8, diag.items()[0], "sixty-four") == null);
+}
+
+test "config: an invalid config does not create the data directory" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-no-side-effects");
+    defer context.deinit();
+
+    const data_dir = try std.fs.path.join(allocator, &.{ context.test_dir, "never-created" });
+    defer allocator.free(data_dir);
+    const content = try std.fmt.allocPrint(allocator, "{{\"dataDir\": \"{s}\", \"performance\": {{\"batchSize\": 0}}}}", .{data_dir});
+    defer allocator.free(content);
+    const path = try std.fs.path.join(allocator, &.{ context.test_dir, "invalid.json" });
+    defer allocator.free(path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = content });
+
+    try std.testing.expectError(error.InvalidBatchSize, loadConfig(allocator, path));
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(std.testing.io, data_dir, .{}));
 }

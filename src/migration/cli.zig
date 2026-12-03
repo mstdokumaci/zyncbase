@@ -25,7 +25,7 @@ const Config = @import("../config/state.zig").Config;
 const DataLock = @import("../data_lock.zig").DataLock;
 const Schema = @import("../schema/types.zig").Schema;
 const Version = @import("../schema/version.zig").Version;
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const Writer = std.Io.Writer;
 const Allocator = std.mem.Allocator;

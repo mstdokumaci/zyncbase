@@ -8,6 +8,7 @@ const schema_parse = @import("../schema/parse.zig");
 const schema_system = @import("../schema/system.zig");
 const schema_types = @import("../schema/types.zig");
 const Config = @import("../config/state.zig").Config;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const Allocator = std.mem.Allocator;
 
@@ -44,7 +45,12 @@ pub fn load(io: std.Io, allocator: Allocator, config: *const Config) !Loaded {
         break :blk owned.?;
     };
 
-    var schema = try schema_parse.initFromJson(allocator, json_text);
+    var diag = Diagnostics.init(allocator);
+    defer diag.deinit();
+    var schema = schema_parse.initFromJsonWithDiagnostics(allocator, json_text, &diag) catch |err| {
+        diag.logFor(if (config.schema_content != null) "inline schema" else config.schema_file, err);
+        return err;
+    };
     errdefer schema.deinit();
     return .{ .schema = schema, .identity = try canonical.Identity.init(allocator, json_text) };
 }

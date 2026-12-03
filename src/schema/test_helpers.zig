@@ -12,7 +12,7 @@ const schema_index = @import("index.zig");
 const schema_parse = @import("parse.zig");
 const schema_types = @import("types.zig");
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
-const Diagnostics = @import("../migration/diagnostics.zig").Diagnostics;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 const StorageEngine = @import("../storage_engine.zig").StorageEngine;
 const ChangeQueue = @import("../subscription/change_queue.zig").ChangeQueue;
 
