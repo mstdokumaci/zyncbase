@@ -46,12 +46,8 @@ pub const TicketExchange = struct {
 
         var secret_key: [32]u8 = undefined;
         if (ticket_secret_opt) |secret| {
-            if (secret.len >= 32) {
-                @memcpy(secret_key[0..32], secret[0..32]);
-            } else {
-                @memset(&secret_key, 0);
-                @memcpy(secret_key[0..secret.len], secret);
-            }
+            if (secret.len < 32) return error.TicketSecretTooShort;
+            @memcpy(secret_key[0..32], secret[0..32]);
         } else {
             try io.randomSecure(&secret_key);
         }

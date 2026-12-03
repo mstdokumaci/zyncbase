@@ -12,6 +12,10 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./yjs": {
+			"types": "./dist/yjs/index.d.ts",
+			"import": "./dist/yjs/index.js"
 		}
 	},
 	"keywords": [
@@ -19,7 +23,8 @@
 		"backend",
 		"worker",
 		"actions",
-		"jwt"
+		"jwt",
+		"yjs"
 	],
 	"repository": {
 		"type": "git",
@@ -29,15 +34,22 @@
 		"access": "public"
 	},
 	"scripts": {
-		"build": "rm -rf dist && bun build src/index.ts --outdir dist --format esm --target node --external @zyncbase/client && tsc --emitDeclarationOnly --outDir dist"
+		"build": "rm -rf dist && bun build --root src src/index.ts src/yjs/index.ts --outdir dist --format esm --target node --external @zyncbase/client --external '@zyncbase/client/*' --external yjs && tsc --emitDeclarationOnly --outDir dist"
 	},
 	"dependencies": {},
 	"peerDependencies": {
-		"@zyncbase/client": "^0.4.0"
+		"@zyncbase/client": "^0.4.0",
+		"yjs": "^13.6.0"
+	},
+	"peerDependenciesMeta": {
+		"yjs": {
+			"optional": true
+		}
 	},
 	"devDependencies": {
 		"@types/bun": "^1.3.11",
 		"@zyncbase/client": "workspace:*",
-		"typescript": "^5.0.0"
+		"typescript": "^5.0.0",
+		"yjs": "^13.6.0"
 	}
 }

@@ -1,5 +1,4 @@
-import type { ZyncBaseClient } from "../../client.js";
-import type { SchemaLike } from "../../types.js";
+import type { SchemaLike, ZyncBaseClient } from "@zyncbase/client";
 import { YjsCompactor, type YjsCompactorOptions } from "./worker.js";
 
 export type {

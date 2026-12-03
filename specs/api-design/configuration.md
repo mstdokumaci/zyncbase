@@ -139,7 +139,7 @@ ZyncBase validates external identity material and issues short-lived tickets for
 
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
-| `authentication.jwt.secret` | string | omitted | Shared signing secret for HMAC JWTs. |
+| `authentication.jwt.secret` | string | omitted | Shared signing secret for HMAC JWTs. Must be at least as long as the hash output (RFC 7518 §3.2): 32 bytes for `HS256` and non-HMAC algorithms, 48 for `HS384`, 64 for `HS512`. A shorter secret fails startup with `JwtSecretTooShort`. |
 | `authentication.jwt.jwksUrl` | string | omitted | JWKS endpoint for public-key JWT verification. |
 | `authentication.jwt.algorithm` | string | `"HS256"` | Expected JWT signing algorithm. The token's algorithm must match this value. |
 | `authentication.jwt.issuer` | string | omitted | If set, the JWT `iss` claim must match. |
@@ -152,7 +152,7 @@ Provide `secret` for HMAC verification or `jwksUrl` for public-key verification.
 
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
-| `authentication.ticket.secret` | string | omitted | Secret used to sign ZyncBase tickets. If omitted, the server generates one at startup; a restart then invalidates outstanding tickets. |
+| `authentication.ticket.secret` | string | omitted | Secret used to sign ZyncBase tickets with HMAC-SHA256. Must be at least 32 bytes; a shorter secret fails startup with `TicketSecretTooShort`. If omitted, the server generates one at startup; a restart then invalidates outstanding tickets. |
 | `authentication.ticket.ttlSeconds` | integer | `60` | Must be greater than zero. Tickets should be short-lived because they are sent during WebSocket establishment. |
 
 ### Session Claims
@@ -216,8 +216,8 @@ Anonymous subjects use the same identity and authorization flow as authenticated
 The server substitutes `${NAME}` in strings in `zyncbase-config.json` using the process environment before parsing the JSON. If a variable is unset, its `${NAME}` text remains unchanged. The server does not load `.env` files; provide variables through the shell, service manager, or deployment environment.
 
 ```sh
-export JWT_SECRET='your-secret-key'
-export TICKET_SECRET='your-ticket-signing-secret'
+export JWT_SECRET="$(openssl rand -hex 32)"     # 64 characters; HS256 needs at least 32 bytes
+export TICKET_SECRET="$(openssl rand -hex 32)"
 ```
 
 ```json

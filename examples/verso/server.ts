@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { mintToken } from "@zyncbase/backend";
+import { startYjsCompactor } from "@zyncbase/backend/yjs";
 import { createClient } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
-import { startYjsCompactor } from "@zyncbase/client/yjs/compactor";
 import * as Y from "yjs";
 import { startZyncBase } from "zyncbase/dev";
 import {

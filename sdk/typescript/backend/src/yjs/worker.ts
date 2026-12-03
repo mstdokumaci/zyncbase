@@ -1,19 +1,18 @@
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: the compactor is a linear scan/commit/cleanup state machine with explicit guards.
 
-import * as Y from "yjs";
-
-import type { ZyncBaseClient } from "../../client.js";
-import { ErrorCodes, ZyncBaseError } from "../../errors.js";
-import type {
-	BatchOperation,
-	CollectionsOf,
-	JsonValue,
-	QueryOptions,
-	SchemaLike,
-	SortClause,
-	Store,
-} from "../../types.js";
-import { generateUUIDv7 } from "../../uuid.js";
+import {
+	type BatchOperation,
+	type CollectionsOf,
+	ErrorCodes,
+	generateUUIDv7,
+	type JsonValue,
+	type QueryOptions,
+	type SchemaLike,
+	type SortClause,
+	type Store,
+	type ZyncBaseClient,
+	ZyncBaseError,
+} from "@zyncbase/client";
 import {
 	ChunkAssembler,
 	chunkPayload,
@@ -21,7 +20,8 @@ import {
 	YJS_DOCUMENTS_COLLECTION,
 	YJS_SNAPSHOTS_COLLECTION,
 	YJS_UPDATES_COLLECTION,
-} from "../storage.js";
+} from "@zyncbase/client/yjs";
+import * as Y from "yjs";
 
 export type YjsCompactorPhase =
 	| "pass"

@@ -65,7 +65,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 			storage: { synchronous: "full" },
 			authentication: {
 				anonymous: { enabled: true },
-				ticket: { secret: "e2e-test-ticket-secret-32bytes!" },
+				ticket: { secret: "e2e-test-ticket-secret-32-bytes!" },
 			},
 		}),
 	);

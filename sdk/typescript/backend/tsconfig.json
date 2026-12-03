@@ -14,7 +14,8 @@
 		"skipLibCheck": true,
 		"baseUrl": "../..",
 		"paths": {
-			"@zyncbase/client": ["sdk/typescript/client/src/index.ts"]
+			"@zyncbase/client": ["sdk/typescript/client/src/index.ts"],
+			"@zyncbase/client/yjs": ["sdk/typescript/client/src/yjs/index.ts"]
 		}
 	},
 	"include": ["src/**/*"],
