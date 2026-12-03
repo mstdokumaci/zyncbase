@@ -270,7 +270,12 @@ export async function startVersoServer(
 	return {
 		port: runtime.port,
 		databasePort: runtime.databasePort,
-		url: appUrl(runtime.host, runtime.port, runtime.tls !== undefined),
+		url: appUrl(
+			runtime.host,
+			runtime.port,
+			runtime.tls !== undefined,
+			runtime.origins,
+		),
 		client: appClient,
 		stop: shutdown,
 	};

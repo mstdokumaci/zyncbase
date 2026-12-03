@@ -65,7 +65,24 @@ export function requestPath(
 }
 
 /** Browser-facing app URL; wildcard/loopback binds display as localhost. */
-export function appUrl(host: string, port: number, secure: boolean): string {
+function effectivePort(url: URL): number {
+	if (url.port) return Number(url.port);
+	return url.protocol === "https:" ? 443 : 80;
+}
+
+/** Browser-facing app URL; explicit origins win over host normalization. */
+export function appUrl(
+	host: string,
+	port: number,
+	secure: boolean,
+	origins: readonly string[] = [],
+): string {
+	const scheme = secure ? "https:" : "http:";
+	const configured = origins
+		.map((origin) => new URL(origin))
+		.find((url) => url.protocol === scheme && effectivePort(url) === port);
+	if (configured) return configured.origin;
+
 	const wildcard = host === "0.0.0.0" || host === "::" || host === "[::]";
 	const loopback =
 		host === "localhost" ||
@@ -75,7 +92,7 @@ export function appUrl(host: string, port: number, secure: boolean): string {
 	const name = wildcard || loopback ? "localhost" : host;
 	const urlHost =
 		name.includes(":") && !name.startsWith("[") ? `[${name}]` : name;
-	return `${secure ? "https" : "http"}://${urlHost}:${port}`;
+	return `${scheme}//${urlHost}:${port}`;
 }
 
 /** Requests without an Origin are non-browser clients and are allowed. */

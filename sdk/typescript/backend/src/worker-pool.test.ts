@@ -156,6 +156,48 @@ describe("createActionWorkerPool", () => {
 		await pool.stop();
 	});
 
+	test("an acquire during canEvict preserves the worker with a frozen clock", async () => {
+		const workers: FakeWorker[] = [];
+		let releaseEviction: (() => void) | undefined;
+		let evictionStarted: (() => void) | undefined;
+		const started = new Promise<void>((resolveStarted) => {
+			evictionStarted = resolveStarted;
+		});
+		const gate = new Promise<void>((resolveGate) => {
+			releaseEviction = resolveGate;
+		});
+		const pool = createActionWorkerPool<string, FakeWorker>({
+			sweepIntervalMs: 0,
+			idleMs: 0,
+			start: async (key) => {
+				const worker = fakeWorker(key);
+				workers.push(worker);
+				return worker;
+			},
+			canEvict: async () => {
+				evictionStarted?.();
+				await gate;
+				return true;
+			},
+		});
+		const realNow = Date.now;
+		Date.now = () => 1_000;
+		try {
+			await pool.acquire("room:1");
+			const sweeping = pool.sweep();
+			await started;
+			await pool.acquire("room:1");
+			releaseEviction?.();
+			await sweeping;
+			expect(pool.size).toBe(1);
+			expect(workers[0]?.stopped).toBe(false);
+		} finally {
+			Date.now = realNow;
+			releaseEviction?.();
+			await pool.stop();
+		}
+	});
+
 	test("stop stops every worker and rejects new acquisitions", async () => {
 		const workers: FakeWorker[] = [];
 		const pool = createActionWorkerPool<string, FakeWorker>({

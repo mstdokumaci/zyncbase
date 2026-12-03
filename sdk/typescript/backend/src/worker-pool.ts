@@ -33,7 +33,11 @@ export interface ActionWorkerPool<K, W extends ActionWorkerHandle> {
 export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 	options: ActionWorkerPoolOptions<K, W>,
 ): ActionWorkerPool<K, W> {
-	const workers = new Map<K, Promise<W>>();
+	interface PooledWorker {
+		pending: Promise<W>;
+		generation: number;
+	}
+	const workers = new Map<K, PooledWorker>();
 	const lastSeen = new Map<K, number>();
 	const retiring = new Set<Promise<void>>();
 	const maxWorkers = options.maxWorkers ?? Number.POSITIVE_INFINITY;
@@ -64,19 +68,23 @@ export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 		if (stopping) throw new Error("Worker pool is stopped");
 		const existing = workers.get(key);
 		if (existing) {
+			existing.generation++;
 			lastSeen.set(key, Date.now());
-			return existing;
+			return existing.pending;
 		}
 		if (atCapacity()) {
 			throw new Error(`Worker pool limit reached (${maxWorkers})`);
 		}
 		lastSeen.set(key, Date.now());
-		const started = Promise.resolve().then(() => options.start(key));
-		workers.set(key, started);
+		const entry: PooledWorker = {
+			pending: Promise.resolve().then(() => options.start(key)),
+			generation: 1,
+		};
+		workers.set(key, entry);
 		try {
-			return await started;
+			return await entry.pending;
 		} catch (error) {
-			if (workers.get(key) === started) {
+			if (workers.get(key) === entry) {
 				workers.delete(key);
 				lastSeen.delete(key);
 			}
@@ -96,40 +104,36 @@ export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 		}
 	}
 
-	async function canRetire(
-		key: K,
-		pending: Promise<W>,
-		worker: W,
-		cutoff: number,
-	): Promise<boolean> {
-		if ((lastSeen.get(key) ?? 0) > cutoff) return false;
+	async function canRetire(key: K, worker: W): Promise<boolean> {
 		try {
-			if (options.canEvict && !(await options.canEvict(key, worker))) {
-				return false;
-			}
+			return !options.canEvict || (await options.canEvict(key, worker));
 		} catch (error) {
 			report(error, key);
 			return false;
 		}
-		return (lastSeen.get(key) ?? 0) <= cutoff && workers.get(key) === pending;
 	}
 
 	async function retireIdle(
 		key: K,
-		pending: Promise<W>,
+		entry: PooledWorker,
 		cutoff: number,
 	): Promise<void> {
 		if ((lastSeen.get(key) ?? 0) > cutoff) return;
-		const worker = await resolvePending(pending, key);
+		const generation = entry.generation;
+		const worker = await resolvePending(entry.pending, key);
 		if (!worker) {
-			if (workers.get(key) === pending) {
+			if (workers.get(key) === entry) {
 				workers.delete(key);
 				lastSeen.delete(key);
 			}
 			return;
 		}
-		if (!(await canRetire(key, pending, worker, cutoff))) return;
-		if ((lastSeen.get(key) ?? 0) > cutoff || workers.get(key) !== pending) {
+		if (!(await canRetire(key, worker))) return;
+		if (
+			entry.generation !== generation ||
+			workers.get(key) !== entry ||
+			(lastSeen.get(key) ?? 0) > cutoff
+		) {
 			return;
 		}
 		workers.delete(key);
@@ -140,8 +144,8 @@ export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 	async function sweep(): Promise<void> {
 		if (stopping) return;
 		const cutoff = Date.now() - idleMs;
-		for (const [key, pending] of [...workers]) {
-			await retireIdle(key, pending, cutoff);
+		for (const [key, entry] of [...workers]) {
+			await retireIdle(key, entry, cutoff);
 		}
 	}
 
@@ -156,7 +160,7 @@ export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 			await Promise.allSettled(
 				active.map(async ([key, entry]) => {
 					try {
-						const worker = await entry;
+						const worker = await entry.pending;
 						await worker.stop();
 					} catch (error) {
 						report(error, key);
