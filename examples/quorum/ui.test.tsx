@@ -3,12 +3,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { freePort, waitForHttp } from "../shared/test-helpers";
+import {
+	freePort,
+	isolatedRuntimeEnv,
+	waitForHttp,
+} from "../shared/test-helpers";
 
 setDefaultTimeout(120_000);
 
 const NativeWebSocket = globalThis.WebSocket;
 const NativeFetch = globalThis.fetch;
+const NativeAbortController = globalThis.AbortController;
+const NativeAbortSignal = globalThis.AbortSignal;
 
 const [APP_PORT, DATABASE_PORT] = await Promise.all([freePort(), freePort()]);
 const DATA_DIR = await mkdtemp(join(tmpdir(), "quorum-ui-"));
@@ -17,6 +23,8 @@ GlobalRegistrator.register({
 	url: `http://localhost:${APP_PORT}/`,
 });
 globalThis.WebSocket = NativeWebSocket;
+globalThis.AbortController = NativeAbortController;
+globalThis.AbortSignal = NativeAbortSignal;
 // Bun's native fetch does not resolve browser-relative URLs. The app uses
 // "/session" in the browser; resolve it to the test app server here.
 globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -37,12 +45,13 @@ let dev: Bun.Subprocess | undefined;
 beforeAll(async () => {
 	dev = Bun.spawn(["bun", "examples/quorum/dev.ts"], {
 		cwd: process.cwd(),
-		env: {
-			...process.env,
+		env: isolatedRuntimeEnv({
 			PORT: String(APP_PORT),
+			HOST: "127.0.0.1",
+			ORIGINS: `http://localhost:${APP_PORT}`,
 			ZYNCBASE_PORT: String(DATABASE_PORT),
 			ZYNCBASE_DATA_DIR: DATA_DIR,
-		},
+		}),
 		stdout: "ignore",
 		stderr: "ignore",
 	});

@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { createClient } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import * as Y from "yjs";
-import { decodeJwt, eventually, freePort } from "../shared/test-helpers";
+import {
+	clearInheritedRuntimeEnv,
+	decodeJwt,
+	eventually,
+	freePort,
+} from "../shared/test-helpers";
 import { cursorFromPresence, cursorToPresence } from "./editor/cursor-presence";
 import { assembleChanges } from "./history-data";
 import { startVersoServer } from "./server";
@@ -59,6 +64,8 @@ async function createPage(
 	]);
 	return id;
 }
+
+clearInheritedRuntimeEnv();
 
 const dataDir = await mkdtemp(join(tmpdir(), "verso-smoke-"));
 const appPort = await freePort();

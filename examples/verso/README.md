@@ -22,11 +22,14 @@ ORIGINS="http://localhost:8080,http://$LAN_IP:8080" \
 
 `HOST` is the bind address for both the app server and ZyncBase; it defaults
 to `127.0.0.1`, so nothing is exposed unless you ask. `ORIGINS` is an
-exact-match, comma-separated allowlist; it feeds both the app server's `Origin`
-check and ZyncBase's `allowedOrigins`. Two ports are exposed: the app on
-`8080` and ZyncBase on `3001`, so open `http://$LAN_IP:8080` and allow both
-through the firewall. Identity is claimed, so anyone who can reach the URL can
-edit every page.
+exact-match, comma-separated allowlist. The app server enforces exactly that
+list. ZyncBase also uses it for `allowedOrigins`, but its default
+`allowLocalhost` additionally accepts `localhost`, `127.0.0.1`, and `[::1]`
+origins on any port, even when they are absent from `ORIGINS`. The two
+listeners therefore enforce slightly different browser-origin policies. Two
+ports are exposed: the app on `8080` and ZyncBase on `3001`, so open
+`http://$LAN_IP:8080` and allow both through the firewall. Identity is claimed,
+so anyone who can reach the URL can edit every page.
 
 Runtime settings use the shared `PORT`, `HOST`, `ORIGINS`, and `ZYNCBASE_*`
 variables; see [the shared README](../shared/README.md).

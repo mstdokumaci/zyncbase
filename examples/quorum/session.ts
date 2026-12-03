@@ -114,6 +114,7 @@ interface SessionResponse {
 async function requestSession(
 	code: string,
 	connectionAttempt: number,
+	signal?: AbortSignal,
 ): Promise<SessionResponse> {
 	for (let retry = 0; retry < 2; retry++) {
 		const credential = storedCredential();
@@ -124,6 +125,7 @@ async function requestSession(
 				room: code,
 				...(credential ? { credential } : {}),
 			}),
+			signal,
 		});
 		if (response.status === 401 && credential) {
 			if (connectionAttempt === connectAttempts) forgetCredential();
@@ -149,7 +151,21 @@ async function requestSession(
 
 export async function connectRoom(code: string): Promise<AppClient> {
 	const connectionAttempt = ++connectAttempts;
-	const initial = await requestSession(code, connectionAttempt);
+	const deadline = Date.now() + 15_000;
+	const controller = new AbortController();
+	const abortTimer = setTimeout(() => controller.abort(), 15_000);
+	let initial: SessionResponse;
+	try {
+		initial = await requestSession(code, connectionAttempt, controller.signal);
+	} catch (error) {
+		if (controller.signal.aborted) {
+			throw new Error("The room took too long to connect");
+		}
+		throw error;
+	} finally {
+		clearTimeout(abortTimer);
+	}
+
 	let nextToken: string | undefined = initial.token;
 	const tokenProvider = async (): Promise<string> => {
 		if (nextToken) {
@@ -170,6 +186,11 @@ export async function connectRoom(code: string): Promise<AppClient> {
 		storeNamespace: roomNamespace(code),
 		presenceNamespace: roomNamespace(code),
 	});
+	const remaining = deadline - Date.now();
+	if (remaining <= 0) {
+		client.disconnect();
+		throw new Error("The room took too long to connect");
+	}
 	let timeout: ReturnType<typeof setTimeout> | undefined;
 	try {
 		await Promise.race([
@@ -177,7 +198,7 @@ export async function connectRoom(code: string): Promise<AppClient> {
 			new Promise<never>((_, reject) => {
 				timeout = setTimeout(
 					() => reject(new Error("The room took too long to connect")),
-					15_000,
+					remaining,
 				);
 			}),
 		]);

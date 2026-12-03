@@ -109,14 +109,50 @@ describe("createActionWorkerPool", () => {
 				return worker;
 			},
 		});
+		const realNow = Date.now;
+		let now = 1_000;
+		Date.now = () => now;
+		try {
+			await pool.acquire("room:1");
+			now += 15;
+			await pool.acquire("room:1");
+			now += 15; // original acquisition expired, refreshed one is fresh
+			await pool.sweep();
+			expect(pool.size).toBe(1);
+			expect(workers[0]?.stopped).toBe(false);
+		} finally {
+			Date.now = realNow;
+			await pool.stop();
+		}
+	});
+
+	test("retiring workers count against capacity until stop completes", async () => {
+		let releaseStop: (() => void) | undefined;
+		const workers: FakeWorker[] = [];
+		const pool = createActionWorkerPool<string, FakeWorker>({
+			sweepIntervalMs: 0,
+			idleMs: 0,
+			maxWorkers: 1,
+			start: async (key) => {
+				const worker = fakeWorker(key);
+				if (workers.length === 0) {
+					worker.stop = () =>
+						new Promise((resolveStop) => {
+							releaseStop = resolveStop;
+						});
+				}
+				workers.push(worker);
+				return worker;
+			},
+		});
 
 		await pool.acquire("room:1");
-		await tick(15);
-		await pool.acquire("room:1");
-		await tick(15);
-		await pool.sweep();
-		expect(pool.size).toBe(1);
-		expect(workers[0]?.stopped).toBe(false);
+		const sweeping = pool.sweep();
+		await tick();
+		await expect(pool.acquire("room:2")).rejects.toThrow("limit");
+		releaseStop?.();
+		await sweeping;
+		await pool.acquire("room:2");
 		await pool.stop();
 	});
 
@@ -132,7 +168,10 @@ describe("createActionWorkerPool", () => {
 		});
 
 		await Promise.all([pool.acquire("room:1"), pool.acquire("room:2")]);
-		await pool.stop();
+		const firstStop = pool.stop();
+		const secondStop = pool.stop();
+		expect(secondStop).toBe(firstStop);
+		await firstStop;
 		expect(workers.every((worker) => worker.stopped)).toBe(true);
 		await expect(pool.acquire("room:3")).rejects.toThrow("stopped");
 	});

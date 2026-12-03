@@ -11,7 +11,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
 	assetFileName,
 	assetUrl,
@@ -144,11 +144,21 @@ async function resolveBinary() {
 	return binary;
 }
 
+function resolveDevBinary() {
+	const configured =
+		process.env.ZYNCBASE_SERVER_BIN || process.env.ZYNCBASE_BINARY;
+	if (configured) return configured;
+	const repoBinary = resolve("zig-out/bin/zyncbase");
+	if (existsSync(repoBinary)) return repoBinary;
+	return undefined;
+}
+
 const command = process.argv[2];
-const binary = await resolveBinary();
 if (command === "dev") {
+	const binary = resolveDevBinary() ?? (await resolveBinary());
 	const { runDevCli } = await import("../lib/dev.js");
 	await runDevCli(process.argv.slice(3), { serverBin: binary });
 } else {
+	const binary = await resolveBinary();
 	run(binary);
 }

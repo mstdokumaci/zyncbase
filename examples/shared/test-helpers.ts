@@ -62,3 +62,29 @@ export function decodeJwt(token: string): Record<string, unknown> {
 		unknown
 	>;
 }
+
+const INHERITED_RUNTIME_ENV = [
+	"ZYNCBASE_URL",
+	"ZYNCBASE_JWT_SECRET",
+	"ZYNCBASE_HOST",
+	"ZYNCBASE_QUIET",
+	"ZYNCBASE_SERVER_BIN",
+	"TLS_CERT",
+	"TLS_KEY",
+	"ORIGINS",
+	"HOST",
+] as const;
+
+/** Removes runtime overrides inherited from the developer shell. */
+export function clearInheritedRuntimeEnv(): void {
+	for (const key of INHERITED_RUNTIME_ENV) delete process.env[key];
+}
+
+/** Builds a child environment with runtime overrides removed. */
+export function isolatedRuntimeEnv(
+	overrides: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+	const env: Record<string, string | undefined> = { ...process.env };
+	for (const key of INHERITED_RUNTIME_ENV) delete env[key];
+	return { ...env, ...overrides };
+}

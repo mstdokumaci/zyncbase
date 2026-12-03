@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient, type DocumentRowOf } from "@zyncbase/client";
-import { freePort } from "../shared/test-helpers";
+import { freePort, isolatedRuntimeEnv } from "../shared/test-helpers";
 import { buildBrowser } from "./build";
 import { startLocalEdge } from "./dev";
 import type { ZyncBaseActions, ZyncBaseSchema } from "./schema-types";
@@ -94,8 +94,7 @@ function spawnGame(reset: boolean, env: Record<string, string>) {
 	const handle = Bun.spawn(
 		["bun", join(import.meta.dir, "server.ts"), ...(reset ? ["--reset"] : [])],
 		{
-			env: {
-				...process.env,
+			env: isolatedRuntimeEnv({
 				GAME_DEPLOY: "0",
 				GAME_IDLE_WIPE_MS: "0",
 				GAME_ASSETS_DIR: assets,
@@ -110,7 +109,7 @@ function spawnGame(reset: boolean, env: Record<string, string>) {
 					: process.env.NODE_EXTRA_CA_CERTS,
 				ZYNCBASE_DATA_DIR: dataDir,
 				ORIGINS: origin,
-			},
+			}),
 			stdout: "pipe",
 			stderr: "pipe",
 			detached: true,

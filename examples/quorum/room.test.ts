@@ -10,7 +10,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@zyncbase/client";
-import { freePort } from "../shared/test-helpers";
+import { clearInheritedRuntimeEnv, freePort } from "../shared/test-helpers";
 import type {
 	ZyncBaseActions,
 	ZyncBasePresence,
@@ -20,6 +20,7 @@ import { startQuorumServer } from "./server";
 import { generateRoomCode, roomNamespace } from "./shared";
 
 setDefaultTimeout(120_000);
+clearInheritedRuntimeEnv();
 
 let server: Awaited<ReturnType<typeof startQuorumServer>>;
 let dataDir: string;

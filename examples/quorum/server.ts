@@ -35,6 +35,7 @@ export interface QuorumServerOptions {
 export interface QuorumServerHandle {
 	port: number;
 	databasePort: number;
+	url: string;
 	stop: () => Promise<void>;
 }
 
@@ -87,15 +88,20 @@ export async function startQuorumServer(
 	});
 	const assetsDir = options.assetsDir ?? join(import.meta.dir, "dist");
 
-	await mkdir(runtime.dataDir, { recursive: true });
-	const sessionKeyPath = join(runtime.dataDir, "session.key");
 	let sessionKey: Buffer;
 	try {
-		sessionKey = await readFile(sessionKeyPath);
-		if (sessionKey.length !== 32) throw new Error("invalid session key");
-	} catch {
-		sessionKey = randomBytes(32);
-		await writeFile(sessionKeyPath, sessionKey, { mode: 0o600 });
+		await mkdir(runtime.dataDir, { recursive: true });
+		const sessionKeyPath = join(runtime.dataDir, "session.key");
+		try {
+			sessionKey = await readFile(sessionKeyPath);
+			if (sessionKey.length !== 32) throw new Error("invalid session key");
+		} catch {
+			sessionKey = randomBytes(32);
+			await writeFile(sessionKeyPath, sessionKey, { mode: 0o600 });
+		}
+	} catch (error) {
+		await runtime.stop();
+		throw error;
 	}
 
 	function signCredential(subject: string): string {
@@ -147,6 +153,7 @@ export async function startQuorumServer(
 	});
 
 	let ready = true;
+	let runtimeStopping = false;
 	let logins = 0;
 	let loginWindow = Date.now();
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: request routing and session minting stay in one place.
@@ -229,14 +236,22 @@ export async function startQuorumServer(
 			}
 		}
 	}).catch(async (error) => {
+		runtimeStopping = true;
 		await runtime.stop();
 		throw error;
+	});
+
+	void runtime.exited.then((code) => {
+		if (runtimeStopping) return;
+		ready = false;
+		console.error(`Quorum ZyncBase exited with code ${code}`);
 	});
 
 	let stopped = false;
 	const stop = async () => {
 		if (stopped) return;
 		stopped = true;
+		runtimeStopping = true;
 		ready = false;
 		server.closeAllConnections();
 		if (server.listening) {
@@ -258,7 +273,12 @@ export async function startQuorumServer(
 		throw error;
 	}
 
-	return { port: runtime.port, databasePort: runtime.databasePort, stop };
+	return {
+		port: runtime.port,
+		databasePort: runtime.databasePort,
+		url: `${runtime.tls ? "https" : "http"}://localhost:${runtime.port}`,
+		stop,
+	};
 }
 
 if (import.meta.main) {

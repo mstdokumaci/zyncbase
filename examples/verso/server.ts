@@ -40,6 +40,7 @@ export interface VersoServerOptions {
 export interface VersoServerHandle {
 	port: number;
 	databasePort: number;
+	url: string;
 	client: AppClient;
 	stop: () => Promise<void>;
 }
@@ -133,27 +134,44 @@ export async function startVersoServer(
 			ttlSeconds: 86_400,
 		});
 
-	const client = createClient({
-		url: runtime.databaseUrl,
-		auth: { token: mint("service:compactor") },
-		storeNamespace: STORE_NAMESPACE,
-		presenceNamespace: STORE_NAMESPACE,
-		reconnect: false,
-		maxReconnectAttempts: 3,
-	}) as AppClient;
-	await client.connect();
-	await ensureWelcome(client);
+	let client: AppClient | undefined;
+	let compactor: ReturnType<typeof startYjsCompactor> | undefined;
+	try {
+		const connected = createClient({
+			url: runtime.databaseUrl,
+			auth: { token: mint("service:compactor") },
+			storeNamespace: STORE_NAMESPACE,
+			presenceNamespace: STORE_NAMESPACE,
+			reconnect: false,
+			maxReconnectAttempts: 3,
+		}) as AppClient;
+		client = connected;
+		await connected.connect();
+		await ensureWelcome(connected);
+		compactor = startYjsCompactor(connected, {
+			collections,
+			intervalMs: options.compactorIntervalMs ?? 20_000,
+			updateRetentionMs: 7 * 24 * 60 * 60_000,
+			snapshotRetentionMs: 60 * 60_000,
+			onError: (error, context) => {
+				if (!quiet) console.error("Verso compactor:", context.phase, error);
+			},
+		});
+	} catch (error) {
+		await compactor?.stop().catch(() => {});
+		client?.disconnect();
+		await runtime.stop();
+		throw error;
+	}
+	if (!client || !compactor) {
+		await runtime.stop();
+		throw new Error("Verso initialization failed");
+	}
+	const appClient = client;
+	const appCompactor = compactor;
 
-	const compactor = startYjsCompactor(client, {
-		collections,
-		intervalMs: options.compactorIntervalMs ?? 20_000,
-		updateRetentionMs: 7 * 24 * 60 * 60_000,
-		snapshotRetentionMs: 60 * 60_000,
-		onError: (error, context) => {
-			if (!quiet) console.error("Verso compactor:", context.phase, error);
-		},
-	});
-
+	let ready = true;
+	let runtimeStopping = false;
 	let logins = 0;
 	let loginWindow = Date.now();
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: request routing and session minting stay in one place.
@@ -167,9 +185,12 @@ export async function startVersoServer(
 			}
 			if (await serveStatic(res, path, assetsDir, ASSETS)) return;
 			if (path === "/health") {
-				return sendJson(res, 200, { ready: true, now: Date.now() });
+				return sendJson(res, ready ? 200 : 503, { ready, now: Date.now() });
 			}
 			if (path === "/session" && req.method === "POST") {
+				if (!ready) {
+					return sendJson(res, 503, { error: "Verso is restarting" });
+				}
 				if (Date.now() - loginWindow > 60_000) {
 					logins = 0;
 					loginWindow = Date.now();
@@ -206,18 +227,27 @@ export async function startVersoServer(
 			}
 		}
 	}).catch(async (error) => {
-		await compactor.stop().catch(() => {});
-		client.disconnect();
+		runtimeStopping = true;
+		await appCompactor.stop().catch(() => {});
+		appClient.disconnect();
 		await runtime.stop();
 		throw error;
+	});
+
+	void runtime.exited.then((code) => {
+		if (runtimeStopping) return;
+		ready = false;
+		console.error(`Verso ZyncBase exited with code ${code}`);
 	});
 
 	let stopping = false;
 	const shutdown = async () => {
 		if (stopping) return;
 		stopping = true;
-		await compactor.stop().catch(() => {});
-		client.disconnect();
+		runtimeStopping = true;
+		ready = false;
+		await appCompactor.stop().catch(() => {});
+		appClient.disconnect();
 		await new Promise<void>((resolveClose) =>
 			server.close(() => resolveClose()),
 		);
@@ -239,7 +269,8 @@ export async function startVersoServer(
 	return {
 		port: runtime.port,
 		databasePort: runtime.databasePort,
-		client,
+		url: `${runtime.tls ? "https" : "http"}://localhost:${runtime.port}`,
+		client: appClient,
 		stop: shutdown,
 	};
 }

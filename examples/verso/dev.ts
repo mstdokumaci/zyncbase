@@ -5,10 +5,19 @@ await buildBrowser();
 const handle = await startVersoServer({
 	reset: process.argv.includes("--reset"),
 });
-console.log(`Verso on http://localhost:${handle.port}`);
+console.log(`Verso on ${handle.url}`);
 
-const shutdown = () => {
-	void handle.stop().then(() => process.exit(0));
+let stopping: Promise<void> | undefined;
+const shutdown = (): Promise<void> => {
+	stopping ??= (async () => {
+		try {
+			await handle.stop();
+			process.exit(0);
+		} catch {
+			process.exit(1);
+		}
+	})();
+	return stopping;
 };
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown());

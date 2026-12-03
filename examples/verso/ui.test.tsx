@@ -3,7 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { freePort, waitForHttp } from "../shared/test-helpers";
+import {
+	freePort,
+	isolatedRuntimeEnv,
+	waitForHttp,
+} from "../shared/test-helpers";
 
 setDefaultTimeout(120_000);
 
@@ -33,12 +37,13 @@ let dev: Bun.Subprocess | undefined;
 beforeAll(async () => {
 	dev = Bun.spawn(["bun", "examples/verso/dev.ts"], {
 		cwd: process.cwd(),
-		env: {
-			...process.env,
+		env: isolatedRuntimeEnv({
 			PORT: String(APP_PORT),
+			HOST: "127.0.0.1",
+			ORIGINS: `http://localhost:${APP_PORT}`,
 			ZYNCBASE_PORT: String(DATABASE_PORT),
 			ZYNCBASE_DATA_DIR: DATA_DIR,
-		},
+		}),
 		stdout: "ignore",
 		stderr: "ignore",
 	});

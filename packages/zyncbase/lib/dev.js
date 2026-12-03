@@ -31,9 +31,9 @@ function parseOrigins(value) {
 		.filter((entry) => entry.length > 0);
 }
 
-function readOrigins(value, port) {
+function readOrigins(value, port, scheme = "http") {
 	const origins = parseOrigins(value);
-	if (origins.length === 0) return [`http://localhost:${port}`];
+	if (origins.length === 0) return [`${scheme}://localhost:${port}`];
 	for (const origin of origins) {
 		const url = new URL(origin);
 		if (url.protocol !== "http:" && url.protocol !== "https:") {
@@ -115,12 +115,14 @@ async function waitForPort(host, port, child, getSpawnError, timeoutMs) {
  * Starts a local ZyncBase process for an app backend. This is a development
  * helper; production runs the server binary or container directly.
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one startup path with explicit env and config branching.
-export async function startZyncBase(options) {
+function resolveRuntimeSettings(options) {
 	const name = options.name ?? "app";
 	const port = portValue(options.port ?? env("PORT"), 8080, "PORT");
 	const host = options.host ?? env("HOST") ?? "127.0.0.1";
-	const origins = options.origins ?? readOrigins(env("ORIGINS"), port);
+	const tls = readTls(options);
+	const origins =
+		options.origins ??
+		readOrigins(env("ORIGINS"), port, tls ? "https" : "http");
 	const databasePort = portValue(
 		options.databasePort ?? env("ZYNCBASE_PORT"),
 		3001,
@@ -135,36 +137,25 @@ export async function startZyncBase(options) {
 		env("ZYNCBASE_JWT_SECRET") ??
 		randomBytes(32).toString("hex");
 	const externalUrl = options.databaseUrl ?? env("ZYNCBASE_URL");
-	const tls = readTls(options);
 	const quiet = options.quiet ?? env("ZYNCBASE_QUIET") === "1";
+	return {
+		name,
+		port,
+		host,
+		tls,
+		origins,
+		databasePort,
+		databaseHost,
+		dataDir,
+		jwtSecret,
+		externalUrl,
+		quiet,
+	};
+}
 
-	if (externalUrl) {
-		const parsed = new URL(externalUrl);
-		const externalPort =
-			parsed.port.length > 0
-				? Number(parsed.port)
-				: parsed.protocol === "wss:"
-					? 443
-					: 80;
-		return {
-			host,
-			port,
-			origins,
-			dataDir,
-			databaseHost: parsed.hostname,
-			databasePort: externalPort,
-			databaseUrl: externalUrl,
-			jwtSecret,
-			tls,
-			config: {},
-			external: true,
-			exited: new Promise(() => {}),
-			stop: async () => {},
-		};
-	}
-
+function buildRuntimeConfig(settings, options) {
 	const security = {
-		allowedOrigins: origins,
+		allowedOrigins: settings.origins,
 		allowLocalhost: true,
 		...options.security,
 	};
@@ -176,89 +167,148 @@ export async function startZyncBase(options) {
 		options.authorization === undefined
 			? undefined
 			: resolve(options.authorization);
-	const tlsConfig = tls
-		? { certFile: resolve(tls.certFile), keyFile: resolve(tls.keyFile) }
+	const tlsConfig = settings.tls
+		? {
+				certFile: resolve(settings.tls.certFile),
+				keyFile: resolve(settings.tls.keyFile),
+			}
 		: undefined;
 	const config = {
 		server: {
-			host: databaseHost,
-			port: databasePort,
+			host: settings.databaseHost,
+			port: settings.databasePort,
 			idleTimeoutSeconds: options.idleTimeoutSeconds ?? 10,
 			...(tlsConfig ? { tls: tlsConfig } : {}),
 		},
-		dataDir,
+		dataDir: settings.dataDir,
 		schema,
 		...(authorization ? { authorization } : {}),
 		authentication: {
-			jwt: { secret: jwtSecret, algorithm: "HS256" },
+			jwt: { secret: settings.jwtSecret, algorithm: "HS256" },
 			session: { claims: options.claims ?? {} },
 		},
 		security,
 	};
 	const serverBin =
 		options.serverBin ?? env("ZYNCBASE_SERVER_BIN") ?? defaultServerBin();
-	const waitHost = connectHost(databaseHost);
-	const databaseUrl = tls
-		? `wss://${urlHost(tlsHost(origins, waitHost))}:${databasePort}/ws`
-		: `ws://${urlHost(waitHost)}:${databasePort}/ws`;
+	const waitHost = connectHost(settings.databaseHost);
+	const databaseUrl = settings.tls
+		? `wss://${urlHost(tlsHost(settings.origins, waitHost))}:${settings.databasePort}/ws`
+		: `ws://${urlHost(waitHost)}:${settings.databasePort}/ws`;
+	return { config, serverBin, waitHost, databaseUrl };
+}
 
-	if (options.reset) await rm(dataDir, { recursive: true, force: true });
-	await mkdir(dataDir, { recursive: true });
+function externalRuntime(settings) {
+	const parsed = new URL(settings.externalUrl);
+	const databasePort =
+		parsed.port.length > 0
+			? Number(parsed.port)
+			: parsed.protocol === "wss:"
+				? 443
+				: 80;
+	return {
+		host: settings.host,
+		port: settings.port,
+		origins: settings.origins,
+		dataDir: settings.dataDir,
+		databaseHost: parsed.hostname,
+		databasePort,
+		databaseUrl: settings.externalUrl,
+		jwtSecret: settings.jwtSecret,
+		tls: settings.tls,
+		config: {},
+		external: true,
+		exited: new Promise(() => {}),
+		stop: async () => {},
+	};
+}
+
+function createStop(child, exited, runtimeDir) {
+	return async () => {
+		if (child.exitCode === null) child.kill("SIGINT");
+		let killTimer;
+		const stopped = await Promise.race([
+			exited.then(() => true),
+			new Promise((resolveStop) => {
+				killTimer = setTimeout(() => resolveStop(false), 5_000);
+			}),
+		]);
+		clearTimeout(killTimer);
+		if (!stopped && child.exitCode === null) child.kill("SIGKILL");
+		await exited.catch(() => {});
+		await rm(runtimeDir, { recursive: true, force: true }).catch(() => {});
+	};
+}
+
+async function spawnRuntime(serverBin, config, quiet, name) {
 	const runtimeDir = await mkdtemp(
 		join(tmpdir(), `zyncbase-${name.replace(/[^a-z0-9-]+/gi, "-")}-`),
 	);
 	const configPath = join(runtimeDir, "config.json");
 	await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
-
-	let spawnError;
-	let child;
 	try {
-		child = spawn(serverBin, ["--config", configPath], {
+		const child = spawn(serverBin, ["--config", configPath], {
 			cwd: process.cwd(),
 			stdio: quiet ? "ignore" : "inherit",
 			detached: process.platform !== "win32",
 		});
-		child.once("error", (error) => {
-			spawnError = error;
-		});
+		return { child, runtimeDir };
 	} catch (error) {
 		await rm(runtimeDir, { recursive: true, force: true }).catch(() => {});
 		throw error;
 	}
+}
 
+export async function startZyncBase(options) {
+	const settings = resolveRuntimeSettings(options);
+	if (settings.externalUrl) return externalRuntime(settings);
+
+	const { config, serverBin, waitHost, databaseUrl } = buildRuntimeConfig(
+		settings,
+		options,
+	);
+	if (options.reset)
+		await rm(settings.dataDir, { recursive: true, force: true });
+	await mkdir(settings.dataDir, { recursive: true });
+	const { child, runtimeDir } = await spawnRuntime(
+		serverBin,
+		config,
+		settings.quiet,
+		settings.name,
+	);
+
+	let spawnError;
+	child.once("error", (error) => {
+		spawnError = error;
+	});
 	const exited = new Promise((resolveExit) => {
 		child.once("exit", (code) => resolveExit(code ?? 1));
 		child.once("error", () => resolveExit(1));
 	});
-
-	const stop = async () => {
-		if (child.exitCode === null) child.kill("SIGINT");
-		const stopped = await Promise.race([
-			exited.then(() => true),
-			sleep(5_000).then(() => false),
-		]);
-		if (!stopped && child.exitCode === null) child.kill("SIGKILL");
-		await exited.catch(() => {});
-		await rm(runtimeDir, { recursive: true, force: true }).catch(() => {});
-	};
-
+	const stop = createStop(child, exited, runtimeDir);
 	try {
-		await waitForPort(waitHost, databasePort, child, () => spawnError, 30_000);
+		await waitForPort(
+			waitHost,
+			settings.databasePort,
+			child,
+			() => spawnError,
+			30_000,
+		);
 	} catch (error) {
 		await stop().catch(() => {});
 		throw error;
 	}
 
 	return {
-		host,
-		port,
-		origins,
-		dataDir,
-		databaseHost,
-		databasePort,
+		host: settings.host,
+		port: settings.port,
+		origins: settings.origins,
+		dataDir: settings.dataDir,
+		databaseHost: settings.databaseHost,
+		databasePort: settings.databasePort,
 		databaseUrl,
-		jwtSecret,
-		tls,
+		jwtSecret: settings.jwtSecret,
+		tls: settings.tls,
 		config,
 		external: false,
 		exited,
@@ -316,6 +366,17 @@ function parseJsonFlag(value, name) {
 	}
 }
 
+function killProcess(child, signal) {
+	if (!child.pid) return;
+	if (process.platform !== "win32") {
+		try {
+			process.kill(-child.pid, signal);
+			return;
+		} catch {}
+	}
+	child.kill(signal);
+}
+
 /** CLI entry for `zyncbase dev`; the launcher passes the resolved binary. */
 export async function runDevCli(args, options = {}) {
 	const { flags, command } = parseDevArgs(args);
@@ -370,16 +431,20 @@ export async function runDevCli(args, options = {}) {
 		detached: process.platform !== "win32",
 	});
 
-	let stopping = false;
+	let shuttingDown = false;
+	let runtimeFailure = false;
 	const stop = (signal) => {
-		if (stopping) return;
-		stopping = true;
-		if (child.exitCode === null) child.kill(signal);
+		if (shuttingDown) return;
+		shuttingDown = true;
+		if (child.exitCode === null) killProcess(child, signal);
 	};
 	process.on("SIGINT", () => stop("SIGINT"));
 	process.on("SIGTERM", () => stop("SIGTERM"));
-	void runtime.exited.then(() => {
-		if (child.exitCode === null) child.kill("SIGINT");
+	void runtime.exited.then((code) => {
+		if (shuttingDown) return;
+		runtimeFailure = true;
+		if (child.exitCode === null) killProcess(child, "SIGINT");
+		if (code !== 0) console.error(`ZyncBase exited with code ${code}`);
 	});
 	child.on("error", (error) => {
 		console.error(
@@ -390,6 +455,7 @@ export async function runDevCli(args, options = {}) {
 		child.once("exit", (exitCode) => resolveExit(exitCode ?? 1));
 		child.once("error", () => resolveExit(1));
 	});
+	shuttingDown = true;
 	await runtime.stop();
-	process.exitCode = code;
+	process.exitCode = code === 0 && runtimeFailure ? 1 : code;
 }

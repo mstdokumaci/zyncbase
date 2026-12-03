@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@zyncbase/client";
-import { freePort } from "../shared/test-helpers";
+import { clearInheritedRuntimeEnv, freePort } from "../shared/test-helpers";
 import type {
 	ZyncBaseActions,
 	ZyncBasePresence,
@@ -35,6 +35,8 @@ function clientFor(port: number, room: string, token: string) {
 		presenceNamespace: roomNamespace(room),
 	});
 }
+
+clearInheritedRuntimeEnv();
 
 const dataDir = await mkdtemp(join(tmpdir(), "quorum-smoke-"));
 const [appPort, databasePort] = await Promise.all([freePort(), freePort()]);

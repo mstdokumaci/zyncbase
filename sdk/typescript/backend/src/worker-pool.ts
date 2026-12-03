@@ -35,85 +35,143 @@ export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 ): ActionWorkerPool<K, W> {
 	const workers = new Map<K, Promise<W>>();
 	const lastSeen = new Map<K, number>();
+	const retiring = new Set<Promise<void>>();
 	const maxWorkers = options.maxWorkers ?? Number.POSITIVE_INFINITY;
 	const idleMs = options.idleMs ?? 10 * 60_000;
 	let stopping = false;
+	let stopPromise: Promise<void> | undefined;
+	let timer: ReturnType<typeof setInterval> | undefined;
 
 	function report(error: unknown, key: K): void {
 		options.onError?.(error, key);
 	}
 
+	function atCapacity(): boolean {
+		return workers.size + retiring.size >= maxWorkers;
+	}
+
+	async function retire(worker: W, key: K): Promise<void> {
+		const stopped = worker.stop().catch((error) => report(error, key));
+		retiring.add(stopped);
+		try {
+			await stopped;
+		} finally {
+			retiring.delete(stopped);
+		}
+	}
+
 	async function acquire(key: K): Promise<W> {
 		if (stopping) throw new Error("Worker pool is stopped");
-		lastSeen.set(key, Date.now());
 		const existing = workers.get(key);
-		if (existing) return existing;
-		if (workers.size >= maxWorkers) {
+		if (existing) {
+			lastSeen.set(key, Date.now());
+			return existing;
+		}
+		if (atCapacity()) {
 			throw new Error(`Worker pool limit reached (${maxWorkers})`);
 		}
+		lastSeen.set(key, Date.now());
 		const started = Promise.resolve().then(() => options.start(key));
 		workers.set(key, started);
 		try {
 			return await started;
 		} catch (error) {
-			workers.delete(key);
-			lastSeen.delete(key);
+			if (workers.get(key) === started) {
+				workers.delete(key);
+				lastSeen.delete(key);
+			}
 			throw error;
 		}
 	}
 
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: explicit lifecycle guards keep the sweep readable.
-	async function sweep(): Promise<void> {
-		const cutoff = Date.now() - idleMs;
-		for (const [key, pending] of workers) {
-			if ((lastSeen.get(key) ?? 0) > cutoff) continue;
-			const worker = await pending.catch((error) => {
-				report(error, key);
-				return null;
-			});
-			if (!worker) {
-				workers.delete(key);
-				lastSeen.delete(key);
-				continue;
-			}
-			try {
-				if (options.canEvict && !(await options.canEvict(key, worker))) {
-					continue;
-				}
-			} catch (error) {
-				report(error, key);
-				continue;
-			}
-			// A concurrent acquire refreshed the timer or replaced the entry.
-			if ((lastSeen.get(key) ?? 0) > cutoff || workers.get(key) !== pending) {
-				continue;
-			}
-			workers.delete(key);
-			lastSeen.delete(key);
-			await worker.stop().catch((error) => report(error, key));
+	async function resolvePending(
+		pending: Promise<W>,
+		key: K,
+	): Promise<W | null> {
+		try {
+			return await pending;
+		} catch (error) {
+			report(error, key);
+			return null;
 		}
 	}
 
-	async function stop(): Promise<void> {
-		if (stopping) return;
-		stopping = true;
-		if (timer) clearInterval(timer);
-		const pending = [...workers.values()];
-		workers.clear();
-		lastSeen.clear();
-		await Promise.allSettled(
-			pending.map(async (entry) => {
-				const worker = await entry;
-				await worker.stop();
-			}),
-		);
+	async function canRetire(
+		key: K,
+		pending: Promise<W>,
+		worker: W,
+		cutoff: number,
+	): Promise<boolean> {
+		if ((lastSeen.get(key) ?? 0) > cutoff) return false;
+		try {
+			if (options.canEvict && !(await options.canEvict(key, worker))) {
+				return false;
+			}
+		} catch (error) {
+			report(error, key);
+			return false;
+		}
+		return (lastSeen.get(key) ?? 0) <= cutoff && workers.get(key) === pending;
 	}
 
-	const timer =
-		(options.sweepIntervalMs ?? 60_000) > 0
-			? setInterval(() => void sweep(), options.sweepIntervalMs ?? 60_000)
-			: undefined;
-	(timer as { unref?: () => void } | undefined)?.unref?.();
+	async function retireIdle(
+		key: K,
+		pending: Promise<W>,
+		cutoff: number,
+	): Promise<void> {
+		if ((lastSeen.get(key) ?? 0) > cutoff) return;
+		const worker = await resolvePending(pending, key);
+		if (!worker) {
+			if (workers.get(key) === pending) {
+				workers.delete(key);
+				lastSeen.delete(key);
+			}
+			return;
+		}
+		if (!(await canRetire(key, pending, worker, cutoff))) return;
+		workers.delete(key);
+		lastSeen.delete(key);
+		await retire(worker, key);
+	}
+
+	async function sweep(): Promise<void> {
+		if (stopping) return;
+		const cutoff = Date.now() - idleMs;
+		for (const [key, pending] of [...workers]) {
+			await retireIdle(key, pending, cutoff);
+		}
+	}
+
+	function stop(): Promise<void> {
+		if (stopPromise) return stopPromise;
+		stopping = true;
+		if (timer) clearInterval(timer);
+		const active = [...workers.entries()];
+		workers.clear();
+		lastSeen.clear();
+		stopPromise = (async () => {
+			await Promise.allSettled(
+				active.map(async ([key, entry]) => {
+					try {
+						const worker = await entry;
+						await worker.stop();
+					} catch (error) {
+						report(error, key);
+					}
+				}),
+			);
+			// A sweep may have started a stop after the snapshot above.
+			while (retiring.size > 0) {
+				await Promise.allSettled([...retiring]);
+			}
+		})();
+		return stopPromise;
+	}
+
+	if ((options.sweepIntervalMs ?? 60_000) > 0) {
+		timer = setInterval(() => void sweep(), options.sweepIntervalMs ?? 60_000);
+		(timer as { unref?: () => void }).unref?.();
+	}
 
 	return {
 		acquire,

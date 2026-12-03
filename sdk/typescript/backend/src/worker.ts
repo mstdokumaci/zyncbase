@@ -15,8 +15,7 @@ export type ActionWorkerHandler<A, K extends string> = [A] extends [never]
 	: (
 			ctx: ActionContext,
 			params: ActionParams<A, K>,
-			// biome-ignore lint/suspicious/noConfusingVoidType: async action handlers may return nothing.
-		) => ActionReturns<A, K> | Promise<ActionReturns<A, K>> | void;
+		) => ActionReturns<A, K> | Promise<ActionReturns<A, K>> | undefined;
 
 export type ActionWorkerHandlers<A> = {
 	[K in ActionName<A>]?: ActionWorkerHandler<A, K>;

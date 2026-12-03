@@ -131,11 +131,12 @@ import { createClient } from '@zyncbase/client';
 const server = createClient({
   url: 'ws://localhost:4000',
   auth: {
-    token: mintToken({
-      secret: process.env.ZYNCBASE_JWT_SECRET!,
-      sub: 'service:room:1',
-      claims: { role: 'service' },
-    }),
+    tokenProvider: () =>
+      mintToken({
+        secret: process.env.ZYNCBASE_JWT_SECRET!,
+        sub: 'service:room:1',
+        claims: { role: 'service' },
+      }),
   },
   storeNamespace: 'room:1',
   presenceNamespace: 'room:1:document:lobby',
