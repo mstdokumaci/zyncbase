@@ -556,11 +556,11 @@ function writeServerConfig(
 					session: {
 						claims: { role: "role", corr: "corr", tenant: "tenant" },
 					},
-					ticket: { secret: "e2e-test-ticket-secret-32bytes!" },
+					ticket: { secret: "e2e-test-ticket-secret-32-bytes!" },
 				}
 			: {
 					anonymous: { enabled: true },
-					ticket: { secret: "e2e-test-ticket-secret-32bytes!" },
+					ticket: { secret: "e2e-test-ticket-secret-32-bytes!" },
 				},
 	};
 	if (options.authPath) {

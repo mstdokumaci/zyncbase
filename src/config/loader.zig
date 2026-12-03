@@ -362,5 +362,23 @@ pub const ConfigLoader = struct {
         if (config.authentication.ticket_ttl_seconds == 0) {
             return error.InvalidTicketTtl;
         }
+
+        // RFC 7518 §3.2: an HMAC key must be at least as long as the hash output.
+        if (config.authentication.jwt_secret) |secret| {
+            if (secret.len < hmacMinKeyLen(config.authentication.jwt_algorithm)) {
+                return error.JwtSecretTooShort;
+            }
+        }
+
+        // Tickets are signed with HMAC-SHA256.
+        if (config.authentication.ticket_secret) |secret| {
+            if (secret.len < 32) return error.TicketSecretTooShort;
+        }
+    }
+
+    fn hmacMinKeyLen(algorithm: []const u8) usize {
+        if (std.mem.eql(u8, algorithm, "HS384")) return 48;
+        if (std.mem.eql(u8, algorithm, "HS512")) return 64;
+        return 32;
     }
 };

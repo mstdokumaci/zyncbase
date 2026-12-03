@@ -3,7 +3,7 @@
 import { createHmac } from "node:crypto";
 
 export interface MintTokenOptions {
-	/** Shared HMAC secret configured on the ZyncBase server. */
+	/** Shared HMAC secret configured on the ZyncBase server. At least 32 bytes. */
 	secret: string;
 	/** JWT subject. Mapped to `$session.userId` through `subjectClaim`. */
 	sub: string;
@@ -34,7 +34,10 @@ export function mintToken(options: MintTokenOptions): string {
 		issuer,
 		audience,
 	} = options;
-	if (secret.length === 0) throw new Error("mintToken: secret is required");
+	// RFC 7518 §3.2: an HS256 key must be at least 32 bytes. The server rejects shorter ones too.
+	if (Buffer.byteLength(secret) < 32) {
+		throw new Error("mintToken: secret must be at least 32 bytes");
+	}
 	if (sub.length === 0) throw new Error("mintToken: sub is required");
 	if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds <= 0) {
 		throw new Error("mintToken: ttlSeconds must be a positive integer");
