@@ -1,7 +1,7 @@
 const std = @import("std");
 
-const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 const read = @import("read.zig");
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 test "getString returns string and rejects non-string" {
     var p = try read.parseValue(std.heap.smp_allocator,

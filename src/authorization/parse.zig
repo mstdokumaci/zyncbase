@@ -11,9 +11,9 @@ const types = @import("types.zig");
 
 const Allocator = std.mem.Allocator;
 const Diagnostics = diagnostics.Diagnostics;
+const fail = diagnostics.fail;
 const ScalarValue = typed.ScalarValue;
 const Value = typed.Value;
-const fail = diagnostics.fail;
 
 /// `authentication.session.claims`: JWT claim name → `$session` variable name.
 pub const ClaimsMapping = std.StringHashMapUnmanaged([]const u8);
@@ -127,7 +127,10 @@ pub fn validateConfig(config: *const types.AuthConfig, schema: *const schema_typ
 
     for (config.store_rules) |rule| {
         if (rule.is_wildcard) {
-            for (schema.tables) |*table| try validateStoreRule(diag, rule, table, base);
+            for (schema.tables) |*table| validateStoreRule(diag, rule, table, base) catch |err| {
+                diagnostics.note(diag, "while checking wildcard store rule against table \"{s}\"", .{table.name});
+                return err;
+            };
         } else {
             const table = schema.table(rule.collection) orelse
                 return fail(diag, error.UnknownTable, "unknown table \"{s}\"", .{rule.collection});

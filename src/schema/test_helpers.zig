@@ -11,8 +11,8 @@ const field_path = @import("field_path.zig");
 const schema_index = @import("index.zig");
 const schema_parse = @import("parse.zig");
 const schema_types = @import("types.zig");
-const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
 const Diagnostics = @import("../diagnostics.zig").Diagnostics;
+const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
 const StorageEngine = @import("../storage_engine.zig").StorageEngine;
 const ChangeQueue = @import("../subscription/change_queue.zig").ChangeQueue;
 

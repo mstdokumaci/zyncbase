@@ -1,7 +1,11 @@
 const std = @import("std");
 
 const query_ast = @import("../query/ast.zig");
+const schema_parse = @import("../schema/parse.zig");
+const auth_parse = @import("parse.zig");
 const auth_helpers = @import("test_helpers.zig");
+const auth_types = @import("types.zig");
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const testing = std.testing;
 
@@ -155,12 +159,12 @@ const diagnostics_schema_json =
 ;
 
 /// Parses `json` against `diagnostics_schema_json` with the test claims mapped.
-fn parseWithDiagnostics(allocator: std.mem.Allocator, json: []const u8, diag: *@import("../diagnostics.zig").Diagnostics) !@import("types.zig").AuthConfig {
-    var schema = try @import("../schema/parse.zig").initFromJson(allocator, diagnostics_schema_json);
+fn parseWithDiagnostics(allocator: std.mem.Allocator, json: []const u8, diag: *Diagnostics) !auth_types.AuthConfig {
+    var schema = try schema_parse.initFromJson(allocator, diagnostics_schema_json);
     defer schema.deinit();
     var claims = try auth_helpers.testClaims(allocator);
     defer claims.deinit(allocator);
-    return @import("parse.zig").initFromJson(allocator, json, &schema, .{ .claims = &claims, .diag = diag });
+    return auth_parse.initFromJson(allocator, json, &schema, .{ .claims = &claims, .diag = diag });
 }
 
 fn rules(comptime namespaces: []const u8, comptime store: []const u8, comptime actions: []const u8) []const u8 {
@@ -170,7 +174,6 @@ fn rules(comptime namespaces: []const u8, comptime store: []const u8, comptime a
 const room = "{\"pattern\":\"room:{room_id}\",\"storeFilter\":true,\"presenceRead\":true,\"presenceWrite\":true}";
 
 test "AuthConfig errors name the offending rule target or variable" {
-    const Diagnostics = @import("../diagnostics.zig").Diagnostics;
     const allocator = std.testing.allocator;
 
     const cases = [_]struct { json: []const u8, expected: anyerror, line: []const u8 }{
@@ -282,7 +285,6 @@ test "AuthConfig errors name the offending rule target or variable" {
 }
 
 test "AuthConfig accepts variables that resolve" {
-    const Diagnostics = @import("../diagnostics.zig").Diagnostics;
     const allocator = std.testing.allocator;
 
     // Mapped claims, a capture from any pattern in store rules, schema fields
@@ -299,4 +301,26 @@ test "AuthConfig accepts variables that resolve" {
     var config = try parseWithDiagnostics(allocator, json, &diag);
     defer config.deinit();
     try testing.expectEqual(@as(usize, 0), diag.items().len);
+}
+
+test "wildcard store rule failures name the table" {
+    const allocator = std.testing.allocator;
+
+    // Only `tasks` lacks the field, so the failing table is unambiguous.
+    var schema = try schema_parse.initFromJson(allocator,
+        \\{"version":"1.0.0","store":{"users":{"fields":{"titel":{"type":"string"}}},"tasks":{"fields":{"title":{"type":"string"}}}}}
+    );
+    defer schema.deinit();
+
+    var claims = try auth_helpers.testClaims(allocator);
+    defer claims.deinit(allocator);
+
+    var diag = Diagnostics.init(allocator);
+    defer diag.deinit();
+
+    const json = rules(room, "{\"collection\":\"*\",\"read\":true,\"write\":{\"$value.titel\":{\"eq\":\"x\"}}}", "");
+    try testing.expectError(error.InvalidFieldName, auth_parse.initFromJson(allocator, json, &schema, .{ .claims = &claims, .diag = &diag }));
+    try testing.expectEqual(@as(usize, 2), diag.items().len);
+    try testing.expectEqualStrings("unknown field \"$value.titel\"", diag.items()[0]);
+    try testing.expectEqualStrings("while checking wildcard store rule against table \"tasks\"", diag.items()[1]);
 }

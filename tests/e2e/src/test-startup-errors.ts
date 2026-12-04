@@ -99,7 +99,10 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 
 	// Broken config JSON names the file, line, and column.
 	const badConfigPath = ctx.artifactPath("zyncbase-config-bad-json.json");
-	fs.writeFileSync(badConfigPath, '{\n  "server": {\n    "port": 3000,\n  }\n}');
+	fs.writeFileSync(
+		badConfigPath,
+		'{\n  "server": {\n    "port": 3000,\n  }\n}',
+	);
 	const badConfig = runCli(["--config", badConfigPath]);
 	if (badConfig.code === 0) {
 		throw new Error(`server accepted a broken config\n${badConfig.stderr}`);

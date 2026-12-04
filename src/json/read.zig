@@ -2,9 +2,9 @@ const std = @import("std");
 
 const diagnostics = @import("../diagnostics.zig");
 
-const Diagnostics = diagnostics.Diagnostics;
 const ObjectMap = std.json.ObjectMap;
 const Allocator = std.mem.Allocator;
+const Diagnostics = diagnostics.Diagnostics;
 
 // Every helper takes an optional diagnostics sink. On failure it records one
 // line naming the offending key; the caller that knows the file adds its name.

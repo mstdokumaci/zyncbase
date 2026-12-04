@@ -6,8 +6,8 @@ const std = @import("std");
 const canonical = @import("../schema/canonical.zig");
 const schema_parse = @import("../schema/parse.zig");
 const schema_types = @import("../schema/types.zig");
-const Version = @import("../schema/version.zig").Version;
 const Diagnostics = @import("../diagnostics.zig").Diagnostics;
+const Version = @import("../schema/version.zig").Version;
 
 const Allocator = std.mem.Allocator;
 const Schema = schema_types.Schema;

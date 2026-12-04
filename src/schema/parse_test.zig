@@ -1060,6 +1060,26 @@ test "schema_parse: errors name the offending key or value" {
             .line = "unknown field type \"strng\"",
         },
         .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"title\":{\"type\":1}}}}}",
+            .expected = error.InvalidFieldType,
+            .line = "field \"title\": \"type\" must be a string",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":[]}}}",
+            .expected = error.InvalidSchema,
+            .line = "table \"tasks\": \"fields\" must be an object",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"title\":{\"type\":\"string\",\"indexed\":\"yes\"}}}}}",
+            .expected = error.InvalidFieldDefinition,
+            .line = "field \"title\": \"indexed\" must be true or false",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"tags\":{\"type\":\"array\",\"items\":1}}}}}",
+            .expected = error.InvalidArrayItems,
+            .line = "array field \"tags\": \"items\" must be a string",
+        },
+        .{
             .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"status\":{\"type\":\"string\",\"requird\":true}}}}}",
             .expected = error.UnknownSchemaKey,
             .line = "unknown key \"requird\"",

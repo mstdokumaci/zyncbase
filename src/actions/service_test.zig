@@ -2,6 +2,7 @@ const std = @import("std");
 
 const helpers = @import("../app_test_helpers.zig");
 const authorization_parse = @import("../authorization/parse.zig");
+const authorization_types = @import("../authorization/types.zig");
 const msgpack = @import("../msgpack_utils.zig");
 const schema_parse = @import("../schema/parse.zig");
 const schema_types = @import("../schema/types.zig");
@@ -63,7 +64,7 @@ const auth_json =
 ;
 
 /// `auth_json` uses `$session.role`, so map the claim the way a real config would.
-fn loadAuth(allocator: std.mem.Allocator, schema: *const @import("../schema/types.zig").Schema) !@import("../authorization/types.zig").AuthConfig {
+fn loadAuth(allocator: std.mem.Allocator, schema: *const schema_types.Schema) !authorization_types.AuthConfig {
     var claims: authorization_parse.ClaimsMapping = .{};
     defer claims.deinit(allocator);
     try claims.put(allocator, "role", "role");

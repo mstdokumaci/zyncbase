@@ -1,7 +1,7 @@
 const std = @import("std");
 
-const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 const schema_helpers = @import("../schema/test_helpers.zig");
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 const ConfigLoader = @import("loader.zig").ConfigLoader;
 const Config = @import("state.zig").Config;
 const Synchronous = @import("state.zig").Synchronous;
