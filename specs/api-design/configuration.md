@@ -63,6 +63,9 @@ When `zyncbase-config.json` is missing, the server uses these defaults. When `sc
       "audience": "zyncbase-server",
       "subjectClaim": "sub"
     },
+    "service": {
+      "secret": "${SERVICE_SECRET}"
+    },
     "session": {
       "claims": {
         "tenant_id": "tenant_id",
@@ -71,8 +74,7 @@ When `zyncbase-config.json` is missing, the server uses these defaults. When `sc
       "tokenGracePeriodSeconds": 30
     },
     "anonymous": {
-      "enabled": false,
-      "subjectPrefix": "anon:"
+      "enabled": false
     }
   },
   "dataDir": "./data",
@@ -141,12 +143,20 @@ ZyncBase validates external identity material and issues short-lived tickets for
 |---|---|---|---|
 | `authentication.jwt.secret` | string | omitted | Shared signing secret for HMAC JWTs. Must be at least as long as the hash output (RFC 7518 §3.2): 32 bytes for `HS256` and non-HMAC algorithms, 48 for `HS384`, 64 for `HS512`. A shorter secret fails startup with `JwtSecretTooShort`. |
 | `authentication.jwt.jwksUrl` | string | omitted | JWKS endpoint for public-key JWT verification. |
-| `authentication.jwt.algorithm` | string | `"HS256"` | Expected JWT signing algorithm. The token's algorithm must match this value. |
+| `authentication.jwt.algorithm` | string | `"HS256"` | Expected signing algorithm of user tokens. The token's algorithm must match this value. |
 | `authentication.jwt.issuer` | string | omitted | If set, the JWT `iss` claim must match. |
 | `authentication.jwt.audience` | string | omitted | If set, the JWT `aud` claim must match. |
 | `authentication.jwt.subjectClaim` | string | `"sub"` | JWT claim used as the external subject. |
 
-Provide `secret` for HMAC verification or `jwksUrl` for public-key verification. Verification supports HMAC SHA-2 (`HS256`, `HS384`, `HS512`), RSA (`RS256`, `RS384`, `RS512`), RSA-PSS (`PS256`, `PS384`, `PS512`), and ECDSA identifiers beginning with `ES` when the JWK uses `P-256`, `P-384`, or `P-521`. The token's `alg` must match the configured string exactly.
+These settings verify user tokens from your identity provider, or from your own login when the app issues HS256 tokens itself. Provide `secret` for HMAC verification or `jwksUrl` for public-key verification. Verification supports HMAC SHA-2 (`HS256`, `HS384`, `HS512`), RSA (`RS256`, `RS384`, `RS512`), RSA-PSS (`PS256`, `PS384`, `PS512`), and ECDSA identifiers beginning with `ES` when the JWK uses `P-256`, `P-384`, or `P-521`. A user token's `alg` must match the configured string exactly. A user token whose subject starts with `service:` or `anon:` is rejected. If the JWKS contains a key with the reserved `kid` `zyncbase-service`, startup fails with `ReservedJwksKid`.
+
+### Service Tokens
+
+| Property | Type | Default | Validation and behavior |
+|---|---|---|---|
+| `authentication.service.secret` | string | omitted | Secret for tokens that your own backend processes sign with `mintServiceToken` or `serviceAuth` from `@zyncbase/backend`. Must be at least 32 bytes; a shorter secret fails startup with `ServiceSecretTooShort`. Omit it to refuse service tokens. |
+
+Service tokens let action workers, compactors, and simulations run next to any identity provider. A token whose header carries `kid: "zyncbase-service"` is verified only against this secret, only as `HS256`; every other token goes through the JWT settings above. Service tokens are checked for `exp` and `nbf`; the JWT `issuer`, `audience`, and `subjectClaim` settings do not apply. The subject must start with `service:`. Claims in a service token use `$session` names directly, and only names declared in `authentication.session.claims` are projected. Sessions from service tokens resolve `$session.isService` to `true`.
 
 ### Tickets
 
@@ -159,19 +169,18 @@ Provide `secret` for HMAC verification or `jwksUrl` for public-key verification.
 
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
-| `authentication.session.claims` | object of string values | `{}` | Maps JWT claim names to names exposed under `$session`. A value of `userId` or `externalId` fails startup because those names are built in. |
+| `authentication.session.claims` | object of string values | `{}` | Maps JWT claim names to names exposed under `$session`. A value of `userId`, `externalId`, `isService`, or `isAnonymous` fails startup with `ReservedSessionClaim` because those names are built in. |
 | `authentication.session.tokenGracePeriodSeconds` | integer | `30` | Refresh window after a token expires. See [Connection Management](./connection-management.md#token-refresh). |
 
-For example, `"tenant_id": "tenant_id"` makes the JWT's `tenant_id` claim available as `$session.tenant_id`. The identity subject is also available as `$session.userId`. Non-string entries in `claims` are ignored.
+For example, `"tenant_id": "tenant_id"` makes the JWT's `tenant_id` claim available as `$session.tenant_id`. The identity subject is available as `$session.externalId`; `$session.userId` is the internal user id. Non-string entries in `claims` are ignored.
 
 ### Anonymous Identity
 
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
 | `authentication.anonymous.enabled` | boolean | `false` | Allows the SDK to request tickets for anonymous subjects. |
-| `authentication.anonymous.subjectPrefix` | string | `"anon:"` | Prefix required on anonymous subjects. |
 
-Anonymous subjects use the same identity and authorization flow as authenticated subjects.
+Anonymous subjects start with `anon:` followed by at least 32 hex digits; the SDK generates them. They use the same identity and authorization flow as authenticated subjects, carry no claims, and resolve `$session.isAnonymous` to `true`.
 
 ## Security Limits
 
@@ -218,13 +227,15 @@ The server substitutes `${NAME}` in strings in `zyncbase-config.json` using the 
 ```sh
 export JWT_SECRET="$(openssl rand -hex 32)"     # 64 characters; HS256 needs at least 32 bytes
 export TICKET_SECRET="$(openssl rand -hex 32)"
+export SERVICE_SECRET="$(openssl rand -hex 32)" # shared with your app backend only
 ```
 
 ```json
 {
   "authentication": {
     "jwt": { "secret": "${JWT_SECRET}" },
-    "ticket": { "secret": "${TICKET_SECRET}" }
+    "ticket": { "secret": "${TICKET_SECRET}" },
+    "service": { "secret": "${SERVICE_SECRET}" }
   }
 }
 ```

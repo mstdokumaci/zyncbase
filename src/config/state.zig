@@ -55,8 +55,9 @@ pub const Config = struct {
         jwt_subject_claim: []const u8,
         ticket_secret: ?[]const u8 = null,
         ticket_ttl_seconds: u32 = 60,
+        /// Verifies backend-signed service tokens; null disables them.
+        service_secret: ?[]const u8 = null,
         anonymous_enabled: bool = false,
-        anonymous_subject_prefix: []const u8,
         session: SessionConfig = .{},
 
         const SessionConfig = struct {
@@ -132,7 +133,9 @@ pub const Config = struct {
         if (self.authentication.ticket_secret) |secret| {
             self.allocator.free(secret);
         }
-        self.allocator.free(self.authentication.anonymous_subject_prefix);
+        if (self.authentication.service_secret) |secret| {
+            self.allocator.free(secret);
+        }
         {
             var it = self.authentication.session.claims.iterator();
             while (it.next()) |entry| {

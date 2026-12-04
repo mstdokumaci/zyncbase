@@ -22,7 +22,7 @@ This document maps configuration loading and validation to the implementation. P
 |------|--------------|----------------|
 | `Config` | `ServerConfig`, `AuthConfig`, `SecurityConfig`, `LoggingConfig`, `PerformanceConfig`, `StorageConfig` | Root configuration structure representing the complete JSON layout. |
 | `ServerConfig` | none | Host, port, WebSocket idle timeout, and interface binding parameters. |
-| `AuthConfig` | `jwt`, `ticket`, `anonymous`, `session` config keys | JWT validation, ticket exchange, anonymous-auth, projected claims, and token grace periods. |
+| `AuthConfig` | `jwt`, `ticket`, `service`, `anonymous`, `session` config keys | User-token and service-token validation, ticket exchange, anonymous-auth, projected claims, and token grace periods. |
 | `SecurityConfig` | none | Allowed origins, rate limiting bounds, message caps, and violation thresholds. |
 | `LoggingConfig` | none | Output format (JSON/text) and minimum log level threshold. |
 | `PerformanceConfig` | none | Ring buffer sizes, SQL statement cache capacities, and write-batching parameters. |

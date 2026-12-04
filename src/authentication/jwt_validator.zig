@@ -7,6 +7,7 @@ const typed_codec = @import("../typed/codec.zig");
 const typed = @import("../typed/types.zig");
 const uws_timer = @import("../uws_timer.zig");
 const base64_utils = @import("base64_utils.zig");
+const subjects = @import("subject.zig");
 const c = @import("../uwebsockets_wrapper.zig").c;
 
 const Allocator = std.mem.Allocator;
@@ -373,6 +374,13 @@ fn fetchJwks(allocator: Allocator, url_str: []const u8) ![]Jwk {
     return list.toOwnedSlice(allocator);
 }
 
+/// Header `kid` of tokens the app backend signs with the service secret. It
+/// selects the service verifier before anything else is checked; every other
+/// token goes through the user verifier.
+pub const service_kid = "zyncbase-service";
+/// The only algorithm service tokens may use; both ends are ZyncBase code.
+const service_algorithm = "HS256";
+
 pub const JwtValidationConfig = struct {
     secret: ?[]const u8 = null,
     algorithm: []const u8 = "HS256",
@@ -380,6 +388,8 @@ pub const JwtValidationConfig = struct {
     audience: ?[]const u8 = null,
     subject_claim: []const u8 = "sub",
     jwks: ?*Jwks = null,
+    /// Verifies tokens carrying `service_kid`. Null disables service tokens.
+    service_secret: ?[]const u8 = null,
 };
 
 pub const JwtValidator = struct {
@@ -415,11 +425,27 @@ pub const JwtValidator = struct {
         var decoded = try splitToken(allocator, token);
         defer decoded.deinit(allocator);
 
-        try verifyTokenSignature(self.config, decoded);
-        try validateStandardClaims(self.io, self.config, decoded.payload);
+        // The kid only picks the verifier; each verifier pins its own
+        // algorithm and key, so a forged kid cannot weaken a check.
+        const service = if (decoded.header_kid) |kid| std.mem.eql(u8, kid, service_kid) else false;
+        if (service) {
+            try verifyServiceSignature(self.config, decoded);
+        } else {
+            try verifyTokenSignature(self.config, decoded);
+        }
+        try validateStandardClaims(self.io, self.config, decoded.payload, service);
 
-        const sub = (try json_read.getString(null, decoded.payload.object, self.config.subject_claim)) orelse return error.SubjectClaimMissing;
-        var claims = try extractClaimsFromPayload(allocator, decoded.payload, claims_mapping);
+        const subject_claim = if (service) "sub" else self.config.subject_claim;
+        const sub = (try json_read.getString(null, decoded.payload.object, subject_claim)) orelse return error.SubjectClaimMissing;
+        if (service) {
+            if (!subjects.isService(sub) or sub.len == subjects.service_prefix.len) return error.InvalidSubject;
+        } else if (subjects.isReserved(sub)) {
+            return error.InvalidSubject;
+        }
+        var claims = if (service)
+            try extractServiceClaims(allocator, decoded.payload, claims_mapping)
+        else
+            try extractClaimsFromPayload(allocator, decoded.payload, claims_mapping);
         errdefer {
             var it = claims.iterator();
             while (it.next()) |entry| {
@@ -529,6 +555,14 @@ fn verifyTokenSignature(
     }
 }
 
+fn verifyServiceSignature(config: JwtValidationConfig, decoded: DecodedToken) !void {
+    const secret = config.service_secret orelse return error.ServiceTokensDisabled;
+    if (!std.mem.eql(u8, decoded.header_alg, service_algorithm)) return error.AlgorithmMismatch;
+    if (!try verifyHmacSignature(service_algorithm, secret, decoded.msg, decoded.sig_bytes)) {
+        return error.AuthFailed;
+    }
+}
+
 const HmacVariant = struct {
     name: []const u8,
     T: type,
@@ -553,12 +587,15 @@ fn verifyHmacSignature(alg: []const u8, secret: []const u8, msg: []const u8, sig
     return error.UnsupportedAlgorithm;
 }
 
-fn validateStandardClaims(io: std.Io, config: JwtValidationConfig, payload: std.json.Value) !void {
+fn validateStandardClaims(io: std.Io, config: JwtValidationConfig, payload: std.json.Value, service: bool) !void {
     const now = std.Io.Clock.real.now(io).toSeconds();
 
     if (!validateTimeClaims(payload, now)) {
         return error.TokenExpired;
     }
+
+    // The configured issuer and audience describe the IdP's user tokens.
+    if (service) return;
 
     if (config.issuer) |expected_iss| {
         const iss = (try json_read.getString(null, payload.object, "iss")) orelse return error.IssuerMismatch;
@@ -590,26 +627,60 @@ fn extractClaimsFromPayload(
 
     var mapping_it = claims_mapping.iterator();
     while (mapping_it.next()) |entry| {
-        const jwt_claim_name = entry.key_ptr.*;
-        const session_var_name = entry.value_ptr.*;
-
-        const claim_value = obj.get(jwt_claim_name) orelse continue;
-
-        const typed_val = try typed_codec.fromDynamicJson(allocator, claim_value);
-        errdefer typed_val.deinit(allocator);
-
-        const key = try allocator.dupe(u8, session_var_name);
-        errdefer allocator.free(key);
-
-        const gop = try claims.getOrPut(allocator, key);
-        if (gop.found_existing) {
-            allocator.free(key);
-            gop.value_ptr.deinit(allocator);
-        }
-        gop.value_ptr.* = typed_val;
+        const claim_value = obj.get(entry.key_ptr.*) orelse continue;
+        try putClaim(allocator, &claims, entry.value_ptr.*, claim_value);
     }
 
     return claims;
+}
+
+/// Service tokens carry `$session` names directly, so the backend never has to
+/// imitate the IdP's claim names. Only names the mapping declares are projected.
+fn extractServiceClaims(
+    allocator: Allocator,
+    payload: std.json.Value,
+    claims_mapping: std.StringHashMapUnmanaged([]const u8),
+) !std.StringHashMapUnmanaged(typed.Value) {
+    var claims: std.StringHashMapUnmanaged(typed.Value) = .{};
+    errdefer {
+        var it = claims.iterator();
+        while (it.next()) |entry| {
+            allocator.free(entry.key_ptr.*);
+            entry.value_ptr.deinit(allocator);
+        }
+        claims.deinit(allocator);
+    }
+
+    if (payload != .object) return claims;
+    const obj = payload.object;
+
+    var names_it = claims_mapping.valueIterator();
+    while (names_it.next()) |session_var_name| {
+        const claim_value = obj.get(session_var_name.*) orelse continue;
+        try putClaim(allocator, &claims, session_var_name.*, claim_value);
+    }
+
+    return claims;
+}
+
+fn putClaim(
+    allocator: Allocator,
+    claims: *std.StringHashMapUnmanaged(typed.Value),
+    session_var_name: []const u8,
+    claim_value: std.json.Value,
+) !void {
+    const typed_val = try typed_codec.fromDynamicJson(allocator, claim_value);
+    errdefer typed_val.deinit(allocator);
+
+    const key = try allocator.dupe(u8, session_var_name);
+    errdefer allocator.free(key);
+
+    const gop = try claims.getOrPut(allocator, key);
+    if (gop.found_existing) {
+        allocator.free(key);
+        gop.value_ptr.deinit(allocator);
+    }
+    gop.value_ptr.* = typed_val;
 }
 
 fn extractExp(payload: std.json.Value) i64 {

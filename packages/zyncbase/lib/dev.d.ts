@@ -32,6 +32,8 @@ export interface ZyncBaseRuntimeOptions {
 	dataDir?: string;
 	serverBin?: string;
 	jwtSecret?: string;
+	/** Secret for `mintServiceToken`/`serviceAuth`. Random per start when unset. */
+	serviceSecret?: string;
 	idleTimeoutSeconds?: number;
 	quiet?: boolean;
 	reset?: boolean;
@@ -46,6 +48,7 @@ export interface ZyncBaseRuntime {
 	readonly databasePort: number;
 	readonly databaseUrl: string;
 	readonly jwtSecret: string;
+	readonly serviceSecret: string;
 	readonly tls: TlsFiles | undefined;
 	readonly config: Readonly<Record<string, unknown>>;
 	readonly external: boolean;

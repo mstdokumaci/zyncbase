@@ -13,10 +13,11 @@ const Diagnostics = diagnostics.Diagnostics;
 const root_keys = [_][]const u8{ "server", "authentication", "dataDir", "schema", "authorization", "migrations", "security", "logging", "performance", "storage" };
 const server_keys = [_][]const u8{ "host", "port", "idleTimeoutSeconds", "tls" };
 const tls_keys = [_][]const u8{ "certFile", "keyFile" };
-const authentication_keys = [_][]const u8{ "jwt", "ticket", "anonymous", "session" };
+const authentication_keys = [_][]const u8{ "jwt", "ticket", "service", "anonymous", "session" };
 const jwt_keys = [_][]const u8{ "secret", "algorithm", "issuer", "audience", "jwksUrl", "subjectClaim" };
 const ticket_keys = [_][]const u8{ "secret", "ttlSeconds" };
-const anonymous_keys = [_][]const u8{ "enabled", "subjectPrefix" };
+const service_keys = [_][]const u8{"secret"};
+const anonymous_keys = [_][]const u8{"enabled"};
 const session_keys = [_][]const u8{ "tokenGracePeriodSeconds", "claims" };
 const migrations_keys = [_][]const u8{ "dir", "snapshot" };
 const security_keys = [_][]const u8{ "allowedOrigins", "allowLocalhost", "maxMessagesPerSecond", "maxConnections", "maxSubscriptions", "maxMessageSize", "maxQueryResponseSize", "violationThreshold" };
@@ -25,7 +26,7 @@ const performance_keys = [_][]const u8{ "messageBufferSize", "batchWrites", "bat
 const storage_keys = [_][]const u8{"synchronous"};
 
 /// Built-in `$session` names; a claim mapped to one of them would be shadowed.
-const builtin_session_names = [_][]const u8{ "userId", "externalId" };
+const builtin_session_names = [_][]const u8{ "userId", "externalId", "isService", "isAnonymous" };
 
 pub const ConfigLoader = struct {
     /// Loads and validates the config at `path`. On failure, logs what is wrong
@@ -83,7 +84,6 @@ pub const ConfigLoader = struct {
             .authentication = .{
                 .jwt_algorithm = try allocator.dupe(u8, "HS256"),
                 .jwt_subject_claim = try allocator.dupe(u8, "sub"),
-                .anonymous_subject_prefix = try allocator.dupe(u8, "anon:"),
             },
             .security = .{},
             .logging = .{},
@@ -138,7 +138,6 @@ pub const ConfigLoader = struct {
             .authentication = .{
                 .jwt_algorithm = try allocator.dupe(u8, "HS256"),
                 .jwt_subject_claim = try allocator.dupe(u8, "sub"),
-                .anonymous_subject_prefix = try allocator.dupe(u8, "anon:"),
             },
             .security = .{},
             .logging = .{},
@@ -214,7 +213,8 @@ pub const ConfigLoader = struct {
         try json_read.rejectUnknownKeys(diag, error.UnknownConfigKey, &authentication_keys, auth_obj);
         try parseAuthJwt(diag, allocator, &config.authentication, auth_obj);
         try parseAuthTicket(diag, allocator, &config.authentication, auth_obj);
-        try parseAuthAnonymous(diag, allocator, &config.authentication, auth_obj);
+        try parseAuthService(diag, allocator, &config.authentication, auth_obj);
+        try parseAuthAnonymous(diag, &config.authentication, auth_obj);
         try parseAuthSession(diag, allocator, &config.authentication, auth_obj);
     }
 
@@ -236,11 +236,16 @@ pub const ConfigLoader = struct {
         try json_read.setInt(diag, u32, &auth.ticket_ttl_seconds, ticket_obj, "ttlSeconds");
     }
 
-    fn parseAuthAnonymous(diag: *Diagnostics, allocator: Allocator, auth: *Config.AuthConfig, auth_obj: std.json.ObjectMap) !void {
+    fn parseAuthService(diag: *Diagnostics, allocator: Allocator, auth: *Config.AuthConfig, auth_obj: std.json.ObjectMap) !void {
+        const service_obj = (try json_read.getObject(diag, auth_obj, "service")) orelse return;
+        try json_read.rejectUnknownKeys(diag, error.UnknownConfigKey, &service_keys, service_obj);
+        try json_read.setString(diag, allocator, &auth.service_secret, service_obj, "secret");
+    }
+
+    fn parseAuthAnonymous(diag: *Diagnostics, auth: *Config.AuthConfig, auth_obj: std.json.ObjectMap) !void {
         const anon_obj = (try json_read.getObject(diag, auth_obj, "anonymous")) orelse return;
         try json_read.rejectUnknownKeys(diag, error.UnknownConfigKey, &anonymous_keys, anon_obj);
         try json_read.setBool(diag, &auth.anonymous_enabled, anon_obj, "enabled");
-        try json_read.replaceString(diag, allocator, &auth.anonymous_subject_prefix, anon_obj, "subjectPrefix");
     }
 
     fn parseAuthSession(diag: *Diagnostics, allocator: Allocator, auth: *Config.AuthConfig, auth_obj: std.json.ObjectMap) !void {
@@ -418,6 +423,13 @@ pub const ConfigLoader = struct {
         if (config.authentication.ticket_secret) |secret| {
             if (secret.len < 32) {
                 return diagnostics.fail(diag, error.TicketSecretTooShort, "authentication.ticket.secret must be at least 32 bytes", .{});
+            }
+        }
+
+        // Service tokens are HS256.
+        if (config.authentication.service_secret) |secret| {
+            if (secret.len < 32) {
+                return diagnostics.fail(diag, error.ServiceSecretTooShort, "authentication.service.secret must be at least 32 bytes", .{});
             }
         }
 

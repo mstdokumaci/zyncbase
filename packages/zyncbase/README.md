@@ -45,7 +45,10 @@ const runtime = await startZyncBase({
 ```
 
 `startZyncBase` returns `host`, `port`, `origins`, `dataDir`, `databasePort`,
-`databaseUrl`, `jwtSecret`, `tls`, `config`, `external`, `exited`, and `stop`.
+`databaseUrl`, `jwtSecret`, `serviceSecret`, `tls`, `config`, `external`,
+`exited`, and `stop`. `jwtSecret` signs development user tokens with
+`mintToken`; `serviceSecret` signs tokens for your own backend processes with
+`serviceAuth` from `@zyncbase/backend`.
 
 ### Development environment
 
@@ -59,6 +62,7 @@ const runtime = await startZyncBase({
 | `ZYNCBASE_DATA_DIR` | `data/<name>` | Persistent ZyncBase data. |
 | `ZYNCBASE_SERVER_BIN` | `zig-out/bin/zyncbase` or `zyncbase` in `PATH` | ZyncBase executable. |
 | `ZYNCBASE_JWT_SECRET` | random per start | Stable JWT signing secret when set. At least 32 bytes. |
+| `ZYNCBASE_SERVICE_SECRET` | random per start | Stable service token secret when set. At least 32 bytes. |
 | `ZYNCBASE_URL` | unset | Connect to an external ZyncBase instead of spawning one. |
 | `ZYNCBASE_QUIET` | unset | `1` silences the child process. |
 | `TLS_CERT`, `TLS_KEY` | unset | Enable TLS for both listeners. Set both. |

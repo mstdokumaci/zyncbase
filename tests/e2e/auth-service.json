@@ -1,0 +1,18 @@
+{
+	"namespaces": [
+		{
+			"pattern": "*",
+			"storeFilter": true,
+			"presenceRead": true,
+			"presenceWrite": true,
+			"presenceSharedWrite": true
+		}
+	],
+	"store": [
+		{
+			"collection": "tasks",
+			"read": true,
+			"write": { "$session.isService": { "eq": true } }
+		}
+	]
+}

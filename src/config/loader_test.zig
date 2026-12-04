@@ -705,6 +705,8 @@ test "config: validation - short HMAC secrets" {
         .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ secret_32 ++ "\", \"algorithm\": \"HS512\" }", .expected = null },
         .{ .auth = "\"ticket\": { \"secret\": \"" ++ secret_32[0..31] ++ "\" }", .expected = error.TicketSecretTooShort },
         .{ .auth = "\"ticket\": { \"secret\": \"" ++ secret_32 ++ "\" }", .expected = null },
+        .{ .auth = "\"service\": { \"secret\": \"" ++ secret_32[0..31] ++ "\" }", .expected = error.ServiceSecretTooShort },
+        .{ .auth = "\"service\": { \"secret\": \"" ++ secret_32 ++ "\" }", .expected = null },
     };
 
     for (cases, 0..) |case, i| {
@@ -726,6 +728,45 @@ test "config: validation - short HMAC secrets" {
         } else {
             var config = try loadConfig(allocator, temp_file_path);
             config.deinit();
+        }
+    }
+}
+
+test "config: service secret and reserved authentication names" {
+    const allocator = std.heap.smp_allocator;
+    var context = try schema_helpers.TestContext.init(allocator, "config-service-auth");
+    defer context.deinit();
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-schema-service-auth.json" });
+    defer allocator.free(schema_file_path);
+
+    const secret = "service-secret-0123456789abcdef0123";
+    const cases = [_]struct { auth: []const u8, expected: ?anyerror }{
+        .{ .auth = "\"service\": { \"secret\": \"" ++ secret ++ "\" }", .expected = null },
+        // Service tokens are always HS256; there is nothing else to configure.
+        .{ .auth = "\"service\": { \"secret\": \"" ++ secret ++ "\", \"algorithm\": \"HS512\" }", .expected = error.UnknownConfigKey },
+        // Subject namespaces are fixed; the SDK always sends "anon:".
+        .{ .auth = "\"anonymous\": { \"enabled\": true, \"subjectPrefix\": \"guest:\" }", .expected = error.UnknownConfigKey },
+        .{ .auth = "\"session\": { \"claims\": { \"svc\": \"isService\" } }", .expected = error.ReservedSessionClaim },
+        .{ .auth = "\"session\": { \"claims\": { \"guest\": \"isAnonymous\" } }", .expected = error.ReservedSessionClaim },
+    };
+    for (cases, 0..) |case, i| {
+        const config_content = try std.fmt.allocPrint(allocator,
+            \\{{
+            \\  "authentication": {{ {s} }},
+            \\  "schema": "{s}"
+            \\}}
+        , .{ case.auth, schema_file_path });
+        defer allocator.free(config_content);
+        const name = try std.fmt.allocPrint(allocator, "test-config-service-auth-{d}.json", .{i});
+        defer allocator.free(name);
+        const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, name, schema_file_path, config_content);
+        defer allocator.free(temp_file_path);
+        if (case.expected) |expected| {
+            try std.testing.expectError(expected, loadConfig(allocator, temp_file_path));
+        } else {
+            var config = try loadConfig(allocator, temp_file_path);
+            defer config.deinit();
+            try std.testing.expectEqualStrings(secret, config.authentication.service_secret orelse return error.TestExpectedValue);
         }
     }
 }

@@ -21,6 +21,8 @@ const capturedConsoleLogs: string[] = [];
 const capturedServerLogs: string[] = [];
 
 export const PRESENCE_E2E_JWT_SECRET = "e2e-presence-secret-at-least-32bytes";
+/** `authentication.service.secret` of every JWT-enabled e2e server. */
+export const E2E_SERVICE_SECRET = "e2e-service-secret-at-least-32bytes";
 
 export function createTestJwt(
 	secret: string,
@@ -551,6 +553,7 @@ function writeServerConfig(
 		authentication: options.jwtSecret
 			? {
 					jwt: { secret: options.jwtSecret, algorithm: "HS256" },
+					service: { secret: E2E_SERVICE_SECRET },
 					// Identity mapping so tests can mint JWT claims that land in
 					// `$session.<name>` (and thus ActionContext.claims).
 					session: {
