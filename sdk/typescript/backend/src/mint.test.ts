@@ -119,6 +119,18 @@ describe("mintServiceToken", () => {
 		}
 	});
 
+	test("rejects reserved JWT claims", () => {
+		for (const claim of ["sub", "iat", "exp"]) {
+			expect(() =>
+				mintServiceToken({
+					secret: SECRET,
+					sub: "service:worker",
+					claims: { [claim]: "x" },
+				}),
+			).toThrow(/reserved/);
+		}
+	});
+
 	test("serviceAuth mints a fresh token per call and validates up front", async () => {
 		const auth = serviceAuth({ secret: SECRET, sub: "service:worker" });
 		const token = await auth.tokenProvider();

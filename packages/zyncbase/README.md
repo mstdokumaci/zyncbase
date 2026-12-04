@@ -50,6 +50,12 @@ const runtime = await startZyncBase({
 `mintToken`; `serviceSecret` signs tokens for your own backend processes with
 `serviceAuth` from `@zyncbase/backend`.
 
+The generated secrets are only valid for a server that `startZyncBase` spawns.
+When `ZYNCBASE_URL` is set, pass the external server's secrets through
+`ZYNCBASE_JWT_SECRET` and `ZYNCBASE_SERVICE_SECRET` (or the matching options)
+before minting tokens; otherwise the returned random values will not be
+accepted.
+
 ### Development environment
 
 | Variable | Default | Purpose |

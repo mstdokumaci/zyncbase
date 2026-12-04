@@ -30,6 +30,7 @@ export interface MintServiceTokenOptions {
 	/**
 	 * `$session` variables by their session names, not the IdP's claim names.
 	 * Only names declared in `authentication.session.claims` are projected.
+	 * `sub`, `iat`, and `exp` are reserved JWT claims and are rejected.
 	 */
 	claims?: Record<string, unknown>;
 	/** Lifetime in seconds. Defaults to one hour. */
@@ -98,6 +99,13 @@ export function mintServiceToken(options: MintServiceTokenOptions): string {
 		throw new Error(
 			`mintServiceToken: sub must start with "${SERVICE_PREFIX}" and name the service`,
 		);
+	}
+	for (const claim of ["sub", "iat", "exp"]) {
+		if (Object.hasOwn(claims, claim)) {
+			throw new Error(
+				`mintServiceToken: claim "${claim}" is reserved; use the sub option or ttlSeconds instead`,
+			);
+		}
 	}
 	return sign(
 		"mintServiceToken",

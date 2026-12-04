@@ -12,7 +12,12 @@
 		{
 			"collection": "tasks",
 			"read": true,
-			"write": { "$session.isService": { "eq": true } }
+			"write": {
+				"and": [
+					{ "$session.isService": { "eq": true } },
+					{ "$session.externalId": { "eq": "service:e2e" } }
+				]
+			}
 		}
 	]
 }

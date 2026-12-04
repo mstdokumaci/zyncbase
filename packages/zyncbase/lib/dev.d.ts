@@ -31,8 +31,16 @@ export interface ZyncBaseRuntimeOptions {
 	databaseUrl?: string;
 	dataDir?: string;
 	serverBin?: string;
+	/**
+	 * Secret for `mintToken`. When connecting to an external server, pass its
+	 * configured secret; generated defaults only work for a spawned server.
+	 */
 	jwtSecret?: string;
-	/** Secret for `mintServiceToken`/`serviceAuth`. Random per start when unset. */
+	/**
+	 * Secret for `mintServiceToken`/`serviceAuth`. When connecting to an
+	 * external server, pass its configured secret; generated defaults only
+	 * work for a spawned server.
+	 */
 	serviceSecret?: string;
 	idleTimeoutSeconds?: number;
 	quiet?: boolean;
