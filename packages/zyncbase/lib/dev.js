@@ -167,6 +167,11 @@ function resolveRuntimeSettings(options) {
 		"ZYNCBASE_SERVICE_SECRET",
 	);
 	const externalUrl = options.databaseUrl ?? read("ZYNCBASE_URL");
+	if (options.ephemeral && externalUrl) {
+		throw new Error(
+			"ephemeral needs a spawned server, but databaseUrl or ZYNCBASE_URL points at an external one; pass env: false to ignore the shell",
+		);
+	}
 	const quiet = options.quiet ?? read("ZYNCBASE_QUIET") === "1";
 	const serverBin = options.serverBin ?? defaultServerBin(read);
 	return {

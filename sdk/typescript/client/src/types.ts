@@ -227,9 +227,11 @@ export interface TicketResponse {
 
 export interface ClientOptions {
 	/**
-	 * `ws://` or `wss://` URL of the server. In a browser it may be relative
-	 * (for example `"/ws"`) and resolves against the page, with `/auth/ticket`
-	 * on the same origin.
+	 * Server URL: `ws:`/`wss:`, or `http:`/`https:`, which map to them. In a
+	 * browser it may be relative (for example `"/ws"`) and resolves against the
+	 * page, with `/auth/ticket` on the same origin. Outside a browser a relative
+	 * URL fails at `connect()`, so server-side rendering can still import a
+	 * module that creates the client.
 	 */
 	url: string;
 	auth?: AuthConfig;

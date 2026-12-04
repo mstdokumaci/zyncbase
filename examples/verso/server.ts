@@ -119,10 +119,6 @@ export async function startVersoServer(
 	});
 	let ready = true;
 	let stopping = false;
-	runtime.onStop(() => {
-		stopping = true;
-		ready = false;
-	});
 	const quiet = options.quiet === true;
 	const mint = (sub: string) =>
 		mintToken({
@@ -224,6 +220,11 @@ export async function startVersoServer(
 		() =>
 			new Promise<void>((resolveClose) => server.close(() => resolveClose())),
 	);
+	// Registered last so it runs first: a database exit during shutdown is expected.
+	runtime.onStop(() => {
+		stopping = true;
+		ready = false;
+	});
 
 	void runtime.exited.then((code) => {
 		if (stopping) return;

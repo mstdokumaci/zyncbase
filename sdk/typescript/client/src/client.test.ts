@@ -379,6 +379,44 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("a stale ticket failure does not disturb the next attempt", async () => {
+		// The first ticket request outlives its attempt and fails late.
+		let failFirst: (() => void) | undefined;
+		let calls = 0;
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			calls++;
+			if (calls === 1) {
+				await new Promise<void>((resolve) => {
+					failFirst = resolve;
+				});
+				throw new TypeError("network down");
+			}
+			return Response.json({ ticket: "zyc_tk_second", expiresAt: 0 });
+		};
+		installMockWebSocket();
+		const client = createClient({ ...defaultOptions, reconnect: true });
+		await expect(client.connect({ timeoutMs: 20 })).rejects.toMatchObject({
+			code: "TIMEOUT",
+		});
+
+		const statuses: string[] = [];
+		const errors: unknown[] = [];
+		client.on("statusChange", (status) => statuses.push(status));
+		client.on("error", (error) => errors.push(error));
+		const retry = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		failFirst?.();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		triggerSchemaSync(mockWs);
+		await retry;
+		expect(statuses).toEqual(["connecting", "connected"]);
+		expect(errors).toEqual([]);
+		client.disconnect();
+		restoreWebSocket();
+	});
+
 	test("connect({ timeoutMs }) rejects and disconnects when the server never syncs", async () => {
 		installMockWebSocket();
 		const client = createClient({ ...defaultOptions, reconnect: true });
@@ -460,10 +498,11 @@ describe("ZyncBaseClient", () => {
 		}
 	});
 
-	test("a relative url outside a browser fails at createClient", () => {
-		expect(() => createClient({ ...defaultOptions, url: "/ws" })).toThrow(
-			"absolute",
-		);
+	test("a relative url outside a browser fails at connect, not at import", async () => {
+		// Server-side rendering may create the client without ever connecting.
+		const client = createClient({ ...defaultOptions, url: "/ws" });
+		await expect(client.connect()).rejects.toThrow("absolute");
+		expect(client.status).toBe("disconnected");
 	});
 
 	test("a registration issued before the session is ready queues until synced", async () => {

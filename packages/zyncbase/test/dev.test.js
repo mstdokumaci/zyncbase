@@ -26,6 +26,12 @@ describe("startZyncBase", () => {
 		).rejects.toThrow("either ephemeral or dataDir");
 	});
 
+	test("rejects an ephemeral runtime against an external server", async () => {
+		await expect(
+			startZyncBase({ ...external, ephemeral: true }),
+		).rejects.toThrow("ephemeral needs a spawned server");
+	});
+
 	test("accepts database port 0 and rejects app port 0", async () => {
 		await expect(
 			startZyncBase({ ...external, databasePort: -1 }),

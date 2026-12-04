@@ -85,6 +85,14 @@ function resolveServerUrl(url: string): string {
 	return resolved.toString();
 }
 
+function cancelledAttempt(): ZyncBaseError {
+	return new ZyncBaseError("Connection attempt cancelled", {
+		code: ErrorCodes.CLIENT_DISCONNECT,
+		category: "network",
+		retryable: false,
+	});
+}
+
 function socketCloseError(code: number, reason: string): ZyncBaseError {
 	const errorCode = SOCKET_CLOSE_CODES[code] ?? ErrorCodes.CONNECTION_FAILED;
 	return ZyncBaseError.fromServerResponse({
@@ -195,7 +203,7 @@ export class ConnectionManager {
 	private latestToken: string | null = null;
 
 	constructor(options: ClientOptions) {
-		this.options = { ...options, url: resolveServerUrl(options.url) };
+		this.options = options;
 		this.retryPolicy = new RetryPolicy(options);
 		const liveness = resolveLivenessOptions(options.liveness);
 		this.livenessEnabled = liveness.enabled;
@@ -392,7 +400,13 @@ export class ConnectionManager {
 		throw error;
 	}
 
-	private async acquireTicket(): Promise<string> {
+	// shortcut: a stale ticket request is not aborted; it finishes or times out
+	// on its own. Pass a per-attempt signal to acquireTicket if requests to a
+	// server that never answers start piling up across retries.
+	private async acquireTicket(
+		serverUrl: string,
+		attempt: number,
+	): Promise<string> {
 		const auth = this.options.auth ?? { anonymous: true as const };
 		// A manual authRefresh must survive the reconnect it may trigger;
 		// "token" excludes anonymous and tokenProvider configs.
@@ -400,12 +414,21 @@ export class ConnectionManager {
 			this.latestToken !== null && "token" in auth
 				? { token: this.latestToken }
 				: auth;
+		let ticketResponse: Awaited<ReturnType<typeof acquireTicket>>;
 		try {
-			const ticketResponse = await acquireTicket(this.options.url, effective);
-			return ticketResponse.ticket;
+			ticketResponse = await acquireTicket(serverUrl, effective);
 		} catch (err) {
+			// A cancelled attempt must not touch the state of the one after it.
+			if (this.isStale(attempt)) throw cancelledAttempt();
 			return this.handleTicketError(err);
 		}
+		if (this.isStale(attempt)) throw cancelledAttempt();
+		return ticketResponse.ticket;
+	}
+
+	/** disconnect() or a newer attempt ran while this one awaited its ticket. */
+	private isStale(attempt: number): boolean {
+		return this.intentionalDisconnect || attempt !== this.connectionGeneration;
 	}
 
 	private teardownSocket(): void {
@@ -453,6 +476,9 @@ export class ConnectionManager {
 	}
 
 	async connect(): Promise<void> {
+		// Resolved here, not at createClient, so a module-scope client with a
+		// relative URL can be imported during server-side rendering.
+		const serverUrl = resolveServerUrl(this.options.url);
 		this.intentionalDisconnect = false;
 		this.pendingDisconnectError = null;
 		this.currentUserId = null;
@@ -464,20 +490,14 @@ export class ConnectionManager {
 		this.setStatus("connecting");
 		this.processingPromise = Promise.resolve();
 		this.resetSchemaSyncPromise();
-		const attempt = this.connectionGeneration;
 
-		const ticket = await this.acquireTicket();
-		// disconnect() or a newer attempt ran while the ticket was in flight.
-		if (this.intentionalDisconnect || attempt !== this.connectionGeneration) {
-			throw new ZyncBaseError("Connection attempt cancelled", {
-				code: ErrorCodes.CLIENT_DISCONNECT,
-				category: "network",
-				retryable: false,
-			});
-		}
+		const ticket = await this.acquireTicket(
+			serverUrl,
+			this.connectionGeneration,
+		);
 
 		return new Promise((resolve, reject) => {
-			const url = new URL(this.options.url);
+			const url = new URL(serverUrl);
 			url.searchParams.set("ticket", ticket);
 			const ws = new WebSocket(url.toString());
 			ws.binaryType = "arraybuffer";

@@ -77,10 +77,6 @@ export async function startQuorumServer(
 	});
 	let ready = true;
 	let stopping = false;
-	runtime.onStop(() => {
-		stopping = true;
-		ready = false;
-	});
 
 	let sessionKey: Buffer;
 	try {
@@ -237,6 +233,11 @@ export async function startQuorumServer(
 				server.close(() => resolveClose()),
 			);
 		}
+	});
+	// Registered last so it runs first: a database exit during shutdown is expected.
+	runtime.onStop(() => {
+		stopping = true;
+		ready = false;
 	});
 
 	void runtime.exited.then((code) => {
