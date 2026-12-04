@@ -13,6 +13,7 @@ import {
 } from "../shared/test-helpers";
 import { cursorFromPresence, cursorToPresence } from "./editor/cursor-presence";
 import { assembleChanges } from "./history-data";
+import type { ZyncBasePresence, ZyncBaseSchema } from "./schema-types";
 import { startVersoServer } from "./server";
 import {
 	type AppClient,
@@ -36,12 +37,11 @@ function claims(token: string): { sub?: string; workspace?: string } {
 }
 
 function clientFor(port: number, token: string): AppClient {
-	return createClient({
+	return createClient<ZyncBaseSchema, never, ZyncBasePresence>({
 		url: `ws://127.0.0.1:${port}/ws`,
 		auth: { token },
 		storeNamespace: STORE_NAMESPACE,
-		presenceNamespace: STORE_NAMESPACE,
-	}) as AppClient;
+	});
 }
 
 async function createPage(

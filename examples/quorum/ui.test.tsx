@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
+	eventually,
 	freePort,
 	isolatedRuntimeEnv,
+	recordWebSockets,
 	waitForHttp,
 } from "../shared/test-helpers";
 
@@ -25,10 +27,25 @@ GlobalRegistrator.register({
 globalThis.WebSocket = NativeWebSocket;
 globalThis.AbortController = NativeAbortController;
 globalThis.AbortSignal = NativeAbortSignal;
+// Credentials each /session request carried; a test can make the app refuse
+// stored credentials to simulate a session the server no longer accepts.
+const sessionCredentials: Array<string | undefined> = [];
+let refuseCredentials = false;
 // Bun's native fetch does not resolve browser-relative URLs. The app uses
 // "/session" in the browser; resolve it to the test app server here.
 globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 	if (typeof input === "string" && input.startsWith("/")) {
+		if (input === "/session") {
+			const { credential } = JSON.parse(String(init?.body ?? "{}")) as {
+				credential?: string;
+			};
+			sessionCredentials.push(credential);
+			if (refuseCredentials && credential) {
+				return Promise.resolve(
+					Response.json({ error: "Session expired" }, { status: 401 }),
+				);
+			}
+		}
 		return NativeFetch(`http://localhost:${APP_PORT}${input}`, init);
 	}
 	return NativeFetch(input, init);
@@ -39,6 +56,8 @@ const { render, screen, fireEvent, waitFor, cleanup } = await import(
 );
 const { createElement } = await import("react");
 const { App } = await import("./app");
+const { connectRoom } = await import("./session");
+const { generateRoomCode } = await import("./shared");
 
 let dev: Bun.Subprocess | undefined;
 
@@ -129,4 +148,31 @@ test("the landing can run a demo room through reveal", async () => {
 
 	cleanup();
 	Storage.prototype.setItem = originalSetItem;
+});
+
+test("a refused credential on reconnect keeps the joined identity", async () => {
+	const recorder = recordWebSockets();
+	const client = await connectRoom(generateRoomCode()).finally(
+		recorder.restore,
+	);
+	const seen = sessionCredentials.length;
+	refuseCredentials = true;
+	try {
+		for (const socket of recorder.sockets) socket.close();
+		// Settled: either the client gave up, or it reconnected as someone else.
+		await eventually(
+			"reconnect settled",
+			() =>
+				sessionCredentials.length > seen &&
+				(client.status === "disconnected" || client.status === "connected"),
+			15_000,
+		);
+		const after = sessionCredentials.slice(seen);
+		// A request without a credential mints a brand-new identity.
+		expect(after.every((credential) => credential !== undefined)).toBe(true);
+		expect(client.status).toBe("disconnected");
+	} finally {
+		refuseCredentials = false;
+		client.disconnect();
+	}
 });

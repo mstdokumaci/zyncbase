@@ -1,5 +1,5 @@
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: token exchange and credential retry form one linear session flow.
-import { createClient } from "@zyncbase/client";
+import { createClient, ErrorCodes, ZyncBaseError } from "@zyncbase/client";
 import type {
 	ZyncBaseActions,
 	ZyncBasePresence,
@@ -107,17 +107,20 @@ function websocketUrl(): string {
 
 interface SessionResponse {
 	token: string;
-	credential?: string;
+	/** The credential this token was minted for. */
+	credential: string;
 	database_url?: string;
 }
 
+/** `joined` pins a reconnecting client to the identity it joined with. */
 async function requestSession(
 	code: string,
 	connectionAttempt: number,
 	signal?: AbortSignal,
+	joined?: string,
 ): Promise<SessionResponse> {
 	for (let retry = 0; retry < 2; retry++) {
-		const credential = storedCredential();
+		const credential = joined ?? storedCredential();
 		const response = await fetch("/session", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -128,6 +131,15 @@ async function requestSession(
 			signal,
 		});
 		if (response.status === 401 && credential) {
+			// A fresh identity would silently drop the room membership; fail so
+			// the client stops reconnecting instead.
+			if (joined) {
+				throw new ZyncBaseError("Your session expired. Rejoin the room.", {
+					code: ErrorCodes.AUTH_FAILED,
+					category: "authentication",
+					retryable: false,
+				});
+			}
 			if (connectionAttempt === connectAttempts) forgetCredential();
 			continue;
 		}
@@ -143,8 +155,15 @@ async function requestSession(
 		if (body.credential && connectionAttempt === connectAttempts) {
 			rememberCredential(body.credential);
 		}
-		if (!body.token) throw new Error("The room returned no session");
-		return body as SessionResponse;
+		const identity = body.credential ?? credential;
+		if (!body.token || !identity) {
+			throw new Error("The room returned no session");
+		}
+		return {
+			token: body.token,
+			credential: identity,
+			database_url: body.database_url,
+		};
 	}
 	throw new Error("Could not start the room");
 }
@@ -173,7 +192,14 @@ export async function connectRoom(code: string): Promise<AppClient> {
 			nextToken = undefined;
 			return token;
 		}
-		return (await requestSession(code, connectionAttempt)).token;
+		return (
+			await requestSession(
+				code,
+				connectionAttempt,
+				undefined,
+				initial.credential,
+			)
+		).token;
 	};
 
 	const client = createClient<
@@ -184,7 +210,6 @@ export async function connectRoom(code: string): Promise<AppClient> {
 		url: initial.database_url ?? websocketUrl(),
 		auth: { tokenProvider },
 		storeNamespace: roomNamespace(code),
-		presenceNamespace: roomNamespace(code),
 	});
 	const remaining = deadline - Date.now();
 	if (remaining <= 0) {
