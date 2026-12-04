@@ -143,20 +143,21 @@ export async function startVersoServer(
 	try {
 		await appClient.connect();
 		await ensureWelcome(appClient);
+		// A compactor that rejects its options must still stop the runtime.
+		const compactor = startYjsCompactor(appClient, {
+			collections,
+			intervalMs: compactorIntervalMs,
+			updateRetentionMs: 7 * 24 * 60 * 60_000,
+			snapshotRetentionMs: 60 * 60_000,
+			onError: (error, context) => {
+				if (!quiet) console.error("Verso compactor:", context.phase, error);
+			},
+		});
+		runtime.onStop(() => compactor.stop().catch(() => {}));
 	} catch (error) {
 		await runtime.stop();
 		throw error;
 	}
-	const compactor = startYjsCompactor(appClient, {
-		collections,
-		intervalMs: compactorIntervalMs,
-		updateRetentionMs: 7 * 24 * 60 * 60_000,
-		snapshotRetentionMs: 60 * 60_000,
-		onError: (error, context) => {
-			if (!quiet) console.error("Verso compactor:", context.phase, error);
-		},
-	});
-	runtime.onStop(() => compactor.stop().catch(() => {}));
 
 	let logins = 0;
 	let loginWindow = Date.now();

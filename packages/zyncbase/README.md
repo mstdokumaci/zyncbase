@@ -43,9 +43,15 @@ const runtime = await startZyncBase({
 	authorization: "./authorization.json",
 });
 
-// Stopped newest first, then the database.
+// Stopped newest first, then the database. Return a promise when the
+// resource closes asynchronously; shutdown awaits it.
 runtime.onStop(() => workers.stop());
-runtime.onStop(() => httpServer.close());
+runtime.onStop(
+	() =>
+		new Promise((resolve) => {
+			httpServer.close(() => resolve());
+		}),
+);
 // Ctrl+C runs the same stop() and exits 0, or 1 if stopping failed.
 runtime.stopOnSignals();
 ```

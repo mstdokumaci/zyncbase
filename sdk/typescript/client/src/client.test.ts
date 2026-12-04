@@ -417,6 +417,128 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("a terminal ticket failure on a retry rejects the initial connect", async () => {
+		// The first attempt keeps the caller pending; the retry ends recovery.
+		let calls = 0;
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			calls++;
+			if (calls === 1) throw new TypeError("network down");
+			return Response.json(
+				{ code: "AUTH_FAILED", message: "bad credentials" },
+				{ status: 401 },
+			);
+		};
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 1,
+		});
+		await expect(client.connect()).rejects.toMatchObject({
+			code: "AUTH_FAILED",
+		});
+		expect(calls).toBe(2);
+		client.disconnect();
+	});
+
+	test("a terminal handshake failure on a retry rejects the initial connect", async () => {
+		let calls = 0;
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			calls++;
+			if (calls === 1) throw new TypeError("network down");
+			return Response.json({ ticket: "zyc_tk_retry", expiresAt: 0 });
+		};
+		installMockWebSocket();
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			const p = client.connect();
+			await waitFor(() => calls === 2);
+			mockWs.triggerOpen();
+			await waitFor(() => mockWs.sentMessages.length > 0);
+			const handshake = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
+				id: number;
+			};
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "error",
+					id: handshake.id,
+					code: "PERMISSION_DENIED",
+					message: "namespace denied",
+				}),
+			);
+			await expect(p).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("a stale handshake failure or close does not disturb the newer attempt", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory(url: string) {
+			const ws = new MockWebSocket(url);
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient(defaultOptions);
+			const first = client.connect();
+			first.catch(() => {});
+			await waitFor(() => sockets.length === 1);
+			const stale = sockets[0] as MockWebSocket;
+			stale.triggerOpen();
+			await waitFor(() => stale.sentMessages.length > 0);
+			const staleHandshake = decodeSent(
+				stale.sentMessages.at(-1) as Uint8Array,
+			) as { id: number };
+
+			const second = client.connect();
+			second.catch(() => {});
+			await waitFor(() => sockets.length === 2);
+			const current = sockets[1] as MockWebSocket;
+			current.triggerOpen();
+			await waitFor(() => current.sentMessages.length > 0);
+
+			// The abandoned namespace request fails after the newer attempt is live.
+			stale.triggerMessage(
+				encodeToBuffer({
+					type: "error",
+					id: staleHandshake.id,
+					code: "PERMISSION_DENIED",
+					message: "stale attempt",
+				}),
+			);
+			await new Promise((r) => setTimeout(r, 0));
+			expect(current.readyState).toBe(MockWebSocket.OPEN);
+			expect(client.status).not.toBe("disconnected");
+			// The abandoned attempt still settles its own promise.
+			await expect(first).rejects.toMatchObject({ code: "CLIENT_DISCONNECT" });
+
+			// A late close from the abandoned socket must not tear down the newer one.
+			stale.triggerClose(1006, "stale close");
+			await new Promise((r) => setTimeout(r, 0));
+			expect(current.readyState).toBe(MockWebSocket.OPEN);
+			expect(client.status).not.toBe("disconnected");
+
+			// The newer attempt still completes.
+			await handshakeNamespaces(current);
+			triggerSchemaSync(current);
+			await second;
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
 	test("connect({ timeoutMs }) rejects and disconnects when the server never syncs", async () => {
 		installMockWebSocket();
 		const client = createClient({ ...defaultOptions, reconnect: true });

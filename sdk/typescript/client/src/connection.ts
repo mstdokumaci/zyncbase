@@ -93,6 +93,19 @@ function cancelledAttempt(): ZyncBaseError {
 	});
 }
 
+/** Responses to a request this attempt sent; pushes describe the abandoned session. */
+function isCorrelatedResponse(msg: InboundMessage): boolean {
+	switch (msg.type) {
+		case "ok":
+		case "error":
+		case "WriteCommitted":
+		case "WriteError":
+			return true;
+		default:
+			return false;
+	}
+}
+
 function socketCloseError(code: number, reason: string): ZyncBaseError {
 	const errorCode = SOCKET_CLOSE_CODES[code] ?? ErrorCodes.CONNECTION_FAILED;
 	return ZyncBaseError.fromServerResponse({
@@ -396,6 +409,10 @@ export class ConnectionManager {
 			error.retryable
 		) {
 			this.scheduleReconnect();
+		} else {
+			// A retry started by scheduleReconnect swallows its own rejection;
+			// tell the caller still waiting for the first sync that it is over.
+			this.emitTerminalDisconnect(error);
 		}
 		throw error;
 	}
@@ -431,7 +448,23 @@ export class ConnectionManager {
 		return this.intentionalDisconnect || attempt !== this.connectionGeneration;
 	}
 
-	private teardownSocket(): void {
+	private isCurrentSocket(ws: WebSocket, attempt: number): boolean {
+		return this.ws === ws && attempt === this.connectionGeneration;
+	}
+
+	/** Tells a caller waiting on the first sync that recovery has ended. */
+	private emitTerminalDisconnect(error: ZyncBaseError): void {
+		this.emit("disconnected", {
+			code: error.code,
+			reason: error.message,
+			category: error.category,
+			retryable: false,
+			attempt: this.reconnectAttempt,
+		} satisfies DisconnectDetail);
+	}
+
+	private teardownSocket(expected?: WebSocket): void {
+		if (expected !== undefined && this.ws !== expected) return;
 		this.connectionGeneration++;
 		this.currentUserId = null;
 		if (this.ws) {
@@ -455,9 +488,16 @@ export class ConnectionManager {
 	private handleHandshakeFailure(
 		err: unknown,
 		reject: (reason?: unknown) => void,
+		expected: WebSocket,
+		attempt: number,
 	): void {
+		if (!this.isCurrentSocket(expected, attempt)) {
+			reject(cancelledAttempt());
+			return;
+		}
+		const wasDisconnected = this.currentStatus === "disconnected";
 		this.stopLiveness();
-		this.teardownSocket();
+		this.teardownSocket(expected);
 		this.pending.rejectAll(err);
 		this.rejectSchemaSync(err);
 		this.setStatus("disconnected", { error: err as ZyncBaseError });
@@ -471,6 +511,14 @@ export class ConnectionManager {
 			this.shouldReconnectAfterHandshake(err)
 		) {
 			this.scheduleReconnect(err as ZyncBaseError);
+		} else if (
+			this.reconnectTimer === null &&
+			!wasDisconnected &&
+			!this.intentionalDisconnect
+		) {
+			// Same gap as a terminal ticket failure: no retry is scheduled, so
+			// a caller waiting on the first sync must not stay pending.
+			this.emitTerminalDisconnect(toConnectionError(err, "Handshake failed"));
 		}
 		reject(err);
 	}
@@ -490,11 +538,9 @@ export class ConnectionManager {
 		this.setStatus("connecting");
 		this.processingPromise = Promise.resolve();
 		this.resetSchemaSyncPromise();
+		const attempt = this.connectionGeneration;
 
-		const ticket = await this.acquireTicket(
-			serverUrl,
-			this.connectionGeneration,
-		);
+		const ticket = await this.acquireTicket(serverUrl, attempt);
 
 		return new Promise((resolve, reject) => {
 			const url = new URL(serverUrl);
@@ -503,21 +549,40 @@ export class ConnectionManager {
 			ws.binaryType = "arraybuffer";
 			this.ws = ws;
 
+			const current = (): boolean => this.isCurrentSocket(ws, attempt);
+			// An abandoned attempt settles its own promise and closes its socket,
+			// but must never touch the state of the newer attempt.
+			const abandon = (): void => {
+				ws.close();
+				reject(cancelledAttempt());
+			};
+
 			ws.onopen = () => {
+				if (!current()) return abandon();
 				this.startLiveness();
 				this.setStoreNamespace(this.storeNamespace)
 					.then(() => {
+						if (!current()) return abandon();
 						this.reconnectAttempt = 0;
 						this.setStatus("connected");
 						this.emit("connected");
 						resolve();
 					})
-					.catch((err) => this.handleHandshakeFailure(err, reject));
+					.catch((err) => {
+						if (!current()) return abandon();
+						this.handleHandshakeFailure(err, reject, ws, attempt);
+					});
 			};
 
-			ws.onerror = () => this.handleSocketError(reject);
-			ws.onclose = (event) => this.handleSocketClose(event.code, event.reason);
-			ws.onmessage = (event) => this.handleRawMessage(event.data);
+			ws.onerror = () => {
+				if (!current()) return abandon();
+				this.handleSocketError(reject);
+			};
+			ws.onclose = (event) => {
+				if (!current()) return abandon();
+				this.handleSocketClose(event.code, event.reason);
+			};
+			ws.onmessage = (event) => this.handleRawMessage(event.data, ws, attempt);
 		});
 	}
 
@@ -1003,9 +1068,13 @@ export class ConnectionManager {
 		this.emit("statusChange", status, fullDetail);
 	}
 
-	private handleRawMessage(data: ArrayBuffer | Uint8Array): void {
+	private handleRawMessage(
+		data: ArrayBuffer | Uint8Array,
+		ws: WebSocket,
+		attempt: number,
+	): void {
 		this.processingPromise = this.processingPromise
-			.then(() => this.processInbound(data))
+			.then(() => this.processInbound(data, ws, attempt))
 			.catch((err) => {
 				if (this.options.debug) {
 					console.error("[SDK] Error processing inbound message:", err);
@@ -1013,12 +1082,21 @@ export class ConnectionManager {
 			});
 	}
 
-	private async processInbound(data: ArrayBuffer | Uint8Array): Promise<void> {
+	private async processInbound(
+		data: ArrayBuffer | Uint8Array,
+		ws: WebSocket,
+		attempt: number,
+	): Promise<void> {
 		const arr = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
 		try {
 			// A frame may carry one or more complete messages (the server
 			// concatenates per-connection deltas); dispatch each in order.
 			for (const msg of this.wire.decodeMulti(arr)) {
+				// Responses settle this attempt's own pending requests; pushes from
+				// an abandoned socket would corrupt the newer attempt's state.
+				if (!isCorrelatedResponse(msg) && !this.isCurrentSocket(ws, attempt)) {
+					continue;
+				}
 				const pending = this.dispatchInbound(msg);
 				if (pending) await pending;
 			}

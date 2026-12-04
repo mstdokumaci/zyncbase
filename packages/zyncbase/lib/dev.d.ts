@@ -80,7 +80,10 @@ export interface ZyncBaseRuntime {
 	 * the same shutdown, so a second call waits for the first.
 	 */
 	stop(): Promise<void>;
-	/** On SIGINT or SIGTERM, `stop()` and exit with 0, or 1 if stopping failed. */
+	/**
+	 * On SIGINT or SIGTERM, `stop()` and exit with 0, or 1 if stopping failed.
+	 * Call it on one runtime per process; runtimes do not coordinate their exit.
+	 */
 	stopOnSignals(): void;
 }
 

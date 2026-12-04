@@ -262,7 +262,10 @@ function withLifecycle(runtime, stopDatabase) {
 	let stopping;
 	let signalsHandled = false;
 	const stop = () => {
-		stopping ??= runEach([...callbacks].reverse().concat(stopDatabase));
+		if (stopping) return stopping;
+		const steps = [...callbacks].reverse().concat(stopDatabase);
+		// Assign the shared promise before a callback can call stop() again.
+		stopping = Promise.resolve().then(() => runEach(steps));
 		return stopping;
 	};
 	return {
@@ -274,6 +277,8 @@ function withLifecycle(runtime, stopDatabase) {
 		stopOnSignals() {
 			if (signalsHandled) return;
 			signalsHandled = true;
+			// One runtime owns signals per process: this handler exits as soon as
+			// its own stop() finishes and does not wait for other runtimes.
 			// `on`, not `once`: a repeated signal must keep waiting instead of
 			// falling back to the default handler and orphaning the database.
 			const onSignal = () => {

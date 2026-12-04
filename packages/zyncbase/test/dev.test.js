@@ -71,6 +71,17 @@ describe("runtime lifecycle", () => {
 		expect(order).toEqual(["workers", "server"]);
 	});
 
+	test("a callback that calls stop() joins the same shutdown", async () => {
+		const runtime = await startZyncBase(external);
+		let calls = 0;
+		runtime.onStop(() => {
+			calls++;
+			if (calls === 1) runtime.stop().catch(() => {});
+		});
+		await runtime.stop();
+		expect(calls).toBe(1);
+	});
+
 	test("a failing callback does not skip the others", async () => {
 		const runtime = await startZyncBase(external);
 		const ran = [];
