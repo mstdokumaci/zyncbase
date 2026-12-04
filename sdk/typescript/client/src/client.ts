@@ -197,9 +197,9 @@ export class ZyncBaseClient<
 			}
 			this.conn.connect().catch((err: unknown) => {
 				if (settled) return;
-				// A scheduled retry may still reach `synced`; only a state with
-				// no recovery left settles the promise.
-				if (this.conn.status === "reconnecting") return;
+				// A scheduled retry or a newer attempt may still reach `synced`;
+				// only a disconnected client means recovery is over.
+				if (this.conn.status !== "disconnected") return;
 				settle(() => reject(err));
 			});
 		});

@@ -517,23 +517,52 @@ describe("ZyncBaseClient", () => {
 					message: "stale attempt",
 				}),
 			);
+			const firstState = () =>
+				Promise.race([
+					first.then(
+						() => "settled",
+						() => "settled",
+					),
+					new Promise<string>((resolve) =>
+						setTimeout(() => resolve("pending"), 20),
+					),
+				]);
+
 			await new Promise((r) => setTimeout(r, 0));
 			expect(current.readyState).toBe(MockWebSocket.OPEN);
 			expect(client.status).not.toBe("disconnected");
-			// The abandoned attempt still settles its own promise.
-			await expect(first).rejects.toMatchObject({ code: "CLIENT_DISCONNECT" });
+			// The newer attempt is viable, so the original waiter stays pending.
+			expect(await firstState()).toBe("pending");
 
 			// A late close from the abandoned socket must not tear down the newer one.
 			stale.triggerClose(1006, "stale close");
 			await new Promise((r) => setTimeout(r, 0));
 			expect(current.readyState).toBe(MockWebSocket.OPEN);
 			expect(client.status).not.toBe("disconnected");
+			expect(await firstState()).toBe("pending");
 
-			// The newer attempt still completes.
+			// The newer attempt still completes, and the original waiter follows it.
 			await handshakeNamespaces(current);
 			triggerSchemaSync(current);
 			await second;
+			await expect(first).resolves.toBeUndefined();
 			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("a WebSocket constructor failure rejects connect and resets status", async () => {
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = class {
+			static OPEN = 1;
+			constructor() {
+				throw new TypeError("mixed content blocked");
+			}
+		};
+		try {
+			const client = createClient(defaultOptions);
+			await expect(client.connect()).rejects.toThrow("mixed content blocked");
+			expect(client.status).toBe("disconnected");
 		} finally {
 			restoreWebSocket();
 		}

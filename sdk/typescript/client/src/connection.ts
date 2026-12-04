@@ -545,16 +545,30 @@ export class ConnectionManager {
 		return new Promise((resolve, reject) => {
 			const url = new URL(serverUrl);
 			url.searchParams.set("ticket", ticket);
-			const ws = new WebSocket(url.toString());
+			let ws: WebSocket;
+			try {
+				ws = new WebSocket(url.toString());
+			} catch (err) {
+				// A synchronous constructor failure (for example a mixed-content
+				// SecurityError) has no close event, so settle it here.
+				const error = toConnectionError(err, "WebSocket connection failed");
+				this.rejectSchemaSync(error);
+				this.setStatus("disconnected", { error });
+				this.emit("error", error);
+				reject(error);
+				return;
+			}
 			ws.binaryType = "arraybuffer";
 			this.ws = ws;
 
 			const current = (): boolean => this.isCurrentSocket(ws, attempt);
-			// An abandoned attempt settles its own promise and closes its socket,
-			// but must never touch the state of the newer attempt.
+			// An abandoned attempt settles its own promise, its own pending
+			// requests, and its socket without touching the newer attempt.
 			const abandon = (): void => {
+				const reason = cancelledAttempt();
+				this.pending.rejectOwned(attempt, reason);
 				ws.close();
-				reject(cancelledAttempt());
+				reject(reason);
 			};
 
 			ws.onopen = () => {
@@ -727,7 +741,14 @@ export class ConnectionManager {
 			);
 		}
 
-		const result = this.pending.register(id, encoded.context, timeoutMs);
+		// Requests belong to the attempt that sends them, so a stale socket's
+		// cleanup cannot reject requests owned by the newer attempt.
+		const result = this.pending.register(
+			id,
+			encoded.context,
+			timeoutMs,
+			this.connectionGeneration,
+		);
 		const isNamespaceSetup =
 			msg.type === "StoreSetNamespace" || msg.type === "PresenceSetNamespace";
 		if (!isNamespaceSetup && this.currentStatus !== "connected") {
