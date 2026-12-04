@@ -21,7 +21,6 @@ const ActionsService = @import("actions/service.zig").ActionsService;
 const Jwks = @import("authentication/jwt_validator.zig").Jwks;
 const JwtValidationConfig = @import("authentication/jwt_validator.zig").JwtValidationConfig;
 const JwtValidator = @import("authentication/jwt_validator.zig").JwtValidator;
-const service_kid = @import("authentication/jwt_validator.zig").service_kid;
 const OriginPolicy = @import("authentication/origin_policy.zig").OriginPolicy;
 const CheckpointWorker = @import("checkpoint_worker.zig").CheckpointWorker;
 const ConfigLoader = @import("config/loader.zig").ConfigLoader;
@@ -488,13 +487,6 @@ pub const ZyncBaseServer = struct {
             // Fetch JWKS synchronously at startup. Server must have valid
             // keys before accepting connections.
             try jc.loadJwks();
-            // Tokens with the service kid never reach the JWKS, so an IdP key
-            // with that kid could never verify anything.
-            if (jc.getJwk(service_kid)) |key| {
-                key.deinit(jc.allocator);
-                std.log.err("JWKS at {s} has a key with the reserved kid \"{s}\"", .{ jwks_url, service_kid });
-                return error.ReservedJwksKid;
-            }
         }
         self.jwks = jwks_ptr;
         const jwt_config: ?JwtValidationConfig = if (auth_cfg.jwt_secret != null or jwks_ptr != null or auth_cfg.service_secret != null)

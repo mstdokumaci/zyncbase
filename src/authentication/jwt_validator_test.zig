@@ -225,7 +225,8 @@ test "JwtValidator: a service token stripped of its kid takes the user path" {
     const own_issuer = JwtValidator.init(testing.io, .{ .secret = user_secret, .service_secret = service_secret });
     try testing.expectError(error.AuthFailed, validateSubject(own_issuer, allocator, token));
 
-    // Even with both secrets set to the same value, the subject stays reserved.
+    // Defense in depth for a kid-less token only: config load rejects equal
+    // secrets, because with them a token carrying the service kid would pass.
     const same_secret = JwtValidator.init(testing.io, .{ .secret = service_secret, .service_secret = service_secret });
     try testing.expectError(error.InvalidSubject, validateSubject(same_secret, allocator, token));
 }
@@ -238,6 +239,26 @@ test "JwtValidator: user tokens cannot claim reserved subjects" {
         defer allocator.free(token);
         try testing.expectError(error.InvalidSubject, validateSubject(validator, allocator, token));
     }
+}
+
+test "parseJwks refuses a key with the reserved service kid" {
+    // std.testing.allocator also proves the keys parsed before it are freed.
+    const allocator = std.testing.allocator;
+    const n_b64 = "2SJJNHh5kweKQwpXL796HER09fDVdeKAn6VO9pI9JGpv_WCM4KUxfuPyoJUlMNKsNj5QQCuOvJ4lrNwNRr5wPK2wPDsYRZSwhhr3ocUNAFgXf9YeBxSRoax9WHjPSTK6ai-lPWykj_gTl0AbOcw9bgY1ZOlh6DEVu_uPUkUOo7NXLkd5kIxakCWaf4MAl0qAs4bNmnPM78Nn5PdoF8UJ-vbEZ2sYu_PYp3q-GsdIfCxLLV8F3Xj5lQLR6nfIoz1L8tHPuPSh08B_rFuDdDhtcfsW0fPF_CyYelTydwTyVD_CzZpM0vgTLr8Uuxd8f7rqEdSp3h0IzR0cNGp4jcKHHw";
+    const idp_key = "{\"kty\":\"RSA\",\"kid\":\"key1\",\"n\":\"" ++ n_b64 ++ "\",\"e\":\"AQAB\"}";
+    const reserved_key = "{\"kty\":\"RSA\",\"kid\":\"" ++ jwt_validator.service_kid ++ "\",\"n\":\"" ++ n_b64 ++ "\",\"e\":\"AQAB\"}";
+
+    const keys = try jwt_validator.parseJwks(allocator, "{\"keys\":[" ++ idp_key ++ "]}");
+    defer {
+        for (keys) |jwk| jwk.deinit(allocator);
+        allocator.free(keys);
+    }
+    try testing.expectEqual(@as(usize, 1), keys.len);
+
+    // Startup and refresh both parse through here, so a rotation that adds the
+    // reserved kid is refused like a bad key set at boot.
+    const reserved = "{\"keys\":[" ++ idp_key ++ "," ++ reserved_key ++ "]}";
+    try testing.expectError(error.ReservedJwksKid, jwt_validator.parseJwks(allocator, reserved));
 }
 
 test "Jwks: getJwk looks up populated keys" {

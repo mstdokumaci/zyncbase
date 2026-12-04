@@ -742,6 +742,8 @@ test "config: service secret and reserved authentication names" {
     const secret = "service-secret-0123456789abcdef0123";
     const cases = [_]struct { auth: []const u8, expected: ?anyerror }{
         .{ .auth = "\"service\": { \"secret\": \"" ++ secret ++ "\" }", .expected = null },
+        // An equal user-token secret would let its holder sign service tokens.
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret ++ "\" }, \"service\": { \"secret\": \"" ++ secret ++ "\" }", .expected = error.ServiceSecretMatchesJwtSecret },
         // Service tokens are always HS256; there is nothing else to configure.
         .{ .auth = "\"service\": { \"secret\": \"" ++ secret ++ "\", \"algorithm\": \"HS512\" }", .expected = error.UnknownConfigKey },
         // Subject namespaces are fixed; the SDK always sends "anon:".

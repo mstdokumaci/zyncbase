@@ -343,6 +343,17 @@ fn fetchJwks(allocator: Allocator, url_str: []const u8) ![]Jwk {
 
     const body = response.text() orelse return error.EmptyBody;
 
+    return parseJwks(allocator, body) catch |err| {
+        if (err == error.ReservedJwksKid) {
+            std.log.err("JWKS at {s} has a key with the reserved kid \"{s}\"; its tokens would route to the service verifier", .{ url_str, service_kid });
+        }
+        return err;
+    };
+}
+
+/// Parses a JWKS document. Startup and every refresh go through here, so a
+/// key with the reserved service kid is refused the same way at both.
+pub fn parseJwks(allocator: Allocator, body: []const u8) ![]Jwk {
     const parsed = try std.json.parseFromSlice(
         struct { keys: []JwkWire },
         allocator,
@@ -357,6 +368,9 @@ fn fetchJwks(allocator: Allocator, url_str: []const u8) ![]Jwk {
         list.deinit(allocator);
     }
     for (parsed.value.keys) |key| {
+        // Tokens with the service kid never reach the JWKS, so such a key
+        // could never verify anything.
+        if (std.mem.eql(u8, key.kid, service_kid)) return error.ReservedJwksKid;
         var jwk = try (Jwk{
             .kty = key.kty,
             .kid = key.kid,
@@ -654,13 +668,28 @@ fn extractServiceClaims(
     if (payload != .object) return claims;
     const obj = payload.object;
 
-    var names_it = claims_mapping.valueIterator();
-    while (names_it.next()) |session_var_name| {
-        const claim_value = obj.get(session_var_name.*) orelse continue;
-        try putClaim(allocator, &claims, session_var_name.*, claim_value);
+    var mapping_it = claims_mapping.iterator();
+    while (mapping_it.next()) |entry| {
+        const session_var_name = entry.value_ptr.*;
+        if (obj.get(session_var_name)) |claim_value| {
+            try putClaim(allocator, &claims, session_var_name, claim_value);
+        }
+        // The IdP's claim name is the easy mistake; it would be dropped silently.
+        const jwt_claim_name = entry.key_ptr.*;
+        if (obj.contains(jwt_claim_name) and !isSessionName(claims_mapping, jwt_claim_name)) {
+            std.log.warn("service token claim \"{s}\" was ignored; service tokens use $session names, so send it as \"{s}\"", .{ jwt_claim_name, session_var_name });
+        }
     }
 
     return claims;
+}
+
+fn isSessionName(claims_mapping: std.StringHashMapUnmanaged([]const u8), name: []const u8) bool {
+    var names_it = claims_mapping.valueIterator();
+    while (names_it.next()) |session_var_name| {
+        if (std.mem.eql(u8, session_var_name.*, name)) return true;
+    }
+    return false;
 }
 
 fn putClaim(

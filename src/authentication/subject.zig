@@ -1,8 +1,9 @@
 //! Subject namespaces. An external id carries the source that admitted it:
-//! the ticket exchange admits `service:` subjects only through a service token
-//! and `anon:` subjects only through anonymous auth, and rejects both prefixes
-//! on user tokens. `$session.isService` and `$session.isAnonymous` are derived
-//! from these prefixes, so that rejection is what makes them trustworthy.
+//! `JwtValidator.validateWithClaims` admits `service:` subjects only from a
+//! service token and rejects both prefixes on user tokens, at ticket exchange
+//! and on `AuthRefresh`; the ticket exchange admits `anon:` subjects only
+//! through anonymous auth. `$session.isService` and `$session.isAnonymous` are
+//! derived from these prefixes, so those rejections make them trustworthy.
 
 const std = @import("std");
 

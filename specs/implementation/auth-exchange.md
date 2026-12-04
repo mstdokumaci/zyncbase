@@ -109,7 +109,7 @@ During the connection lifecycle and handshake upgrade, authentication and valida
 - Ticket redemption is always single-use; a redeemed ticket cannot be reused.
 - A submitted `AuthRefresh` that fails validation must immediately terminate the WebSocket connection.
 - An `AuthRefresh` whose projected claims differ from the session updates the token expiry, answers `ok`, and closes with `SESSION_CLAIMS_CHANGED`/`4007`; the client reconnects and every registration is re-authorized. Only an unchanged claim set keeps the connection.
-- A token signed with an unknown `kid` requests an out-of-cycle JWKS refresh, picked up on the next timer tick (at most 60 seconds). The token itself still fails `AUTH_FAILED`. The reserved service `kid` never reaches the JWKS.
+- A token signed with an unknown `kid` requests an out-of-cycle JWKS refresh, picked up on the next timer tick (at most 60 seconds). The token itself still fails `AUTH_FAILED`. The reserved service `kid` never reaches the JWKS: a key set that publishes it fails startup, and a refresh that publishes it is rejected and keeps the current keys.
 - Each verifier pins one algorithm and one key source; the server never tries one verifier after another fails.
 - No user profile fields are resolved during authorization evaluation; ZyncBase only resolves the internal `users.id` mapping.
 

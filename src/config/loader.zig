@@ -431,6 +431,13 @@ pub const ConfigLoader = struct {
             if (secret.len < 32) {
                 return diagnostics.fail(diag, error.ServiceSecretTooShort, "authentication.service.secret must be at least 32 bytes", .{});
             }
+            // Whoever holds the user-token secret could otherwise sign service
+            // tokens, e.g. an HMAC identity provider.
+            if (config.authentication.jwt_secret) |jwt_secret| {
+                if (std.mem.eql(u8, secret, jwt_secret)) {
+                    return diagnostics.fail(diag, error.ServiceSecretMatchesJwtSecret, "authentication.service.secret must differ from authentication.jwt.secret", .{});
+                }
+            }
         }
 
         // Last, so an invalid config leaves nothing behind on disk.
