@@ -426,131 +426,56 @@ export async function startWorker(options: {
 		};
 	}
 
-	await client.actions.handle("create_room", async (ctx, params) => {
-		const existing = await roomByCode(code);
-		if (existing)
-			throw new ActionError("ROOM_EXISTS", "That room code is taken");
-
-		const actor = actorId(ctx);
-		const presence = ctx.userId;
-		const template = isTemplate(params.template) ? params.template : "retro";
-		const title = cleanTitle(params.title);
-		const hostName = cleanName(params.name);
-		const voteBudget = clampBudget(params.vote_budget);
-		const maxPerCard = clampPerCard(params.max_per_card, voteBudget);
-		const lanes = lanesFor(template);
-		const demo = params.demo === true;
-		const roomId = client.utils.id();
-		const memberId = client.utils.id();
-		const demoData = demo
-			? demoOperations(code, 1, voteBudget, maxPerCard, lanes)
-			: null;
-
-		const operations: BatchOperation[] = [
-			{
-				op: "set",
-				path: [ROOM_COLLECTION, roomId],
-				value: {
-					room_code: code,
-					title,
-					template,
-					phase: "collect",
-					round: 1,
-					host_user_id: actor,
-					vote_budget: voteBudget,
-					max_per_card: maxPerCard,
-					max_cards: MAX_CARDS,
-					max_members: MAX_MEMBERS,
-					members_count: 1 + (demoData?.members ?? 0),
-					cards_count: demoData?.cards ?? 0,
-					votes_cast: demoData?.votes ?? 0,
-					votes_version: 0,
-					results_count: 0,
-					decisions_count: 0,
-					vote_started_at: 0,
-					vote_ends_at: 0,
-					vote_closed_at: 0,
-					focus_card_id: "",
-					demo,
-				},
-			},
-			{
-				op: "set",
-				path: [MEMBER_COLLECTION, memberId],
-				value: {
-					room_code: code,
-					user_id: actor,
-					presence_id: presence,
-					name: cleanName(hostName),
-					color: colorForIndex(0),
-					role: "host",
-				},
-			},
-			{
-				op: "set",
-				path: [BUDGET_COLLECTION, memberId],
-				value: {
-					room_code: code,
-					user_id: actor,
-					votes_left: voteBudget,
-				},
-			},
-		];
-		if (demoData) operations.push(...demoData.operations);
-
-		try {
-			await client.store.batch(operations);
-		} catch (error) {
-			if (isUnique(error)) {
+	// register() disconnects the worker if any handler is rejected.
+	await worker.register({
+		create_room: async (ctx, params) => {
+			const existing = await roomByCode(code);
+			if (existing)
 				throw new ActionError("ROOM_EXISTS", "That room code is taken");
-			}
-			console.error(
-				"create_room failed",
-				error instanceof ZyncBaseError ? error.details : undefined,
-				error,
-			);
-			throw error;
-		}
 
-		return {
-			room_id: roomId,
-			member_id: memberId,
-			user_id: actor,
-			presence_id: presence,
-		};
-	});
+			const actor = actorId(ctx);
+			const presence = ctx.userId;
+			const template = isTemplate(params.template) ? params.template : "retro";
+			const title = cleanTitle(params.title);
+			const hostName = cleanName(params.name);
+			const voteBudget = clampBudget(params.vote_budget);
+			const maxPerCard = clampPerCard(params.max_per_card, voteBudget);
+			const lanes = lanesFor(template);
+			const demo = params.demo === true;
+			const roomId = client.utils.id();
+			const memberId = client.utils.id();
+			const demoData = demo
+				? demoOperations(code, 1, voteBudget, maxPerCard, lanes)
+				: null;
 
-	await client.actions.handle("join_room", async (ctx, params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-
-		const actor = actorId(ctx);
-		const presence = ctx.userId;
-		const existing = await memberByUser(code, actor);
-		if (existing) {
-			return {
-				room_id: room.id,
-				member_id: existing.id,
-				user_id: actor,
-				presence_id: presence,
-				read_only: room.phase === "closed",
-			};
-		}
-		if (isReadOnlyPhase(room.phase)) {
-			return {
-				room_id: room.id,
-				member_id: "",
-				user_id: actor,
-				presence_id: presence,
-				read_only: true,
-			};
-		}
-
-		const name = cleanName(params.name);
-		const memberId = client.utils.id();
-		try {
-			await client.store.batch([
+			const operations: BatchOperation[] = [
+				{
+					op: "set",
+					path: [ROOM_COLLECTION, roomId],
+					value: {
+						room_code: code,
+						title,
+						template,
+						phase: "collect",
+						round: 1,
+						host_user_id: actor,
+						vote_budget: voteBudget,
+						max_per_card: maxPerCard,
+						max_cards: MAX_CARDS,
+						max_members: MAX_MEMBERS,
+						members_count: 1 + (demoData?.members ?? 0),
+						cards_count: demoData?.cards ?? 0,
+						votes_cast: demoData?.votes ?? 0,
+						votes_version: 0,
+						results_count: 0,
+						decisions_count: 0,
+						vote_started_at: 0,
+						vote_ends_at: 0,
+						vote_closed_at: 0,
+						focus_card_id: "",
+						demo,
+					},
+				},
 				{
 					op: "set",
 					path: [MEMBER_COLLECTION, memberId],
@@ -558,9 +483,9 @@ export async function startWorker(options: {
 						room_code: code,
 						user_id: actor,
 						presence_id: presence,
-						name,
-						color: colorForIndex(room.members_count),
-						role: "member",
+						name: cleanName(hostName),
+						color: colorForIndex(0),
+						role: "host",
 					},
 				},
 				{
@@ -569,629 +494,707 @@ export async function startWorker(options: {
 					value: {
 						room_code: code,
 						user_id: actor,
-						votes_left: room.vote_budget,
+						votes_left: voteBudget,
 					},
 				},
-				{
-					op: "increment",
-					path: [ROOM_COLLECTION, room.id, "members_count"],
-					by: 1,
-					if: {
-						members_count: { lt: room.max_members },
-						phase: { in: ["collect", "vote"] },
-					},
-				},
-			]);
-		} catch (error) {
-			if (isUnique(error)) {
-				const raced = await memberByUser(code, actor);
-				if (raced) {
-					return {
-						room_id: room.id,
-						member_id: raced.id,
-						user_id: actor,
-						presence_id: presence,
-						read_only: false,
-					};
-				}
-			}
-			if (isConflict(error)) {
-				const fresh = await roomByCode(code);
-				if (fresh && isReadOnlyPhase(fresh.phase)) {
-					return {
-						room_id: fresh.id,
-						member_id: "",
-						user_id: actor,
-						presence_id: presence,
-						read_only: true,
-					};
-				}
-				if (!fresh) {
-					throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-				}
-				throw new ActionError("ROOM_FULL", "This room is full");
-			}
-			throw error;
-		}
+			];
+			if (demoData) operations.push(...demoData.operations);
 
-		const fresh = await roomByCode(code);
-		if (fresh?.phase === "vote") {
-			const cards = await allCards(code, fresh.round);
+			try {
+				await client.store.batch(operations);
+			} catch (error) {
+				if (isUnique(error)) {
+					throw new ActionError("ROOM_EXISTS", "That room code is taken");
+				}
+				console.error(
+					"create_room failed",
+					error instanceof ZyncBaseError ? error.details : undefined,
+					error,
+				);
+				throw error;
+			}
+
+			return {
+				room_id: roomId,
+				member_id: memberId,
+				user_id: actor,
+				presence_id: presence,
+			};
+		},
+
+		join_room: async (ctx, params) => {
+			const room = await roomByCode(code);
+			if (!room)
+				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+
+			const actor = actorId(ctx);
+			const presence = ctx.userId;
+			const existing = await memberByUser(code, actor);
+			if (existing) {
+				return {
+					room_id: room.id,
+					member_id: existing.id,
+					user_id: actor,
+					presence_id: presence,
+					read_only: room.phase === "closed",
+				};
+			}
+			if (isReadOnlyPhase(room.phase)) {
+				return {
+					room_id: room.id,
+					member_id: "",
+					user_id: actor,
+					presence_id: presence,
+					read_only: true,
+				};
+			}
+
+			const name = cleanName(params.name);
+			const memberId = client.utils.id();
+			try {
+				await client.store.batch([
+					{
+						op: "set",
+						path: [MEMBER_COLLECTION, memberId],
+						value: {
+							room_code: code,
+							user_id: actor,
+							presence_id: presence,
+							name,
+							color: colorForIndex(room.members_count),
+							role: "member",
+						},
+					},
+					{
+						op: "set",
+						path: [BUDGET_COLLECTION, memberId],
+						value: {
+							room_code: code,
+							user_id: actor,
+							votes_left: room.vote_budget,
+						},
+					},
+					{
+						op: "increment",
+						path: [ROOM_COLLECTION, room.id, "members_count"],
+						by: 1,
+						if: {
+							members_count: { lt: room.max_members },
+							phase: { in: ["collect", "vote"] },
+						},
+					},
+				]);
+			} catch (error) {
+				if (isUnique(error)) {
+					const raced = await memberByUser(code, actor);
+					if (raced) {
+						return {
+							room_id: room.id,
+							member_id: raced.id,
+							user_id: actor,
+							presence_id: presence,
+							read_only: false,
+						};
+					}
+				}
+				if (isConflict(error)) {
+					const fresh = await roomByCode(code);
+					if (fresh && isReadOnlyPhase(fresh.phase)) {
+						return {
+							room_id: fresh.id,
+							member_id: "",
+							user_id: actor,
+							presence_id: presence,
+							read_only: true,
+						};
+					}
+					if (!fresh) {
+						throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+					}
+					throw new ActionError("ROOM_FULL", "This room is full");
+				}
+				throw error;
+			}
+
+			const fresh = await roomByCode(code);
+			if (fresh?.phase === "vote") {
+				const cards = await allCards(code, fresh.round);
+				await ensureBallots(
+					code,
+					fresh.round,
+					[actor],
+					cards.map((card) => card.id),
+				);
+			}
+			return {
+				room_id: room.id,
+				member_id: memberId,
+				user_id: actor,
+				presence_id: presence,
+				read_only: false,
+			};
+		},
+
+		add_card: async (ctx, params) => {
+			const room = await roomByCode(code);
+			if (!room)
+				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			requirePhase(room, "collect");
+			const member = await memberByUser(code, actorId(ctx));
+			if (!member) throw new ActionError("NOT_A_MEMBER", "Join the room first");
+
+			const lane = String(params.lane);
+			if (!lanesFor(room.template).includes(lane)) {
+				throw new ActionError("INVALID_LANE", "Unknown lane");
+			}
+			const text = cleanCard(params.text);
+			const cardId = client.utils.id();
+			try {
+				await client.store.batch([
+					{
+						op: "set",
+						path: [CARD_COLLECTION, cardId],
+						value: { room_code: code, round: room.round, lane, text },
+					},
+					{
+						op: "increment",
+						path: [ROOM_COLLECTION, room.id, "cards_count"],
+						by: 1,
+						if: {
+							phase: { eq: "collect" },
+							cards_count: { lt: room.max_cards },
+						},
+					},
+				]);
+			} catch (error) {
+				if (isConflict(error)) {
+					const fresh = await roomByCode(code);
+					if (fresh && fresh.phase !== "collect") throw phaseError(fresh);
+					throw new ActionError("CARD_LIMIT", "This room has too many ideas");
+				}
+				throw error;
+			}
+			return { card_id: cardId };
+		},
+
+		remove_card: async (ctx, params) => {
+			const room = await roomByCode(code);
+			if (!room)
+				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			requireHost(room, ctx);
+			requirePhase(room, "collect");
+			const card = await cardFor(code, String(params.card_id));
+			if (!card) throw new ActionError("CARD_NOT_FOUND", "That idea is gone");
+			const existingBallots = await client.store.query(BALLOT_COLLECTION, {
+				where: { room_code: code, round: room.round, card_id: card.id },
+				limit: 1,
+			});
+			if ((existingBallots[0]?.count ?? 0) > 0) {
+				throw new ActionError(
+					"CARD_HAS_VOTES",
+					"This idea already has votes and cannot be removed",
+				);
+			}
+			try {
+				await client.store.batch([
+					{
+						op: "remove",
+						path: [CARD_COLLECTION, card.id],
+						if: { room_code: { eq: code } },
+					},
+					{
+						op: "increment",
+						path: [ROOM_COLLECTION, room.id, "cards_count"],
+						by: -1,
+						if: {
+							phase: { eq: "collect" },
+							cards_count: { gte: 1 },
+						},
+					},
+				]);
+			} catch (error) {
+				if (isConflict(error)) {
+					const fresh = await roomByCode(code);
+					if (fresh && fresh.phase !== "collect") throw phaseError(fresh);
+					throw new ActionError("CARD_NOT_FOUND", "That idea is gone");
+				}
+				throw error;
+			}
+			return { ok: true };
+		},
+
+		start_vote: async (ctx, params) => {
+			const room = await roomByCode(code);
+			if (!room)
+				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			requireHost(room, ctx);
+			requirePhase(room, "collect");
+			if (room.cards_count < 1) {
+				throw new ActionError("EMPTY_ROOM", "Add an idea before voting");
+			}
+			const [members, cards] = await Promise.all([
+				allMembers(code),
+				allCards(code, room.round),
+			]);
 			await ensureBallots(
 				code,
-				fresh.round,
-				[actor],
+				room.round,
+				members.map((member) => member.user_id),
 				cards.map((card) => card.id),
 			);
-		}
-		return {
-			room_id: room.id,
-			member_id: memberId,
-			user_id: actor,
-			presence_id: presence,
-			read_only: false,
-		};
-	});
-
-	await client.actions.handle("add_card", async (ctx, params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-		requirePhase(room, "collect");
-		const member = await memberByUser(code, actorId(ctx));
-		if (!member) throw new ActionError("NOT_A_MEMBER", "Join the room first");
-
-		const lane = String(params.lane);
-		if (!lanesFor(room.template).includes(lane)) {
-			throw new ActionError("INVALID_LANE", "Unknown lane");
-		}
-		const text = cleanCard(params.text);
-		const cardId = client.utils.id();
-		try {
-			await client.store.batch([
-				{
-					op: "set",
-					path: [CARD_COLLECTION, cardId],
-					value: { room_code: code, round: room.round, lane, text },
-				},
-				{
-					op: "increment",
-					path: [ROOM_COLLECTION, room.id, "cards_count"],
-					by: 1,
-					if: {
-						phase: { eq: "collect" },
-						cards_count: { lt: room.max_cards },
-					},
-				},
-			]);
-		} catch (error) {
-			if (isConflict(error)) {
-				const fresh = await roomByCode(code);
-				if (fresh && fresh.phase !== "collect") throw phaseError(fresh);
-				throw new ActionError("CARD_LIMIT", "This room has too many ideas");
-			}
-			throw error;
-		}
-		return { card_id: cardId };
-	});
-
-	await client.actions.handle("remove_card", async (ctx, params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-		requireHost(room, ctx);
-		requirePhase(room, "collect");
-		const card = await cardFor(code, String(params.card_id));
-		if (!card) throw new ActionError("CARD_NOT_FOUND", "That idea is gone");
-		const existingBallots = await client.store.query(BALLOT_COLLECTION, {
-			where: { room_code: code, round: room.round, card_id: card.id },
-			limit: 1,
-		});
-		if ((existingBallots[0]?.count ?? 0) > 0) {
-			throw new ActionError(
-				"CARD_HAS_VOTES",
-				"This idea already has votes and cannot be removed",
-			);
-		}
-		try {
-			await client.store.batch([
-				{
-					op: "remove",
-					path: [CARD_COLLECTION, card.id],
-					if: { room_code: { eq: code } },
-				},
-				{
-					op: "increment",
-					path: [ROOM_COLLECTION, room.id, "cards_count"],
-					by: -1,
-					if: {
-						phase: { eq: "collect" },
-						cards_count: { gte: 1 },
-					},
-				},
-			]);
-		} catch (error) {
-			if (isConflict(error)) {
-				const fresh = await roomByCode(code);
-				if (fresh && fresh.phase !== "collect") throw phaseError(fresh);
-				throw new ActionError("CARD_NOT_FOUND", "That idea is gone");
-			}
-			throw error;
-		}
-		return { ok: true };
-	});
-
-	await client.actions.handle("start_vote", async (ctx, params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-		requireHost(room, ctx);
-		requirePhase(room, "collect");
-		if (room.cards_count < 1) {
-			throw new ActionError("EMPTY_ROOM", "Add an idea before voting");
-		}
-		const [members, cards] = await Promise.all([
-			allMembers(code),
-			allCards(code, room.round),
-		]);
-		await ensureBallots(
-			code,
-			room.round,
-			members.map((member) => member.user_id),
-			cards.map((card) => card.id),
-		);
-		const now = Date.now();
-		const endsAt = now + clampDuration(params.duration_ms);
-		try {
-			await client.store.batch([
-				{
-					op: "set",
-					path: [ROOM_COLLECTION, room.id, "vote_started_at"],
-					value: now,
-				},
-				{
-					op: "set",
-					path: [ROOM_COLLECTION, room.id, "vote_ends_at"],
-					value: endsAt,
-				},
-				{
-					op: "set",
-					path: [ROOM_COLLECTION, room.id, "phase"],
-					value: "vote",
-					if: { phase: { eq: "collect" }, cards_count: { gt: 0 } },
-				},
-			]);
-		} catch (error) {
-			if (isConflict(error)) {
-				const fresh = await roomByCode(code);
-				if (fresh) throw phaseError(fresh);
-			}
-			throw error;
-		}
-		return { vote_ends_at: endsAt };
-	});
-
-	await client.actions.handle("extend_vote", async (ctx, params) => {
-		try {
-			return await retryOnConflict(async () => {
-				const room = await roomByCode(code);
-				if (!room)
-					throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-				requireHost(room, ctx);
-				if (room.phase !== "vote") throw phaseError(room);
-				const observed = room.vote_ends_at ?? 0;
-				const endsAt =
-					Math.max(observed, Date.now()) + clampDuration(params.duration_ms);
-				await client.store.set(
-					[ROOM_COLLECTION, room.id, "vote_ends_at"],
-					endsAt,
-					{
-						if: { phase: { eq: "vote" }, vote_ends_at: { eq: observed } },
-					},
-				);
-				return { vote_ends_at: endsAt };
-			});
-		} catch (error) {
-			if (!isConflict(error)) throw error;
-			throw new ActionError(
-				"EXTEND_CONFLICT",
-				"The vote deadline changed; try again",
-			);
-		}
-	});
-
-	await client.actions.handle("cast_vote", async (ctx, params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-		requirePhase(room, "vote");
-		const actor = actorId(ctx);
-		const cardId = String(params.card_id);
-		const card = await cardFor(code, cardId);
-		if (!card) throw new ActionError("CARD_NOT_FOUND", "That idea is gone");
-
-		const budget = await budgetFor(code, actor);
-		if (!budget) throw new ActionError("NOT_A_MEMBER", "Join the room first");
-		if (budget.votes_left < 1) {
-			throw new ActionError("NO_VOTES_LEFT", "You have used all your votes");
-		}
-		let ballot = await ballotFor(code, room.round, actor, cardId);
-		if (ballot && ballot.count >= room.max_per_card) {
-			throw new ActionError(
-				"CARD_LIMIT",
-				`You can put at most ${room.max_per_card} votes on one idea`,
-			);
-		}
-		if (!ballot) {
-			const ballotId = client.utils.id();
-			let created = false;
+			const now = Date.now();
+			const endsAt = now + clampDuration(params.duration_ms);
 			try {
-				await client.store.set([BALLOT_COLLECTION, ballotId], {
-					room_code: code,
-					round: room.round,
-					user_id: actor,
-					card_id: cardId,
-					count: 0,
-				});
-				created = true;
+				await client.store.batch([
+					{
+						op: "set",
+						path: [ROOM_COLLECTION, room.id, "vote_started_at"],
+						value: now,
+					},
+					{
+						op: "set",
+						path: [ROOM_COLLECTION, room.id, "vote_ends_at"],
+						value: endsAt,
+					},
+					{
+						op: "set",
+						path: [ROOM_COLLECTION, room.id, "phase"],
+						value: "vote",
+						if: { phase: { eq: "collect" }, cards_count: { gt: 0 } },
+					},
+				]);
 			} catch (error) {
-				if (!isUnique(error)) {
-					console.error("ballot bootstrap failed", error);
+				if (isConflict(error)) {
+					const fresh = await roomByCode(code);
+					if (fresh) throw phaseError(fresh);
+				}
+				throw error;
+			}
+			return { vote_ends_at: endsAt };
+		},
+
+		extend_vote: async (ctx, params) => {
+			try {
+				return await retryOnConflict(async () => {
+					const room = await roomByCode(code);
+					if (!room)
+						throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+					requireHost(room, ctx);
+					if (room.phase !== "vote") throw phaseError(room);
+					const observed = room.vote_ends_at ?? 0;
+					const endsAt =
+						Math.max(observed, Date.now()) + clampDuration(params.duration_ms);
+					await client.store.set(
+						[ROOM_COLLECTION, room.id, "vote_ends_at"],
+						endsAt,
+						{
+							if: { phase: { eq: "vote" }, vote_ends_at: { eq: observed } },
+						},
+					);
+					return { vote_ends_at: endsAt };
+				});
+			} catch (error) {
+				if (!isConflict(error)) throw error;
+				throw new ActionError(
+					"EXTEND_CONFLICT",
+					"The vote deadline changed; try again",
+				);
+			}
+		},
+
+		cast_vote: async (ctx, params) => {
+			const room = await roomByCode(code);
+			if (!room)
+				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			requirePhase(room, "vote");
+			const actor = actorId(ctx);
+			const cardId = String(params.card_id);
+			const card = await cardFor(code, cardId);
+			if (!card) throw new ActionError("CARD_NOT_FOUND", "That idea is gone");
+
+			const budget = await budgetFor(code, actor);
+			if (!budget) throw new ActionError("NOT_A_MEMBER", "Join the room first");
+			if (budget.votes_left < 1) {
+				throw new ActionError("NO_VOTES_LEFT", "You have used all your votes");
+			}
+			let ballot = await ballotFor(code, room.round, actor, cardId);
+			if (ballot && ballot.count >= room.max_per_card) {
+				throw new ActionError(
+					"CARD_LIMIT",
+					`You can put at most ${room.max_per_card} votes on one idea`,
+				);
+			}
+			if (!ballot) {
+				const ballotId = client.utils.id();
+				let created = false;
+				try {
+					await client.store.set([BALLOT_COLLECTION, ballotId], {
+						room_code: code,
+						round: room.round,
+						user_id: actor,
+						card_id: cardId,
+						count: 0,
+					});
+					created = true;
+				} catch (error) {
+					if (!isUnique(error)) {
+						console.error("ballot bootstrap failed", error);
+						throw error;
+					}
+				}
+				if (created) {
+					ballot = {
+						id: ballotId,
+						room_code: code,
+						round: room.round,
+						user_id: actor,
+						card_id: cardId,
+						count: 0,
+					};
+				} else {
+					for (let attempt = 0; attempt < 5 && !ballot; attempt++) {
+						ballot = await ballotFor(code, room.round, actor, cardId);
+						if (!ballot) await sleep(25);
+					}
+					if (!ballot) {
+						throw new ActionError("VOTE_FAILED", "Could not start your ballot");
+					}
+				}
+			}
+
+			try {
+				await client.store.batch([
+					{
+						op: "increment",
+						path: [BALLOT_COLLECTION, ballot.id, "count"],
+						by: 1,
+						if: { count: { lt: room.max_per_card } },
+					},
+					{
+						op: "increment",
+						path: [BUDGET_COLLECTION, budget.id, "votes_left"],
+						by: -1,
+						if: { votes_left: { gte: 1 } },
+					},
+					{
+						op: "increment",
+						path: [ROOM_COLLECTION, room.id, "votes_cast"],
+						by: 1,
+						if: { phase: { eq: "vote" } },
+					},
+					{
+						op: "increment",
+						path: [ROOM_COLLECTION, room.id, "votes_version"],
+						by: 1,
+						if: { phase: { eq: "vote" } },
+					},
+				]);
+			} catch (error) {
+				if (isConflict(error)) {
+					const fresh = await roomByCode(code);
+					if (fresh && fresh.phase !== "vote") throw phaseError(fresh);
+					throw new ActionError(
+						"VOTE_REJECTED",
+						"No votes left, or that idea is already at its limit",
+					);
+				}
+				console.error("cast_vote failed", error);
+				throw error;
+			}
+
+			const [currentBudget, currentBallot] = await Promise.all([
+				budgetFor(code, actorId(ctx)),
+				ballotFor(code, room.round, actorId(ctx), cardId),
+			]);
+			return {
+				votes_left: currentBudget?.votes_left ?? 0,
+				card_votes: currentBallot?.count ?? 0,
+			};
+		},
+
+		retract_vote: async (ctx, params) => {
+			const room = await roomByCode(code);
+			if (!room)
+				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			requirePhase(room, "vote");
+			const cardId = String(params.card_id);
+			const budget = await budgetFor(code, actorId(ctx));
+			if (!budget) throw new ActionError("NOT_A_MEMBER", "Join the room first");
+			const ballot = await ballotFor(code, room.round, actorId(ctx), cardId);
+			if (!ballot || ballot.count < 1) {
+				throw new ActionError("NO_VOTE", "You have not voted for that idea");
+			}
+			try {
+				await client.store.batch([
+					{
+						op: "increment",
+						path: [BALLOT_COLLECTION, ballot.id, "count"],
+						by: -1,
+						if: { count: { gte: 1 } },
+					},
+					{
+						op: "increment",
+						path: [BUDGET_COLLECTION, budget.id, "votes_left"],
+						by: 1,
+					},
+					{
+						op: "increment",
+						path: [ROOM_COLLECTION, room.id, "votes_cast"],
+						by: -1,
+						if: { phase: { eq: "vote" }, votes_cast: { gte: 1 } },
+					},
+					{
+						op: "increment",
+						path: [ROOM_COLLECTION, room.id, "votes_version"],
+						by: 1,
+						if: { phase: { eq: "vote" } },
+					},
+				]);
+			} catch (error) {
+				if (isConflict(error)) {
+					const fresh = await roomByCode(code);
+					if (fresh && fresh.phase !== "vote") throw phaseError(fresh);
+					throw new ActionError(
+						"VOTE_REJECTED",
+						"That vote could not be retracted",
+					);
+				}
+				throw error;
+			}
+			const [currentBudget, currentBallot] = await Promise.all([
+				budgetFor(code, actorId(ctx)),
+				ballotFor(code, room.round, actorId(ctx), cardId),
+			]);
+			return {
+				votes_left: currentBudget?.votes_left ?? 0,
+				card_votes: currentBallot?.count ?? 0,
+			};
+		},
+
+		close_vote: async (ctx, _params) => {
+			const room = await roomByCode(code);
+			if (!room)
+				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			requireHost(room, ctx);
+			if (room.phase === "results") {
+				return { closed: true, results_count: room.results_count };
+			}
+			requirePhase(room, "vote");
+
+			for (let attempt = 0; attempt < 4; attempt++) {
+				const current = await roomByCode(code);
+				if (!current)
+					throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+				if (current.phase === "results") {
+					return { closed: true, results_count: current.results_count };
+				}
+				requirePhase(current, "vote");
+				const version = current.votes_version;
+				const [cards, ballots] = await Promise.all([
+					allCards(code, current.round),
+					allBallots(code, current.round),
+				]);
+				const tallies = new Map<string, number>();
+				let total = 0;
+				for (const ballot of ballots) {
+					if (ballot.count < 1) continue;
+					tallies.set(
+						ballot.card_id,
+						(tallies.get(ballot.card_id) ?? 0) + ballot.count,
+					);
+					total += ballot.count;
+				}
+				// A concurrent vote/retract makes this read inconsistent; retry.
+				if (total !== current.votes_cast) continue;
+
+				const ranked = cards
+					.map((card) => ({
+						card,
+						votes: tallies.get(card.id) ?? 0,
+					}))
+					.sort((a, b) => {
+						if (b.votes !== a.votes) return b.votes - a.votes;
+						return a.card.id < b.card.id ? -1 : a.card.id > b.card.id ? 1 : 0;
+					});
+				const focusCardId = ranked[0]?.card.id ?? "";
+				// The phase guard goes first. A concurrent close would otherwise
+				// insert the same result rows and fail the unique constraint before
+				// reaching the CAS that is supposed to make this idempotent.
+				const resultOperations: BatchOperation[] = [
+					{
+						op: "set",
+						path: [ROOM_COLLECTION, current.id, "vote_closed_at"],
+						value: Date.now(),
+					},
+					{
+						op: "set",
+						path: [ROOM_COLLECTION, current.id, "results_count"],
+						value: ranked.length,
+					},
+					{
+						op: "set",
+						path: [ROOM_COLLECTION, current.id, "focus_card_id"],
+						value: focusCardId,
+					},
+					{
+						op: "set",
+						path: [ROOM_COLLECTION, current.id, "phase"],
+						value: "results",
+						if: {
+							phase: { eq: "vote" },
+							votes_version: { eq: version },
+						},
+					},
+					...ranked.map((entry, index) => ({
+						op: "set" as const,
+						path: [RESULT_COLLECTION, client.utils.id()],
+						value: {
+							room_code: code,
+							round: current.round,
+							card_id: entry.card.id,
+							lane: entry.card.lane,
+							text: entry.card.text,
+							votes: entry.votes,
+							rank: index + 1,
+						},
+					})),
+				];
+				try {
+					await client.store.batch(resultOperations);
+					return { closed: true, results_count: ranked.length };
+				} catch (error) {
+					if (isConflict(error)) continue;
 					throw error;
 				}
 			}
-			if (created) {
-				ballot = {
-					id: ballotId,
-					room_code: code,
-					round: room.round,
-					user_id: actor,
-					card_id: cardId,
-					count: 0,
-				};
-			} else {
-				for (let attempt = 0; attempt < 5 && !ballot; attempt++) {
-					ballot = await ballotFor(code, room.round, actor, cardId);
-					if (!ballot) await sleep(25);
-				}
-				if (!ballot) {
-					throw new ActionError("VOTE_FAILED", "Could not start your ballot");
-				}
-			}
-		}
+			throw new ActionError(
+				"LEDGER_MISMATCH",
+				"The vote changed repeatedly while closing; try again",
+			);
+		},
 
-		try {
-			await client.store.batch([
-				{
-					op: "increment",
-					path: [BALLOT_COLLECTION, ballot.id, "count"],
-					by: 1,
-					if: { count: { lt: room.max_per_card } },
-				},
-				{
-					op: "increment",
-					path: [BUDGET_COLLECTION, budget.id, "votes_left"],
-					by: -1,
-					if: { votes_left: { gte: 1 } },
-				},
-				{
-					op: "increment",
-					path: [ROOM_COLLECTION, room.id, "votes_cast"],
-					by: 1,
-					if: { phase: { eq: "vote" } },
-				},
-				{
-					op: "increment",
-					path: [ROOM_COLLECTION, room.id, "votes_version"],
-					by: 1,
-					if: { phase: { eq: "vote" } },
-				},
-			]);
-		} catch (error) {
-			if (isConflict(error)) {
-				const fresh = await roomByCode(code);
-				if (fresh && fresh.phase !== "vote") throw phaseError(fresh);
-				throw new ActionError(
-					"VOTE_REJECTED",
-					"No votes left, or that idea is already at its limit",
-				);
-			}
-			console.error("cast_vote failed", error);
-			throw error;
-		}
-
-		const [currentBudget, currentBallot] = await Promise.all([
-			budgetFor(code, actorId(ctx)),
-			ballotFor(code, room.round, actorId(ctx), cardId),
-		]);
-		return {
-			votes_left: currentBudget?.votes_left ?? 0,
-			card_votes: currentBallot?.count ?? 0,
-		};
-	});
-
-	await client.actions.handle("retract_vote", async (ctx, params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-		requirePhase(room, "vote");
-		const cardId = String(params.card_id);
-		const budget = await budgetFor(code, actorId(ctx));
-		if (!budget) throw new ActionError("NOT_A_MEMBER", "Join the room first");
-		const ballot = await ballotFor(code, room.round, actorId(ctx), cardId);
-		if (!ballot || ballot.count < 1) {
-			throw new ActionError("NO_VOTE", "You have not voted for that idea");
-		}
-		try {
-			await client.store.batch([
-				{
-					op: "increment",
-					path: [BALLOT_COLLECTION, ballot.id, "count"],
-					by: -1,
-					if: { count: { gte: 1 } },
-				},
-				{
-					op: "increment",
-					path: [BUDGET_COLLECTION, budget.id, "votes_left"],
-					by: 1,
-				},
-				{
-					op: "increment",
-					path: [ROOM_COLLECTION, room.id, "votes_cast"],
-					by: -1,
-					if: { phase: { eq: "vote" }, votes_cast: { gte: 1 } },
-				},
-				{
-					op: "increment",
-					path: [ROOM_COLLECTION, room.id, "votes_version"],
-					by: 1,
-					if: { phase: { eq: "vote" } },
-				},
-			]);
-		} catch (error) {
-			if (isConflict(error)) {
-				const fresh = await roomByCode(code);
-				if (fresh && fresh.phase !== "vote") throw phaseError(fresh);
-				throw new ActionError(
-					"VOTE_REJECTED",
-					"That vote could not be retracted",
-				);
-			}
-			throw error;
-		}
-		const [currentBudget, currentBallot] = await Promise.all([
-			budgetFor(code, actorId(ctx)),
-			ballotFor(code, room.round, actorId(ctx), cardId),
-		]);
-		return {
-			votes_left: currentBudget?.votes_left ?? 0,
-			card_votes: currentBallot?.count ?? 0,
-		};
-	});
-
-	await client.actions.handle("close_vote", async (ctx, _params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-		requireHost(room, ctx);
-		if (room.phase === "results") {
-			return { closed: true, results_count: room.results_count };
-		}
-		requirePhase(room, "vote");
-
-		for (let attempt = 0; attempt < 4; attempt++) {
-			const current = await roomByCode(code);
-			if (!current)
+		start_discussion: async (ctx, _params) => {
+			const room = await roomByCode(code);
+			if (!room)
 				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-			if (current.phase === "results") {
-				return { closed: true, results_count: current.results_count };
-			}
-			requirePhase(current, "vote");
-			const version = current.votes_version;
-			const [cards, ballots] = await Promise.all([
-				allCards(code, current.round),
-				allBallots(code, current.round),
-			]);
-			const tallies = new Map<string, number>();
-			let total = 0;
-			for (const ballot of ballots) {
-				if (ballot.count < 1) continue;
-				tallies.set(
-					ballot.card_id,
-					(tallies.get(ballot.card_id) ?? 0) + ballot.count,
-				);
-				total += ballot.count;
-			}
-			// A concurrent vote/retract makes this read inconsistent; retry.
-			if (total !== current.votes_cast) continue;
-
-			const ranked = cards
-				.map((card) => ({
-					card,
-					votes: tallies.get(card.id) ?? 0,
-				}))
-				.sort((a, b) => {
-					if (b.votes !== a.votes) return b.votes - a.votes;
-					return a.card.id < b.card.id ? -1 : a.card.id > b.card.id ? 1 : 0;
-				});
-			const focusCardId = ranked[0]?.card.id ?? "";
-			// The phase guard goes first. A concurrent close would otherwise
-			// insert the same result rows and fail the unique constraint before
-			// reaching the CAS that is supposed to make this idempotent.
-			const resultOperations: BatchOperation[] = [
-				{
-					op: "set",
-					path: [ROOM_COLLECTION, current.id, "vote_closed_at"],
-					value: Date.now(),
-				},
-				{
-					op: "set",
-					path: [ROOM_COLLECTION, current.id, "results_count"],
-					value: ranked.length,
-				},
-				{
-					op: "set",
-					path: [ROOM_COLLECTION, current.id, "focus_card_id"],
-					value: focusCardId,
-				},
-				{
-					op: "set",
-					path: [ROOM_COLLECTION, current.id, "phase"],
-					value: "results",
-					if: {
-						phase: { eq: "vote" },
-						votes_version: { eq: version },
-					},
-				},
-				...ranked.map((entry, index) => ({
-					op: "set" as const,
-					path: [RESULT_COLLECTION, client.utils.id()],
-					value: {
-						room_code: code,
-						round: current.round,
-						card_id: entry.card.id,
-						lane: entry.card.lane,
-						text: entry.card.text,
-						votes: entry.votes,
-						rank: index + 1,
-					},
-				})),
-			];
+			requireHost(room, ctx);
+			requirePhase(room, "results");
+			const results = await allResults(code, room.round);
+			const focus = results[0]?.card_id ?? "";
 			try {
-				await client.store.batch(resultOperations);
-				return { closed: true, results_count: ranked.length };
+				await client.store.batch([
+					{
+						op: "set",
+						path: [ROOM_COLLECTION, room.id, "focus_card_id"],
+						value: focus,
+					},
+					{
+						op: "set",
+						path: [ROOM_COLLECTION, room.id, "phase"],
+						value: "discuss",
+						if: { phase: { eq: "results" } },
+					},
+				]);
 			} catch (error) {
-				if (isConflict(error)) continue;
+				if (isConflict(error)) {
+					const fresh = await roomByCode(code);
+					if (fresh) throw phaseError(fresh);
+				}
 				throw error;
 			}
-		}
-		throw new ActionError(
-			"LEDGER_MISMATCH",
-			"The vote changed repeatedly while closing; try again",
-		);
-	});
+			return { focus_card_id: focus };
+		},
 
-	await client.actions.handle("start_discussion", async (ctx, _params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-		requireHost(room, ctx);
-		requirePhase(room, "results");
-		const results = await allResults(code, room.round);
-		const focus = results[0]?.card_id ?? "";
-		try {
-			await client.store.batch([
-				{
-					op: "set",
-					path: [ROOM_COLLECTION, room.id, "focus_card_id"],
-					value: focus,
-				},
-				{
-					op: "set",
-					path: [ROOM_COLLECTION, room.id, "phase"],
-					value: "discuss",
-					if: { phase: { eq: "results" } },
-				},
-			]);
-		} catch (error) {
-			if (isConflict(error)) {
-				const fresh = await roomByCode(code);
-				if (fresh) throw phaseError(fresh);
-			}
-			throw error;
-		}
-		return { focus_card_id: focus };
-	});
-
-	await client.actions.handle("focus_topic", async (ctx, params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-		requireHost(room, ctx);
-		requirePhase(room, "discuss");
-		const cardId = String(params.card_id);
-		const rows = await client.store.query(RESULT_COLLECTION, {
-			where: { room_code: code, round: room.round, card_id: cardId },
-			limit: 1,
-		});
-		if (rows.length === 0) {
-			throw new ActionError(
-				"RESULT_NOT_FOUND",
-				"That topic is not in the results",
-			);
-		}
-		try {
-			await client.store.set(
-				[ROOM_COLLECTION, room.id, "focus_card_id"],
-				cardId,
-				{ if: { phase: { eq: "discuss" } } },
-			);
-		} catch (error) {
-			if (isConflict(error)) {
-				const fresh = await roomByCode(code);
-				if (fresh) throw phaseError(fresh);
-			}
-			throw error;
-		}
-		return { ok: true };
-	});
-
-	await client.actions.handle("add_decision", async (ctx, params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-		requirePhase(room, "discuss");
-		const member = await memberByUser(code, actorId(ctx));
-		if (!member) throw new ActionError("NOT_A_MEMBER", "Join the room first");
-		const text = cleanCard(params.text);
-		const decisionId = client.utils.id();
-		try {
-			await client.store.batch([
-				{
-					op: "set",
-					path: [DECISION_COLLECTION, decisionId],
-					value: {
-						room_code: code,
-						round: room.round,
-						card_id: room.focus_card_id ?? "",
-						text,
-						author_name: member.name,
-					},
-				},
-				{
-					op: "increment",
-					path: [ROOM_COLLECTION, room.id, "decisions_count"],
-					by: 1,
-					if: { phase: { eq: "discuss" } },
-				},
-			]);
-		} catch (error) {
-			if (isConflict(error)) {
-				const fresh = await roomByCode(code);
-				if (fresh) throw phaseError(fresh);
-			}
-			throw error;
-		}
-		return { decision_id: decisionId };
-	});
-
-	await client.actions.handle("close_room", async (ctx, _params) => {
-		const room = await roomByCode(code);
-		if (!room)
-			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
-		requireHost(room, ctx);
-		try {
-			await client.store.set([ROOM_COLLECTION, room.id, "phase"], "closed", {
-				if: { phase: { in: ["results", "discuss"] } },
+		focus_topic: async (ctx, params) => {
+			const room = await roomByCode(code);
+			if (!room)
+				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			requireHost(room, ctx);
+			requirePhase(room, "discuss");
+			const cardId = String(params.card_id);
+			const rows = await client.store.query(RESULT_COLLECTION, {
+				where: { room_code: code, round: room.round, card_id: cardId },
+				limit: 1,
 			});
-		} catch (error) {
-			if (isConflict(error)) {
-				const fresh = await roomByCode(code);
-				if (fresh) throw phaseError(fresh);
+			if (rows.length === 0) {
+				throw new ActionError(
+					"RESULT_NOT_FOUND",
+					"That topic is not in the results",
+				);
 			}
-			throw error;
-		}
-		return { ok: true };
+			try {
+				await client.store.set(
+					[ROOM_COLLECTION, room.id, "focus_card_id"],
+					cardId,
+					{ if: { phase: { eq: "discuss" } } },
+				);
+			} catch (error) {
+				if (isConflict(error)) {
+					const fresh = await roomByCode(code);
+					if (fresh) throw phaseError(fresh);
+				}
+				throw error;
+			}
+			return { ok: true };
+		},
+
+		add_decision: async (ctx, params) => {
+			const room = await roomByCode(code);
+			if (!room)
+				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			requirePhase(room, "discuss");
+			const member = await memberByUser(code, actorId(ctx));
+			if (!member) throw new ActionError("NOT_A_MEMBER", "Join the room first");
+			const text = cleanCard(params.text);
+			const decisionId = client.utils.id();
+			try {
+				await client.store.batch([
+					{
+						op: "set",
+						path: [DECISION_COLLECTION, decisionId],
+						value: {
+							room_code: code,
+							round: room.round,
+							card_id: room.focus_card_id ?? "",
+							text,
+							author_name: member.name,
+						},
+					},
+					{
+						op: "increment",
+						path: [ROOM_COLLECTION, room.id, "decisions_count"],
+						by: 1,
+						if: { phase: { eq: "discuss" } },
+					},
+				]);
+			} catch (error) {
+				if (isConflict(error)) {
+					const fresh = await roomByCode(code);
+					if (fresh) throw phaseError(fresh);
+				}
+				throw error;
+			}
+			return { decision_id: decisionId };
+		},
+
+		close_room: async (ctx, _params) => {
+			const room = await roomByCode(code);
+			if (!room)
+				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			requireHost(room, ctx);
+			try {
+				await client.store.set([ROOM_COLLECTION, room.id, "phase"], "closed", {
+					if: { phase: { in: ["results", "discuss"] } },
+				});
+			} catch (error) {
+				if (isConflict(error)) {
+					const fresh = await roomByCode(code);
+					if (fresh) throw phaseError(fresh);
+				}
+				throw error;
+			}
+			return { ok: true };
+		},
 	});
 
 	return {

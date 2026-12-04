@@ -53,6 +53,30 @@ export async function eventually<T>(
 	throw new Error(`Timed out: ${label}`);
 }
 
+/**
+ * Records every WebSocket opened until `restore()`, so a test can drop a
+ * client's transport. The SDK opens sockets through the global constructor.
+ */
+export function recordWebSockets(): {
+	sockets: WebSocket[];
+	restore: () => void;
+} {
+	const Native = globalThis.WebSocket;
+	const sockets: WebSocket[] = [];
+	globalThis.WebSocket = class extends Native {
+		constructor(url: string | URL, protocols?: string | string[]) {
+			super(url, protocols);
+			sockets.push(this);
+		}
+	} as typeof WebSocket;
+	return {
+		sockets,
+		restore: () => {
+			globalThis.WebSocket = Native;
+		},
+	};
+}
+
 /** Decodes a JWT payload without verifying it. Test diagnostics only. */
 export function decodeJwt(token: string): Record<string, unknown> {
 	const payload = token.split(".")[1];

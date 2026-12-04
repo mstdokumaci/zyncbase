@@ -248,20 +248,23 @@ export async function startQuorumServer(
 		console.error(`Quorum ZyncBase exited with code ${code}`);
 	});
 
-	let stopped = false;
-	const stop = async () => {
-		if (stopped) return;
-		stopped = true;
-		runtimeStopping = true;
-		ready = false;
-		server.closeAllConnections();
-		if (server.listening) {
-			await new Promise<void>((resolveClose) =>
-				server.close(() => resolveClose()),
-			);
-		}
-		await workers.stop();
-		await runtime.stop();
+	// Every caller waits for the same shutdown, so a repeated signal cannot
+	// exit while the database is still stopping.
+	let stopping: Promise<void> | undefined;
+	const stop = (): Promise<void> => {
+		stopping ??= (async () => {
+			runtimeStopping = true;
+			ready = false;
+			server.closeAllConnections();
+			if (server.listening) {
+				await new Promise<void>((resolveClose) =>
+					server.close(() => resolveClose()),
+				);
+			}
+			await workers.stop();
+			await runtime.stop();
+		})();
+		return stopping;
 	};
 
 	try {
@@ -295,7 +298,10 @@ if (import.meta.main) {
 		`Quorum app server on :${handle.port} (database :${handle.databasePort})`,
 	);
 	const shutdown = () => {
-		void handle.stop().then(() => process.exit(0));
+		void handle.stop().then(
+			() => process.exit(0),
+			() => process.exit(1),
+		);
 	};
 	process.on("SIGINT", shutdown);
 	process.on("SIGTERM", shutdown);

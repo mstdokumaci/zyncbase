@@ -1,4 +1,5 @@
 import { createClient } from "@zyncbase/client";
+import type { ZyncBasePresence, ZyncBaseSchema } from "./schema-types";
 import {
 	type AppClient,
 	COLORS,
@@ -41,8 +42,9 @@ function websocketUrl(): string {
 	return `${protocol}//${location.host}/ws`;
 }
 
-export async function joinWorkspace(input: Identity): Promise<VersoSession> {
-	const email = input.email.trim().toLowerCase();
+async function requestSession(
+	email: string,
+): Promise<{ token: string; database_url?: string }> {
 	const response = await fetch("/session", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
@@ -56,17 +58,32 @@ export async function joinWorkspace(input: Identity): Promise<VersoSession> {
 	if (!response.ok || !body.token) {
 		throw new Error(body.error ?? "Could not start a session");
 	}
+	return { token: body.token, database_url: body.database_url };
+}
+
+export async function joinWorkspace(input: Identity): Promise<VersoSession> {
+	const email = input.email.trim().toLowerCase();
+	const initial = await requestSession(email);
 	const identity: Identity = {
 		email,
 		name: cleanText(input.name, 64) || email.split("@")[0] || "Someone",
 		color: input.color,
 	};
-	const client = createClient({
-		url: body.database_url ?? websocketUrl(),
-		auth: { token: body.token },
+	// shortcut: AuthConfig cannot take an initial token plus a refresh
+	// provider, so the first handshake reuses this one; drop it once it can.
+	let nextToken: string | undefined = initial.token;
+	const client = createClient<ZyncBaseSchema, never, ZyncBasePresence>({
+		url: initial.database_url ?? websocketUrl(),
+		// Reconnects and token expiry ask the app for a fresh token.
+		auth: {
+			tokenProvider: async () => {
+				const token = nextToken;
+				nextToken = undefined;
+				return token ?? (await requestSession(email)).token;
+			},
+		},
 		storeNamespace: STORE_NAMESPACE,
-		presenceNamespace: STORE_NAMESPACE,
-	}) as AppClient;
+	});
 	await client.connect();
 	// The identity resolver already created the users row; fill in what the UI shows.
 	const me = client.presence.localUserId;

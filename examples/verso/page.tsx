@@ -1,12 +1,8 @@
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
-import { useClient, useQuery } from "./bindings";
-import {
-	CLEARED_CURSOR,
-	cursorFromPresence,
-	cursorToPresence,
-} from "./editor/cursor-presence";
+import { useClient, usePresence, useQuery } from "./bindings";
+import { cursorFromPresence, cursorToPresence } from "./editor/cursor-presence";
 import { DocEditor, type PageProvider } from "./editor/DocEditor";
 import { HistoryPanel } from "./history";
 import { createPage, positionAtEnd, renamePage, siblingsOf } from "./pages";
@@ -29,42 +25,6 @@ import {
 interface OpenedPage {
 	doc: Y.Doc;
 	provider: PageProvider;
-}
-
-interface AwarenessUser {
-	clientId: number;
-	name: string;
-	color: string;
-}
-
-function useAwarenessUsers(provider: PageProvider | null): AwarenessUser[] {
-	const [users, setUsers] = useState<AwarenessUser[]>([]);
-	useEffect(() => {
-		const awareness = provider?.awareness;
-		if (!awareness) {
-			setUsers([]);
-			return;
-		}
-		const update = () => {
-			const next: AwarenessUser[] = [];
-			for (const [clientId, state] of awareness.getStates()) {
-				const user = (state as { user?: { name?: string; color?: string } })
-					.user;
-				if (typeof user?.name === "string") {
-					next.push({
-						clientId,
-						name: user.name,
-						color: user.color ?? "#999999",
-					});
-				}
-			}
-			setUsers(next);
-		};
-		update();
-		awareness.on("change", update);
-		return () => awareness.off("change", update);
-	}, [provider]);
-	return users;
 }
 
 export interface PageScreenProps {
@@ -132,12 +92,14 @@ export function PageScreen({
 					collections,
 					awareness: {
 						namespace: pageNamespace(pageId),
+						// A dropped cursor key is nulled by the provider against the
+						// last published shape, which clears the peer's caret.
 						toPresence: (state) => {
 							const user = state.user;
-							const cursor = cursorToPresence(state.cursor) ?? CLEARED_CURSOR;
+							const cursor = cursorToPresence(state.cursor);
 							return {
 								...(user ? { user } : {}),
-								cursor,
+								...(cursor ? { cursor } : {}),
 							};
 						},
 						fromPresence: (data) => {
@@ -199,11 +161,22 @@ export function PageScreen({
 		});
 	}, [client, pageId]);
 
-	const users = useAwarenessUsers(opened?.provider ?? null);
-	// Awareness includes this client; the explicit "you" chip below is enough.
-	const peers = users.filter(
-		(user) => user.clientId !== opened?.provider.awareness?.clientID,
-	);
+	// The provider mirrors awareness into presence; peers excludes this user,
+	// so the explicit "you" chip below is enough.
+	const present = usePresence().peers;
+	const peers = opened
+		? present.flatMap(({ userId, data }) =>
+				data.user?.name
+					? [
+							{
+								userId,
+								name: data.user.name,
+								color: data.user.color ?? "#999999",
+							},
+						]
+					: [],
+			)
+		: [];
 
 	// The nearest existing ancestor, so deleting the open page lands somewhere.
 	const fallback = useMemo(() => {
@@ -235,7 +208,7 @@ export function PageScreen({
 						<div className="avatars">
 							{peers.slice(0, 4).map((user) => (
 								<span
-									key={user.clientId}
+									key={user.userId}
 									className="avatar"
 									style={{ backgroundColor: user.color }}
 									title={user.name}

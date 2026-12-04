@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
+	eventually,
 	freePort,
 	isolatedRuntimeEnv,
+	recordWebSockets,
 	waitForHttp,
 } from "../shared/test-helpers";
 
@@ -19,8 +21,10 @@ const DATA_DIR = await mkdtemp(join(tmpdir(), "verso-ui-"));
 
 GlobalRegistrator.register({ url: `http://localhost:${APP_PORT}/` });
 globalThis.WebSocket = NativeWebSocket;
+let sessionRequests = 0;
 globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 	if (typeof input === "string" && input.startsWith("/")) {
+		if (input === "/session") sessionRequests += 1;
 		return NativeFetch(`http://localhost:${APP_PORT}${input}`, init);
 	}
 	return NativeFetch(input, init);
@@ -31,6 +35,7 @@ const { render, screen, fireEvent, waitFor, cleanup } = await import(
 );
 const { createElement } = await import("react");
 const { App } = await import("./app");
+const { joinWorkspace, leaveWorkspace } = await import("./session");
 
 let dev: Bun.Subprocess | undefined;
 
@@ -108,4 +113,31 @@ test("joining opens the seeded welcome page in the editor", async () => {
 			).toContain("Ada Lovelace"),
 		{ timeout: 30_000 },
 	);
+});
+
+test("a reconnecting browser client asks the app for a fresh token", async () => {
+	const recorder = recordWebSockets();
+	const before = sessionRequests;
+	const session = await joinWorkspace({
+		email: "grace@verso.test",
+		name: "Grace Hopper",
+		color: "#3d7ea6",
+	}).finally(recorder.restore);
+	try {
+		expect(sessionRequests).toBe(before + 1);
+		const dropped = new Promise<void>((resolve) => {
+			session.client.on("disconnected", () => resolve());
+		});
+		for (const socket of recorder.sockets) socket.close();
+		await dropped;
+		await eventually(
+			"browser client reconnected",
+			() => session.client.status === "connected",
+			15_000,
+		);
+		// A static token would expire under a long-lived tab.
+		expect(sessionRequests).toBe(before + 2);
+	} finally {
+		leaveWorkspace(session);
+	}
 });

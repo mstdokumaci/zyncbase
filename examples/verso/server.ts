@@ -16,6 +16,7 @@ import {
 	sendJson,
 } from "../shared/http";
 import { type StaticAssets, serveStatic } from "../shared/static";
+import type { ZyncBasePresence, ZyncBaseSchema } from "./schema-types";
 import { writeWelcome } from "./seed";
 import { type AppClient, collections, STORE_NAMESPACE } from "./shared";
 
@@ -138,14 +139,17 @@ export async function startVersoServer(
 	let client: AppClient | undefined;
 	let compactor: ReturnType<typeof startYjsCompactor> | undefined;
 	try {
-		const connected = createClient({
+		// A fresh token per handshake keeps the compactor alive across dropped
+		// connections and token expiry; the client reconnects on its own.
+		const connected: AppClient = createClient<
+			ZyncBaseSchema,
+			never,
+			ZyncBasePresence
+		>({
 			url: runtime.databaseUrl,
-			auth: { token: mint("service:compactor") },
+			auth: { tokenProvider: async () => mint("service:compactor") },
 			storeNamespace: STORE_NAMESPACE,
-			presenceNamespace: STORE_NAMESPACE,
-			reconnect: false,
-			maxReconnectAttempts: 3,
-		}) as AppClient;
+		});
 		client = connected;
 		await connected.connect();
 		await ensureWelcome(connected);
@@ -241,18 +245,21 @@ export async function startVersoServer(
 		console.error(`Verso ZyncBase exited with code ${code}`);
 	});
 
-	let stopping = false;
-	const shutdown = async () => {
-		if (stopping) return;
-		stopping = true;
-		runtimeStopping = true;
-		ready = false;
-		await appCompactor.stop().catch(() => {});
-		appClient.disconnect();
-		await new Promise<void>((resolveClose) =>
-			server.close(() => resolveClose()),
-		);
-		await runtime.stop();
+	// Every caller waits for the same shutdown, so a repeated signal cannot
+	// exit while the database is still stopping.
+	let stopping: Promise<void> | undefined;
+	const shutdown = (): Promise<void> => {
+		stopping ??= (async () => {
+			runtimeStopping = true;
+			ready = false;
+			await appCompactor.stop().catch(() => {});
+			appClient.disconnect();
+			await new Promise<void>((resolveClose) =>
+				server.close(() => resolveClose()),
+			);
+			await runtime.stop();
+		})();
+		return stopping;
 	};
 
 	try {
@@ -290,7 +297,10 @@ if (import.meta.main) {
 	);
 	for (const signal of ["SIGINT", "SIGTERM"] as const) {
 		process.on(signal, () => {
-			void handle.stop().then(() => process.exit(0));
+			void handle.stop().then(
+				() => process.exit(0),
+				() => process.exit(1),
+			);
 		});
 	}
 }

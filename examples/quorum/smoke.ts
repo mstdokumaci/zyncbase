@@ -32,7 +32,6 @@ function clientFor(port: number, room: string, token: string) {
 		url: `ws://127.0.0.1:${port}/ws`,
 		auth: { token },
 		storeNamespace: roomNamespace(room),
-		presenceNamespace: roomNamespace(room),
 	});
 }
 

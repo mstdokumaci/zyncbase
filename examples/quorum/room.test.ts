@@ -84,7 +84,6 @@ async function openWithToken(
 		url: `ws://127.0.0.1:${databasePort}/ws`,
 		auth: { token },
 		storeNamespace: roomNamespace(namespaceRoom),
-		presenceNamespace: roomNamespace(namespaceRoom),
 		reconnect: false,
 	});
 	await client.connect();
@@ -399,7 +398,6 @@ describe("quorum voting", () => {
 			url: `ws://127.0.0.1:${databasePort}/ws`,
 			auth: { token: foreignToken },
 			storeNamespace: roomNamespace(roomA),
-			presenceNamespace: roomNamespace(roomA),
 			reconnect: false,
 		});
 		await expect(client.connect()).rejects.toThrow();

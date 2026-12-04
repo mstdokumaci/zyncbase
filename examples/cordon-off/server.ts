@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
 import type { Duplex } from "node:stream";
-import { mintToken } from "@zyncbase/backend";
+import { mintToken, registerActionHandlers } from "@zyncbase/backend";
 import {
 	ActionError,
 	type BatchOperation,
@@ -821,55 +821,63 @@ try {
 	client.on("disconnected", () => {
 		if (!stopping) failed("Database disconnected");
 	});
-	await client.actions.handle("player_join", (ctx, params) => {
-		if (stopping || ending)
-			throw new ActionError("JOIN_REJECTED", "The world is restarting");
-		const sessionId = params.session_id;
-		if (typeof sessionId !== "string")
-			throw new ActionError("JOIN_REJECTED", "Session expired; please rejoin");
-		const lease = sessionLeases.get(sessionId);
-		if (!lease || (lease.userId && lease.userId !== ctx.userId))
-			throw new ActionError("JOIN_REJECTED", "Session expired; please rejoin");
-		const name = params.name;
-		const countryId = params.country_id;
-		if (typeof name !== "string" || typeof countryId !== "number")
-			throw new ActionError("JOIN_REJECTED", "Invalid join request");
-		if (lease.countryId !== countryId)
-			throw new ActionError(
-				"JOIN_REJECTED",
-				"Your session is for a different country; please rejoin",
-			);
-		const player = tryJoin(ctx.userId, params, performance.now());
-		if (!player)
-			throw new ActionError("JOIN_REJECTED", "Could not join this country");
-		const previousSessionId = playerSessions.get(ctx.userId);
-		if (previousSessionId && previousSessionId !== sessionId)
-			releaseSession(previousSessionId);
-		lease.userId = ctx.userId;
-		lease.name = name;
-		playerSessions.set(ctx.userId, sessionId);
-		if (presentUsers.has(ctx.userId)) activateSession(lease);
-		else scheduleSessionExpiry(sessionId, lease);
-		// The spawned cell rides the reply: the roster row flush is throttled,
-		// so a client that reads it back immediately may still see no row.
-		return {
-			user_id: ctx.userId,
-			slot: player.slot,
-			x: player.x,
-			y: player.y,
-		};
-	});
-	await client.actions.handle("player_move", (ctx, params) => {
-		if (stopping || ending) return;
-		const sessionId = playerSessions.get(ctx.userId);
-		if (!sessionId) return;
-		const lease = sessionLeases.get(sessionId);
-		if (!lease) {
-			playerSessions.delete(ctx.userId);
-			return;
-		}
-		if (!world.players.has(ctx.userId)) return;
-		world.input(ctx.userId, params, performance.now());
+	await registerActionHandlers(client, {
+		player_join: (ctx, params) => {
+			if (stopping || ending)
+				throw new ActionError("JOIN_REJECTED", "The world is restarting");
+			const sessionId = params.session_id;
+			if (typeof sessionId !== "string")
+				throw new ActionError(
+					"JOIN_REJECTED",
+					"Session expired; please rejoin",
+				);
+			const lease = sessionLeases.get(sessionId);
+			if (!lease || (lease.userId && lease.userId !== ctx.userId))
+				throw new ActionError(
+					"JOIN_REJECTED",
+					"Session expired; please rejoin",
+				);
+			const name = params.name;
+			const countryId = params.country_id;
+			if (typeof name !== "string" || typeof countryId !== "number")
+				throw new ActionError("JOIN_REJECTED", "Invalid join request");
+			if (lease.countryId !== countryId)
+				throw new ActionError(
+					"JOIN_REJECTED",
+					"Your session is for a different country; please rejoin",
+				);
+			const player = tryJoin(ctx.userId, params, performance.now());
+			if (!player)
+				throw new ActionError("JOIN_REJECTED", "Could not join this country");
+			const previousSessionId = playerSessions.get(ctx.userId);
+			if (previousSessionId && previousSessionId !== sessionId)
+				releaseSession(previousSessionId);
+			lease.userId = ctx.userId;
+			lease.name = name;
+			playerSessions.set(ctx.userId, sessionId);
+			if (presentUsers.has(ctx.userId)) activateSession(lease);
+			else scheduleSessionExpiry(sessionId, lease);
+			// The spawned cell rides the reply: the roster row flush is throttled,
+			// so a client that reads it back immediately may still see no row.
+			return {
+				user_id: ctx.userId,
+				slot: player.slot,
+				x: player.x,
+				y: player.y,
+			};
+		},
+		player_move: (ctx, params): undefined => {
+			if (stopping || ending) return;
+			const sessionId = playerSessions.get(ctx.userId);
+			if (!sessionId) return;
+			const lease = sessionLeases.get(sessionId);
+			if (!lease) {
+				playerSessions.delete(ctx.userId);
+				return;
+			}
+			if (!world.players.has(ctx.userId)) return;
+			world.input(ctx.userId, params, performance.now());
+		},
 	});
 	let resolvePresenceSnapshot!: () => void;
 	const presenceSnapshot = new Promise<void>((resolve) => {

@@ -3,12 +3,12 @@ import { readFile } from "node:fs/promises";
 import {
 	createServer,
 	request as httpRequest,
-	type IncomingMessage,
 	type ServerResponse,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
+import { type StaticAssets, serveStatic } from "../shared/static";
 import { buildBrowser } from "./build";
 
 export async function startLocalEdge(options: {
@@ -29,7 +29,7 @@ export async function startLocalEdge(options: {
 		// surfaces as a spurious 502 on /session or /health.
 		agent: false,
 	};
-	const assets = new Map([
+	const assets: StaticAssets = new Map([
 		["/", ["index.html", "text/html"]],
 		["/client.js", ["client.js", "text/javascript"]],
 		["/style.css", ["style.css", "text/css"]],
@@ -39,7 +39,11 @@ export async function startLocalEdge(options: {
 	]);
 	const server = createServer(async (req, res) => {
 		const path = new URL(req.url ?? "/", "http://localhost").pathname;
-		if (await serveAsset(req, res, path, assets, options.assets)) return;
+		if (
+			req.method === "GET" &&
+			(await serveStatic(res, path, options.assets, assets))
+		)
+			return;
 		if (await serveHistory(res, path, options.assets)) return;
 		if (!["/session", "/health", "/auth/ticket"].includes(path)) {
 			res.writeHead(404).end();
@@ -124,26 +128,6 @@ export async function startLocalEdge(options: {
 			for (const socket of sockets) socket.destroy();
 		});
 	return { port: boundPort, stop };
-}
-
-/** Serves one prebuilt browser asset; true when the request was handled. */
-async function serveAsset(
-	req: IncomingMessage,
-	res: ServerResponse,
-	path: string,
-	assets: Map<string, string[]>,
-	dir: string,
-): Promise<boolean> {
-	const asset = assets.get(path);
-	if (!asset || req.method !== "GET") return false;
-	try {
-		const bytes = await readFile(join(dir, asset[0]));
-		res.writeHead(200, { "Content-Type": asset[1] });
-		res.end(bytes);
-	} catch {
-		res.writeHead(500).end("Build browser assets first");
-	}
-	return true;
 }
 
 /** Serves a history snapshot from disk; true when the path was a history request. */

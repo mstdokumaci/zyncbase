@@ -75,22 +75,6 @@ export function pickRelativePosition(value: unknown): PresencePosition | null {
 	};
 }
 
-/** A cursor with no reference at all still needs to clear the previous one. */
-export const CLEARED_CURSOR: PresenceCursor = {
-	anchor: {
-		type: { client: null, clock: null },
-		tname: null,
-		item: { client: null, clock: null },
-		assoc: 0,
-	},
-	head: {
-		type: { client: null, clock: null },
-		tname: null,
-		item: { client: null, clock: null },
-		assoc: 0,
-	},
-};
-
 /** Awareness state → presence payload. Both ends are needed to draw a caret. */
 export function cursorToPresence(value: unknown): PresenceCursor | null {
 	if (!isRecord(value)) return null;
