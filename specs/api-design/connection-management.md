@@ -94,8 +94,18 @@ await client.connect()
 
 The promise resolves at `synced`, so the ordinary `await client.connect()` followed by a request is safe: subscriptions and registrations are already in place when it settles. The intermediate `connected` event still fires, for applications that need to observe the transport coming up before the replay finishes.
 
+While the server is unreachable, `connect()` keeps retrying. Pass options to give up instead:
+
+```typescript
+await client.connect({ timeoutMs: 15_000 }) // rejects with TIMEOUT
+await client.connect({ signal })            // rejects with signal.reason
+```
+
+Giving up disconnects the client, so no reconnect loop continues behind the rejected promise. A `disconnect()` while the ticket request is in flight cancels the attempt before a socket opens.
+
+**Parameters:** `options?: { timeoutMs?: number; signal?: AbortSignal }`  
 **Returns:** `Promise<void>`  
-**Throws:** `ZyncBaseError` with code `AUTH_FAILED` or `CONNECTION_FAILED`
+**Throws:** `ZyncBaseError` with code `AUTH_FAILED`, `CONNECTION_FAILED`, or `TIMEOUT`; the signal's reason on abort
 
 ### `client.disconnect()`
 

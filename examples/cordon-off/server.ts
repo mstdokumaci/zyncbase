@@ -11,7 +11,6 @@ import {
 	ActionError,
 	type BatchOperation,
 	type CollectionsOf,
-	createClient,
 	type DocumentRowOf,
 } from "@zyncbase/client";
 import { startZyncBase } from "zyncbase/dev";
@@ -39,7 +38,7 @@ import {
 	runPublishBatches,
 	shouldPublishCountryChunks,
 } from "./publish";
-import type { ZyncBaseActions, ZyncBaseSchema } from "./schema-types";
+import { createAppClient, type ZyncBaseSchema } from "./schema-types";
 import {
 	COUNTRY_RESERVATION_MS,
 	type Country,
@@ -447,7 +446,7 @@ try {
 	throw error;
 }
 
-const client = createClient<ZyncBaseSchema, ZyncBaseActions>({
+const client = createAppClient({
 	url: runtime.databaseUrl,
 	auth: serviceAuth({
 		secret: runtime.serviceSecret,

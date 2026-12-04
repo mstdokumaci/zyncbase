@@ -1,32 +1,21 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-	clearInheritedRuntimeEnv,
-	eventually,
-	freePort,
-	recordWebSockets,
-} from "../shared/test-helpers";
+import { eventually, freePort, recordWebSockets } from "../shared/test-helpers";
 import { startVersoServer } from "./server";
 
 setDefaultTimeout(120_000);
-clearInheritedRuntimeEnv();
 
 let server: Awaited<ReturnType<typeof startVersoServer>>;
-let dataDir: string;
 let serviceSockets: WebSocket[];
 
 beforeAll(async () => {
-	dataDir = await mkdtemp(join(tmpdir(), "verso-server-"));
-	const [port, databasePort] = await Promise.all([freePort(), freePort()]);
 	// The compactor's client is the only socket the server opens.
 	const recorder = recordWebSockets();
 	try {
 		server = await startVersoServer({
-			port,
-			databasePort,
-			dataDir,
+			port: await freePort(),
+			databasePort: 0,
+			ephemeral: true,
+			env: false,
 			quiet: true,
 		});
 	} finally {
@@ -37,7 +26,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
 	await server.stop();
-	await rm(dataDir, { recursive: true, force: true });
 });
 
 test("the compactor's client reconnects after its connection drops", async () => {

@@ -2,8 +2,7 @@
 // Peers run the same data plane as the browser client (viewport.ts): decoded
 // chunk caches, LocalMotion prediction, eased camera, key-gated subscriptions,
 // and change-only move publishing.
-import { createClient } from "@zyncbase/client";
-import type { ZyncBaseActions, ZyncBaseSchema } from "./schema-types";
+import { createAppClient } from "./schema-types";
 import type { AppClient } from "./shared";
 import {
 	COUNTRY_COLOR_INDEX,
@@ -186,7 +185,7 @@ const frame = setInterval(() => {
 
 /** Builds one peer end to end: connect, join, subscribe, admit, locate. */
 async function addPeer(data: Command, sessionId: string): Promise<void> {
-	const client = createClient<ZyncBaseSchema, ZyncBaseActions>({
+	const client = createAppClient({
 		url: data.url,
 		auth: { tokenProvider: async () => data.token },
 		storeNamespace: NAMESPACE,

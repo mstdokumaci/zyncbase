@@ -24,6 +24,11 @@ await client.store.set("users.alice.name", "Alice");
 const name = await client.store.get("users.alice.name");
 ```
 
+`connect()` keeps retrying while the server is unreachable. To give up, pass
+`connect({ timeoutMs })` or `connect({ signal })`; either one rejects and
+disconnects the client. In a browser, `url` may be relative (`"/ws"`) when your
+dev server or proxy forwards `/ws` and `/auth/ticket` to ZyncBase.
+
 ## Typed schema
 
 Generate types from the same `schema.json` the server boots with. Besides the types, the file exports `schemaVersion`, the schema version it was generated from; compare it with `client.schemaVersion` (or the `schemaChange` event's `{ previousVersion, version }`) to notice a server on a newer major version:
@@ -44,18 +49,13 @@ types match the SDK you ship. In `package.json` scripts, call the
 }
 ```
 
-Then bind the client to it:
+The file also exports `AppClient`, the client type bound to your schema, and
+`createAppClient`, a `createClient` with the type arguments filled in:
 
 ```ts
-import { createClient } from "@zyncbase/client";
-import type {
-	ZyncBaseActions,
-	ZyncBasePresence,
-	ZyncBaseSchema,
-} from "./zyncbase-schema";
+import { type AppClient, createAppClient } from "./zyncbase-schema";
 
-// The action and presence type arguments are optional.
-const client = createClient<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>({
+const client: AppClient = createAppClient({
 	url: "ws://localhost:3000",
 });
 
@@ -74,7 +74,7 @@ const joined = await client.actions.call("player_join", {
 await client.presence.set({ status: "active" }); // enum checked (when declared)
 ```
 
-What is checked: collection names, dot-path and tuple-path fields, `get`/`set`/`create`/`listen` value types, `query`/`subscribe` rows and `getSnapshot()`, `where` fields and operators, single-field `orderBy` clauses, action names/params/enums/returns, and presence payloads. Reads include the server-issued `id`; writes use the schema fields only.
+What is checked: collection names, dot-path and tuple-path fields, `get`/`set`/`create`/`listen` value types, `query`/`subscribe` rows and `getSnapshot()`, `where` fields and operators, single-field `orderBy` clauses, action names/params/enums/returns, and presence payloads. Reads include the server-issued `id`, `owner_id`, `created_at`, and `updated_at` (timestamps in microseconds); writes use the schema fields only.
 
 Not yet typed: `batch` operation values and the wire-internal message types — they accept their dynamic shapes.
 

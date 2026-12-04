@@ -57,6 +57,34 @@ function serverDisconnectError(code: string, message: string): ZyncBaseError {
 	});
 }
 
+/**
+ * Absolute ws(s) URL for `url`. A browser may pass a relative URL, resolved
+ * against the page; `/auth/ticket` then lives on the page's origin too.
+ */
+function resolveServerUrl(url: string): string {
+	let resolved: URL;
+	try {
+		resolved = new URL(url);
+	} catch {
+		const page = (globalThis as { location?: { href?: string } }).location
+			?.href;
+		if (!page) {
+			throw new TypeError(
+				`ClientOptions.url must be an absolute ws:// or wss:// URL outside a browser (got "${url}")`,
+			);
+		}
+		resolved = new URL(url, page);
+	}
+	if (resolved.protocol === "http:") resolved.protocol = "ws:";
+	else if (resolved.protocol === "https:") resolved.protocol = "wss:";
+	if (resolved.protocol !== "ws:" && resolved.protocol !== "wss:") {
+		throw new TypeError(
+			`ClientOptions.url must use ws:, wss:, http: or https: (got "${url}")`,
+		);
+	}
+	return resolved.toString();
+}
+
 function socketCloseError(code: number, reason: string): ZyncBaseError {
 	const errorCode = SOCKET_CLOSE_CODES[code] ?? ErrorCodes.CONNECTION_FAILED;
 	return ZyncBaseError.fromServerResponse({
@@ -167,7 +195,7 @@ export class ConnectionManager {
 	private latestToken: string | null = null;
 
 	constructor(options: ClientOptions) {
-		this.options = options;
+		this.options = { ...options, url: resolveServerUrl(options.url) };
 		this.retryPolicy = new RetryPolicy(options);
 		const liveness = resolveLivenessOptions(options.liveness);
 		this.livenessEnabled = liveness.enabled;
@@ -436,8 +464,17 @@ export class ConnectionManager {
 		this.setStatus("connecting");
 		this.processingPromise = Promise.resolve();
 		this.resetSchemaSyncPromise();
+		const attempt = this.connectionGeneration;
 
 		const ticket = await this.acquireTicket();
+		// disconnect() or a newer attempt ran while the ticket was in flight.
+		if (this.intentionalDisconnect || attempt !== this.connectionGeneration) {
+			throw new ZyncBaseError("Connection attempt cancelled", {
+				code: ErrorCodes.CLIENT_DISCONNECT,
+				category: "network",
+				retryable: false,
+			});
+		}
 
 		return new Promise((resolve, reject) => {
 			const url = new URL(this.options.url);
@@ -773,6 +810,9 @@ export class ConnectionManager {
 		}
 
 		if (this.ws) {
+			// A socket still connecting must not report open or error later.
+			this.ws.onopen = null;
+			this.ws.onerror = null;
 			this.ws.onclose = null;
 			this.ws.close();
 			this.ws = null;

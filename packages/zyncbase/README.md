@@ -42,6 +42,27 @@ const runtime = await startZyncBase({
 	schema: "./schema.json",
 	authorization: "./authorization.json",
 });
+
+// Stopped newest first, then the database.
+runtime.onStop(() => workers.stop());
+runtime.onStop(() => httpServer.close());
+// Ctrl+C runs the same stop() and exits 0, or 1 if stopping failed.
+runtime.stopOnSignals();
+```
+
+Every `runtime.stop()` call returns the same shutdown, so a second signal or a
+second caller waits for the first instead of exiting while the database is
+still stopping.
+
+For tests, ask for a throwaway runtime:
+
+```ts
+const runtime = await startZyncBase({
+	schema: "./schema.json",
+	databasePort: 0,  // the server picks a free port; read runtime.databasePort
+	ephemeral: true,  // temporary data dir, deleted on stop()
+	env: false,       // ignore PORT, ZYNCBASE_*, TLS_* from the shell
+});
 ```
 
 `startZyncBase` returns `host`, `port`, `origins`, `dataDir`, `databasePort`,
@@ -63,7 +84,7 @@ accepted.
 | `PORT` | `8080` | App HTTP listener injected into the app command. |
 | `HOST` | `127.0.0.1` | Bind address for the app and ZyncBase. |
 | `ORIGINS` | `http://localhost:$PORT` | Exact browser origins, comma-separated. |
-| `ZYNCBASE_PORT` | `3001` | ZyncBase listener. |
+| `ZYNCBASE_PORT` | `3001` | ZyncBase listener. `0` picks a free port. |
 | `ZYNCBASE_HOST` | `$HOST` | ZyncBase bind address. |
 | `ZYNCBASE_DATA_DIR` | `data/<name>` | Persistent ZyncBase data. |
 | `ZYNCBASE_SERVER_BIN` | `zig-out/bin/zyncbase` or `zyncbase` in `PATH` | ZyncBase executable. |

@@ -25,11 +25,19 @@ export interface ZyncBaseRuntimeOptions {
 	port?: number;
 	host?: string;
 	origins?: string[];
+	/** `0` lets the server pick a free port; `runtime.databasePort` reports it. */
 	databasePort?: number;
 	databaseHost?: string;
 	/** Connect to an already running server instead of spawning one. */
 	databaseUrl?: string;
 	dataDir?: string;
+	/** Use a new temporary data directory and delete it on `stop()`. */
+	ephemeral?: boolean;
+	/**
+	 * `false` ignores `PORT`, `HOST`, `ORIGINS`, `ZYNCBASE_*` and `TLS_*`, so a
+	 * test does not pick up the developer's shell.
+	 */
+	env?: boolean;
 	serverBin?: string;
 	/**
 	 * Secret for `mintToken`. When connecting to an external server, pass its
@@ -62,7 +70,18 @@ export interface ZyncBaseRuntime {
 	readonly external: boolean;
 	/** Resolves when the spawned server exits. Never resolves for external URLs. */
 	readonly exited: Promise<number>;
+	/**
+	 * Runs `callback` during `stop()`, before the database stops. Callbacks run
+	 * newest first, so register resources in the order you create them.
+	 */
+	onStop(callback: () => void | Promise<void>): void;
+	/**
+	 * Runs the `onStop` callbacks, then stops the database. Every call returns
+	 * the same shutdown, so a second call waits for the first.
+	 */
 	stop(): Promise<void>;
+	/** On SIGINT or SIGTERM, `stop()` and exit with 0, or 1 if stopping failed. */
+	stopOnSignals(): void;
 }
 
 /**

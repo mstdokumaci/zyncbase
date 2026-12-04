@@ -12,6 +12,7 @@ import type {
 	ClientEvents,
 	ClientOptions,
 	ConnectionStatus,
+	ConnectOptions,
 	DisconnectDetail,
 	JsonValue,
 	LifecycleEvent,
@@ -132,41 +133,74 @@ export class ZyncBaseClient<
 	 * Connect to the server. The promise resolves at `synced`, once replay has
 	 * restored subscriptions and registrations. It rejects when recovery can no
 	 * longer complete: a non-retryable handshake failure or a terminal
-	 * disconnect (non-retryable) before the first `synced`.
+	 * disconnect (non-retryable) before the first `synced`. With `timeoutMs`
+	 * or `signal`, giving up also disconnects, so no retry continues behind it.
 	 */
-	connect(): Promise<void> {
+	connect(options: ConnectOptions = {}): Promise<void> {
+		const { timeoutMs, signal } = options;
+		if (
+			timeoutMs !== undefined &&
+			!(Number.isFinite(timeoutMs) && timeoutMs > 0)
+		) {
+			return Promise.reject(
+				new RangeError("connect: timeoutMs must be a positive number"),
+			);
+		}
+		if (signal?.aborted) return Promise.reject(signal.reason);
 		return new Promise<void>((resolve, reject) => {
 			let settled = false;
-			const onSynced = (): void => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const settle = (finish: () => void): void => {
 				if (settled) return;
 				settled = true;
 				this.off("synced", onSynced);
 				this.off("disconnected", onDisconnected);
-				resolve();
+				clearTimeout(timer);
+				signal?.removeEventListener("abort", onAbort);
+				finish();
 			};
+			// Listeners are gone before disconnect() emits, so the caller sees
+			// the timeout or abort reason rather than CLIENT_DISCONNECT.
+			const giveUp = (reason: unknown): void =>
+				settle(() => {
+					this.disconnect();
+					reject(reason);
+				});
+			const onSynced = (): void => settle(resolve);
 			const onDisconnected = (detail: DisconnectDetail): void => {
-				if (settled || detail.retryable) return;
-				settled = true;
-				this.off("synced", onSynced);
-				this.off("disconnected", onDisconnected);
-				reject(
-					ZyncBaseError.fromServerResponse({
-						code: detail.code,
-						message: detail.reason,
-					}),
+				if (detail.retryable) return;
+				settle(() =>
+					reject(
+						ZyncBaseError.fromServerResponse({
+							code: detail.code,
+							message: detail.reason,
+						}),
+					),
 				);
 			};
+			const onAbort = (): void => giveUp(signal?.reason);
 			this.on("synced", onSynced);
 			this.on("disconnected", onDisconnected);
+			signal?.addEventListener("abort", onAbort, { once: true });
+			if (timeoutMs !== undefined) {
+				timer = setTimeout(
+					() =>
+						giveUp(
+							new ZyncBaseError(`Could not connect within ${timeoutMs}ms`, {
+								code: ErrorCodes.TIMEOUT,
+								category: "network",
+								retryable: true,
+							}),
+						),
+					timeoutMs,
+				);
+			}
 			this.conn.connect().catch((err: unknown) => {
 				if (settled) return;
 				// A scheduled retry may still reach `synced`; only a state with
 				// no recovery left settles the promise.
 				if (this.conn.status === "reconnecting") return;
-				settled = true;
-				this.off("synced", onSynced);
-				this.off("disconnected", onDisconnected);
-				reject(err);
+				settle(() => reject(err));
 			});
 		});
 	}

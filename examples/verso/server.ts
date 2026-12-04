@@ -2,10 +2,9 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { mintToken, serviceAuth } from "@zyncbase/backend";
 import { startYjsCompactor } from "@zyncbase/backend/yjs";
-import { createClient } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import * as Y from "yjs";
-import { startZyncBase } from "zyncbase/dev";
+import { startZyncBase, type ZyncBaseRuntimeOptions } from "zyncbase/dev";
 import {
 	appUrl,
 	createAppServer,
@@ -16,7 +15,7 @@ import {
 	sendJson,
 } from "../shared/http";
 import { type StaticAssets, serveStatic } from "../shared/static";
-import type { ZyncBasePresence, ZyncBaseSchema } from "./schema-types";
+import { createAppClient } from "./schema-types";
 import { writeWelcome } from "./seed";
 import { type AppClient, collections, STORE_NAMESPACE } from "./shared";
 
@@ -25,19 +24,15 @@ const WELCOME_SLUG = "welcome";
 
 export { collections };
 
-export interface VersoServerOptions {
-	port?: number;
-	databasePort?: number;
-	host?: string;
-	origins?: readonly string[];
-	dataDir?: string;
-	serverBin?: string;
+/** Runtime options pass through to `startZyncBase`; the app fixes the rest. */
+export type VersoServerOptions = Omit<
+	ZyncBaseRuntimeOptions,
+	"name" | "schema" | "authorization" | "claims" | "security"
+> & {
 	assetsDir?: string;
-	quiet?: boolean;
-	reset?: boolean;
 	/** Compactor pass interval; tests shorten it. */
 	compactorIntervalMs?: number;
-}
+};
 
 export interface VersoServerHandle {
 	port: number;
@@ -45,6 +40,7 @@ export interface VersoServerHandle {
 	url: string;
 	client: AppClient;
 	stop: () => Promise<void>;
+	stopOnSignals: () => void;
 }
 
 const ASSETS: StaticAssets = new Map([
@@ -104,7 +100,13 @@ async function ensureWelcome(client: AppClient): Promise<void> {
 export async function startVersoServer(
 	options: VersoServerOptions = {},
 ): Promise<VersoServerHandle> {
+	const {
+		assetsDir = join(import.meta.dir, "dist"),
+		compactorIntervalMs = 20_000,
+		...runtimeOptions
+	} = options;
 	const runtime = await startZyncBase({
+		...runtimeOptions,
 		name: "verso",
 		schema: join(import.meta.dir, "schema.json"),
 		authorization: join(import.meta.dir, "authorization.json"),
@@ -114,19 +116,13 @@ export async function startVersoServer(
 			maxMessagesPerSecond: 2000,
 			maxMessageSize: 1_048_576,
 		},
-		port: options.port,
-		databasePort: options.databasePort,
-		host: options.host,
-		origins:
-			options.origins && options.origins.length > 0
-				? [...options.origins]
-				: undefined,
-		dataDir: options.dataDir,
-		serverBin: options.serverBin,
-		quiet: options.quiet,
-		reset: options.reset,
 	});
-	const assetsDir = options.assetsDir ?? join(import.meta.dir, "dist");
+	let ready = true;
+	let stopping = false;
+	runtime.onStop(() => {
+		stopping = true;
+		ready = false;
+	});
 	const quiet = options.quiet === true;
 	const mint = (sub: string) =>
 		mintToken({
@@ -136,51 +132,36 @@ export async function startVersoServer(
 			ttlSeconds: 86_400,
 		});
 
-	let client: AppClient | undefined;
-	let compactor: ReturnType<typeof startYjsCompactor> | undefined;
+	// serviceAuth mints a fresh token per handshake, so the compactor survives
+	// dropped connections and token expiry; the client reconnects on its own.
+	const appClient = createAppClient({
+		url: runtime.databaseUrl,
+		auth: serviceAuth({
+			secret: runtime.serviceSecret,
+			sub: "service:compactor",
+			claims: { workspace: WORKSPACE },
+		}),
+		storeNamespace: STORE_NAMESPACE,
+	});
+	runtime.onStop(() => appClient.disconnect());
 	try {
-		// serviceAuth mints a fresh token per handshake, so the compactor survives
-		// dropped connections and token expiry; the client reconnects on its own.
-		const connected: AppClient = createClient<
-			ZyncBaseSchema,
-			never,
-			ZyncBasePresence
-		>({
-			url: runtime.databaseUrl,
-			auth: serviceAuth({
-				secret: runtime.serviceSecret,
-				sub: "service:compactor",
-				claims: { workspace: WORKSPACE },
-			}),
-			storeNamespace: STORE_NAMESPACE,
-		});
-		client = connected;
-		await connected.connect();
-		await ensureWelcome(connected);
-		compactor = startYjsCompactor(connected, {
-			collections,
-			intervalMs: options.compactorIntervalMs ?? 20_000,
-			updateRetentionMs: 7 * 24 * 60 * 60_000,
-			snapshotRetentionMs: 60 * 60_000,
-			onError: (error, context) => {
-				if (!quiet) console.error("Verso compactor:", context.phase, error);
-			},
-		});
+		await appClient.connect();
+		await ensureWelcome(appClient);
 	} catch (error) {
-		await compactor?.stop().catch(() => {});
-		client?.disconnect();
 		await runtime.stop();
 		throw error;
 	}
-	if (!client || !compactor) {
-		await runtime.stop();
-		throw new Error("Verso initialization failed");
-	}
-	const appClient = client;
-	const appCompactor = compactor;
+	const compactor = startYjsCompactor(appClient, {
+		collections,
+		intervalMs: compactorIntervalMs,
+		updateRetentionMs: 7 * 24 * 60 * 60_000,
+		snapshotRetentionMs: 60 * 60_000,
+		onError: (error, context) => {
+			if (!quiet) console.error("Verso compactor:", context.phase, error);
+		},
+	});
+	runtime.onStop(() => compactor.stop().catch(() => {}));
 
-	let ready = true;
-	let runtimeStopping = false;
 	let logins = 0;
 	let loginWindow = Date.now();
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: request routing and session minting stay in one place.
@@ -236,35 +217,19 @@ export async function startVersoServer(
 			}
 		}
 	}).catch(async (error) => {
-		runtimeStopping = true;
-		await appCompactor.stop().catch(() => {});
-		appClient.disconnect();
 		await runtime.stop();
 		throw error;
 	});
+	runtime.onStop(
+		() =>
+			new Promise<void>((resolveClose) => server.close(() => resolveClose())),
+	);
 
 	void runtime.exited.then((code) => {
-		if (runtimeStopping) return;
+		if (stopping) return;
 		ready = false;
 		console.error(`Verso ZyncBase exited with code ${code}`);
 	});
-
-	// Every caller waits for the same shutdown, so a repeated signal cannot
-	// exit while the database is still stopping.
-	let stopping: Promise<void> | undefined;
-	const shutdown = (): Promise<void> => {
-		stopping ??= (async () => {
-			runtimeStopping = true;
-			ready = false;
-			await appCompactor.stop().catch(() => {});
-			appClient.disconnect();
-			await new Promise<void>((resolveClose) =>
-				server.close(() => resolveClose()),
-			);
-			await runtime.stop();
-		})();
-		return stopping;
-	};
 
 	try {
 		await new Promise<void>((resolveListen, reject) => {
@@ -272,9 +237,7 @@ export async function startVersoServer(
 			server.listen(runtime.port, runtime.host, resolveListen);
 		});
 	} catch (error) {
-		// The compactor and client are already running; a failed bind must not
-		// leave them behind.
-		await shutdown();
+		await runtime.stop();
 		throw error;
 	}
 
@@ -288,7 +251,8 @@ export async function startVersoServer(
 			runtime.origins,
 		),
 		client: appClient,
-		stop: shutdown,
+		stop: runtime.stop,
+		stopOnSignals: runtime.stopOnSignals,
 	};
 }
 
@@ -299,12 +263,5 @@ if (import.meta.main) {
 	console.log(
 		`Verso app on ${handle.port}, ZyncBase on ${handle.databasePort}`,
 	);
-	for (const signal of ["SIGINT", "SIGTERM"] as const) {
-		process.on(signal, () => {
-			void handle.stop().then(
-				() => process.exit(0),
-				() => process.exit(1),
-			);
-		});
-	}
+	handle.stopOnSignals();
 }

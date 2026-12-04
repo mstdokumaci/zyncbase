@@ -18,7 +18,7 @@ const NativeFetch = globalThis.fetch;
 const NativeAbortController = globalThis.AbortController;
 const NativeAbortSignal = globalThis.AbortSignal;
 
-const [APP_PORT, DATABASE_PORT] = await Promise.all([freePort(), freePort()]);
+const APP_PORT = await freePort();
 const DATA_DIR = await mkdtemp(join(tmpdir(), "quorum-ui-"));
 
 GlobalRegistrator.register({
@@ -68,7 +68,7 @@ beforeAll(async () => {
 			PORT: String(APP_PORT),
 			HOST: "127.0.0.1",
 			ORIGINS: `http://localhost:${APP_PORT}`,
-			ZYNCBASE_PORT: String(DATABASE_PORT),
+			ZYNCBASE_PORT: "0",
 			ZYNCBASE_DATA_DIR: DATA_DIR,
 		}),
 		stdout: "ignore",

@@ -1,39 +1,29 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-	clearInheritedRuntimeEnv,
-	eventually,
-	freePort,
-	recordWebSockets,
-} from "../shared/test-helpers";
+import { eventually, freePort, recordWebSockets } from "../shared/test-helpers";
 import { startQuorumServer } from "./server";
 import { generateRoomCode } from "./shared";
 import { startWorker } from "./worker";
 
 setDefaultTimeout(120_000);
-clearInheritedRuntimeEnv();
 
 let server: Awaited<ReturnType<typeof startQuorumServer>>;
-let dataDir: string;
 let appPort: number;
 let databasePort: number;
 
 beforeAll(async () => {
-	dataDir = await mkdtemp(join(tmpdir(), "quorum-server-"));
-	[appPort, databasePort] = await Promise.all([freePort(), freePort()]);
+	appPort = await freePort();
 	server = await startQuorumServer({
 		port: appPort,
-		databasePort,
-		dataDir,
+		databasePort: 0,
+		ephemeral: true,
+		env: false,
 		quiet: true,
 	});
+	databasePort = server.databasePort;
 });
 
 afterAll(async () => {
 	await server.stop();
-	await rm(dataDir, { recursive: true, force: true });
 });
 
 async function memberToken(room: string): Promise<string> {

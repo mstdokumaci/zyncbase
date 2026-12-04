@@ -33,9 +33,15 @@ export type CollectionsOf<S> = keyof S & string;
 /** Document shape declared by a schema, without server-issued columns. */
 export type DocumentOf<S, C extends keyof S & string> = S[C];
 
-/** Document row as returned by reads: schema fields plus the server-issued id. */
+/** Document row as returned by reads: schema fields plus the server-issued columns. */
 export type DocumentRowOf<S, C extends keyof S & string> = S[C] & {
 	id: string;
+	/** `users.id` of the connection that created the row; a user row owns itself. */
+	owner_id: string;
+	/** Unix time in microseconds. Provisional on an optimistic row. */
+	created_at: number;
+	/** Unix time in microseconds. Provisional on an optimistic row. */
+	updated_at: number;
 };
 
 /** Types written as whole values — field paths never descend into these. */
@@ -220,6 +226,11 @@ export interface TicketResponse {
 }
 
 export interface ClientOptions {
+	/**
+	 * `ws://` or `wss://` URL of the server. In a browser it may be relative
+	 * (for example `"/ws"`) and resolves against the page, with `/auth/ticket`
+	 * on the same origin.
+	 */
 	url: string;
 	auth?: AuthConfig;
 	storeNamespace?: string; // default: 'public'
@@ -239,6 +250,17 @@ export interface ClientOptions {
 	retryServerErrors?: boolean; // default: true — auto-retry INTERNAL_ERROR, ENGINE_UNHEALTHY
 	maxServerRetries?: number; // default: 3 — max attempts for server errors
 	debug?: boolean; // default: false
+}
+
+/** Options for `client.connect()`. */
+export interface ConnectOptions {
+	/**
+	 * Give up after this many milliseconds: `connect()` rejects with `TIMEOUT`
+	 * and the client disconnects instead of retrying in the background.
+	 */
+	timeoutMs?: number;
+	/** Aborting rejects `connect()` with the signal's reason and disconnects. */
+	signal?: AbortSignal;
 }
 
 /** Detail of a `schemaChange` event: the server's schema changed between connections. */

@@ -101,11 +101,6 @@ const INHERITED_RUNTIME_ENV = [
 	"HOST",
 ] as const;
 
-/** Removes runtime overrides inherited from the developer shell. */
-export function clearInheritedRuntimeEnv(): void {
-	for (const key of INHERITED_RUNTIME_ENV) delete process.env[key];
-}
-
 /** Builds a child environment with runtime overrides removed. */
 export function isolatedRuntimeEnv(
 	overrides: Record<string, string | undefined>,

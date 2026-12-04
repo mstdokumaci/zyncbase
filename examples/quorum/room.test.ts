@@ -6,29 +6,20 @@ import {
 	setDefaultTimeout,
 	test,
 } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createClient } from "@zyncbase/client";
-import { clearInheritedRuntimeEnv, freePort } from "../shared/test-helpers";
-import type {
-	ZyncBaseActions,
-	ZyncBasePresence,
-	ZyncBaseSchema,
-} from "./schema-types";
+import { freePort } from "../shared/test-helpers";
+import { type AppClient, createAppClient } from "./schema-types";
 import { startQuorumServer } from "./server";
 import { generateRoomCode, roomNamespace } from "./shared";
 
 setDefaultTimeout(120_000);
-clearInheritedRuntimeEnv();
+
+/** A throwaway runtime that ignores the developer's shell. */
+const testRuntime = { databasePort: 0, ephemeral: true, env: false } as const;
 
 let server: Awaited<ReturnType<typeof startQuorumServer>>;
-let dataDir: string;
 let appPort: number;
 let databasePort: number;
-const clients: ReturnType<
-	typeof createClient<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>
->[] = [];
+const clients: AppClient[] = [];
 
 interface Identity {
 	credential: string;
@@ -71,16 +62,8 @@ async function identityToken(
 async function openWithToken(
 	namespaceRoom: string,
 	token: string,
-): Promise<
-	ReturnType<
-		typeof createClient<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>
-	>
-> {
-	const client = createClient<
-		ZyncBaseSchema,
-		ZyncBaseActions,
-		ZyncBasePresence
-	>({
+): Promise<AppClient> {
+	const client = createAppClient({
 		url: `ws://127.0.0.1:${databasePort}/ws`,
 		auth: { token },
 		storeNamespace: roomNamespace(namespaceRoom),
@@ -102,23 +85,19 @@ async function openClient(
 }
 
 beforeAll(async () => {
-	dataDir = await mkdtemp(join(tmpdir(), "quorum-test-"));
-	const [port, dbPort] = await Promise.all([freePort(), freePort()]);
-	appPort = port;
-	databasePort = dbPort;
+	appPort = await freePort();
 	server = await startQuorumServer({
+		...testRuntime,
 		port: appPort,
-		databasePort,
-		dataDir,
-		origin: `http://127.0.0.1:${appPort}`,
+		origins: [`http://127.0.0.1:${appPort}`],
 		quiet: true,
 	});
+	databasePort = server.databasePort;
 });
 
 afterAll(async () => {
-	await Promise.allSettled(clients.map((client) => client.disconnect()));
+	for (const client of clients) client.disconnect();
 	await server.stop();
-	await rm(dataDir, { recursive: true, force: true });
 });
 
 describe("quorum voting", () => {
@@ -349,11 +328,7 @@ describe("quorum voting", () => {
 		const roomB = generateRoomCode();
 		const identity = await newIdentity(roomA);
 		const token = await identityToken(roomA, identity);
-		const client = createClient<
-			ZyncBaseSchema,
-			ZyncBaseActions,
-			ZyncBasePresence
-		>({
+		const client = createAppClient({
 			url: `ws://127.0.0.1:${databasePort}/ws`,
 			auth: { token },
 			storeNamespace: roomNamespace(roomA),
@@ -368,21 +343,9 @@ describe("quorum voting", () => {
 	});
 
 	test("a failed HTTP listen cleans up the database and runtime", async () => {
-		const conflictData = await mkdtemp(join(tmpdir(), "quorum-conflict-"));
-		const [dbPort] = await Promise.all([freePort()]);
-		try {
-			await expect(
-				startQuorumServer({
-					port: appPort,
-					databasePort: dbPort,
-					dataDir: conflictData,
-					origin: `http://127.0.0.1:${appPort}`,
-					quiet: true,
-				}),
-			).rejects.toThrow();
-		} finally {
-			await rm(conflictData, { recursive: true, force: true });
-		}
+		await expect(
+			startQuorumServer({ ...testRuntime, port: appPort, quiet: true }),
+		).rejects.toThrow();
 	});
 
 	test("a token for one room cannot enter another room's namespace", async () => {
@@ -390,11 +353,7 @@ describe("quorum voting", () => {
 		const roomB = generateRoomCode();
 		const foreign = await newIdentity(roomB);
 		const foreignToken = await identityToken(roomB, foreign);
-		const client = createClient<
-			ZyncBaseSchema,
-			ZyncBaseActions,
-			ZyncBasePresence
-		>({
+		const client = createAppClient({
 			url: `ws://127.0.0.1:${databasePort}/ws`,
 			auth: { token: foreignToken },
 			storeNamespace: roomNamespace(roomA),

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 
 function env(name) {
 	const value = process.env[name]?.trim();
@@ -15,10 +16,15 @@ function sleep(ms) {
 	return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
 
-function portValue(value, fallback, name) {
+/** `options.env === false` reads nothing, so tests ignore the developer's shell. */
+function noEnv() {
+	return undefined;
+}
+
+function portValue(value, fallback, name, min = 1) {
 	const port = typeof value === "string" ? Number(value) : (value ?? fallback);
-	if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
-		throw new Error(`${name} must be a port between 1 and 65535`);
+	if (!Number.isSafeInteger(port) || port < min || port > 65535) {
+		throw new Error(`${name} must be a port between ${min} and 65535`);
 	}
 	return port;
 }
@@ -47,15 +53,15 @@ function readOrigins(value, port, scheme = "http") {
 	return validateOrigins(origins);
 }
 
-function readTls(options) {
+function readTls(options, read) {
 	if (options.tls) {
 		return {
 			certFile: resolve(options.tls.certFile),
 			keyFile: resolve(options.tls.keyFile),
 		};
 	}
-	const certFile = env("TLS_CERT");
-	const keyFile = env("TLS_KEY");
+	const certFile = read("TLS_CERT");
+	const keyFile = read("TLS_KEY");
 	if (!certFile && !keyFile) return undefined;
 	if (!certFile || !keyFile) {
 		throw new Error("Set both TLS_CERT and TLS_KEY to enable TLS");
@@ -80,8 +86,8 @@ function tlsHost(origins, fallback) {
 	return new URL(origin).hostname;
 }
 
-function defaultServerBin() {
-	const configured = env("ZYNCBASE_SERVER_BIN") ?? env("ZYNCBASE_BINARY");
+function defaultServerBin(read) {
+	const configured = read("ZYNCBASE_SERVER_BIN") ?? read("ZYNCBASE_BINARY");
 	if (configured) return configured;
 	const repoBinary = resolve("zig-out/bin/zyncbase");
 	if (existsSync(repoBinary)) return repoBinary;
@@ -119,33 +125,50 @@ async function waitForPort(host, port, child, getSpawnError, timeoutMs) {
  * Starts a local ZyncBase process for an app backend. This is a development
  * helper; production runs the server binary or container directly.
  */
+function secretValue(value, read, name) {
+	return value ?? read(name) ?? randomBytes(32).toString("hex");
+}
+
+/** Undefined for an ephemeral runtime: its directory is created at start. */
+function dataDirValue(options, read, name) {
+	if (!options.ephemeral) {
+		return resolve(
+			options.dataDir ?? read("ZYNCBASE_DATA_DIR") ?? join("data", name),
+		);
+	}
+	if (options.dataDir !== undefined) {
+		throw new Error("Pass either ephemeral or dataDir, not both");
+	}
+	return undefined;
+}
+
 function resolveRuntimeSettings(options) {
+	const read = options.env === false ? noEnv : env;
 	const name = options.name ?? "app";
-	const port = portValue(options.port ?? env("PORT"), 8080, "PORT");
-	const host = options.host ?? env("HOST") ?? "127.0.0.1";
-	const tls = readTls(options);
+	const port = portValue(options.port ?? read("PORT"), 8080, "PORT");
+	const host = options.host ?? read("HOST") ?? "127.0.0.1";
+	const tls = readTls(options, read);
 	const origins = options.origins
 		? validateOrigins(options.origins)
-		: readOrigins(env("ORIGINS"), port, tls ? "https" : "http");
+		: readOrigins(read("ORIGINS"), port, tls ? "https" : "http");
+	// 0 lets the server pick a free port and report it.
 	const databasePort = portValue(
-		options.databasePort ?? env("ZYNCBASE_PORT"),
+		options.databasePort ?? read("ZYNCBASE_PORT"),
 		3001,
 		"ZYNCBASE_PORT",
+		0,
 	);
-	const databaseHost = options.databaseHost ?? env("ZYNCBASE_HOST") ?? host;
-	const dataDir = resolve(
-		options.dataDir ?? env("ZYNCBASE_DATA_DIR") ?? join("data", name),
+	const databaseHost = options.databaseHost ?? read("ZYNCBASE_HOST") ?? host;
+	const dataDir = dataDirValue(options, read, name);
+	const jwtSecret = secretValue(options.jwtSecret, read, "ZYNCBASE_JWT_SECRET");
+	const serviceSecret = secretValue(
+		options.serviceSecret,
+		read,
+		"ZYNCBASE_SERVICE_SECRET",
 	);
-	const jwtSecret =
-		options.jwtSecret ??
-		env("ZYNCBASE_JWT_SECRET") ??
-		randomBytes(32).toString("hex");
-	const serviceSecret =
-		options.serviceSecret ??
-		env("ZYNCBASE_SERVICE_SECRET") ??
-		randomBytes(32).toString("hex");
-	const externalUrl = options.databaseUrl ?? env("ZYNCBASE_URL");
-	const quiet = options.quiet ?? env("ZYNCBASE_QUIET") === "1";
+	const externalUrl = options.databaseUrl ?? read("ZYNCBASE_URL");
+	const quiet = options.quiet ?? read("ZYNCBASE_QUIET") === "1";
+	const serverBin = options.serverBin ?? defaultServerBin(read);
 	return {
 		name,
 		port,
@@ -159,6 +182,7 @@ function resolveRuntimeSettings(options) {
 		serviceSecret,
 		externalUrl,
 		quiet,
+		serverBin,
 	};
 }
 
@@ -199,13 +223,67 @@ function buildRuntimeConfig(settings, options) {
 		},
 		security,
 	};
-	const serverBin =
-		options.serverBin ?? env("ZYNCBASE_SERVER_BIN") ?? defaultServerBin();
-	const waitHost = connectHost(settings.databaseHost);
-	const databaseUrl = settings.tls
-		? `wss://${urlHost(tlsHost(settings.origins, waitHost))}:${settings.databasePort}/ws`
-		: `ws://${urlHost(waitHost)}:${settings.databasePort}/ws`;
-	return { config, serverBin, waitHost, databaseUrl };
+	return config;
+}
+
+function databaseUrlFor(settings, waitHost, port) {
+	return settings.tls
+		? `wss://${urlHost(tlsHost(settings.origins, waitHost))}:${port}/ws`
+		: `ws://${urlHost(waitHost)}:${port}/ws`;
+}
+
+/** Runs every step even when one fails, then reports the failures. */
+async function runEach(steps) {
+	const errors = [];
+	for (const step of steps) {
+		try {
+			await step();
+		} catch (error) {
+			errors.push(error);
+		}
+	}
+	if (errors.length === 1) throw errors[0];
+	if (errors.length > 1) {
+		throw new AggregateError(errors, "ZyncBase runtime stop failed");
+	}
+}
+
+/**
+ * Adds the shared shutdown to a runtime: `onStop` callbacks run newest first,
+ * then the database stops. Every `stop()` call waits for the same shutdown.
+ */
+function withLifecycle(runtime, stopDatabase) {
+	const callbacks = [];
+	let stopping;
+	let signalsHandled = false;
+	const stop = () => {
+		stopping ??= runEach([...callbacks].reverse().concat(stopDatabase));
+		return stopping;
+	};
+	return {
+		...runtime,
+		onStop(callback) {
+			callbacks.push(callback);
+		},
+		stop,
+		stopOnSignals() {
+			if (signalsHandled) return;
+			signalsHandled = true;
+			// `on`, not `once`: a repeated signal must keep waiting instead of
+			// falling back to the default handler and orphaning the database.
+			const onSignal = () => {
+				void stop().then(
+					() => process.exit(0),
+					(error) => {
+						console.error(error);
+						process.exit(1);
+					},
+				);
+			};
+			process.on("SIGINT", onSignal);
+			process.on("SIGTERM", onSignal);
+		},
+	};
 }
 
 function externalRuntime(settings) {
@@ -216,22 +294,58 @@ function externalRuntime(settings) {
 			: parsed.protocol === "wss:"
 				? 443
 				: 80;
-	return {
-		host: settings.host,
-		port: settings.port,
-		origins: settings.origins,
-		dataDir: settings.dataDir,
-		databaseHost: parsed.hostname,
-		databasePort,
-		databaseUrl: settings.externalUrl,
-		jwtSecret: settings.jwtSecret,
-		serviceSecret: settings.serviceSecret,
-		tls: settings.tls,
-		config: {},
-		external: true,
-		exited: new Promise(() => {}),
-		stop: async () => {},
-	};
+	return withLifecycle(
+		{
+			host: settings.host,
+			port: settings.port,
+			origins: settings.origins,
+			dataDir: settings.dataDir,
+			databaseHost: parsed.hostname,
+			databasePort,
+			databaseUrl: settings.externalUrl,
+			jwtSecret: settings.jwtSecret,
+			serviceSecret: settings.serviceSecret,
+			tls: settings.tls,
+			config: {},
+			external: true,
+			exited: new Promise(() => {}),
+		},
+		async () => {},
+	);
+}
+
+/** Reads the port the server logs after binding port 0, forwarding its log. */
+function readBoundPort(child, quiet) {
+	const lines = createInterface({ input: child.stderr });
+	return new Promise((resolvePort, reject) => {
+		lines.on("line", (line) => {
+			if (!quiet) process.stderr.write(`${line}\n`);
+			const match = /Listening on \S+:(\d+)/.exec(line);
+			if (match) resolvePort(Number(match[1]));
+		});
+		lines.once("close", () =>
+			reject(new Error("ZyncBase exited before it reported its port")),
+		);
+	});
+}
+
+async function waitForBoundPort(child, quiet, getSpawnError, timeoutMs) {
+	let timer;
+	try {
+		return await Promise.race([
+			readBoundPort(child, quiet),
+			new Promise((_, reject) => {
+				timer = setTimeout(
+					() => reject(new Error("ZyncBase did not report its port")),
+					timeoutMs,
+				);
+			}),
+		]);
+	} catch (error) {
+		throw getSpawnError() ?? error;
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 function createStop(child, exited, runtimeDir) {
@@ -251,16 +365,23 @@ function createStop(child, exited, runtimeDir) {
 	};
 }
 
-async function spawnRuntime(serverBin, config, quiet, name) {
-	const runtimeDir = await mkdtemp(
-		join(tmpdir(), `zyncbase-${name.replace(/[^a-z0-9-]+/gi, "-")}-`),
+function tempDirName(name, kind) {
+	return join(
+		tmpdir(),
+		`zyncbase-${name.replace(/[^a-z0-9-]+/gi, "-")}-${kind}`,
 	);
+}
+
+async function spawnRuntime(serverBin, config, quiet, name, pipeLog) {
+	const runtimeDir = await mkdtemp(tempDirName(name, ""));
 	const configPath = join(runtimeDir, "config.json");
 	await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
+	const output = quiet ? "ignore" : "inherit";
 	try {
 		const child = spawn(serverBin, ["--config", configPath], {
 			cwd: process.cwd(),
-			stdio: quiet ? "ignore" : "inherit",
+			// The log goes to stderr; it is read when the port is assigned.
+			stdio: [output, output, pipeLog ? "pipe" : output],
 			detached: process.platform !== "win32",
 		});
 		return { child, runtimeDir };
@@ -274,19 +395,33 @@ export async function startZyncBase(options) {
 	const settings = resolveRuntimeSettings(options);
 	if (settings.externalUrl) return externalRuntime(settings);
 
-	const { config, serverBin, waitHost, databaseUrl } = buildRuntimeConfig(
-		settings,
-		options,
-	);
-	if (options.reset)
-		await rm(settings.dataDir, { recursive: true, force: true });
-	await mkdir(settings.dataDir, { recursive: true });
-	const { child, runtimeDir } = await spawnRuntime(
-		serverBin,
-		config,
-		settings.quiet,
-		settings.name,
-	);
+	const ephemeral = settings.dataDir === undefined;
+	if (ephemeral) {
+		settings.dataDir = await mkdtemp(tempDirName(settings.name, "data-"));
+	} else {
+		if (options.reset)
+			await rm(settings.dataDir, { recursive: true, force: true });
+		await mkdir(settings.dataDir, { recursive: true });
+	}
+	const removeEphemeral = async () => {
+		if (ephemeral) await rm(settings.dataDir, { recursive: true, force: true });
+	};
+	const config = buildRuntimeConfig(settings, options);
+	const assignedPort = settings.databasePort === 0;
+	let child;
+	let runtimeDir;
+	try {
+		({ child, runtimeDir } = await spawnRuntime(
+			settings.serverBin,
+			config,
+			settings.quiet,
+			settings.name,
+			assignedPort,
+		));
+	} catch (error) {
+		await removeEphemeral();
+		throw error;
+	}
 
 	let spawnError;
 	child.once("error", (error) => {
@@ -296,8 +431,22 @@ export async function startZyncBase(options) {
 		child.once("exit", (code) => resolveExit(code ?? 1));
 		child.once("error", () => resolveExit(1));
 	});
-	const stop = createStop(child, exited, runtimeDir);
+	const stopProcess = createStop(child, exited, runtimeDir);
+	const stopDatabase = async () => {
+		await stopProcess();
+		await removeEphemeral();
+	};
+	const waitHost = connectHost(settings.databaseHost);
 	try {
+		if (assignedPort) {
+			settings.databasePort = await waitForBoundPort(
+				child,
+				settings.quiet,
+				() => spawnError,
+				30_000,
+			);
+			config.server.port = settings.databasePort;
+		}
 		await waitForPort(
 			waitHost,
 			settings.databasePort,
@@ -306,26 +455,28 @@ export async function startZyncBase(options) {
 			30_000,
 		);
 	} catch (error) {
-		await stop().catch(() => {});
+		await stopDatabase().catch(() => {});
 		throw error;
 	}
 
-	return {
-		host: settings.host,
-		port: settings.port,
-		origins: settings.origins,
-		dataDir: settings.dataDir,
-		databaseHost: settings.databaseHost,
-		databasePort: settings.databasePort,
-		databaseUrl,
-		jwtSecret: settings.jwtSecret,
-		serviceSecret: settings.serviceSecret,
-		tls: settings.tls,
-		config,
-		external: false,
-		exited,
-		stop,
-	};
+	return withLifecycle(
+		{
+			host: settings.host,
+			port: settings.port,
+			origins: settings.origins,
+			dataDir: settings.dataDir,
+			databaseHost: settings.databaseHost,
+			databasePort: settings.databasePort,
+			databaseUrl: databaseUrlFor(settings, waitHost, settings.databasePort),
+			jwtSecret: settings.jwtSecret,
+			serviceSecret: settings.serviceSecret,
+			tls: settings.tls,
+			config,
+			external: false,
+			exited,
+		},
+		stopDatabase,
+	);
 }
 
 const DEV_USAGE = `Usage:

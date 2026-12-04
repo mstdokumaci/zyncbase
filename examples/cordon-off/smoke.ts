@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createClient, type DocumentRowOf } from "@zyncbase/client";
+import type { DocumentRowOf } from "@zyncbase/client";
 import { freePort, isolatedRuntimeEnv } from "../shared/test-helpers";
 import { buildBrowser } from "./build";
 import { startLocalEdge } from "./dev";
-import type { ZyncBaseActions, ZyncBaseSchema } from "./schema-types";
+import {
+	createAppClient,
+	type ZyncBaseActions,
+	type ZyncBaseSchema,
+} from "./schema-types";
 import type { AppClient } from "./shared";
 import {
 	COUNTRY_COLORS,
@@ -461,7 +465,7 @@ async function runLifecycle() {
 		async () => (await healthState()).players === 0,
 		"blip player ages out",
 	);
-	const revived = createClient<ZyncBaseSchema, ZyncBaseActions>({
+	const revived = createAppClient({
 		url: `ws://localhost:${edge.port}/ws`,
 		auth: { token: blip.token },
 		storeNamespace: NAMESPACE,
@@ -529,7 +533,7 @@ async function connect(
 	);
 	assert.equal(payload.session.tokenExpiresAt, jwt.exp);
 	assert.ok(payload.session.tokenExpiresAt > payload.exp);
-	const client = createClient<ZyncBaseSchema, ZyncBaseActions>({
+	const client = createAppClient({
 		url: `ws://localhost:${edge.port}/ws`,
 		auth: { token },
 		storeNamespace: NAMESPACE,

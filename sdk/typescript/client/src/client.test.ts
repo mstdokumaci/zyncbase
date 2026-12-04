@@ -352,6 +352,120 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("a disconnect during the ticket request opens no socket", async () => {
+		let release: (() => void) | undefined;
+		const ticketHeld = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			await ticketHeld;
+			return Response.json({ ticket: "zyc_tk_held", expiresAt: 0 });
+		};
+		let sockets = 0;
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = class {
+			static OPEN = 1;
+			constructor() {
+				sockets++;
+			}
+			close() {}
+		};
+		const client = createClient(defaultOptions);
+		const p = client.connect();
+		client.disconnect();
+		await expect(p).rejects.toMatchObject({ code: "CLIENT_DISCONNECT" });
+		release?.();
+		await new Promise((r) => setTimeout(r, 10));
+		expect(sockets).toBe(0);
+		restoreWebSocket();
+	});
+
+	test("connect({ timeoutMs }) rejects and disconnects when the server never syncs", async () => {
+		installMockWebSocket();
+		const client = createClient({ ...defaultOptions, reconnect: true });
+		const p = client.connect({ timeoutMs: 20 });
+		await expect(p).rejects.toMatchObject({ code: "TIMEOUT" });
+		expect(client.status).toBe("disconnected");
+		expect(mockWs.readyState).toBe(MockWebSocket.CLOSED);
+		restoreWebSocket();
+	});
+
+	test("connect({ signal }) rejects with the abort reason and disconnects", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const controller = new AbortController();
+		const p = client.connect({ signal: controller.signal });
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		const reason = new Error("user left");
+		controller.abort(reason);
+		await expect(p).rejects.toBe(reason);
+		expect(client.status).toBe("disconnected");
+
+		// An already-aborted signal never starts connecting.
+		const aborted = createClient(defaultOptions);
+		await expect(
+			aborted.connect({ signal: AbortSignal.abort(reason) }),
+		).rejects.toBe(reason);
+		expect(aborted.status).toBe("disconnected");
+		restoreWebSocket();
+	});
+
+	test("connect options do not outlive a successful connect", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const controller = new AbortController();
+		const p = client.connect({ timeoutMs: 50, signal: controller.signal });
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		triggerSchemaSync(mockWs);
+		await p;
+		controller.abort();
+		await new Promise((r) => setTimeout(r, 80));
+		expect(client.status).toBe("connected");
+		client.disconnect();
+		restoreWebSocket();
+	});
+
+	test("a relative url resolves against the page location", async () => {
+		const location = { href: "https://app.example.test/rooms/42" };
+		(globalThis as Record<string, unknown>).location = location;
+		const tickets: string[] = [];
+		installMockFetchTicket({
+			onRequest: () => {},
+		});
+		const fetchWithTicket = globalThis.fetch;
+		(globalThis as Record<string, unknown>).fetch = (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			tickets.push(String(input));
+			return fetchWithTicket(input, init);
+		};
+		installMockWebSocket();
+		try {
+			const client = createClient({ ...defaultOptions, url: "/ws" });
+			const p = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			expect(tickets).toEqual(["https://app.example.test/auth/ticket"]);
+			expect(mockWs.url).toStartWith("wss://app.example.test/ws?ticket=");
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await p;
+			client.disconnect();
+		} finally {
+			delete (globalThis as Record<string, unknown>).location;
+			restoreWebSocket();
+		}
+	});
+
+	test("a relative url outside a browser fails at createClient", () => {
+		expect(() => createClient({ ...defaultOptions, url: "/ws" })).toThrow(
+			"absolute",
+		);
+	});
+
 	test("a registration issued before the session is ready queues until synced", async () => {
 		installMockWebSocket();
 		const client = createClient(defaultOptions);
