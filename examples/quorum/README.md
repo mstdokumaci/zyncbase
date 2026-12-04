@@ -70,12 +70,12 @@ Each member has a public row in `members` and a private row in `budgets`. Ballot
 
 ```json
 { "or": [
-  { "$session.role": { "eq": "service" } },
+  { "$session.isService": { "eq": true } },
   { "$doc.user_id": { "eq": "$session.externalId" } }
 ] }
 ```
 
-`user_id` is the JWT subject (`sub`), so the rule matches the stable external identity. `presence_id` is the internal `$session.userId` used to join presence entries to the roster. The service role can read all ballots for the close; members only ever see their own.
+`user_id` is the JWT subject (`sub`), so the rule matches the stable external identity. `presence_id` is the internal `$session.userId` used to join presence entries to the roster. The worker connects with a service token (`serviceAuth` from `@zyncbase/backend`), so it can read all ballots for the close; members only ever see their own. No member token can become a service session, whatever claims it carries.
 
 The subject is issued by the app server and bound to a signed credential stored in the browser. Public `user_id`/`host_user_id` values are identifiers, not bearer tokens; a member who reads the host's id cannot mint a host session.
 

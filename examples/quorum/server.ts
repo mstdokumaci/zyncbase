@@ -6,7 +6,11 @@ import {
 } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createActionWorkerPool, mintToken } from "@zyncbase/backend";
+import {
+	createActionWorkerPool,
+	mintToken,
+	serviceAuth,
+} from "@zyncbase/backend";
 import { startZyncBase } from "zyncbase/dev";
 import {
 	appUrl,
@@ -130,13 +134,11 @@ export async function startQuorumServer(
 			startWorker({
 				code,
 				url: runtime.databaseUrl,
-				tokenProvider: async () =>
-					mintToken({
-						secret: runtime.jwtSecret,
-						sub: `service:${code}`,
-						claims: { role: "service", room: code },
-						ttlSeconds: 86_400,
-					}),
+				auth: serviceAuth({
+					secret: runtime.serviceSecret,
+					sub: `service:${code}`,
+					claims: { room: code },
+				}),
 			}),
 		maxWorkers: 100,
 		idleMs: 10 * 60_000,

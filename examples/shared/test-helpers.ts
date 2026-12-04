@@ -90,6 +90,7 @@ export function decodeJwt(token: string): Record<string, unknown> {
 const INHERITED_RUNTIME_ENV = [
 	"ZYNCBASE_URL",
 	"ZYNCBASE_JWT_SECRET",
+	"ZYNCBASE_SERVICE_SECRET",
 	"ZYNCBASE_HOST",
 	"ZYNCBASE_QUIET",
 	"ZYNCBASE_SERVER_BIN",

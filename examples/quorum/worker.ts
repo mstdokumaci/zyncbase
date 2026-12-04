@@ -8,6 +8,7 @@ import {
 import {
 	type ActionContext,
 	ActionError,
+	type AuthConfig,
 	type BatchOperation,
 	ErrorCodes,
 	type ZyncBaseClient,
@@ -151,7 +152,7 @@ function clampDuration(value: number): number {
 export async function startWorker(options: {
 	code: string;
 	url: string;
-	tokenProvider: () => Promise<string>;
+	auth: AuthConfig;
 }): Promise<WorkerHandle> {
 	const code = options.code;
 	// connect() retries with the client's backoff until the server is reachable.
@@ -161,7 +162,7 @@ export async function startWorker(options: {
 		ZyncBasePresence
 	>({
 		url: options.url,
-		auth: { tokenProvider: options.tokenProvider },
+		auth: options.auth,
 		storeNamespace: roomNamespace(options.code),
 	});
 	const client = worker.client;

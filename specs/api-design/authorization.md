@@ -103,6 +103,8 @@ Binary comparisons use a nested operator object:
 |---|---|
 | `$session.userId` | The current user's ZyncBase identity. |
 | `$session.externalId` | The subject from the validated identity token. |
+| `$session.isService` | `true` when the session came from a service token signed by your backend. No user token can produce it, whatever claims it carries. |
+| `$session.isAnonymous` | `true` when the session came from anonymous authentication. |
 | `$session.<name>` | A claim projected by `authentication.session.claims` in [Server Configuration](./configuration.md). |
 | `$namespace.<name>` | A capture from the matching namespace pattern. |
 | `$path.table` | The collection name for store rules. |
@@ -120,7 +122,7 @@ Binary comparisons use a nested operator object:
 
 A variable must name something that can resolve:
 
-- `$session.<name>` is `userId`, `externalId`, or a name mapped in `authentication.session.claims`.
+- `$session.<name>` is `userId`, `externalId`, `isService`, `isAnonymous`, or a name mapped in `authentication.session.claims`.
 - `$namespace.<name>` is a capture in the rule's own pattern for namespace rules, or in any pattern for store and action rules.
 - `$path` has only `table`.
 - `$value.<path>` is a field of the rule's payload: collection fields for `store.write`, user presence fields for `presenceWrite`, shared presence fields for `presenceSharedWrite`, and parameters for `actions.invoke`.

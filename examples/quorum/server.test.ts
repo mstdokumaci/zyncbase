@@ -56,7 +56,7 @@ test("a worker whose handler registration fails closes its connection", async ()
 			startWorker({
 				code: room,
 				url: `ws://127.0.0.1:${databasePort}/ws`,
-				tokenProvider: async () => token,
+				auth: { token },
 			}),
 		).rejects.toThrow();
 	} finally {

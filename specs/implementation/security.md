@@ -36,7 +36,7 @@ Security is layered: transport admission, parser/resource limits, authentication
 | Type | Dependencies | Responsibility |
 |------|--------------|----------------|
 | `ConnectionViolationTracker` | connection id | Counts repeated malformed/security-sensitive messages and triggers close threshold. |
-| `JwtValidator` | JWKS cache, validation config | Validates token issuer/audience/signature/expiration. |
+| `JwtValidator` | JWKS cache, validation config, service secret | Routes on the reserved service `kid`, then validates signature/expiration (plus issuer/audience for user tokens) and the subject namespace. |
 | `TicketExchange` | JWT validator, session mapping | Converts a validated HTTP auth request into a short-lived WebSocket ticket/session. |
 | `AuthConfig` | schema, authorization parser | Runtime authorization rule set from `authorization.json`. |
 | `EvalContext` | session, namespace, record/document values | Resolves authorization operands and conditions. |

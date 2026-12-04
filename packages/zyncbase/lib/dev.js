@@ -140,6 +140,10 @@ function resolveRuntimeSettings(options) {
 		options.jwtSecret ??
 		env("ZYNCBASE_JWT_SECRET") ??
 		randomBytes(32).toString("hex");
+	const serviceSecret =
+		options.serviceSecret ??
+		env("ZYNCBASE_SERVICE_SECRET") ??
+		randomBytes(32).toString("hex");
 	const externalUrl = options.databaseUrl ?? env("ZYNCBASE_URL");
 	const quiet = options.quiet ?? env("ZYNCBASE_QUIET") === "1";
 	return {
@@ -152,6 +156,7 @@ function resolveRuntimeSettings(options) {
 		databaseHost,
 		dataDir,
 		jwtSecret,
+		serviceSecret,
 		externalUrl,
 		quiet,
 	};
@@ -189,6 +194,7 @@ function buildRuntimeConfig(settings, options) {
 		...(authorization ? { authorization } : {}),
 		authentication: {
 			jwt: { secret: settings.jwtSecret, algorithm: "HS256" },
+			service: { secret: settings.serviceSecret },
 			session: { claims: options.claims ?? {} },
 		},
 		security,
@@ -219,6 +225,7 @@ function externalRuntime(settings) {
 		databasePort,
 		databaseUrl: settings.externalUrl,
 		jwtSecret: settings.jwtSecret,
+		serviceSecret: settings.serviceSecret,
 		tls: settings.tls,
 		config: {},
 		external: true,
@@ -312,6 +319,7 @@ export async function startZyncBase(options) {
 		databasePort: settings.databasePort,
 		databaseUrl,
 		jwtSecret: settings.jwtSecret,
+		serviceSecret: settings.serviceSecret,
 		tls: settings.tls,
 		config,
 		external: false,
@@ -332,6 +340,7 @@ Options:
   --host <host>            bind address for both (default: 127.0.0.1)
   --origins <list>         comma-separated browser origins
   --jwt-secret <secret>    stable JWT signing secret
+  --service-secret <secret> stable service token secret
   --claims <json>          session claim mapping
   --security <json>        security overrides
   --reset                  remove the data directory first
@@ -401,6 +410,7 @@ export async function runDevCli(args, options = {}) {
 		origins: flags.origins ? parseOrigins(flags.origins) : undefined,
 		dataDir: flags["data-dir"],
 		jwtSecret: flags["jwt-secret"],
+		serviceSecret: flags["service-secret"],
 		reset: flags.reset === true,
 		serverBin: options.serverBin,
 	});
@@ -428,6 +438,7 @@ export async function runDevCli(args, options = {}) {
 			ZYNCBASE_HOST: runtime.databaseHost,
 			ZYNCBASE_DATA_DIR: runtime.dataDir,
 			ZYNCBASE_JWT_SECRET: runtime.jwtSecret,
+			ZYNCBASE_SERVICE_SECRET: runtime.serviceSecret,
 			ZYNCBASE_URL: runtime.databaseUrl,
 			...(runtime.tls
 				? {

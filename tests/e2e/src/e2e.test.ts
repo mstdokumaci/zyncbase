@@ -31,6 +31,7 @@ import { run as runPersistence } from "./test-persistence";
 import { run as runPresence } from "./test-presence";
 import { run as runPresenceStress } from "./test-presence-stress";
 import { run as runResponseLimit } from "./test-response-limit";
+import { run as runServiceAuth } from "./test-service-auth";
 import { run as runShutdown } from "./test-shutdown";
 import { run as runSorting } from "./test-sorting";
 import { run as runStartupErrors } from "./test-startup-errors";
@@ -300,6 +301,24 @@ describe("ZyncBase E2E", () => {
 				},
 				async ({ port }) => {
 					await runAuthRefresh(port, PRESENCE_E2E_JWT_SECRET);
+				},
+			);
+		});
+	});
+
+	test("service tokens get $session.isService and keep their subject namespace", async () => {
+		await runE2ETest("Service auth", async (ctx) => {
+			await withServer(
+				ctx,
+				{
+					schemaPath: ctx.schemaPath("schema-sync.json"),
+					dataDir: ctx.dataPath("service-auth"),
+					configName: "zyncbase-config-service-auth.json",
+					authPath: ctx.schemaPath("auth-service.json"),
+					jwtSecret: PRESENCE_E2E_JWT_SECRET,
+				},
+				async ({ port }) => {
+					await runServiceAuth(port, PRESENCE_E2E_JWT_SECRET);
 				},
 			);
 		});

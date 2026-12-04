@@ -32,8 +32,10 @@ ZyncBase acts as a **resource server**, not an identity provider. It validates i
 ## The `$session` Context
 
 `$session` is the unified source of truth for ZyncBase-side authorization. Rules never inspect raw JWTs directly.
-- **JWT source**: Configured claim projection from a validated external JWT.
-- **Anonymous source**: SDK-generated high-entropy subject with `isAnonymous = true`.
+- **User token source**: Configured claim projection from an external JWT validated with `authentication.jwt`.
+- **Service token source**: A JWT with header `kid: "zyncbase-service"`, signed by the app backend with `authentication.service.secret` (HS256 only). Its claims use `$session` names directly and are limited to the names `authentication.session.claims` declares.
+- **Anonymous source**: SDK-generated high-entropy subject; anonymous sessions carry no claims.
+- **Subject namespaces**: Service subjects start with `service:` and anonymous subjects with `anon:`; user tokens with either prefix are rejected (`src/authentication/subject.zig`). `$session.isService` and `$session.isAnonymous` are derived from these prefixes, so the rejection is what makes them trustworthy, and an `AuthRefresh` can never move a session between sources because its subject must match.
 - **Identity**: `$session.userId` is always the internal `users.id` resolved through SQLite, never a raw JWT subject or anonymous subject.
 - **Subject boundary**: The external JWT or anonymous subject remains server-internal after ticket exchange and is never sent over WebSocket.
 - **Persistence**: Fixed for a resolved scope until auth refresh or namespace switching requires re-resolution.
@@ -44,7 +46,7 @@ ZyncBase acts as a **resource server**, not an identity provider. It validates i
 
 | Step | Protocol & Endpoint | Request Payload / Header | Response Payload / Output | Action / Validation |
 |:---|:---|:---|:---|:---|
-| **1. Ticket Request (JWT)** | `POST /auth/ticket` | `Authorization: Bearer <external_jwt>` | `{"ticket": "zyc_tk_...", "expiresAt": 1741551234}` | Validates JWT (signature, issuer, aud, exp, algorithms). Projects claims. |
+| **1. Ticket Request (JWT)** | `POST /auth/ticket` | `Authorization: Bearer <external_jwt>` | `{"ticket": "zyc_tk_...", "expiresAt": 1741551234}` | The header `kid` selects the verifier: `zyncbase-service` uses the service secret (HS256, exp/nbf); any other token uses the user-token settings (signature, issuer, aud, exp, algorithm). Checks the subject namespace. Projects claims. |
 | **1. Ticket Request (Anon)** | `POST /auth/ticket` | `{"anonymousSubject": "anon:6c6f8b0d..."}` | `{"ticket": "zyc_tk_...", "expiresAt": 1741551234}` | Checks if anonymous auth is enabled. Validates subject entropy. |
 | **2. WebSocket Upgrade** | `ws://server/ws?ticket=zyc_tk_...` | Ticket in query parameter | WebSocket Upgrade established | Verifies ticket signature, expiry, and single-use state. Hydrates base session. |
 | **3. Scoped Readiness** | WS Msg: `StoreSetNamespace` on open; `PresenceSetNamespace` when presence is first used | Namespace identifier string | `ok` with bin16 `userId` | Resolves namespace to internal ID and subject to internal `users.id` (global/namespaced). Both acknowledgements expose the connection's internal ID, used for canonical self filtering. |
@@ -107,7 +109,8 @@ During the connection lifecycle and handshake upgrade, authentication and valida
 - Ticket redemption is always single-use; a redeemed ticket cannot be reused.
 - A submitted `AuthRefresh` that fails validation must immediately terminate the WebSocket connection.
 - An `AuthRefresh` whose projected claims differ from the session updates the token expiry, answers `ok`, and closes with `SESSION_CLAIMS_CHANGED`/`4007`; the client reconnects and every registration is re-authorized. Only an unchanged claim set keeps the connection.
-- A token signed with an unknown `kid` requests an out-of-cycle JWKS refresh, picked up on the next timer tick (at most 60 seconds). The token itself still fails `AUTH_FAILED`.
+- A token signed with an unknown `kid` requests an out-of-cycle JWKS refresh, picked up on the next timer tick (at most 60 seconds). The token itself still fails `AUTH_FAILED`. The reserved service `kid` never reaches the JWKS: a key set that publishes it fails startup, and a refresh that publishes it is rejected and keeps the current keys.
+- Each verifier pins one algorithm and one key source; the server never tries one verifier after another fails.
 - No user profile fields are resolved during authorization evaluation; ZyncBase only resolves the internal `users.id` mapping.
 
 ---

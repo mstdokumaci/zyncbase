@@ -174,6 +174,30 @@ test "authorizeNamespace denies when presenceRead is false" {
     try testing.expectError(error.NamespaceUnauthorized, authorization_evaluate.authorizeNamespace(allocator, &config, "private:secret", user_id, "external-1", null, true));
 }
 
+test "authorizeNamespace resolves $session.isService and $session.isAnonymous from the subject" {
+    const allocator = std.testing.allocator;
+    const json =
+        \\{"namespaces":[
+        \\  {"pattern":"internal:{id}","storeFilter":{"$session.isService":{"eq":true}},"presenceRead":true,"presenceWrite":true},
+        \\  {"pattern":"members:{id}","storeFilter":{"$session.isAnonymous":{"eq":false}},"presenceRead":true,"presenceWrite":true}
+        \\],"store":[]}
+    ;
+    var config = try auth_helpers.initTestConfig(allocator, json);
+    defer config.deinit();
+    const user_id = try typed_doc_id.generateUuidV7(std.testing.io);
+    const service = "service:compactor";
+    const anonymous = "anon:0123456789abcdef0123456789abcdef";
+    const member = "auth0|abc123";
+
+    try authorization_evaluate.authorizeNamespace(allocator, &config, "internal:1", user_id, service, null, false);
+    try testing.expectError(error.NamespaceUnauthorized, authorization_evaluate.authorizeNamespace(allocator, &config, "internal:1", user_id, member, null, false));
+    try testing.expectError(error.NamespaceUnauthorized, authorization_evaluate.authorizeNamespace(allocator, &config, "internal:1", user_id, anonymous, null, false));
+
+    try authorization_evaluate.authorizeNamespace(allocator, &config, "members:1", user_id, member, null, false);
+    try authorization_evaluate.authorizeNamespace(allocator, &config, "members:1", user_id, service, null, false);
+    try testing.expectError(error.NamespaceUnauthorized, authorization_evaluate.authorizeNamespace(allocator, &config, "members:1", user_id, anonymous, null, false));
+}
+
 test "ResolvedAuthValue intoOwned moves owned value and makes deinit no-op" {
     const allocator = std.testing.allocator;
 

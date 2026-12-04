@@ -31,7 +31,17 @@ export interface ZyncBaseRuntimeOptions {
 	databaseUrl?: string;
 	dataDir?: string;
 	serverBin?: string;
+	/**
+	 * Secret for `mintToken`. When connecting to an external server, pass its
+	 * configured secret; generated defaults only work for a spawned server.
+	 */
 	jwtSecret?: string;
+	/**
+	 * Secret for `mintServiceToken`/`serviceAuth`. When connecting to an
+	 * external server, pass its configured secret; generated defaults only
+	 * work for a spawned server.
+	 */
+	serviceSecret?: string;
 	idleTimeoutSeconds?: number;
 	quiet?: boolean;
 	reset?: boolean;
@@ -46,6 +56,7 @@ export interface ZyncBaseRuntime {
 	readonly databasePort: number;
 	readonly databaseUrl: string;
 	readonly jwtSecret: string;
+	readonly serviceSecret: string;
 	readonly tls: TlsFiles | undefined;
 	readonly config: Readonly<Record<string, unknown>>;
 	readonly external: boolean;

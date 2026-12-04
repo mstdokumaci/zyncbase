@@ -11,6 +11,9 @@ pub const Claim = struct {
     value: []const u8,
 };
 
+/// Header of the service tokens `@zyncbase/backend` signs.
+pub const service_header = "{\"alg\":\"HS256\",\"typ\":\"JWT\",\"kid\":\"zyncbase-service\"}";
+
 /// Build an HS256 JWT. `extra_claims` are appended to the payload as strings.
 pub fn createHmacJwt(
     allocator: Allocator,
@@ -21,8 +24,22 @@ pub fn createHmacJwt(
     aud: ?[]const u8,
     extra_claims: []const Claim,
 ) ![]const u8 {
+    return createJwtWithHeader(allocator, "{\"alg\":\"HS256\",\"typ\":\"JWT\"}", secret, sub, exp, iss, aud, extra_claims);
+}
+
+/// Like `createHmacJwt` with a caller-chosen header. The signature is always
+/// HMAC-SHA256, whatever `alg` the header claims.
+pub fn createJwtWithHeader(
+    allocator: Allocator,
+    header_json: []const u8,
+    secret: []const u8,
+    sub: []const u8,
+    exp: i64,
+    iss: ?[]const u8,
+    aud: ?[]const u8,
+    extra_claims: []const Claim,
+) ![]const u8 {
     // 1. Header
-    const header_json = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}";
     const header_b64 = try base64_utils.urlEncodeAlloc(allocator, header_json);
     defer allocator.free(header_b64);
 

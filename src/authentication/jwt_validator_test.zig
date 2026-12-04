@@ -6,6 +6,8 @@ const jwt_validator = @import("jwt_validator.zig");
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
 const createHmacJwt = jwt_test_helpers.createHmacJwt;
+const createJwtWithHeader = jwt_test_helpers.createJwtWithHeader;
+const service_header = jwt_test_helpers.service_header;
 const Jwk = jwt_validator.Jwk;
 const Jwks = jwt_validator.Jwks;
 const JwtValidator = jwt_validator.JwtValidator;
@@ -124,6 +126,139 @@ test "JwtValidator: audience mismatch fails validation" {
     });
 
     try testing.expectError(error.AudienceMismatch, validateSubject(validator, allocator, token));
+}
+
+const user_secret = "user-secret-key-0123456789abcdef0123";
+const service_secret = "service-secret-key-0123456789abcdef";
+
+fn inOneHour() i64 {
+    return std.Io.Clock.real.now(testing.io).toSeconds() + 3600;
+}
+
+/// A user verifier for an RS256 IdP plus the backend's service secret.
+fn idpWithServiceValidator() JwtValidator {
+    return JwtValidator.init(testing.io, .{
+        .algorithm = "RS256",
+        .issuer = "https://idp.example",
+        .audience = "app",
+        .service_secret = service_secret,
+    });
+}
+
+fn serviceToken(allocator: Allocator, secret: []const u8, sub: []const u8, exp: i64, claims: []const jwt_test_helpers.Claim) ![]const u8 {
+    return createJwtWithHeader(allocator, service_header, secret, sub, exp, null, null, claims);
+}
+
+test "JwtValidator: a service token verifies next to an RS256 IdP" {
+    const allocator = std.testing.allocator;
+    // The IdP names its claim with a URL; the backend uses the $session name.
+    const token = try serviceToken(allocator, service_secret, "service:worker", inOneHour(), &.{
+        .{ .name = "room", .value = "lobby" },
+        .{ .name = "https://app.example/room", .value = "spoofed" },
+        .{ .name = "undeclared", .value = "dropped" },
+    });
+    defer allocator.free(token);
+
+    var mapping: std.StringHashMapUnmanaged([]const u8) = .{};
+    defer mapping.deinit(allocator);
+    try mapping.put(allocator, "https://app.example/room", "room");
+
+    // No iss or aud: the IdP's issuer and audience do not apply.
+    var result = try idpWithServiceValidator().validateWithClaims(allocator, token, mapping);
+    defer result.deinit(allocator);
+
+    try testing.expectEqualStrings("service:worker", result.subject);
+    try testing.expectEqual(@as(u32, 1), result.claims.count());
+    const room = result.claims.get("room") orelse return error.TestExpectedValue;
+    try testing.expectEqualStrings("lobby", room.scalar.text);
+}
+
+test "JwtValidator: a service token needs the service secret" {
+    const allocator = std.testing.allocator;
+    const token = try serviceToken(allocator, user_secret, "service:worker", inOneHour(), &.{});
+    defer allocator.free(token);
+    try testing.expectError(error.AuthFailed, validateSubject(idpWithServiceValidator(), allocator, token));
+}
+
+test "JwtValidator: a service token must be HS256" {
+    const allocator = std.testing.allocator;
+    const header = "{\"alg\":\"HS512\",\"typ\":\"JWT\",\"kid\":\"zyncbase-service\"}";
+    const token = try createJwtWithHeader(allocator, header, service_secret, "service:worker", inOneHour(), null, null, &.{});
+    defer allocator.free(token);
+    try testing.expectError(error.AlgorithmMismatch, validateSubject(idpWithServiceValidator(), allocator, token));
+}
+
+test "JwtValidator: service tokens are refused without a service secret" {
+    const allocator = std.testing.allocator;
+    const token = try serviceToken(allocator, service_secret, "service:worker", inOneHour(), &.{});
+    defer allocator.free(token);
+    const validator = JwtValidator.init(testing.io, .{ .secret = user_secret });
+    try testing.expectError(error.ServiceTokensDisabled, validateSubject(validator, allocator, token));
+}
+
+test "JwtValidator: an expired service token fails" {
+    const allocator = std.testing.allocator;
+    const past = std.Io.Clock.real.now(testing.io).toSeconds() - 10;
+    const token = try serviceToken(allocator, service_secret, "service:worker", past, &.{});
+    defer allocator.free(token);
+    try testing.expectError(error.TokenExpired, validateSubject(idpWithServiceValidator(), allocator, token));
+}
+
+test "JwtValidator: a service token needs a service: subject" {
+    const allocator = std.testing.allocator;
+    for ([_][]const u8{ "worker", "service:", "anon:0123456789abcdef0123456789abcdef" }) |sub| {
+        const token = try serviceToken(allocator, service_secret, sub, inOneHour(), &.{});
+        defer allocator.free(token);
+        try testing.expectError(error.InvalidSubject, validateSubject(idpWithServiceValidator(), allocator, token));
+    }
+}
+
+test "JwtValidator: a service token stripped of its kid takes the user path" {
+    const allocator = std.testing.allocator;
+    const token = try createHmacJwt(allocator, service_secret, "service:worker", inOneHour(), null, null, &.{});
+    defer allocator.free(token);
+
+    // An RS256 user verifier refuses the HS256 header.
+    try testing.expectError(error.AlgorithmMismatch, validateSubject(idpWithServiceValidator(), allocator, token));
+
+    // An app that signs its own HS256 user tokens checks a different secret.
+    const own_issuer = JwtValidator.init(testing.io, .{ .secret = user_secret, .service_secret = service_secret });
+    try testing.expectError(error.AuthFailed, validateSubject(own_issuer, allocator, token));
+
+    // Defense in depth for a kid-less token only: config load rejects equal
+    // secrets, because with them a token carrying the service kid would pass.
+    const same_secret = JwtValidator.init(testing.io, .{ .secret = service_secret, .service_secret = service_secret });
+    try testing.expectError(error.InvalidSubject, validateSubject(same_secret, allocator, token));
+}
+
+test "JwtValidator: user tokens cannot claim reserved subjects" {
+    const allocator = std.testing.allocator;
+    const validator = JwtValidator.init(testing.io, .{ .secret = user_secret });
+    for ([_][]const u8{ "service:worker", "anon:0123456789abcdef0123456789abcdef" }) |sub| {
+        const token = try createHmacJwt(allocator, user_secret, sub, inOneHour(), null, null, &.{});
+        defer allocator.free(token);
+        try testing.expectError(error.InvalidSubject, validateSubject(validator, allocator, token));
+    }
+}
+
+test "parseJwks refuses a key with the reserved service kid" {
+    // std.testing.allocator also proves the keys parsed before it are freed.
+    const allocator = std.testing.allocator;
+    const n_b64 = "2SJJNHh5kweKQwpXL796HER09fDVdeKAn6VO9pI9JGpv_WCM4KUxfuPyoJUlMNKsNj5QQCuOvJ4lrNwNRr5wPK2wPDsYRZSwhhr3ocUNAFgXf9YeBxSRoax9WHjPSTK6ai-lPWykj_gTl0AbOcw9bgY1ZOlh6DEVu_uPUkUOo7NXLkd5kIxakCWaf4MAl0qAs4bNmnPM78Nn5PdoF8UJ-vbEZ2sYu_PYp3q-GsdIfCxLLV8F3Xj5lQLR6nfIoz1L8tHPuPSh08B_rFuDdDhtcfsW0fPF_CyYelTydwTyVD_CzZpM0vgTLr8Uuxd8f7rqEdSp3h0IzR0cNGp4jcKHHw";
+    const idp_key = "{\"kty\":\"RSA\",\"kid\":\"key1\",\"n\":\"" ++ n_b64 ++ "\",\"e\":\"AQAB\"}";
+    const reserved_key = "{\"kty\":\"RSA\",\"kid\":\"" ++ jwt_validator.service_kid ++ "\",\"n\":\"" ++ n_b64 ++ "\",\"e\":\"AQAB\"}";
+
+    const keys = try jwt_validator.parseJwks(allocator, "{\"keys\":[" ++ idp_key ++ "]}");
+    defer {
+        for (keys) |jwk| jwk.deinit(allocator);
+        allocator.free(keys);
+    }
+    try testing.expectEqual(@as(usize, 1), keys.len);
+
+    // Startup and refresh both parse through here, so a rotation that adds the
+    // reserved kid is refused like a bad key set at boot.
+    const reserved = "{\"keys\":[" ++ idp_key ++ "," ++ reserved_key ++ "]}";
+    try testing.expectError(error.ReservedJwksKid, jwt_validator.parseJwks(allocator, reserved));
 }
 
 test "Jwks: getJwk looks up populated keys" {

@@ -7,24 +7,58 @@ Node/Bun-only; browser code imports `@zyncbase/client` instead.
 bun add --exact @zyncbase/backend @zyncbase/client
 ```
 
-## Token minting
+## Service tokens
 
-`mintToken` signs an HS256 JWT for the ticket exchange. Keep the signing secret
-on the backend; it must match `authentication.jwt.secret` in the server config.
+Your own backend processes (action workers, compactors, simulations) connect
+with service tokens. They work next to any identity provider: ZyncBase routes
+them to `authentication.service.secret` by a reserved header `kid`, and their
+sessions get `$session.isService`, which no user token can claim.
+
+```ts
+import { serviceAuth } from "@zyncbase/backend";
+import { createClient } from "@zyncbase/client";
+
+const client = createClient({
+	url,
+	// A fresh token for every connection and refresh.
+	auth: serviceAuth({
+		secret: process.env.ZYNCBASE_SERVICE_SECRET!,
+		sub: "service:room-1",
+		claims: { room: "room-1" },
+	}),
+	storeNamespace: "room:1",
+});
+```
+
+```json
+{ "register": { "$session.isService": { "eq": true } } }
+```
+
+The subject must start with `service:`. Claims use `$session` names directly;
+only names declared in `authentication.session.claims` are projected.
+`mintServiceToken` returns a single token with the same options.
+
+## User tokens
+
+User identity comes from your identity provider; ZyncBase verifies its tokens
+through `authentication.jwt`. If your app is its own provider, `mintToken`
+signs HS256 user tokens with `authentication.jwt.secret`. Call it only after
+your login has verified the user.
 
 ```ts
 import { mintToken } from "@zyncbase/backend";
 
 const token = mintToken({
 	secret: process.env.ZYNCBASE_JWT_SECRET!,
-	sub: "service:room-1",
-	claims: { role: "service" },
+	sub: user.id,
+	claims: { role: "member" },
 	ttlSeconds: 3600,
 });
 ```
 
 Claims are projected through `authentication.session.claims`; the `sub` claim
-becomes `$session.userId` through `subjectClaim`.
+becomes `$session.externalId` through `subjectClaim`. Subjects starting with
+`service:` or `anon:` are reserved and rejected.
 
 ## Action workers
 
@@ -41,7 +75,7 @@ import { createActionWorker } from "@zyncbase/backend";
 
 const worker = await createActionWorker({
 	url: "ws://localhost:3001/ws",
-	auth: { tokenProvider: () => mintToken({ ... }) },
+	auth: serviceAuth({ secret, sub: "service:room-1" }),
 	storeNamespace: "room:1",
 });
 
@@ -79,7 +113,7 @@ const pool = createActionWorkerPool({
 	start: async (namespace) => {
 		const worker = await createActionWorker({
 			url,
-			auth: { tokenProvider: () => mintToken({ ... }) },
+			auth: serviceAuth({ secret, sub: `service:${namespace}` }),
 			storeNamespace: namespace,
 		});
 		await worker.register(handlers);
@@ -110,12 +144,13 @@ Create a dedicated service client, connect it, and start the compactor in the
 app server or a background Bun worker:
 
 ```ts
+import { serviceAuth } from "@zyncbase/backend";
 import { startYjsCompactor } from "@zyncbase/backend/yjs";
 import { createClient } from "@zyncbase/client";
 
 const compactorClient = createClient<ZyncBaseSchema>({
 	url: "ws://localhost:3000",
-	auth: { tokenProvider: serviceToken },
+	auth: serviceAuth({ secret, sub: "service:compactor" }),
 });
 await compactorClient.connect();
 

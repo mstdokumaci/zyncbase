@@ -5,6 +5,7 @@ const typed_codec = @import("../typed/codec.zig");
 const typed = @import("../typed/types.zig");
 const uws = @import("../uwebsockets_wrapper.zig");
 const base64_utils = @import("base64_utils.zig");
+const subjects = @import("subject.zig");
 const JwtValidator = @import("jwt_validator.zig").JwtValidator;
 const OriginPolicy = @import("origin_policy.zig").OriginPolicy;
 const Session = @import("session.zig").Session;
@@ -20,7 +21,6 @@ pub const TicketExchange = struct {
     ttl_seconds: u32,
     jwt_validator: ?*JwtValidator,
     anonymous_enabled: bool,
-    anonymous_prefix: []const u8,
     ssl: bool,
     claims_mapping: *const std.StringHashMapUnmanaged([]const u8),
     origin_policy: *const OriginPolicy,
@@ -36,7 +36,6 @@ pub const TicketExchange = struct {
         ttl_seconds: u32,
         jwt_validator: ?*JwtValidator,
         anonymous_enabled: bool,
-        anonymous_prefix: ?[]const u8,
         ssl: bool,
         claims_mapping: *const std.StringHashMapUnmanaged([]const u8),
         origin_policy: *const OriginPolicy,
@@ -52,9 +51,6 @@ pub const TicketExchange = struct {
             try io.randomSecure(&secret_key);
         }
 
-        const prefix = if (anonymous_prefix) |p| try allocator.dupe(u8, p) else try allocator.dupe(u8, "anon:");
-        errdefer allocator.free(prefix);
-
         self.* = .{
             .io = io,
             .allocator = allocator,
@@ -62,7 +58,6 @@ pub const TicketExchange = struct {
             .ttl_seconds = ttl_seconds,
             .jwt_validator = jwt_validator,
             .anonymous_enabled = anonymous_enabled,
-            .anonymous_prefix = prefix,
             .ssl = ssl,
             .claims_mapping = claims_mapping,
             .origin_policy = origin_policy,
@@ -77,7 +72,6 @@ pub const TicketExchange = struct {
     }
 
     pub fn deinit(self: *TicketExchange) void {
-        self.allocator.free(self.anonymous_prefix);
         self.replay_guard.deinit(self.allocator);
         self.allocator.destroy(self);
     }
@@ -260,8 +254,8 @@ pub const TicketExchange = struct {
 
     pub fn validateAnonymousSubject(self: *TicketExchange, subject: []const u8) !void {
         if (!self.anonymous_enabled) return error.AnonymousDisabled;
-        if (!std.mem.startsWith(u8, subject, self.anonymous_prefix)) return error.InvalidAnonymousSubject;
-        const hex = subject[self.anonymous_prefix.len..];
+        if (!subjects.isAnonymous(subject)) return error.InvalidAnonymousSubject;
+        const hex = subject[subjects.anonymous_prefix.len..];
         if (hex.len < 32) return error.InvalidAnonymousSubject;
         for (hex) |char| {
             switch (char) {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { mintToken } from "@zyncbase/backend";
+import { mintToken, serviceAuth } from "@zyncbase/backend";
 import { startYjsCompactor } from "@zyncbase/backend/yjs";
 import { createClient } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
@@ -139,15 +139,19 @@ export async function startVersoServer(
 	let client: AppClient | undefined;
 	let compactor: ReturnType<typeof startYjsCompactor> | undefined;
 	try {
-		// A fresh token per handshake keeps the compactor alive across dropped
-		// connections and token expiry; the client reconnects on its own.
+		// serviceAuth mints a fresh token per handshake, so the compactor survives
+		// dropped connections and token expiry; the client reconnects on its own.
 		const connected: AppClient = createClient<
 			ZyncBaseSchema,
 			never,
 			ZyncBasePresence
 		>({
 			url: runtime.databaseUrl,
-			auth: { tokenProvider: async () => mint("service:compactor") },
+			auth: serviceAuth({
+				secret: runtime.serviceSecret,
+				sub: "service:compactor",
+				claims: { workspace: WORKSPACE },
+			}),
 			storeNamespace: STORE_NAMESPACE,
 		});
 		client = connected;

@@ -1,5 +1,6 @@
 const std = @import("std");
 
+const subjects = @import("../authentication/subject.zig");
 const msgpack = @import("../msgpack_utils.zig");
 const schema_types = @import("../schema/types.zig");
 const typed_codec = @import("../typed/codec.zig");
@@ -239,6 +240,16 @@ fn resolveSessionVar(var_ctx: types.ContextVar, ctx: EvalContext) ?ResolvedAuthV
             .{ .borrowed = .{ .scalar = .{ .text = id } } }
         else
             null,
+        // The ticket exchange only admits these namespaces from their own
+        // source; see authentication/subject.zig.
+        .isService => return if (ctx.session_external_id) |id|
+            .{ .borrowed = .{ .scalar = .{ .boolean = subjects.isService(id) } } }
+        else
+            null,
+        .isAnonymous => return if (ctx.session_external_id) |id|
+            .{ .borrowed = .{ .scalar = .{ .boolean = subjects.isAnonymous(id) } } }
+        else
+            null,
     };
     if (ctx.session_claims) |claims| {
         if (claims.get(var_ctx.field)) |value| {
@@ -314,8 +325,10 @@ fn findLastValue(sparse: []const msgpack.Payload, field_index: usize) ?msgpack.P
     return null;
 }
 
-const SessionField = enum { userId, externalId };
+const SessionField = enum { userId, externalId, isService, isAnonymous };
 const session_field_map = std.StaticStringMap(SessionField).initComptime(.{
     .{ "userId", .userId },
     .{ "externalId", .externalId },
+    .{ "isService", .isService },
+    .{ "isAnonymous", .isAnonymous },
 });

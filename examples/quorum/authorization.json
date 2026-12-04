@@ -17,54 +17,54 @@
 		{
 			"collection": "rooms",
 			"read": true,
-			"write": { "$session.role": { "eq": "service" } }
+			"write": { "$session.isService": { "eq": true } }
 		},
 		{
 			"collection": "members",
 			"read": true,
-			"write": { "$session.role": { "eq": "service" } }
+			"write": { "$session.isService": { "eq": true } }
 		},
 		{
 			"collection": "budgets",
 			"read": {
 				"or": [
-					{ "$session.role": { "eq": "service" } },
+					{ "$session.isService": { "eq": true } },
 					{ "$doc.user_id": { "eq": "$session.externalId" } }
 				]
 			},
-			"write": { "$session.role": { "eq": "service" } }
+			"write": { "$session.isService": { "eq": true } }
 		},
 		{
 			"collection": "cards",
 			"read": true,
-			"write": { "$session.role": { "eq": "service" } }
+			"write": { "$session.isService": { "eq": true } }
 		},
 		{
 			"collection": "ballots",
 			"read": {
 				"or": [
-					{ "$session.role": { "eq": "service" } },
+					{ "$session.isService": { "eq": true } },
 					{ "$doc.user_id": { "eq": "$session.externalId" } }
 				]
 			},
-			"write": { "$session.role": { "eq": "service" } }
+			"write": { "$session.isService": { "eq": true } }
 		},
 		{
 			"collection": "results",
 			"read": true,
-			"write": { "$session.role": { "eq": "service" } }
+			"write": { "$session.isService": { "eq": true } }
 		},
 		{
 			"collection": "decisions",
 			"read": true,
-			"write": { "$session.role": { "eq": "service" } }
+			"write": { "$session.isService": { "eq": true } }
 		}
 	],
 	"actions": [
 		{
 			"action": "*",
 			"invoke": { "$session.role": { "eq": "member" } },
-			"register": { "$session.role": { "eq": "service" } }
+			"register": { "$session.isService": { "eq": true } }
 		}
 	]
 }
