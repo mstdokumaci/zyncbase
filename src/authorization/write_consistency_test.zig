@@ -99,7 +99,7 @@ test "store write rules judge NULL fields the same on create and on update" {
                 \\ "store":[{{"collection":"tasks","read":true,"write":{s}}}]}}
             , .{rule});
             defer allocator.free(json);
-            var config = try authorization_parse.initFromJson(allocator, json, &ctx.schema);
+            var config = try authorization_parse.initFromJson(allocator, json, &ctx.schema, .{});
             defer config.deinit();
 
             const input: authorization_store.StoreWriteInput = .{

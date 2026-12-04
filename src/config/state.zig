@@ -13,6 +13,9 @@ pub const Config = struct {
     storage: StorageConfig,
     data_dir: []const u8,
     schema_file: []const u8,
+    /// True when the config names `schema_file`; a missing file is then an
+    /// error instead of the implicit users-only schema.
+    schema_file_explicit: bool = false,
     schema_content: ?[]const u8 = null,
     authorization_file: ?[]const u8,
     migrations: MigrationsConfig = .{},

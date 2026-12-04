@@ -1,5 +1,6 @@
 const std = @import("std");
 
+const diagnostics = @import("../diagnostics.zig");
 const json_read = @import("../json/read.zig");
 const sql_strings = @import("../sql/build.zig");
 const schema_constraints = @import("constraints.zig");
@@ -10,6 +11,8 @@ const types = @import("types.zig");
 const Version = @import("version.zig").Version;
 
 const Allocator = std.mem.Allocator;
+const Diagnostics = diagnostics.Diagnostics;
+const fail = diagnostics.fail;
 
 const constraint_keys = [_][]const u8{
     "enum", "pattern", "format", "minLength", "maxLength", "minimum", "maximum",
@@ -21,26 +24,40 @@ const store_field_keys = [_][]const u8{
 
 const presence_leaf_field_keys = [_][]const u8{"type"} ++ constraint_keys;
 
-fn cloneMetadata(allocator: Allocator, value: std.json.Value) !types.Metadata {
-    if (value != .object) return error.InvalidMetadata;
+fn cloneMetadata(allocator: Allocator, diag: ?*Diagnostics, value: std.json.Value) !types.Metadata {
+    if (value != .object) return fail(diag, error.InvalidMetadata, "\"metadata\" must be an object", .{});
     return .{ .json = try std.json.Stringify.valueAlloc(allocator, value, .{}) };
 }
 
+/// Parses trusted schema JSON, such as the canonical copy stored in the database.
 pub fn initFromJson(allocator: Allocator, json_text: []const u8) !types.Schema {
-    var parsed = try json_read.parseValue(allocator, json_text);
+    return parseSchema(allocator, json_text, null);
+}
+
+/// Parses a user-written schema, recording what is wrong in `diag`.
+pub fn initFromJsonWithDiagnostics(allocator: Allocator, json_text: []const u8, diag: *Diagnostics) !types.Schema {
+    return parseSchema(allocator, json_text, diag);
+}
+
+fn parseSchema(allocator: Allocator, json_text: []const u8, diag: ?*Diagnostics) !types.Schema {
+    var parsed = try json_read.parseValue(allocator, json_text, diag);
     defer parsed.deinit();
 
     const root = parsed.value;
-    if (root != .object) return error.InvalidSchema;
+    if (root != .object) return fail(diag, error.InvalidSchema, "the root must be an object", .{});
 
-    try json_read.rejectUnknownKeys(error.UnknownSchemaKey, &.{ "version", "store", "metadata", "presence", "actions" }, root.object);
+    try json_read.rejectUnknownKeys(diag, error.UnknownSchemaKey, &.{ "version", "store", "metadata", "presence", "actions" }, root.object);
 
-    const version_val = (json_read.getString(root.object, "version") catch return error.InvalidVersion) orelse return error.MissingVersion;
+    const version_val = (json_read.getString(diag, root.object, "version") catch return error.InvalidVersion) orelse
+        return fail(diag, error.MissingVersion, "missing \"version\"", .{});
+    _ = Version.parse(version_val) catch
+        return fail(diag, error.InvalidVersion, "invalid version \"{s}\"; use MAJOR.MINOR.PATCH", .{version_val});
 
-    const store_val = (json_read.getObject(root.object, "store") catch return error.InvalidStore) orelse return error.MissingStore;
+    const store_val = (json_read.getObject(diag, root.object, "store") catch return error.InvalidStore) orelse
+        return fail(diag, error.MissingStore, "missing \"store\"", .{});
 
     const root_metadata = if (root.object.get("metadata")) |metadata|
-        try cloneMetadata(allocator, metadata)
+        try cloneMetadata(allocator, diag, metadata)
     else
         null;
     defer if (root_metadata) |metadata| metadata.deinit(allocator);
@@ -51,7 +68,7 @@ pub fn initFromJson(allocator: Allocator, json_text: []const u8) !types.Schema {
         declared_tables.deinit(allocator);
     }
 
-    try collectTables(allocator, store_val, &declared_tables);
+    try collectTables(allocator, diag, store_val, &declared_tables);
 
     // Parse presence block if exists, else synthesize implicit minimal schema
     var presence_user_fields = std.ArrayListUnmanaged(types.PresenceField).empty;
@@ -63,7 +80,7 @@ pub fn initFromJson(allocator: Allocator, json_text: []const u8) !types.Schema {
         presence_shared_fields.deinit(allocator);
     }
 
-    try collectPresenceFields(allocator, root.object, &presence_user_fields, &presence_shared_fields);
+    try collectPresenceFields(allocator, diag, root.object, &presence_user_fields, &presence_shared_fields);
 
     // Build name arrays for presence fields
     var user_names = std.ArrayListUnmanaged([]const u8).empty;
@@ -81,9 +98,9 @@ pub fn initFromJson(allocator: Allocator, json_text: []const u8) !types.Schema {
         for (actions.items) |*action| action.deinit(allocator);
         actions.deinit(allocator);
     }
-    try collectActions(allocator, root.object, &actions);
+    try collectActions(allocator, diag, root.object, &actions);
 
-    return initFromTables(
+    return buildSchema(
         allocator,
         version_val,
         root_metadata,
@@ -93,17 +110,19 @@ pub fn initFromJson(allocator: Allocator, json_text: []const u8) !types.Schema {
         presence_shared_fields.items,
         user_names.items,
         shared_names.items,
+        diag,
     );
 }
 
 fn collectTables(
     allocator: Allocator,
+    diag: ?*Diagnostics,
     store_obj: std.json.ObjectMap,
     declared_tables: *std.ArrayListUnmanaged(types.Table),
 ) !void {
     // Users table first — explicit or implicit
     if (store_obj.get("users")) |users_def| {
-        var table = try parseTable(allocator, "users", users_def, true);
+        var table = try parseTable(allocator, diag, "users", users_def, true);
         var appended = false;
         errdefer if (!appended) table.deinit(allocator);
         try declared_tables.append(allocator, table);
@@ -121,7 +140,7 @@ fn collectTables(
     while (store_iter.next()) |entry| {
         const table_name = entry.key_ptr.*;
         if (std.mem.eql(u8, table_name, "users")) continue;
-        var table = try parseTable(allocator, table_name, entry.value_ptr.*, false);
+        var table = try parseTable(allocator, diag, table_name, entry.value_ptr.*, false);
         var appended = false;
         errdefer if (!appended) table.deinit(allocator);
         try declared_tables.append(allocator, table);
@@ -131,19 +150,20 @@ fn collectTables(
 
 fn collectPresenceFields(
     allocator: Allocator,
+    diag: ?*Diagnostics,
     root_obj: std.json.ObjectMap,
     presence_user_fields: *std.ArrayListUnmanaged(types.PresenceField),
     presence_shared_fields: *std.ArrayListUnmanaged(types.PresenceField),
 ) !void {
     if (root_obj.get("presence")) |presence_val| {
-        if (presence_val != .object) return error.InvalidSchema;
+        if (presence_val != .object) return fail(diag, error.InvalidSchema, "\"presence\" must be an object", .{});
         const po = presence_val.object;
-        try json_read.rejectUnknownKeys(error.UnknownSchemaKey, &.{ "user", "shared" }, po);
+        try json_read.rejectUnknownKeys(diag, error.UnknownSchemaKey, &.{ "user", "shared" }, po);
         if (po.get("user")) |user_val| {
-            try parsePresenceTier(allocator, user_val, presence_user_fields);
+            try parsePresenceTier(allocator, diag, "user", user_val, presence_user_fields);
         }
         if (po.get("shared")) |shared_val| {
-            try parsePresenceTier(allocator, shared_val, presence_shared_fields);
+            try parsePresenceTier(allocator, diag, "shared", shared_val, presence_shared_fields);
         }
     } else {
         // Synthesize implicit minimal schema: user.status: string
@@ -161,11 +181,13 @@ pub const max_store_fields: usize = 1024;
 
 fn parsePresenceTier(
     allocator: Allocator,
+    diag: ?*Diagnostics,
+    tier_name: []const u8,
     tier_val: std.json.Value,
     fields_list: *std.ArrayListUnmanaged(types.PresenceField),
 ) !void {
-    if (tier_val != .object) return error.InvalidSchema;
-    var ctx = PresenceFieldContext{ .fields_list = fields_list };
+    if (tier_val != .object) return fail(diag, error.InvalidSchema, "\"presence.{s}\" must be an object", .{tier_name});
+    var ctx = PresenceFieldContext{ .fields_list = fields_list, .diag = diag };
     try parseObjectFields(allocator, tier_val.object, "", PresenceFieldContext, &ctx);
 }
 
@@ -177,15 +199,16 @@ const action_leaf_field_keys = [_][]const u8{ "type", "items" } ++ constraint_ke
 
 fn collectActions(
     allocator: Allocator,
+    diag: ?*Diagnostics,
     root_obj: std.json.ObjectMap,
     actions: *std.ArrayListUnmanaged(types.Action),
 ) !void {
     const actions_val = root_obj.get("actions") orelse return;
-    if (actions_val != .object) return error.InvalidSchema;
+    if (actions_val != .object) return fail(diag, error.InvalidSchema, "\"actions\" must be an object", .{});
 
     var it = actions_val.object.iterator();
     while (it.next()) |entry| {
-        var action = try parseAction(allocator, entry.key_ptr.*, entry.value_ptr.*);
+        var action = try parseAction(allocator, diag, entry.key_ptr.*, entry.value_ptr.*);
         var appended = false;
         errdefer if (!appended) action.deinit(allocator);
         try actions.append(allocator, action);
@@ -193,20 +216,20 @@ fn collectActions(
     }
 }
 
-fn parseActionScope(scope_val: ?std.json.Value) !types.ActionScope {
+fn parseActionScope(diag: ?*Diagnostics, scope_val: ?std.json.Value) !types.ActionScope {
     const val = scope_val orelse return .store;
-    if (val != .string) return error.InvalidActionScope;
+    if (val != .string) return fail(diag, error.InvalidActionScope, "\"scope\" must be a string", .{});
     if (std.mem.eql(u8, val.string, "store")) return .store;
     if (std.mem.eql(u8, val.string, "presence")) return .presence;
-    return error.InvalidActionScope;
+    return fail(diag, error.InvalidActionScope, "unknown action scope \"{s}\"; use store or presence", .{val.string});
 }
 
 /// Session variable names projected into the worker's `ActionContext.claims`.
 /// Not validated against `authentication.session.claims`: an unmapped name
 /// simply never resolves at forward time.
-fn parseActionClaims(allocator: Allocator, claims_val: ?std.json.Value) ![]const []const u8 {
+fn parseActionClaims(allocator: Allocator, diag: ?*Diagnostics, claims_val: ?std.json.Value) ![]const []const u8 {
     const val = claims_val orelse return &.{};
-    if (val != .array) return error.InvalidActionClaims;
+    if (val != .array) return fail(diag, error.InvalidActionClaims, "\"claims\" must be an array of names", .{});
 
     var claims = std.ArrayListUnmanaged([]const u8).empty;
     errdefer {
@@ -221,10 +244,11 @@ fn parseActionClaims(allocator: Allocator, claims_val: ?std.json.Value) ![]const
     defer seen.deinit(allocator);
 
     for (val.array.items) |item| {
-        if (item != .string) return error.InvalidActionClaims;
-        if (item.string.len == 0) return error.InvalidActionClaims;
+        if (item != .string or item.string.len == 0) {
+            return fail(diag, error.InvalidActionClaims, "\"claims\" entries must be non-empty strings", .{});
+        }
         const gop = try seen.getOrPut(allocator, item.string);
-        if (gop.found_existing) return error.InvalidActionClaims;
+        if (gop.found_existing) return fail(diag, error.InvalidActionClaims, "\"claims\" lists \"{s}\" twice", .{item.string});
         // Transfer ownership to `claims` only after the append succeeds so an
         // OOM failure cannot leak the duplicate.
         const duped = try allocator.dupe(u8, item.string);
@@ -234,14 +258,14 @@ fn parseActionClaims(allocator: Allocator, claims_val: ?std.json.Value) ![]const
     return claims.toOwnedSlice(allocator);
 }
 
-fn parseActionRequiredSet(allocator: Allocator, action_obj: std.json.ObjectMap) !std.StringHashMap(bool) {
+fn parseActionRequiredSet(allocator: Allocator, diag: ?*Diagnostics, action_obj: std.json.ObjectMap) !std.StringHashMap(bool) {
     var required_set = std.StringHashMap(bool).init(allocator);
     errdefer deinitRequiredSet(allocator, &required_set);
 
-    const required = (json_read.getArray(action_obj, "required") catch return error.InvalidActionDefinition) orelse return required_set;
+    const required = (json_read.getArray(diag, action_obj, "required") catch return error.InvalidActionDefinition) orelse return required_set;
 
     for (required.items) |item| {
-        if (item != .string) return error.InvalidActionDefinition;
+        if (item != .string) return fail(diag, error.InvalidActionDefinition, "\"required\" entries must be strings", .{});
         const normalized = try field_path.normalizeDots(allocator, item.string);
         errdefer allocator.free(normalized);
         const gop = try required_set.getOrPut(normalized);
@@ -256,11 +280,12 @@ fn parseActionRequiredSet(allocator: Allocator, action_obj: std.json.ObjectMap) 
 
 fn parseActionFields(
     allocator: Allocator,
+    diag: ?*Diagnostics,
     fields_val: std.json.Value,
     required_set: *std.StringHashMap(bool),
     force_required: bool,
 ) ![]const types.ActionField {
-    if (fields_val != .object) return error.InvalidActionDefinition;
+    if (fields_val != .object) return fail(diag, error.InvalidActionDefinition, "\"params\" must be an object", .{});
 
     var fields = std.ArrayListUnmanaged(types.ActionField).empty;
     errdefer {
@@ -272,44 +297,45 @@ fn parseActionFields(
         .fields = &fields,
         .required_set = required_set,
         .force_required = force_required,
+        .diag = diag,
     };
     try parseObjectFields(allocator, fields_val.object, "", ActionFieldContext, &ctx);
     return fields.toOwnedSlice(allocator);
 }
 
-fn parseAction(allocator: Allocator, action_name_raw: []const u8, action_def: std.json.Value) !types.Action {
-    if (!isValidTableIdentifier(action_name_raw)) return error.InvalidActionName;
-    if (action_def != .object) return error.InvalidActionDefinition;
-    try json_read.rejectUnknownKeys(error.UnknownSchemaKey, &action_keys, action_def.object);
+fn parseAction(allocator: Allocator, diag: ?*Diagnostics, action_name_raw: []const u8, action_def: std.json.Value) !types.Action {
+    if (!isValidTableIdentifier(action_name_raw)) return fail(diag, error.InvalidActionName, "invalid action name \"{s}\"", .{action_name_raw});
+    if (action_def != .object) return fail(diag, error.InvalidActionDefinition, "action \"{s}\" must be an object", .{action_name_raw});
+    try json_read.rejectUnknownKeys(diag, error.UnknownSchemaKey, &action_keys, action_def.object);
 
     const name = try allocator.dupe(u8, action_name_raw);
     errdefer allocator.free(name);
 
-    const scope = try parseActionScope(action_def.object.get("scope"));
+    const scope = try parseActionScope(diag, action_def.object.get("scope"));
 
-    const claims = try parseActionClaims(allocator, action_def.object.get("claims"));
+    const claims = try parseActionClaims(allocator, diag, action_def.object.get("claims"));
     errdefer types.deinitStringSlice(claims, allocator);
 
-    var required_set = try parseActionRequiredSet(allocator, action_def.object);
+    var required_set = try parseActionRequiredSet(allocator, diag, action_def.object);
     defer deinitRequiredSet(allocator, &required_set);
 
     const params = if (action_def.object.get("params")) |params_val|
-        try parseActionFields(allocator, params_val, &required_set, false)
+        try parseActionFields(allocator, diag, params_val, &required_set, false)
     else
         &[_]types.ActionField{};
     errdefer {
         for (params) |f| f.deinit(allocator);
         allocator.free(params);
     }
-    try ensureRequiredFieldsResolved(&required_set);
+    try ensureRequiredFieldsResolved(diag, &required_set);
 
     // Every declared return field must be present in a successful reply.
     const returns: ?[]const types.ActionField = if (action_def.object.get("returns")) |returns_val| blk: {
         if (returns_val == .null) break :blk null;
-        if (returns_val != .object) return error.InvalidActionReturns;
+        if (returns_val != .object) return fail(diag, error.InvalidActionReturns, "\"returns\" must be an object", .{});
         var empty_required = std.StringHashMap(bool).init(allocator);
         defer empty_required.deinit();
-        break :blk try parseActionFields(allocator, returns_val, &empty_required, true);
+        break :blk try parseActionFields(allocator, diag, returns_val, &empty_required, true);
     } else null;
     errdefer if (returns) |fields| {
         for (fields) |f| f.deinit(allocator);
@@ -332,25 +358,28 @@ const ActionFieldContext = struct {
     fields: *std.ArrayListUnmanaged(types.ActionField),
     required_set: *std.StringHashMap(bool),
     force_required: bool,
+    diag: ?*Diagnostics,
 
-    fn preValidate(_: *@This(), _: []const u8, type_str: []const u8, def: std.json.Value) !void {
+    fn preValidate(ctx: *@This(), _: []const u8, type_str: []const u8, def: std.json.Value) !void {
         if (std.mem.eql(u8, type_str, "object")) {
-            try json_read.rejectUnknownKeys(error.UnknownSchemaKey, &.{ "type", "fields" }, def.object);
+            try json_read.rejectUnknownKeys(ctx.diag, error.UnknownSchemaKey, &.{ "type", "fields" }, def.object);
         } else {
-            try json_read.rejectUnknownKeys(error.UnknownSchemaKey, &action_leaf_field_keys, def.object);
+            try json_read.rejectUnknownKeys(ctx.diag, error.UnknownSchemaKey, &action_leaf_field_keys, def.object);
         }
     }
 
     fn preObjectValidate(ctx: *@This(), full_name: []const u8) !void {
-        if (!ctx.force_required and ctx.required_set.contains(full_name)) return error.InvalidRequiredField;
+        if (!ctx.force_required and ctx.required_set.contains(full_name)) return requiredObjectField(ctx.diag, full_name);
     }
 
-    fn fieldType(type_str: []const u8) !types.FieldType {
-        return field_type_map.get(type_str) orelse error.UnknownFieldType;
+    fn fieldType(type_str: []const u8) ?types.FieldType {
+        return field_type_map.get(type_str);
     }
 
     fn emitField(ctx: *@This(), allocator: Allocator, full_name: []const u8, declared_type: types.FieldType, field_def: std.json.Value) !void {
-        if (ctx.fields.items.len >= max_action_fields) return error.TooManyActionFields;
+        if (ctx.fields.items.len >= max_action_fields) {
+            return fail(ctx.diag, error.TooManyActionFields, "an action can have at most {d} fields", .{max_action_fields});
+        }
 
         var required = ctx.force_required;
         if (ctx.required_set.getPtr(full_name)) |seen| {
@@ -358,7 +387,7 @@ const ActionFieldContext = struct {
             required = true;
         }
 
-        const items_type = try extractArrayItemsType(declared_type, field_def);
+        const items_type = try extractArrayItemsType(ctx.diag, full_name, declared_type, field_def);
         const constraints = try parseConstraints(allocator, declared_type, field_def.object);
         errdefer if (constraints) |c| c.deinit(allocator);
 
@@ -379,6 +408,29 @@ fn hasConstraintKeys(field_obj: std.json.ObjectMap) bool {
     return false;
 }
 
+/// Formats a flattened field name (`profile__city`) the way users write it (`profile.city`).
+const DisplayName = struct {
+    name: []const u8,
+
+    pub fn format(self: DisplayName, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        var parts = std.mem.splitSequence(u8, self.name, "__");
+        var first = true;
+        while (parts.next()) |part| {
+            if (!first) try writer.writeByte('.');
+            first = false;
+            try writer.writeAll(part);
+        }
+    }
+};
+
+fn display(name: []const u8) DisplayName {
+    return .{ .name = name };
+}
+
+fn requiredObjectField(diag: ?*Diagnostics, full_name: []const u8) error{InvalidRequiredField} {
+    return fail(diag, error.InvalidRequiredField, "\"required\" cannot name object field \"{f}\"; list its leaf fields", .{display(full_name)});
+}
+
 /// Shared recursive object-field parser. Flattens nested objects using `__` prefix.
 /// Parameterized via comptime Ctx for store vs presence field logic.
 fn parseObjectFields(
@@ -388,30 +440,46 @@ fn parseObjectFields(
     comptime Ctx: type,
     ctx: *Ctx,
 ) !void {
+    const diag = ctx.diag;
     var it = fields_value.iterator();
     while (it.next()) |entry| {
         const field_name = entry.key_ptr.*;
         const field_def = entry.value_ptr.*;
-        if (!isValidFieldIdentifier(field_name)) return error.InvalidFieldName;
-        if (field_def != .object) return error.InvalidFieldDefinition;
-
-        const type_value = (json_read.getString(field_def.object, "type") catch return error.InvalidFieldType) orelse return error.MissingFieldType;
-        try ctx.preValidate(field_name, type_value, field_def);
+        if (!isValidFieldIdentifier(field_name)) return fail(diag, error.InvalidFieldName, "invalid field name \"{s}\"", .{field_name});
+        if (field_def != .object) return fail(diag, error.InvalidFieldDefinition, "field \"{s}\" must be an object", .{field_name});
 
         const full_name = try field_path.join(allocator, prefix, field_name);
         errdefer allocator.free(full_name);
 
+        const type_value = (json_read.getString(null, field_def.object, "type") catch return fail(
+            diag,
+            error.InvalidFieldType,
+            "field \"{f}\": \"type\" must be a string",
+            .{display(full_name)},
+        )) orelse return fail(diag, error.MissingFieldType, "field \"{s}\" is missing \"type\"", .{field_name});
+        try ctx.preValidate(field_name, type_value, field_def);
+
         if (std.mem.eql(u8, type_value, "object")) {
             if (hasConstraintKeys(field_def.object)) {
-                return error.InvalidConstraint;
+                return fail(diag, error.InvalidConstraint, "object field \"{f}\" cannot have constraints", .{display(full_name)});
             }
             try ctx.preObjectValidate(full_name);
-            const nested_fields = (json_read.getObject(field_def.object, "fields") catch return error.InvalidSchema) orelse return error.MissingFields;
+            const nested_fields = (json_read.getObject(null, field_def.object, "fields") catch return fail(
+                diag,
+                error.InvalidSchema,
+                "object field \"{f}\": \"fields\" must be an object",
+                .{display(full_name)},
+            )) orelse return fail(diag, error.MissingFields, "object field \"{f}\" is missing \"fields\"", .{display(full_name)});
             try parseObjectFields(allocator, nested_fields, full_name, Ctx, ctx);
             allocator.free(full_name);
         } else {
-            const declared_type = try Ctx.fieldType(type_value);
-            try ctx.emitField(allocator, full_name, declared_type, field_def);
+            const declared_type = Ctx.fieldType(type_value) orelse
+                return fail(diag, error.UnknownFieldType, "unknown field type \"{s}\"", .{type_value});
+            ctx.emitField(allocator, full_name, declared_type, field_def) catch |err| {
+                // The constraint parsers have many failure sites; name the field once here.
+                if (err == error.InvalidConstraint) diagnostics.note(diag, "invalid constraint on field \"{f}\"", .{display(full_name)});
+                return err;
+            };
         }
     }
 }
@@ -569,23 +637,28 @@ const StoreFieldContext = struct {
     fields: *std.ArrayListUnmanaged(types.Field),
     required_set: *std.StringHashMap(bool),
     reserve_external_id: bool,
+    diag: ?*Diagnostics,
 
     fn preValidate(ctx: *@This(), name: []const u8, _: []const u8, def: std.json.Value) !void {
-        if (system.isSystemColumn(name)) return error.ReservedFieldName;
-        if (ctx.reserve_external_id and std.mem.eql(u8, name, "external_id")) return error.ReservedFieldName;
-        try json_read.rejectUnknownKeys(error.UnknownSchemaKey, &store_field_keys, def.object);
+        if (system.isSystemColumn(name) or (ctx.reserve_external_id and std.mem.eql(u8, name, "external_id"))) {
+            return fail(ctx.diag, error.ReservedFieldName, "\"{s}\" is a reserved field name", .{name});
+        }
+        try json_read.rejectUnknownKeys(ctx.diag, error.UnknownSchemaKey, &store_field_keys, def.object);
     }
 
     fn preObjectValidate(ctx: *@This(), full_name: []const u8) !void {
-        if (ctx.required_set.contains(full_name)) return error.InvalidRequiredField;
+        if (ctx.required_set.contains(full_name)) return requiredObjectField(ctx.diag, full_name);
     }
 
-    fn fieldType(type_str: []const u8) !types.FieldType {
-        return field_type_map.get(type_str) orelse error.UnknownFieldType;
+    fn fieldType(type_str: []const u8) ?types.FieldType {
+        return field_type_map.get(type_str);
     }
 
     fn emitField(ctx: *@This(), allocator: Allocator, full_name: []const u8, declared_type: types.FieldType, field_def: std.json.Value) !void {
-        if (ctx.fields.items.len >= max_store_fields) return error.TooManyFields;
+        const diag = ctx.diag;
+        if (ctx.fields.items.len >= max_store_fields) {
+            return fail(diag, error.TooManyFields, "a table can have at most {d} fields", .{max_store_fields});
+        }
         var storage_type = declared_type;
         var required = false;
         if (ctx.required_set.getPtr(full_name)) |seen| {
@@ -593,21 +666,30 @@ const StoreFieldContext = struct {
             required = true;
         }
 
-        const items_type = try extractArrayItemsType(declared_type, field_def);
-        const indexed = (json_read.getBool(field_def.object, "indexed") catch return error.InvalidFieldDefinition) orelse false;
-        if (declared_type == .bytes and indexed) return error.InvalidFieldDefinition;
-        const references = try extractReferences(allocator, field_def.object);
+        const items_type = try extractArrayItemsType(diag, full_name, declared_type, field_def);
+        const indexed = (json_read.getBool(null, field_def.object, "indexed") catch return fail(
+            diag,
+            error.InvalidFieldDefinition,
+            "field \"{f}\": \"indexed\" must be true or false",
+            .{display(full_name)},
+        )) orelse false;
+        if (declared_type == .bytes and indexed) {
+            return fail(diag, error.InvalidFieldDefinition, "bytes field \"{f}\" cannot be indexed", .{display(full_name)});
+        }
+        const references = try extractReferences(allocator, diag, full_name, field_def.object);
         errdefer if (references) |ref| allocator.free(ref);
 
         if (references != null) {
-            if (declared_type != .text) return error.InvalidFieldType;
+            if (declared_type != .text) {
+                return fail(diag, error.InvalidFieldType, "field \"{f}\" has \"references\", so its type must be \"string\"", .{display(full_name)});
+            }
             storage_type = .doc_id;
         }
 
-        const on_delete = try extractOnDelete(field_def.object, references != null, required);
+        const on_delete = try extractOnDelete(diag, full_name, field_def.object, references != null, required);
 
         const metadata = if (field_def.object.get("metadata")) |value|
-            try cloneMetadata(allocator, value)
+            try cloneMetadata(allocator, diag, value)
         else
             null;
         errdefer if (metadata) |md| md.deinit(allocator);
@@ -638,23 +720,26 @@ const StoreFieldContext = struct {
 /// Context for presence-field parsing (no nesting limit, max 500 flat fields)
 const PresenceFieldContext = struct {
     fields_list: *std.ArrayListUnmanaged(types.PresenceField),
+    diag: ?*Diagnostics,
 
-    fn preValidate(_: *@This(), _: []const u8, type_str: []const u8, def: std.json.Value) !void {
+    fn preValidate(ctx: *@This(), _: []const u8, type_str: []const u8, def: std.json.Value) !void {
         if (std.mem.eql(u8, type_str, "object")) {
-            try json_read.rejectUnknownKeys(error.UnknownSchemaKey, &.{ "type", "fields" }, def.object);
+            try json_read.rejectUnknownKeys(ctx.diag, error.UnknownSchemaKey, &.{ "type", "fields" }, def.object);
         } else {
-            try json_read.rejectUnknownKeys(error.UnknownSchemaKey, &presence_leaf_field_keys, def.object);
+            try json_read.rejectUnknownKeys(ctx.diag, error.UnknownSchemaKey, &presence_leaf_field_keys, def.object);
         }
     }
 
     fn preObjectValidate(_: *@This(), _: []const u8) !void {}
 
-    fn fieldType(type_str: []const u8) !types.FieldType {
-        return array_item_type_map.get(type_str) orelse error.UnknownFieldType;
+    fn fieldType(type_str: []const u8) ?types.FieldType {
+        return array_item_type_map.get(type_str);
     }
 
     fn emitField(ctx: *@This(), allocator: Allocator, full_name: []const u8, declared_type: types.FieldType, field_def: std.json.Value) !void {
-        if (ctx.fields_list.items.len >= max_presence_fields) return error.InvalidSchema;
+        if (ctx.fields_list.items.len >= max_presence_fields) {
+            return fail(ctx.diag, error.InvalidSchema, "a presence tier can have at most {d} fields", .{max_presence_fields});
+        }
         const constraints = try parseConstraints(allocator, declared_type, field_def.object);
         errdefer if (constraints) |c| c.deinit(allocator);
 
@@ -676,6 +761,32 @@ pub fn initFromTables(
     presence_shared_fields: []const types.PresenceField,
     presence_user_fields_names: []const []const u8,
     presence_shared_fields_names: []const []const u8,
+) !types.Schema {
+    return buildSchema(
+        allocator,
+        version,
+        root_metadata,
+        declared_tables,
+        actions,
+        presence_user_fields,
+        presence_shared_fields,
+        presence_user_fields_names,
+        presence_shared_fields_names,
+        null,
+    );
+}
+
+fn buildSchema(
+    allocator: Allocator,
+    version: []const u8,
+    root_metadata: ?types.Metadata,
+    declared_tables: []const types.Table,
+    actions: []const types.Action,
+    presence_user_fields: []const types.PresenceField,
+    presence_shared_fields: []const types.PresenceField,
+    presence_user_fields_names: []const []const u8,
+    presence_shared_fields_names: []const []const u8,
+    diag: ?*Diagnostics,
 ) !types.Schema {
     _ = try Version.parse(version);
     const version_owned = try allocator.dupe(u8, version);
@@ -730,7 +841,7 @@ pub fn initFromTables(
 
     try index.buildTableIndex(allocator, &schema);
     try index.buildActionIndex(allocator, &schema);
-    try validateReferences(&schema);
+    try validateReferences(diag, &schema);
     return schema;
 }
 
@@ -887,21 +998,21 @@ fn implicitUsersTable(allocator: Allocator) !types.Table {
     };
 }
 
-fn parseTable(allocator: Allocator, table_name_raw: []const u8, table_def: std.json.Value, is_users_table: bool) !types.Table {
-    if (!isValidTableIdentifier(table_name_raw)) return error.InvalidTableName;
-    if (table_def != .object) return error.InvalidTableDefinition;
-    try json_read.rejectUnknownKeys(error.UnknownSchemaKey, &.{ "fields", "required", "namespaced", "metadata", "unique" }, table_def.object);
+fn parseTable(allocator: Allocator, diag: ?*Diagnostics, table_name_raw: []const u8, table_def: std.json.Value, is_users_table: bool) !types.Table {
+    if (!isValidTableIdentifier(table_name_raw)) return fail(diag, error.InvalidTableName, "invalid table name \"{s}\"", .{table_name_raw});
+    if (table_def != .object) return fail(diag, error.InvalidTableDefinition, "table \"{s}\" must be an object", .{table_name_raw});
+    try json_read.rejectUnknownKeys(diag, error.UnknownSchemaKey, &.{ "fields", "required", "namespaced", "metadata", "unique" }, table_def.object);
 
-    var header = try parseTableHeader(allocator, table_name_raw, table_def.object, is_users_table);
+    var header = try parseTableHeader(allocator, diag, table_name_raw, table_def.object, is_users_table);
     errdefer header.deinit(allocator);
 
-    var required_set = try parseRequiredSet(allocator, table_def.object, is_users_table);
+    var required_set = try parseRequiredSet(allocator, diag, table_name_raw, table_def.object, is_users_table);
     defer deinitRequiredSet(allocator, &required_set);
 
-    const fields = try parseDeclaredFields(allocator, table_def.object, is_users_table, &required_set);
+    const fields = try parseDeclaredFields(allocator, diag, table_name_raw, table_def.object, is_users_table, &required_set);
     errdefer deinitDeclaredFields(allocator, fields);
 
-    const unique_constraints = try parseUniqueConstraints(allocator, table_def.object, fields);
+    const unique_constraints = try parseUniqueConstraints(allocator, diag, table_name_raw, table_def.object, fields);
     errdefer if (unique_constraints.len > 0) {
         for (unique_constraints) |c| c.deinit(allocator);
         allocator.free(unique_constraints);
@@ -933,6 +1044,7 @@ const ParsedTableHeader = struct {
 
 fn parseTableHeader(
     allocator: Allocator,
+    diag: ?*Diagnostics,
     table_name: []const u8,
     table_obj: std.json.ObjectMap,
     is_users_table: bool,
@@ -941,9 +1053,9 @@ fn parseTableHeader(
     errdefer allocator.free(name);
     const name_quoted = try quoteIdentifier(allocator, table_name);
     errdefer allocator.free(name_quoted);
-    const metadata = if (table_obj.get("metadata")) |value| try cloneMetadata(allocator, value) else null;
+    const metadata = if (table_obj.get("metadata")) |value| try cloneMetadata(allocator, diag, value) else null;
     errdefer if (metadata) |value| value.deinit(allocator);
-    const namespaced = (json_read.getBool(table_obj, "namespaced") catch return error.InvalidTableDefinition) orelse !is_users_table;
+    const namespaced = (json_read.getBool(diag, table_obj, "namespaced") catch return error.InvalidTableDefinition) orelse !is_users_table;
 
     return .{
         .name = name,
@@ -955,6 +1067,8 @@ fn parseTableHeader(
 
 fn parseDeclaredFields(
     allocator: Allocator,
+    diag: ?*Diagnostics,
+    table_name: []const u8,
     table_obj: std.json.ObjectMap,
     is_users_table: bool,
     required_set: *std.StringHashMap(bool),
@@ -965,9 +1079,14 @@ fn parseDeclaredFields(
         fields.deinit(allocator);
     }
 
-    const fields_value = (json_read.getObject(table_obj, "fields") catch return error.InvalidSchema) orelse return error.MissingFields;
-    try parseFields(allocator, fields_value, &fields, required_set, "", is_users_table);
-    try ensureRequiredFieldsResolved(required_set);
+    const fields_value = (json_read.getObject(null, table_obj, "fields") catch return fail(
+        diag,
+        error.InvalidSchema,
+        "table \"{s}\": \"fields\" must be an object",
+        .{table_name},
+    )) orelse return fail(diag, error.MissingFields, "table \"{s}\" is missing \"fields\"", .{table_name});
+    try parseFields(allocator, diag, fields_value, &fields, required_set, "", is_users_table);
+    try ensureRequiredFieldsResolved(diag, required_set);
     return try fields.toOwnedSlice(allocator);
 }
 
@@ -976,15 +1095,20 @@ fn deinitDeclaredFields(allocator: Allocator, fields: []const types.Field) void 
     allocator.free(fields);
 }
 
-fn parseRequiredSet(allocator: Allocator, table_obj: std.json.ObjectMap, is_users_table: bool) !std.StringHashMap(bool) {
+fn parseRequiredSet(allocator: Allocator, diag: ?*Diagnostics, table_name: []const u8, table_obj: std.json.ObjectMap, is_users_table: bool) !std.StringHashMap(bool) {
     var required_set = std.StringHashMap(bool).init(allocator);
     errdefer deinitRequiredSet(allocator, &required_set);
 
-    const required = (json_read.getArray(table_obj, "required") catch return error.InvalidTableDefinition) orelse return required_set;
-    if (is_users_table) return error.InvalidTableDefinition;
+    const required = (json_read.getArray(null, table_obj, "required") catch return fail(
+        diag,
+        error.InvalidTableDefinition,
+        "table \"{s}\": \"required\" must be an array",
+        .{table_name},
+    )) orelse return required_set;
+    if (is_users_table) return fail(diag, error.InvalidTableDefinition, "\"required\" is not allowed on the users table", .{});
 
     for (required.items) |item| {
-        if (item != .string) return error.InvalidTableDefinition;
+        if (item != .string) return fail(diag, error.InvalidTableDefinition, "\"required\" entries must be strings", .{});
         const normalized = try field_path.normalizeDots(allocator, item.string);
         errdefer allocator.free(normalized);
         const gop = try required_set.getOrPut(normalized);
@@ -1003,10 +1127,12 @@ fn deinitRequiredSet(allocator: Allocator, required_set: *std.StringHashMap(bool
     required_set.deinit();
 }
 
-fn ensureRequiredFieldsResolved(required_set: *std.StringHashMap(bool)) !void {
+fn ensureRequiredFieldsResolved(diag: ?*Diagnostics, required_set: *std.StringHashMap(bool)) !void {
     var it = required_set.iterator();
     while (it.next()) |entry| {
-        if (!entry.value_ptr.*) return error.InvalidRequiredField;
+        if (!entry.value_ptr.*) {
+            return fail(diag, error.InvalidRequiredField, "\"required\" names unknown field \"{f}\"", .{display(entry.key_ptr.*)});
+        }
     }
 }
 
@@ -1031,21 +1157,31 @@ fn sameFieldSet(left: []const usize, right: []const usize) bool {
 
 fn parseUniqueConstraint(
     allocator: Allocator,
+    diag: ?*Diagnostics,
     constraint_value: std.json.Value,
     declared_fields: []const types.Field,
 ) !types.UniqueConstraint {
-    if (constraint_value != .array or constraint_value.array.items.len == 0) return error.InvalidUniqueConstraint;
+    if (constraint_value != .array or constraint_value.array.items.len == 0) {
+        return fail(diag, error.InvalidUniqueConstraint, "\"unique\" entries must be non-empty arrays of field names", .{});
+    }
 
     const indexes = try allocator.alloc(usize, constraint_value.array.items.len);
     errdefer allocator.free(indexes);
     for (constraint_value.array.items, 0..) |component, component_index| {
-        if (component != .string) return error.InvalidUniqueConstraint;
+        if (component != .string) {
+            return fail(diag, error.InvalidUniqueConstraint, "\"unique\" entries must be non-empty arrays of field names", .{});
+        }
         const normalized = try field_path.normalizeDots(allocator, component.string);
         defer allocator.free(normalized);
 
-        const field_index = findDeclaredFieldIndex(declared_fields, normalized) orelse return error.InvalidUniqueConstraint;
-        if (declared_fields[field_index].declared_type == .bytes) return error.InvalidUniqueConstraint;
-        if (std.mem.indexOfScalar(usize, indexes[0..component_index], field_index) != null) return error.InvalidUniqueConstraint;
+        const field_index = findDeclaredFieldIndex(declared_fields, normalized) orelse
+            return fail(diag, error.InvalidUniqueConstraint, "\"unique\" names unknown field \"{s}\"", .{component.string});
+        if (declared_fields[field_index].declared_type == .bytes) {
+            return fail(diag, error.InvalidUniqueConstraint, "\"unique\" cannot include bytes field \"{s}\"", .{component.string});
+        }
+        if (std.mem.indexOfScalar(usize, indexes[0..component_index], field_index) != null) {
+            return fail(diag, error.InvalidUniqueConstraint, "\"unique\" lists \"{s}\" twice", .{component.string});
+        }
         indexes[component_index] = field_index;
     }
     return .{ .field_indexes = indexes };
@@ -1053,10 +1189,17 @@ fn parseUniqueConstraint(
 
 fn parseUniqueConstraints(
     allocator: Allocator,
+    diag: ?*Diagnostics,
+    table_name: []const u8,
     table_obj: std.json.ObjectMap,
     declared_fields: []const types.Field,
 ) ![]const types.UniqueConstraint {
-    const unique_value = (json_read.getArray(table_obj, "unique") catch return error.InvalidUniqueConstraint) orelse return &.{};
+    const unique_value = (json_read.getArray(null, table_obj, "unique") catch return fail(
+        diag,
+        error.InvalidUniqueConstraint,
+        "table \"{s}\": \"unique\" must be an array",
+        .{table_name},
+    )) orelse return &.{};
     if (unique_value.items.len == 0) return &.{};
 
     const constraints = try allocator.alloc(types.UniqueConstraint, unique_value.items.len);
@@ -1067,12 +1210,14 @@ fn parseUniqueConstraints(
     }
 
     for (unique_value.items) |constraint_value| {
-        const constraint = try parseUniqueConstraint(allocator, constraint_value, declared_fields);
+        const constraint = try parseUniqueConstraint(allocator, diag, constraint_value, declared_fields);
         errdefer constraint.deinit(allocator);
 
         // Reject duplicate constraint field sets regardless of order.
         for (constraints[0..built]) |existing| {
-            if (sameFieldSet(existing.field_indexes, constraint.field_indexes)) return error.InvalidUniqueConstraint;
+            if (sameFieldSet(existing.field_indexes, constraint.field_indexes)) {
+                return fail(diag, error.InvalidUniqueConstraint, "duplicate \"unique\" constraint", .{});
+            }
         }
 
         constraints[built] = constraint;
@@ -1084,6 +1229,7 @@ fn parseUniqueConstraints(
 
 fn parseFields(
     allocator: Allocator,
+    diag: ?*Diagnostics,
     fields_value: std.json.ObjectMap,
     fields: *std.ArrayListUnmanaged(types.Field),
     required_set: *std.StringHashMap(bool),
@@ -1094,6 +1240,7 @@ fn parseFields(
         .fields = fields,
         .required_set = required_set,
         .reserve_external_id = reserve_external_id,
+        .diag = diag,
     };
     try parseObjectFields(allocator, fields_value, prefix, StoreFieldContext, &ctx);
 }
@@ -1202,15 +1349,15 @@ fn cloneUserField(allocator: Allocator, field: types.Field) !types.Field {
     return cloned;
 }
 
-fn validateReferences(schema: *const types.Schema) !void {
+fn validateReferences(diag: ?*Diagnostics, schema: *const types.Schema) !void {
     for (schema.tables) |table| {
         for (table.userFields()) |field| {
             if (field.references) |target| {
-                const parent = schema.table(target) orelse return error.InvalidReference;
+                const parent = schema.table(target) orelse
+                    return fail(diag, error.InvalidReference, "reference to unknown table \"{s}\"", .{target});
                 // A global row is visible to every namespace, so it must never point into one.
                 if (!table.namespaced and parent.namespaced) {
-                    std.log.warn("Schema: global table '{s}' field '{s}' references namespaced table '{s}'; references may only point to a global table or one in the same namespace", .{ table.name, field.name, parent.name });
-                    return error.CrossNamespaceReference;
+                    return fail(diag, error.CrossNamespaceReference, "global table \"{s}\" field \"{f}\" references namespaced table \"{s}\"; references may only point to a global table or one in the same namespace", .{ table.name, display(field.name), parent.name });
                 }
             }
         }
@@ -1235,22 +1382,41 @@ fn quoteIdentifier(allocator: Allocator, name: []const u8) ![]const u8 {
     return std.mem.concat(allocator, u8, &.{ "\"", name, "\"" });
 }
 
-fn extractArrayItemsType(declared_type: types.FieldType, field_def: std.json.Value) !?types.FieldType {
+fn extractArrayItemsType(diag: ?*Diagnostics, full_name: []const u8, declared_type: types.FieldType, field_def: std.json.Value) !?types.FieldType {
     if (declared_type != .array) return null;
-    const items_val = (json_read.getString(field_def.object, "items") catch return error.InvalidArrayItems) orelse return error.MissingArrayItems;
-    return array_item_type_map.get(items_val) orelse error.UnsupportedArrayItemsType;
+    const items_val = (json_read.getString(null, field_def.object, "items") catch return fail(
+        diag,
+        error.InvalidArrayItems,
+        "array field \"{f}\": \"items\" must be a string",
+        .{display(full_name)},
+    )) orelse return fail(diag, error.MissingArrayItems, "array field \"{f}\" is missing \"items\"", .{display(full_name)});
+    return array_item_type_map.get(items_val) orelse
+        fail(diag, error.UnsupportedArrayItemsType, "unsupported array item type \"{s}\"; use string, integer, number, or boolean", .{items_val});
 }
 
-fn extractReferences(allocator: Allocator, field_def: std.json.ObjectMap) !?[]const u8 {
-    const val = (json_read.getString(field_def, "references") catch return error.InvalidReference) orelse return null;
-    if (!isValidTableIdentifier(val)) return error.InvalidTableName;
+fn extractReferences(allocator: Allocator, diag: ?*Diagnostics, full_name: []const u8, field_def: std.json.ObjectMap) !?[]const u8 {
+    const val = (json_read.getString(null, field_def, "references") catch return fail(
+        diag,
+        error.InvalidReference,
+        "field \"{f}\": \"references\" must be a string",
+        .{display(full_name)},
+    )) orelse return null;
+    if (!isValidTableIdentifier(val)) return fail(diag, error.InvalidTableName, "invalid referenced table name \"{s}\"", .{val});
     return try allocator.dupe(u8, val);
 }
 
-fn extractOnDelete(field_def: std.json.ObjectMap, has_references: bool, required: bool) !?types.OnDelete {
-    const val = (json_read.getString(field_def, "onDelete") catch return error.InvalidOnDelete) orelse return if (has_references) .restrict else null;
-    const parsed = std.meta.stringToEnum(types.OnDelete, val) orelse return error.InvalidOnDelete;
-    if (parsed == .set_null and required) return error.InvalidOnDelete;
+fn extractOnDelete(diag: ?*Diagnostics, full_name: []const u8, field_def: std.json.ObjectMap, has_references: bool, required: bool) !?types.OnDelete {
+    const val = (json_read.getString(null, field_def, "onDelete") catch return fail(
+        diag,
+        error.InvalidOnDelete,
+        "field \"{f}\": \"onDelete\" must be a string",
+        .{display(full_name)},
+    )) orelse return if (has_references) .restrict else null;
+    const parsed = std.meta.stringToEnum(types.OnDelete, val) orelse
+        return fail(diag, error.InvalidOnDelete, "unknown \"onDelete\" value \"{s}\"; use cascade, restrict, or set_null", .{val});
+    if (parsed == .set_null and required) {
+        return fail(diag, error.InvalidOnDelete, "required field \"{f}\" cannot use \"onDelete\": \"set_null\"", .{display(full_name)});
+    }
     return parsed;
 }
 

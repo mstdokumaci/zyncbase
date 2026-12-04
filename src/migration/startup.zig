@@ -21,8 +21,8 @@ const sql_runner = @import("sql_runner.zig");
 const state = @import("state.zig");
 const step = @import("step.zig");
 const validate = @import("validate.zig");
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 const Version = @import("../schema/version.zig").Version;
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
 
 const Allocator = std.mem.Allocator;
 const SchemaDiff = schema_diff.SchemaDiff;

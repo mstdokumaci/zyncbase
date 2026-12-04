@@ -2,6 +2,7 @@ const std = @import("std");
 
 const helpers = @import("../app_test_helpers.zig");
 const authorization_parse = @import("../authorization/parse.zig");
+const authorization_types = @import("../authorization/types.zig");
 const msgpack = @import("../msgpack_utils.zig");
 const schema_parse = @import("../schema/parse.zig");
 const schema_types = @import("../schema/types.zig");
@@ -62,6 +63,14 @@ const auth_json =
     \\ ]}
 ;
 
+/// `auth_json` uses `$session.role`, so map the claim the way a real config would.
+fn loadAuth(allocator: std.mem.Allocator, schema: *const schema_types.Schema) !authorization_types.AuthConfig {
+    var claims: authorization_parse.ClaimsMapping = .{};
+    defer claims.deinit(allocator);
+    try claims.put(allocator, "role", "role");
+    return authorization_parse.initFromJson(allocator, auth_json, schema, .{ .claims = &claims });
+}
+
 const Pair = struct { index: usize, value: msgpack.Payload };
 
 fn makePairs(allocator: std.mem.Allocator, pairs: []const Pair) !msgpack.Payload {
@@ -110,7 +119,7 @@ test "actions service: pickWorker round-robins across registered workers" {
 
     var schema = try schema_parse.initFromJson(allocator, schema_json);
     defer schema.deinit();
-    var config = try authorization_parse.initFromJson(allocator, auth_json, &schema);
+    var config = try loadAuth(allocator, &schema);
     defer config.deinit();
 
     var service = ActionsService.init(allocator, std.testing.io, &schema, &config);
@@ -140,7 +149,7 @@ test "actions service: round-robin registration and sync pending bookkeeping" {
 
     var schema = try schema_parse.initFromJson(allocator, schema_json);
     defer schema.deinit();
-    var config = try authorization_parse.initFromJson(allocator, auth_json, &schema);
+    var config = try loadAuth(allocator, &schema);
     defer config.deinit();
 
     var service = ActionsService.init(allocator, std.testing.io, &schema, &config);
@@ -272,7 +281,7 @@ test "actions service: validates params and requires ready bound scope" {
 
     var schema = try schema_parse.initFromJson(allocator, schema_json);
     defer schema.deinit();
-    var config = try authorization_parse.initFromJson(allocator, auth_json, &schema);
+    var config = try loadAuth(allocator, &schema);
     defer config.deinit();
 
     var service = ActionsService.init(allocator, std.testing.io, &schema, &config);
@@ -334,7 +343,7 @@ test "actions service: register requires authorization and ready scope" {
 
     var schema = try schema_parse.initFromJson(allocator, schema_json);
     defer schema.deinit();
-    var config = try authorization_parse.initFromJson(allocator, auth_json, &schema);
+    var config = try loadAuth(allocator, &schema);
     defer config.deinit();
 
     var service = ActionsService.init(allocator, std.testing.io, &schema, &config);
@@ -359,7 +368,7 @@ test "actions service: namespace change drops registrations and pending calls" {
 
     var schema = try schema_parse.initFromJson(allocator, schema_json);
     defer schema.deinit();
-    var config = try authorization_parse.initFromJson(allocator, auth_json, &schema);
+    var config = try loadAuth(allocator, &schema);
     defer config.deinit();
 
     var service = ActionsService.init(allocator, std.testing.io, &schema, &config);

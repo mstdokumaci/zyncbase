@@ -4,7 +4,7 @@
 
 ## Root Properties
 
-The root must be a JSON object. Every property is optional; omitted properties use the defaults below. Unknown properties are ignored.
+The root must be a JSON object. Every property is optional; omitted properties use the defaults below. Unknown properties are rejected.
 
 | Property | Type | Default | Purpose |
 |---|---|---|---|
@@ -15,11 +15,11 @@ The root must be a JSON object. Every property is optional; omitted properties u
 | `performance` | object | `{}` | Queue, batching, and cache settings. |
 | `storage` | object | `{}` | Write durability mode. |
 | `dataDir` | string | `"./data"` | Directory for persistent data, relative to the process working directory. |
-| `schema` | string or object | `"./schema.json"` | Schema file path or inline schema object. See [Schema](./schema.md). |
+| `schema` | string or object | `"./schema.json"` | Schema file path or inline schema object. An explicit path must exist. See [Schema](./schema.md). |
 | `authorization` | string | omitted | Path to `authorization.json`. See [Authorization](./authorization.md). |
 | `migrations` | object | `{}` | Migration directory and pre-migration snapshots. See [Schema Migrations](./schema-migrations.md). |
 
-When `zyncbase-config.json` is missing, the server uses these defaults. A missing schema file produces the implicit users-only schema. An omitted `authorization` property uses the public playground rules; a configured path must exist.
+When `zyncbase-config.json` is missing, the server uses these defaults. When `schema` is omitted and `./schema.json` does not exist, the server uses the implicit users-only schema. An omitted `authorization` property uses the public playground rules; a configured path must exist.
 
 ## Minimal Configuration
 
@@ -120,7 +120,7 @@ TLS paths are relative to the process working directory unless absolute. Both pa
 
 ## Schema and Authorization Paths
 
-The `schema` value selects a file or supplies the schema inline. If the selected file does not exist, the server uses the users-only schema. Values other than a string or object leave the default path in effect. See [Schema](./schema.md).
+The `schema` value selects a file or supplies the schema inline. A path set in `schema` must exist; startup fails otherwise. When `schema` is omitted and the default `./schema.json` does not exist, the server uses the users-only schema. Values other than a string or object leave the default path in effect. See [Schema](./schema.md).
 
 The `authorization` value selects `authorization.json`. If omitted, the server uses the playground rules; a configured path must exist. See [Authorization](./authorization.md).
 
@@ -159,7 +159,7 @@ Provide `secret` for HMAC verification or `jwksUrl` for public-key verification.
 
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
-| `authentication.session.claims` | object of string values | `{}` | Maps JWT claim names to names exposed under `$session`. |
+| `authentication.session.claims` | object of string values | `{}` | Maps JWT claim names to names exposed under `$session`. A value of `userId` or `externalId` fails startup because those names are built in. |
 | `authentication.session.tokenGracePeriodSeconds` | integer | `30` | Refresh window after a token expires. See [Connection Management](./connection-management.md#token-refresh). |
 
 For example, `"tenant_id": "tenant_id"` makes the JWT's `tenant_id` claim available as `$session.tenant_id`. The identity subject is also available as `$session.userId`. Non-string entries in `claims` are ignored.
@@ -231,7 +231,7 @@ export TICKET_SECRET="$(openssl rand -hex 32)"
 
 ## Parsing and Validation
 
-The root must be an object. A non-null section must have the documented object shape. Unknown properties are ignored. A wrong non-null field type fails configuration loading, except `schema`: a value that is neither a string nor an object leaves the default schema path in effect. `null` acts like an omitted value, except `server.tls`, where it is invalid. Non-string entries in `authentication.session.claims` are ignored; non-string `security.allowedOrigins` entries fail. `dataDir` must be creatable and writable. Invalid ports, idle timeouts, origins, TLS pairs, enum values, and required nonzero limits stop startup.
+The root must be an object. A non-null section must have the documented object shape. Unknown properties in the root and in every section are rejected. A wrong non-null field type fails configuration loading, except `schema`: a value that is neither a string nor an object leaves the default schema path in effect. `null` acts like an omitted value, except `server.tls`, where it is invalid. Non-string entries in `authentication.session.claims` are ignored; non-string `security.allowedOrigins` entries fail. `dataDir` must be creatable and writable. Invalid ports, idle timeouts, origins, TLS pairs, enum values, and required nonzero limits stop startup.
 
 ## Related API Docs
 

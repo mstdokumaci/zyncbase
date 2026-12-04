@@ -1048,3 +1048,74 @@ test "schema_parse: caps action params and returns at 500 fields" {
 
     try std.testing.expectError(error.TooManyActionFields, schema_parse.initFromJson(allocator, buf.items));
 }
+
+test "schema_parse: errors name the offending key or value" {
+    const Diagnostics = @import("../diagnostics.zig").Diagnostics;
+    const allocator = std.testing.allocator;
+
+    const cases = [_]struct { json: []const u8, expected: anyerror, line: []const u8 }{
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"status\":{\"type\":\"strng\"}}}}}",
+            .expected = error.UnknownFieldType,
+            .line = "unknown field type \"strng\"",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"title\":{\"type\":1}}}}}",
+            .expected = error.InvalidFieldType,
+            .line = "field \"title\": \"type\" must be a string",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":[]}}}",
+            .expected = error.InvalidSchema,
+            .line = "table \"tasks\": \"fields\" must be an object",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"title\":{\"type\":\"string\",\"indexed\":\"yes\"}}}}}",
+            .expected = error.InvalidFieldDefinition,
+            .line = "field \"title\": \"indexed\" must be true or false",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"tags\":{\"type\":\"array\",\"items\":1}}}}}",
+            .expected = error.InvalidArrayItems,
+            .line = "array field \"tags\": \"items\" must be a string",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"status\":{\"type\":\"string\",\"requird\":true}}}}}",
+            .expected = error.UnknownSchemaKey,
+            .line = "unknown key \"requird\"",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"project\":{\"type\":\"string\",\"references\":\"projcts\"}}}}}",
+            .expected = error.InvalidReference,
+            .line = "reference to unknown table \"projcts\"",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"required\":[\"titel\"],\"fields\":{\"title\":{\"type\":\"string\"}}}}}",
+            .expected = error.InvalidRequiredField,
+            .line = "\"required\" names unknown field \"titel\"",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\"store\":{\"tasks\":{\"fields\":{\"profile\":{\"type\":\"object\",\"fields\":{\"age\":{\"type\":\"integer\",\"minLength\":1}}}}}}}",
+            .expected = error.InvalidConstraint,
+            .line = "invalid constraint on field \"profile.age\"",
+        },
+        .{
+            .json = "{\"version\":\"1.0\",\"store\":{}}",
+            .expected = error.InvalidVersion,
+            .line = "invalid version \"1.0\"; use MAJOR.MINOR.PATCH",
+        },
+        .{
+            .json = "{\"version\":\"1.0.0\",\n\"store\":{}",
+            .expected = error.UnexpectedEndOfInput,
+            .line = ":2:11: unexpected end of JSON",
+        },
+    };
+
+    for (cases) |case| {
+        var diag = Diagnostics.init(allocator);
+        defer diag.deinit();
+        try std.testing.expectError(case.expected, schema_parse.initFromJsonWithDiagnostics(allocator, case.json, &diag));
+        try std.testing.expectEqual(@as(usize, 1), diag.items().len);
+        try std.testing.expectEqualStrings(case.line, diag.items()[0]);
+    }
+}

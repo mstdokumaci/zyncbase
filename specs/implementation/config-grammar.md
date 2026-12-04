@@ -11,8 +11,10 @@ This document maps configuration loading and validation to the implementation. P
 | File | Responsibility |
 |------|----------------|
 | `src/config/state.zig` | Configuration types: `Config`, `ServerConfig`, `AuthConfig`, `SecurityConfig`, `LoggingConfig`, `PerformanceConfig`, `StorageConfig`. |
-| `src/config/loader.zig` | Loads JSON configuration files, expands environment variables in strings, applies defaults, and validates settings. |
-| `src/config/loader_test.zig` | Verifies default values, validation ranges, and environment replacements. |
+| `src/config/loader.zig` | Loads JSON configuration files, expands environment variables in strings, applies defaults, rejects unknown keys per section, and validates settings. |
+| `src/config/loader_test.zig` | Verifies default values, validation ranges, environment replacements, and error messages. |
+| `src/json/read.zig` | Typed JSON field readers and `parseValue`; each records the offending key, or the line and column of invalid JSON, in a `Diagnostics`. |
+| `src/diagnostics.zig` | Owned error lines; `logFor` prefixes them with the file name. Shared with schema, authorization, and migration loading. |
 
 ## Important Types
 
@@ -30,7 +32,11 @@ This document maps configuration loading and validation to the implementation. P
 
 ## Load Path
 
-With a config file present, `ConfigLoader.load` parses JSON, builds a `Config` from defaults and recognized sections, then calls `validateConfig`. A missing file returns defaults. `state.zig` owns the destination types and defaults; `loader.zig` owns parsing and startup checks. Accepted keys and their behavior live in [Server Configuration](../api-design/configuration.md).
+With a config file present, `ConfigLoader.load` parses JSON, builds a `Config` from defaults and recognized sections, then calls `validateConfig`. A missing file returns defaults. `state.zig` owns the destination types and defaults; `loader.zig` owns parsing and startup checks. Accepted keys and their behavior live in [Server Configuration](../api-design/configuration.md). `validateConfig` creates `dataDir` last, so a rejected config leaves nothing on disk.
+
+## Error Reporting
+
+Startup errors log as `<file>: <problem>`, or `<file>:<line>:<column>: invalid JSON`, before the error name. Loaders record lines in a `Diagnostics` and the caller adds the file label with `logFor`; secret values are never included. `ConfigLoader.loadWithDiagnostics`, `initFromJsonWithDiagnostics` in `src/schema/parse.zig`, and the `diag` field of authorization `LoadOptions` return the lines instead of logging them, which tests use because the test runner fails on error-level logs.
 
 ---
 

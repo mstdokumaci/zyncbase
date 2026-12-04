@@ -11,7 +11,7 @@ const schema_system = @import("../schema/system.zig");
 const schema_types = @import("../schema/types.zig");
 const typed_codec = @import("../typed/codec.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const Allocator = std.mem.Allocator;
 const c = sqlite.c;

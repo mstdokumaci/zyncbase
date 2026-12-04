@@ -17,7 +17,7 @@ const typed_doc_id = @import("../typed/doc_id.zig");
 const catalog = @import("catalog.zig");
 const state = @import("state.zig");
 const validate = @import("validate.zig");
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const Allocator = std.mem.Allocator;
 const c = sqlite.c;

@@ -11,7 +11,7 @@ const typed_codec = @import("../typed/codec.zig");
 const catalog = @import("catalog.zig");
 const source = @import("source.zig");
 const startup = @import("startup.zig");
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const allocator = std.testing.allocator;
 

@@ -11,7 +11,7 @@ const schema_parse = @import("../schema/parse.zig");
 const scaffold = @import("scaffold.zig");
 const source = @import("source.zig");
 const startup = @import("startup.zig");
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const allocator = std.testing.allocator;
 
