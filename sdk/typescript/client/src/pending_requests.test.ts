@@ -50,18 +50,4 @@ describe("PendingRequests", () => {
 		await expect(p1).rejects.toBe(err);
 		await expect(p2).rejects.toBe(err);
 	});
-
-	test("rejectOwned rejects only entries for that owner", async () => {
-		const pending = new PendingRequests<string>();
-		const err = new Error("superseded");
-		const stale = pending.register(1, undefined, undefined, 7);
-		const current = pending.register(2, undefined, undefined, 8);
-
-		pending.rejectOwned(7, err);
-
-		expect(pending.size).toBe(1);
-		await expect(stale).rejects.toBe(err);
-		expect(pending.resolve(2, "ok")).toBe(true);
-		await expect(current).resolves.toBe("ok");
-	});
 });

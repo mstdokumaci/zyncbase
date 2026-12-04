@@ -10,7 +10,6 @@ import {
 	MockWebSocket,
 	makeManager,
 	restoreFetch,
-	restoreWebSocket,
 	TEST_USER_ID,
 } from "./test-helpers";
 
@@ -164,76 +163,6 @@ describe("ConnectionManager", () => {
 			await expect(connectPromise).rejects.toMatchObject({
 				code: "CONNECTION_FAILED",
 			});
-		});
-
-		test("a stale socket close rejects only its own pending requests", async () => {
-			const { manager } = makeManager();
-			const stale = new MockWebSocket("");
-			const current = new MockWebSocket("");
-			const sockets = [stale, current];
-			let created = 0;
-			function wsFactory() {
-				return sockets[created++] ?? current;
-			}
-			(globalThis as unknown as { WebSocket: unknown }).WebSocket =
-				Object.assign(wsFactory, { OPEN: MockWebSocket.OPEN });
-			try {
-				await connectManager(manager, stale);
-				const staleWrite = manager.dispatchWrite({
-					type: "StoreSet",
-					path: ["a", "b"],
-					value: 1,
-				});
-				staleWrite.catch(() => {});
-				await new Promise((r) => setTimeout(r, 0));
-
-				const currentConnect = manager.connect();
-				currentConnect.catch(() => {});
-				for (let i = 0; i < 50 && created < 2; i++) {
-					await new Promise((r) => setTimeout(r, 5));
-				}
-				expect(created).toBe(2);
-				current.triggerOpen();
-				await new Promise((r) => setTimeout(r, 0));
-				const handshake = decodeSent(
-					current.sentMessages.at(-1) as Uint8Array,
-				) as { id: number };
-				current.triggerMessage(
-					encodeToBuffer({
-						type: "ok",
-						id: handshake.id,
-						userId: packDocId(TEST_USER_ID),
-					}),
-				);
-				await currentConnect;
-
-				const currentWrite = manager.dispatchWrite({
-					type: "StoreSet",
-					path: ["a", "b"],
-					value: 2,
-				});
-				currentWrite.catch(() => {});
-				await new Promise((r) => setTimeout(r, 0));
-
-				stale.triggerClose(1006, "superseded");
-
-				await expect(staleWrite).rejects.toMatchObject({
-					code: "CLIENT_DISCONNECT",
-				});
-				const currentOutcome = await Promise.race([
-					currentWrite.then(
-						() => "settled",
-						() => "settled",
-					),
-					new Promise<string>((resolve) =>
-						setTimeout(() => resolve("pending"), 20),
-					),
-				]);
-				expect(currentOutcome).toBe("pending");
-			} finally {
-				manager.disconnect();
-				restoreWebSocket();
-			}
 		});
 	});
 

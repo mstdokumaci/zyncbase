@@ -254,7 +254,10 @@ export interface ClientOptions {
 	debug?: boolean; // default: false
 }
 
-/** Options for `client.connect()`. */
+/**
+ * Options for `client.connect()`. A second call while an attempt is in flight
+ * joins the same attempt.
+ */
 export interface ConnectOptions {
 	/**
 	 * Give up after this many milliseconds: `connect()` rejects with `TIMEOUT`

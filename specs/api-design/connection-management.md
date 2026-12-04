@@ -94,6 +94,8 @@ await client.connect()
 
 The promise resolves at `synced`, so the ordinary `await client.connect()` followed by a request is safe: subscriptions and registrations are already in place when it settles. The intermediate `connected` event still fires, for applications that need to observe the transport coming up before the replay finishes.
 
+`connect()` is single-flight. A call while an attempt is in flight joins it; a call when the client is already synced resolves immediately. Call `disconnect()` before `connect()` to start a fresh session. There is at most one socket and one reconnect loop per client.
+
 While the server is unreachable, `connect()` keeps retrying. Pass options to give up instead:
 
 ```typescript

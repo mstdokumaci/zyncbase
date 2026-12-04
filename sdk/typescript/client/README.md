@@ -24,10 +24,13 @@ await client.store.set("users.alice.name", "Alice");
 const name = await client.store.get("users.alice.name");
 ```
 
-`connect()` keeps retrying while the server is unreachable. To give up, pass
-`connect({ timeoutMs })` or `connect({ signal })`; either one rejects and
-disconnects the client. In a browser, `url` may be relative (`"/ws"`) when your
-dev server or proxy forwards `/ws` and `/auth/ticket` to ZyncBase.
+`connect()` is single-flight: a second call while connecting joins the same
+attempt, and a call when already synced resolves immediately. Call
+`disconnect()` first to start a fresh session. It keeps retrying while the
+server is unreachable. To give up, pass `connect({ timeoutMs })` or
+`connect({ signal })`; either one rejects and disconnects the client. In a
+browser, `url` may be relative (`"/ws"`) when your dev server or proxy forwards
+`/ws` and `/auth/ticket` to ZyncBase.
 
 ## Typed schema
 

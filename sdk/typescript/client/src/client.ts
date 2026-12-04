@@ -23,6 +23,13 @@ import type {
 } from "./types.js";
 import { generateUUIDv7 } from "./uuid.js";
 
+interface ConnectLifecycle {
+	promise: Promise<void>;
+	onSynced: () => void;
+	onDisconnected: (detail: DisconnectDetail) => void;
+	settled: boolean;
+}
+
 export class ZyncBaseClient<
 	S extends object = SchemaLike,
 	A = never,
@@ -61,6 +68,8 @@ export class ZyncBaseClient<
 	/** Backoff state for retrying a failed restore. */
 	private restoreAttempt = 0;
 	private restoreTimer: ReturnType<typeof setTimeout> | null = null;
+	/** The single public connect lifecycle, shared by every caller. */
+	private connectLifecycle: ConnectLifecycle | null = null;
 
 	constructor(options: ClientOptions) {
 		this.conn = new ConnectionManager(options);
@@ -135,6 +144,10 @@ export class ZyncBaseClient<
 	 * longer complete: a non-retryable handshake failure or a terminal
 	 * disconnect (non-retryable) before the first `synced`. With `timeoutMs`
 	 * or `signal`, giving up also disconnects, so no retry continues behind it.
+	 *
+	 * Connect is single-flight: a call while an attempt is in flight joins it,
+	 * and a call while synced resolves immediately. Call `disconnect()` first
+	 * to force a fresh session.
 	 */
 	connect(options: ConnectOptions = {}): Promise<void> {
 		const { timeoutMs, signal } = options;
@@ -147,40 +160,95 @@ export class ZyncBaseClient<
 			);
 		}
 		if (signal?.aborted) return Promise.reject(signal.reason);
+		if (this.synced) return Promise.resolve();
+
+		const lifecycle = this.connectLifecycle ?? this.openConnectLifecycle();
+		return this.waitForConnect(lifecycle, timeoutMs, signal);
+	}
+
+	/**
+	 * One public lifecycle per connect phase. It survives internal retries and
+	 * settles only on `synced` or a terminal disconnect.
+	 */
+	private openConnectLifecycle(): ConnectLifecycle {
+		if (this.connectLifecycle) return this.connectLifecycle;
+
+		let resolve!: () => void;
+		let reject!: (reason: unknown) => void;
+		const promise = new Promise<void>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+
+		let lifecycle: ConnectLifecycle | null = null;
+		const finish = (action: () => void): void => {
+			if (lifecycle === null || this.connectLifecycle !== lifecycle) return;
+			lifecycle.settled = true;
+			this.off("synced", lifecycle.onSynced);
+			this.off("disconnected", lifecycle.onDisconnected);
+			this.connectLifecycle = null;
+			action();
+		};
+		const onSynced = (): void => finish(resolve);
+		const onDisconnected = (detail: DisconnectDetail): void => {
+			if (detail.retryable) return;
+			finish(() =>
+				reject(
+					ZyncBaseError.fromServerResponse({
+						code: detail.code,
+						message: detail.reason,
+					}),
+				),
+			);
+		};
+		lifecycle = { promise, onSynced, onDisconnected, settled: false };
+		this.connectLifecycle = lifecycle;
+		this.on("synced", onSynced);
+		this.on("disconnected", onDisconnected);
+
+		if (this.conn.status === "disconnected") {
+			// The public promise is event-driven. This catch is only a fallback
+			// for an attempt failure that emitted no terminal event.
+			void this.conn.connect().catch((err: unknown) => {
+				if (this.conn.status !== "disconnected") return;
+				finish(() => reject(err));
+			});
+		}
+		return lifecycle;
+	}
+
+	private waitForConnect(
+		lifecycle: ConnectLifecycle,
+		timeoutMs: number | undefined,
+		signal: AbortSignal | undefined,
+	): Promise<void> {
+		const { promise } = lifecycle;
+		if (timeoutMs === undefined && signal === undefined) return promise;
 		return new Promise<void>((resolve, reject) => {
 			let settled = false;
 			let timer: ReturnType<typeof setTimeout> | undefined;
-			const settle = (finish: () => void): void => {
+			const settle = (action: () => void): void => {
 				if (settled) return;
 				settled = true;
-				this.off("synced", onSynced);
-				this.off("disconnected", onDisconnected);
 				clearTimeout(timer);
 				signal?.removeEventListener("abort", onAbort);
-				finish();
+				action();
 			};
-			// Listeners are gone before disconnect() emits, so the caller sees
-			// the timeout or abort reason rather than CLIENT_DISCONNECT.
-			const giveUp = (reason: unknown): void =>
+			// Settle this wrapper before disconnect() emits CLIENT_DISCONNECT,
+			// so the caller sees the timeout or abort reason instead. Once the
+			// lifecycle has settled, let its promise deliver the outcome.
+			const giveUp = (reason: unknown): void => {
+				if (lifecycle.settled) return;
 				settle(() => {
 					this.disconnect();
 					reject(reason);
 				});
-			const onSynced = (): void => settle(resolve);
-			const onDisconnected = (detail: DisconnectDetail): void => {
-				if (detail.retryable) return;
-				settle(() =>
-					reject(
-						ZyncBaseError.fromServerResponse({
-							code: detail.code,
-							message: detail.reason,
-						}),
-					),
-				);
 			};
 			const onAbort = (): void => giveUp(signal?.reason);
-			this.on("synced", onSynced);
-			this.on("disconnected", onDisconnected);
+			promise.then(
+				() => settle(resolve),
+				(err) => settle(() => reject(err)),
+			);
 			signal?.addEventListener("abort", onAbort, { once: true });
 			if (timeoutMs !== undefined) {
 				timer = setTimeout(
@@ -195,13 +263,6 @@ export class ZyncBaseClient<
 					timeoutMs,
 				);
 			}
-			this.conn.connect().catch((err: unknown) => {
-				if (settled) return;
-				// A scheduled retry or a newer attempt may still reach `synced`;
-				// only a disconnected client means recovery is over.
-				if (this.conn.status !== "disconnected") return;
-				settle(() => reject(err));
-			});
 		});
 	}
 

@@ -93,19 +93,6 @@ function cancelledAttempt(): ZyncBaseError {
 	});
 }
 
-/** Responses to a request this attempt sent; pushes describe the abandoned session. */
-function isCorrelatedResponse(msg: InboundMessage): boolean {
-	switch (msg.type) {
-		case "ok":
-		case "error":
-		case "WriteCommitted":
-		case "WriteError":
-			return true;
-		default:
-			return false;
-	}
-}
-
 function socketCloseError(code: number, reason: string): ZyncBaseError {
 	const errorCode = SOCKET_CLOSE_CODES[code] ?? ErrorCodes.CONNECTION_FAILED;
 	return ZyncBaseError.fromServerResponse({
@@ -211,6 +198,8 @@ export class ConnectionManager {
 	private livenessTimer: ReturnType<typeof setTimeout> | null = null;
 	private livenessPingId: number | null = null;
 	private pendingDisconnectError: ZyncBaseError | null = null;
+	/** Aborts the ticket fetch of the attempt currently being started. */
+	private attemptAbort: AbortController | null = null;
 	/** Last token submitted through authRefresh; used by the next ticket when
 	 * the configured auth is a static token. A tokenProvider stays authoritative. */
 	private latestToken: string | null = null;
@@ -398,8 +387,13 @@ export class ConnectionManager {
 		this.currentUserId = this.schemaDictionary.decodeUserId(ok.userId);
 	}
 
-	private handleTicketError(err: unknown): never {
-		const error = toConnectionError(err, "Ticket acquisition failed");
+	/**
+	 * Reports a failed attempt, then either schedules one retry or ends
+	 * recovery. A retry started by scheduleReconnect swallows its own
+	 * rejection, so terminal failures must reach the public waiter as an
+	 * event.
+	 */
+	private handleAttemptFailure(error: ZyncBaseError): void {
 		this.rejectSchemaSync(error);
 		this.setStatus("disconnected", { error });
 		this.emit("error", error);
@@ -408,21 +402,22 @@ export class ConnectionManager {
 			(this.options.reconnect ?? true) &&
 			error.retryable
 		) {
-			this.scheduleReconnect();
+			this.scheduleReconnect(error);
 		} else {
-			// A retry started by scheduleReconnect swallows its own rejection;
-			// tell the caller still waiting for the first sync that it is over.
 			this.emitTerminalDisconnect(error);
 		}
+	}
+
+	private handleTicketError(err: unknown): never {
+		const error = toConnectionError(err, "Ticket acquisition failed");
+		this.handleAttemptFailure(error);
 		throw error;
 	}
 
-	// shortcut: a stale ticket request is not aborted; it finishes or times out
-	// on its own. Pass a per-attempt signal to acquireTicket if requests to a
-	// server that never answers start piling up across retries.
 	private async acquireTicket(
 		serverUrl: string,
 		attempt: number,
+		signal: AbortSignal,
 	): Promise<string> {
 		const auth = this.options.auth ?? { anonymous: true as const };
 		// A manual authRefresh must survive the reconnect it may trigger;
@@ -433,7 +428,7 @@ export class ConnectionManager {
 				: auth;
 		let ticketResponse: Awaited<ReturnType<typeof acquireTicket>>;
 		try {
-			ticketResponse = await acquireTicket(serverUrl, effective);
+			ticketResponse = await acquireTicket(serverUrl, effective, signal);
 		} catch (err) {
 			// A cancelled attempt must not touch the state of the one after it.
 			if (this.isStale(attempt)) throw cancelledAttempt();
@@ -526,7 +521,22 @@ export class ConnectionManager {
 	async connect(): Promise<void> {
 		// Resolved here, not at createClient, so a module-scope client with a
 		// relative URL can be imported during server-side rendering.
-		const serverUrl = resolveServerUrl(this.options.url);
+		let serverUrl: string;
+		try {
+			serverUrl = resolveServerUrl(this.options.url);
+		} catch (err) {
+			const error = new ZyncBaseError(
+				err instanceof Error ? err.message : "Invalid server URL",
+				{
+					code: ErrorCodes.CONNECTION_FAILED,
+					category: "network",
+					retryable: false,
+				},
+			);
+			this.handleAttemptFailure(error);
+			throw error;
+		}
+		if (this.currentStatus === "disconnected") this.reconnectAttempt = 0;
 		this.intentionalDisconnect = false;
 		this.pendingDisconnectError = null;
 		this.currentUserId = null;
@@ -539,8 +549,14 @@ export class ConnectionManager {
 		this.processingPromise = Promise.resolve();
 		this.resetSchemaSyncPromise();
 		const attempt = this.connectionGeneration;
+		this.attemptAbort?.abort();
+		const abort = new AbortController();
+		this.attemptAbort = abort;
 
-		const ticket = await this.acquireTicket(serverUrl, attempt);
+		const ticket = await this.acquireTicket(serverUrl, attempt, abort.signal);
+		// A microtask between the ticket check and this continuation may have
+		// superseded the attempt; never open or assign a socket for it.
+		if (this.isStale(attempt)) throw cancelledAttempt();
 
 		return new Promise((resolve, reject) => {
 			const url = new URL(serverUrl);
@@ -552,9 +568,7 @@ export class ConnectionManager {
 				// A synchronous constructor failure (for example a mixed-content
 				// SecurityError) has no close event, so settle it here.
 				const error = toConnectionError(err, "WebSocket connection failed");
-				this.rejectSchemaSync(error);
-				this.setStatus("disconnected", { error });
-				this.emit("error", error);
+				this.handleAttemptFailure(error);
 				reject(error);
 				return;
 			}
@@ -562,13 +576,11 @@ export class ConnectionManager {
 			this.ws = ws;
 
 			const current = (): boolean => this.isCurrentSocket(ws, attempt);
-			// An abandoned attempt settles its own promise, its own pending
-			// requests, and its socket without touching the newer attempt.
+			// A disconnected or superseded attempt settles its own promise and
+			// closes its socket without touching the live connection.
 			const abandon = (): void => {
-				const reason = cancelledAttempt();
-				this.pending.rejectOwned(attempt, reason);
 				ws.close();
-				reject(reason);
+				reject(cancelledAttempt());
 			};
 
 			ws.onopen = () => {
@@ -596,7 +608,7 @@ export class ConnectionManager {
 				if (!current()) return abandon();
 				this.handleSocketClose(event.code, event.reason);
 			};
-			ws.onmessage = (event) => this.handleRawMessage(event.data, ws, attempt);
+			ws.onmessage = (event) => this.handleRawMessage(event.data);
 		});
 	}
 
@@ -741,14 +753,7 @@ export class ConnectionManager {
 			);
 		}
 
-		// Requests belong to the attempt that sends them, so a stale socket's
-		// cleanup cannot reject requests owned by the newer attempt.
-		const result = this.pending.register(
-			id,
-			encoded.context,
-			timeoutMs,
-			this.connectionGeneration,
-		);
+		const result = this.pending.register(id, encoded.context, timeoutMs);
 		const isNamespaceSetup =
 			msg.type === "StoreSetNamespace" || msg.type === "PresenceSetNamespace";
 		if (!isNamespaceSetup && this.currentStatus !== "connected") {
@@ -910,6 +915,8 @@ export class ConnectionManager {
 		this.connectionGeneration++;
 		this.currentUserId = null;
 		this.stopLiveness();
+		this.attemptAbort?.abort();
+		this.attemptAbort = null;
 		if (this.reconnectTimer !== null) {
 			clearTimeout(this.reconnectTimer);
 			this.reconnectTimer = null;
@@ -1089,13 +1096,9 @@ export class ConnectionManager {
 		this.emit("statusChange", status, fullDetail);
 	}
 
-	private handleRawMessage(
-		data: ArrayBuffer | Uint8Array,
-		ws: WebSocket,
-		attempt: number,
-	): void {
+	private handleRawMessage(data: ArrayBuffer | Uint8Array): void {
 		this.processingPromise = this.processingPromise
-			.then(() => this.processInbound(data, ws, attempt))
+			.then(() => this.processInbound(data))
 			.catch((err) => {
 				if (this.options.debug) {
 					console.error("[SDK] Error processing inbound message:", err);
@@ -1103,21 +1106,12 @@ export class ConnectionManager {
 			});
 	}
 
-	private async processInbound(
-		data: ArrayBuffer | Uint8Array,
-		ws: WebSocket,
-		attempt: number,
-	): Promise<void> {
+	private async processInbound(data: ArrayBuffer | Uint8Array): Promise<void> {
 		const arr = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
 		try {
 			// A frame may carry one or more complete messages (the server
 			// concatenates per-connection deltas); dispatch each in order.
 			for (const msg of this.wire.decodeMulti(arr)) {
-				// Responses settle this attempt's own pending requests; pushes from
-				// an abandoned socket would corrupt the newer attempt's state.
-				if (!isCorrelatedResponse(msg) && !this.isCurrentSocket(ws, attempt)) {
-					continue;
-				}
 				const pending = this.dispatchInbound(msg);
 				if (pending) await pending;
 			}
