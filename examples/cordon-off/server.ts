@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
 import type { Duplex } from "node:stream";
-import { mintToken, registerActionHandlers } from "@zyncbase/backend";
+import {
+	mintToken,
+	registerActionHandlers,
+	serviceAuth,
+} from "@zyncbase/backend";
 import {
 	ActionError,
 	type BatchOperation,
@@ -445,15 +449,10 @@ try {
 
 const client = createClient<ZyncBaseSchema, ZyncBaseActions>({
 	url: runtime.databaseUrl,
-	auth: {
-		tokenProvider: async () =>
-			mintToken({
-				secret: runtime.jwtSecret,
-				sub: "service:simulation",
-				claims: { role: "simulation" },
-				ttlSeconds: 86_400,
-			}),
-	},
+	auth: serviceAuth({
+		secret: runtime.serviceSecret,
+		sub: "service:simulation",
+	}),
 	storeNamespace: NAMESPACE,
 	reconnect: false,
 });

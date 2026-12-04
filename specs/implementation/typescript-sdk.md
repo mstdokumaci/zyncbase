@@ -62,7 +62,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 
 | File | Responsibility |
 |------|----------------|
-| `src/mint.ts` | `mintToken`: HS256 JWT signing for the ticket exchange; requires a secret of at least 32 bytes. |
+| `src/mint.ts` | `mintToken` (user tokens for apps that issue their own) and `mintServiceToken`/`serviceAuth` (service tokens with the reserved `kid`): HS256 signing; secrets of at least 32 bytes; subject namespaces checked before signing. |
 | `src/worker.ts` | `createActionWorker` and `registerActionHandlers`: connect a worker and register typed handler maps. |
 | `src/worker-pool.ts` | Lazy per-namespace workers with cap, idle sweep, eviction guard, and stop-all. |
 | `src/conflict.ts` | `retryOnConflict` and `isConflict`: rerun a guarded read-decide-write step on `PRECONDITION_FAILED`. |

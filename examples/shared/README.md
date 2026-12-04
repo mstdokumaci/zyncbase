@@ -19,7 +19,7 @@ A typical app boot uses the launcher and backend packages:
 
 ```ts
 import { startZyncBase } from "zyncbase/dev";
-import { mintToken } from "@zyncbase/backend";
+import { mintToken, serviceAuth } from "@zyncbase/backend";
 
 const runtime = await startZyncBase({
   name: "quorum",
@@ -32,8 +32,17 @@ const runtime = await startZyncBase({
 
 The app starts its own HTTP server on `runtime.port`, serves its routes, and
 returns `runtime.external ? runtime.databaseUrl : databaseUrlFor(req,
-runtime.databasePort)` from the session endpoint. The JWT secret stays on the
-backend; use `mintToken({ secret: runtime.jwtSecret, ... })`.
+runtime.databasePort)` from the session endpoint. Both secrets stay on the
+backend: user tokens use `mintToken({ secret: runtime.jwtSecret, ... })`, and
+workers and compactors connect with `serviceAuth({ secret:
+runtime.serviceSecret, sub: "service:...", ... })`.
+
+None of the examples verify who a user is. Each `/session` endpoint hands out
+a token for an identity the browser claims (an email, a random device id, a
+random player). That is fine for a demo and wrong for production, where the
+token comes from your identity provider and ZyncBase verifies it through
+`authentication.jwt.jwksUrl`. Service tokens are the part that carries over
+unchanged.
 
 See the `zyncbase` launcher README for the shared environment contract
 (`PORT`, `HOST`, `ORIGINS`, `ZYNCBASE_*`, `TLS_*`).

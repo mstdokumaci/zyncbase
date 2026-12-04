@@ -481,6 +481,7 @@ pub const ZyncBaseServer = struct {
             const jc = try self.memory_strategy.generalAllocator().create(Jwks);
             errdefer self.memory_strategy.generalAllocator().destroy(jc);
             jc.* = try Jwks.init(self.io, self.memory_strategy.generalAllocator(), jwks_url);
+            errdefer jc.deinit();
             jwks_ptr = jc;
 
             // Fetch JWKS synchronously at startup. Server must have valid
@@ -488,7 +489,7 @@ pub const ZyncBaseServer = struct {
             try jc.loadJwks();
         }
         self.jwks = jwks_ptr;
-        const jwt_config: ?JwtValidationConfig = if (auth_cfg.jwt_secret != null or jwks_ptr != null)
+        const jwt_config: ?JwtValidationConfig = if (auth_cfg.jwt_secret != null or jwks_ptr != null or auth_cfg.service_secret != null)
             JwtValidationConfig{
                 .secret = auth_cfg.jwt_secret,
                 .algorithm = auth_cfg.jwt_algorithm,
@@ -496,6 +497,7 @@ pub const ZyncBaseServer = struct {
                 .audience = auth_cfg.jwt_audience,
                 .subject_claim = auth_cfg.jwt_subject_claim,
                 .jwks = jwks_ptr,
+                .service_secret = auth_cfg.service_secret,
             }
         else
             null;
@@ -561,7 +563,6 @@ pub const ZyncBaseServer = struct {
             auth_cfg.ticket_ttl_seconds,
             if (self.jwt_validator) |*jv| jv else null,
             auth_cfg.anonymous_enabled,
-            auth_cfg.anonymous_subject_prefix,
             self.event_loops[0].websocket_server.ssl,
             &auth_cfg.session.claims,
             &self.origin_policy,

@@ -378,6 +378,8 @@ fn resolveContextVarType(ctx_var: types.ContextVar, table: *const schema_types.T
                 return ValueType.scalar(.doc_id);
             } else if (std.mem.eql(u8, ctx_var.field, "externalId")) {
                 return ValueType.scalar(.text);
+            } else if (std.mem.eql(u8, ctx_var.field, "isService") or std.mem.eql(u8, ctx_var.field, "isAnonymous")) {
+                return ValueType.scalar(.boolean);
             } else return error.InvalidContextVariable;
         },
         .namespace => ValueType.scalar(.text),

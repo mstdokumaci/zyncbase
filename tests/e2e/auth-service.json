@@ -1,0 +1,23 @@
+{
+	"namespaces": [
+		{
+			"pattern": "*",
+			"storeFilter": true,
+			"presenceRead": true,
+			"presenceWrite": true,
+			"presenceSharedWrite": true
+		}
+	],
+	"store": [
+		{
+			"collection": "tasks",
+			"read": true,
+			"write": {
+				"and": [
+					{ "$session.isService": { "eq": true } },
+					{ "$session.externalId": { "eq": "service:e2e" } }
+				]
+			}
+		}
+	]
+}

@@ -259,7 +259,9 @@ fn checkVar(diag: ?*Diagnostics, var_ref: types.ContextVar, ctx: VarContext, sid
 }
 
 fn isSessionName(name: []const u8, claims: ?*const ClaimsMapping) bool {
-    if (std.mem.eql(u8, name, "userId") or std.mem.eql(u8, name, "externalId")) return true;
+    for ([_][]const u8{ "userId", "externalId", "isService", "isAnonymous" }) |builtin| {
+        if (std.mem.eql(u8, name, builtin)) return true;
+    }
     const mapping = claims orelse return false;
     var it = mapping.valueIterator();
     while (it.next()) |session_name| {

@@ -127,8 +127,8 @@ await client.presence.subscribe((users) => {
 // Client
 const result = await client.actions.call("checkout", { cart_id: "cart_1" });
 
-// Worker (a backend client with the 'register' grant; mint its JWT with
-// mintToken from @zyncbase/backend)
+// Worker (a backend client with the 'register' grant; connect it with
+// serviceAuth from @zyncbase/backend)
 await server.actions.handle("checkout", async (ctx, params) => {
 	await server.store.increment(["users", ctx.userId, "coins"], -100, {
 		if: { coins: { gte: 100 } },
