@@ -1677,7 +1677,7 @@ test "StoreService: conditional write on an unreadable row returns PermissionDen
         \\  ]
         \\}
     ;
-    const new_auth = try authorization_parse.initFromJson(allocator, auth_json, &app.schema);
+    const new_auth = try authorization_parse.initFromJson(allocator, auth_json, &app.schema, .{});
     app.auth_config.deinit();
     app.auth_config = new_auth;
 
@@ -1717,7 +1717,7 @@ test "StoreService: conditional write on an unreadable row returns PermissionDen
 }
 
 fn replaceAuthConfig(app: *helpers.AppTestContext, allocator: std.mem.Allocator, auth_json: []const u8) !void {
-    const new_auth = try authorization_parse.initFromJson(allocator, auth_json, &app.schema);
+    const new_auth = try authorization_parse.initFromJson(allocator, auth_json, &app.schema, .{});
     app.auth_config.deinit();
     app.auth_config = new_auth;
 }

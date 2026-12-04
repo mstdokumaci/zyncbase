@@ -47,7 +47,7 @@ const Fixture = struct {
         });
         errdefer self.ctx.deinit();
         self.auth_config = if (auth_json) |json|
-            try authorization_parse.initFromJson(allocator, json, &self.ctx.schema)
+            try authorization_parse.initFromJson(allocator, json, &self.ctx.schema, .{})
         else
             try authorization_test_helpers.permissiveTestConfig(allocator, &self.ctx.schema);
         self.service = StoreService.init(testing.io, allocator, &self.ctx.engine, &self.ctx.schema, &self.auth_config);

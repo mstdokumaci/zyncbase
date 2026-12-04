@@ -6,8 +6,8 @@ const std = @import("std");
 const canonical = @import("../schema/canonical.zig");
 const schema_parse = @import("../schema/parse.zig");
 const schema_types = @import("../schema/types.zig");
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 const Version = @import("../schema/version.zig").Version;
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
 
 const Allocator = std.mem.Allocator;
 const Schema = schema_types.Schema;
@@ -196,8 +196,16 @@ fn loadSnapshot(io: std.Io, allocator: Allocator, folder: std.Io.Dir, dir_path: 
     };
     defer allocator.free(text);
 
-    var schema = schema_parse.initFromJson(allocator, text) catch |err| {
-        diag.add("{s}/{s}/{s}: not a valid schema: {s}", .{ dir_path, id, file, @errorName(err) });
+    var schema_diag = Diagnostics.init(allocator);
+    defer schema_diag.deinit();
+    var schema = schema_parse.initFromJsonWithDiagnostics(allocator, text, &schema_diag) catch |err| {
+        if (schema_diag.items().len == 0) {
+            diag.add("{s}/{s}/{s}: not a valid schema: {s}", .{ dir_path, id, file, @errorName(err) });
+        }
+        for (schema_diag.items()) |line| {
+            const sep: []const u8 = if (line.len > 0 and line[0] == ':') "" else ": ";
+            diag.add("{s}/{s}/{s}{s}{s}", .{ dir_path, id, file, sep, line });
+        }
         return error.InvalidMigration;
     };
     errdefer schema.deinit();

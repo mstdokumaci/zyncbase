@@ -33,6 +33,7 @@ import { run as runPresenceStress } from "./test-presence-stress";
 import { run as runResponseLimit } from "./test-response-limit";
 import { run as runShutdown } from "./test-shutdown";
 import { run as runSorting } from "./test-sorting";
+import { run as runStartupErrors } from "./test-startup-errors";
 import { run as runStoreOnly } from "./test-store-only";
 import { run as runSync } from "./test-sync";
 import { run as runYjs } from "./test-yjs";
@@ -354,6 +355,11 @@ describe("ZyncBase E2E", () => {
 		});
 	});
 
+	test("startup errors name the file and the problem", async () => {
+		await runE2ETest("Startup errors", async (ctx) => {
+			await runStartupErrors(ctx);
+		});
+	});
 	test("schema migrations: refuse, scaffold, check, and apply at startup", async () => {
 		await runE2ETest("Schema migrations", async (ctx) => {
 			await runMigrations(ctx);

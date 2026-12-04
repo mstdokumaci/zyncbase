@@ -53,7 +53,7 @@ pub fn implicitConfig(allocator: Allocator, schema: *const schema_types.Schema) 
         .wildcard_store_index = 0,
     };
 
-    try parse.validateConfig(&config, schema);
+    try parse.validateConfig(&config, schema, .{});
     return config;
 }
 

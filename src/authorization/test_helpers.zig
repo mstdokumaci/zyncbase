@@ -15,7 +15,20 @@ const StoreRule = authorization_types.StoreRule;
 pub fn initTestConfig(allocator: std.mem.Allocator, json: []const u8) !AuthConfig {
     var schema = try makeAuthTestSchema(allocator);
     defer schema.deinit();
-    return authorization_parse.initFromJson(allocator, json, &schema);
+    var claims = try testClaims(allocator);
+    defer claims.deinit(allocator);
+    return authorization_parse.initFromJson(allocator, json, &schema, .{ .claims = &claims });
+}
+
+/// The claims mapping test configs assume, so rules may use these `$session` names.
+/// Keys and values are literals; `deinit` frees only the map.
+pub fn testClaims(allocator: std.mem.Allocator) !authorization_parse.ClaimsMapping {
+    var claims: authorization_parse.ClaimsMapping = .{};
+    errdefer claims.deinit(allocator);
+    for ([_][]const u8{ "role", "tenant_id", "org_id", "team" }) |name| {
+        try claims.put(allocator, name, name);
+    }
+    return claims;
 }
 
 pub fn implicitTestConfig(allocator: std.mem.Allocator) !AuthConfig {
@@ -70,7 +83,7 @@ pub fn permissiveTestConfig(allocator: std.mem.Allocator, schema: *const schema_
         .wildcard_store_index = 0,
     };
 
-    try authorization_parse.validateConfig(&config, schema);
+    try authorization_parse.validateConfig(&config, schema, .{});
     return config;
 }
 

@@ -7,7 +7,7 @@ Rule syntax, variables, and defaults live in [API Authorization](../api-design/a
 | File | Responsibility |
 |------|----------------|
 | `src/authorization/types.zig` | Defines AST nodes, variable tokens, operators, and rule configurations. |
-| `src/authorization/parse.zig` | Validates AST schema typing, operator validity, and path formats. |
+| `src/authorization/parse.zig` | Validates AST schema typing, operator validity, and path formats. `validateConfig` walks every condition and rejects variables that are unavailable in their property or cannot resolve against the schema, namespace captures, and the session claims mapping passed in `LoadOptions`. |
 | `src/authorization/doc_predicate.zig` | Lowers `$doc` comparisons into storage engine filters. |
 
 ## Important Types

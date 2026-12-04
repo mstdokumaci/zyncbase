@@ -7,7 +7,7 @@ const schema_helpers = @import("../schema/test_helpers.zig");
 const schema_types = @import("../schema/types.zig");
 const ddl = @import("../sql/ddl.zig");
 const catalog = @import("catalog.zig");
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const allocator = std.testing.allocator;
 

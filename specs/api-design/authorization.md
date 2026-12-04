@@ -22,7 +22,7 @@ If the `authorization` property is omitted from `zyncbase-config.json`, ZyncBase
 
 ### Namespace Rules
 
-Each entry in `namespaces` requires `pattern`, `storeFilter`, `presenceRead`, and `presenceWrite`. `presenceSharedWrite` is optional and defaults to the value of `presenceWrite`.
+Each entry in `namespaces` requires `pattern`, `storeFilter`, `presenceRead`, and `presenceWrite`. `presenceSharedWrite` is optional and defaults to the value of `presenceWrite`; it is required when `presenceWrite` uses `$value`.
 
 | Property | Type | Purpose |
 |---|---|---|
@@ -34,7 +34,7 @@ Each entry in `namespaces` requires `pattern`, `storeFilter`, `presenceRead`, an
 
 Namespace rules are checked in array order. The first matching pattern applies. A pattern must match the namespace's full segment count.
 
-Each namespace segment must be non-empty. A capture consumes one non-empty segment; the text inside braces becomes the `$namespace` field name.
+Each namespace segment must be non-empty. A capture consumes one non-empty segment; the text inside braces becomes the `$namespace` field name. Capture names must be non-empty and unique within a pattern.
 
 ### Store Rules
 
@@ -59,7 +59,7 @@ Each entry in `actions` requires all three properties:
 | `invoke` | condition | Controls client calls. `$value` contains the action parameters. |
 | `register` | condition | Controls worker registration. |
 
-An exact action rule takes precedence over `"*"`. Define at most one wildcard rule. Grant `register` only to trusted backend identities because a registered worker receives action parameters and replies on the action's behalf.
+An exact action rule takes precedence over `"*"`. Define at most one wildcard rule. Each named action must exist in `schema.json`. Grant `register` only to trusted backend identities because a registered worker receives action parameters and replies on the action's behalf.
 
 ## Condition Grammar
 
@@ -81,7 +81,7 @@ BinaryOperator = eq | ne | gt | gte | lt | lte | in | notIn
 Operand = string | number | boolean | [same-type scalar, ...]
 ```
 
-Every condition object has exactly one key. A comparison object also has exactly one operator. Logical groups may contain zero or more conditions; an empty `and` allows, and an empty `or` denies.
+Every condition object has exactly one key. A comparison object also has exactly one operator. A logical group must contain at least one condition; an empty `and` or `or` is rejected. Use `true` or `false` for a constant result.
 
 Binary comparisons use a nested operator object:
 
@@ -117,6 +117,16 @@ Binary comparisons use a nested operator object:
 | `store.write` | `$session`, `$namespace`, `$path.table`, `$value`, `$doc` |
 | `actions.invoke` | `$session`, `$namespace`, `$value` |
 | `actions.register` | `$session`, `$namespace` |
+
+A variable must name something that can resolve:
+
+- `$session.<name>` is `userId`, `externalId`, or a name mapped in `authentication.session.claims`.
+- `$namespace.<name>` is a capture in the rule's own pattern for namespace rules, or in any pattern for store and action rules.
+- `$path` has only `table`.
+- `$value.<path>` is a field of the rule's payload: collection fields for `store.write`, user presence fields for `presenceWrite`, shared presence fields for `presenceSharedWrite`, and parameters for `actions.invoke`.
+- `$doc.<path>` is a field of the collection and appears only on the left of a comparison.
+
+A wildcard rule must satisfy these for every collection or action. Startup fails on a rule that breaks them or uses a variable outside its property's row.
 
 `$value` is not available for removals or increments. A store write rule that uses `$value` rejects increments because the result is not known when the rule is checked. Use the field's `minimum`, `maximum`, or a write precondition for increment limits; see [Schema](./schema.md) and [Store API](./store-api.md).
 

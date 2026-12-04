@@ -1,7 +1,7 @@
 const std = @import("std");
 
 const source = @import("source.zig");
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const allocator = std.testing.allocator;
 

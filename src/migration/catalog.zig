@@ -9,7 +9,7 @@ const schema_system = @import("../schema/system.zig");
 const schema_types = @import("../schema/types.zig");
 const sql_buf = @import("../sql/buf.zig");
 const ddl = @import("../sql/ddl.zig");
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const Allocator = std.mem.Allocator;
 const Table = schema_types.Table;

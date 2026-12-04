@@ -232,12 +232,18 @@ jobs:
             npm dist-tag add "zyncbase@$version" latest
           fi
 
+          # dist-tag changes are applied asynchronously ("may take a few
+          # minutes"), so poll instead of asserting on the first read.
           check_tag=latest
           if [[ "$version" == *-* ]]; then check_tag=next; fi
           for pkg in @zyncbase/client @zyncbase/backend zyncbase; do
-            actual=$(npm view "$pkg" "dist-tags.$check_tag")
-            if [[ "$actual" != "$version" ]]; then
-              echo "$pkg $check_tag=$actual, expected $version"
-              exit 1
-            fi
+            for attempt in {1..12}; do
+              actual=$(npm view "$pkg" "dist-tags.$check_tag" 2>/dev/null || true)
+              if [[ "$actual" == "$version" ]]; then break; fi
+              if [[ "$attempt" == 12 ]]; then
+                echo "$pkg $check_tag=$actual, expected $version"
+                exit 1
+              fi
+              sleep 15
+            done
           done

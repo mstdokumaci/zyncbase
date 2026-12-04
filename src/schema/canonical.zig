@@ -19,7 +19,7 @@ pub const Hash = [hash_text_len]u8;
 /// preserved; only whitespace and number/string spelling are normalized.
 /// Caller owns the result.
 pub fn minify(allocator: Allocator, json_text: []const u8) ![]u8 {
-    var parsed = try json_read.parseValue(allocator, json_text);
+    var parsed = try json_read.parseValue(allocator, json_text, null);
     defer parsed.deinit();
     return std.json.Stringify.valueAlloc(allocator, parsed.value, .{});
 }
@@ -27,7 +27,7 @@ pub fn minify(allocator: Allocator, json_text: []const u8) ![]u8 {
 /// Pretty-prints `json_text` with tab indentation (the repository's Biome
 /// style) for generated migration files. Caller owns the result.
 pub fn pretty(allocator: Allocator, json_text: []const u8) ![]u8 {
-    var parsed = try json_read.parseValue(allocator, json_text);
+    var parsed = try json_read.parseValue(allocator, json_text, null);
     defer parsed.deinit();
     const text = try std.json.Stringify.valueAlloc(allocator, parsed.value, .{ .whitespace = .indent_tab });
     defer allocator.free(text);

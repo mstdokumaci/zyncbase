@@ -41,7 +41,9 @@ test "authorizeActionInvoke evaluates $value against params" {
         \\ "store":[],
         \\ "actions":[{"action":"checkout","invoke":{"$value.amount":{"lte":100}},"register":{"$session.role":{"eq":"worker"}}}]}
     ;
-    var config = try authorization_parse.initFromJson(allocator, json, &schema);
+    var claims = try auth_helpers.testClaims(allocator);
+    defer claims.deinit(allocator);
+    var config = try authorization_parse.initFromJson(allocator, json, &schema, .{ .claims = &claims });
     defer config.deinit();
 
     const checkout = schema.action("checkout") orelse return error.TestExpectedValue;
@@ -74,7 +76,7 @@ test "authorizeActionInvoke denies a $value comparison on a missing or null para
         \\ "store":[],
         \\ "actions":[{"action":"checkout","invoke":{"$value.amount":{"lte":100}},"register":false}]}
     ;
-    var config = try authorization_parse.initFromJson(allocator, json, &schema);
+    var config = try authorization_parse.initFromJson(allocator, json, &schema, .{});
     defer config.deinit();
 
     const checkout = schema.action("checkout") orelse return error.TestExpectedValue;
@@ -103,7 +105,9 @@ test "authorizeActionRegister evaluates $session claims and wildcard fallback" {
         \\   {"action":"*","invoke":false,"register":false}
         \\ ]}
     ;
-    var config = try authorization_parse.initFromJson(allocator, json, &schema);
+    var claims = try auth_helpers.testClaims(allocator);
+    defer claims.deinit(allocator);
+    var config = try authorization_parse.initFromJson(allocator, json, &schema, .{ .claims = &claims });
     defer config.deinit();
 
     const checkout = schema.action("checkout") orelse return error.TestExpectedValue;
@@ -160,20 +164,20 @@ test "authorization parse: rejects malformed action rules" {
 
     try buf.appendSlice(allocator, base);
     try buf.appendSlice(allocator, "\"actions\":5}");
-    try testing.expectError(error.InvalidAuthConfig, authorization_parse.initFromJson(allocator, buf.items, &schema));
+    try testing.expectError(error.InvalidAuthConfig, authorization_parse.initFromJson(allocator, buf.items, &schema, .{}));
 
     buf.clearRetainingCapacity();
     try buf.appendSlice(allocator, base);
     try buf.appendSlice(allocator, "\"actions\":[5]}");
-    try testing.expectError(error.InvalidActionRule, authorization_parse.initFromJson(allocator, buf.items, &schema));
+    try testing.expectError(error.InvalidActionRule, authorization_parse.initFromJson(allocator, buf.items, &schema, .{}));
 
     buf.clearRetainingCapacity();
     try buf.appendSlice(allocator, base);
     try buf.appendSlice(allocator, "\"actions\":[{\"action\":\"a\",\"invoke\":true}]}");
-    try testing.expectError(error.InvalidActionRule, authorization_parse.initFromJson(allocator, buf.items, &schema));
+    try testing.expectError(error.InvalidActionRule, authorization_parse.initFromJson(allocator, buf.items, &schema, .{}));
 
     buf.clearRetainingCapacity();
     try buf.appendSlice(allocator, base);
     try buf.appendSlice(allocator, "\"actions\":[{\"action\":\"a\",\"invoke\":true,\"register\":true,\"extra\":1}]}");
-    try testing.expectError(error.UnknownAuthKey, authorization_parse.initFromJson(allocator, buf.items, &schema));
+    try testing.expectError(error.UnknownAuthKey, authorization_parse.initFromJson(allocator, buf.items, &schema, .{}));
 }

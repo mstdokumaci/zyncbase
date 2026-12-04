@@ -11,7 +11,7 @@ const std = @import("std");
 
 const sqlite = @import("sqlite");
 
-const Diagnostics = @import("diagnostics.zig").Diagnostics;
+const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 
 const Allocator = std.mem.Allocator;
 const c = sqlite.c;

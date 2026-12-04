@@ -23,7 +23,7 @@ The implementation owns DDL generation and executes developer SQL during startup
 | `src/migration/sql_runner.zig` | Splits, pre-checks and runs `migration.sql` under the authorizer; records the set of written tables. |
 | `src/migration/functions.zig` | `zync_*` helper SQL functions for migration connections. |
 | `src/migration/validate.zig` | Row validation against the target schema. |
-| `src/migration/diagnostics.zig` | Owned, line-oriented diagnostics for startup and CLI reporting. |
+| `src/diagnostics.zig` | Owned, line-oriented diagnostics for startup and CLI reporting; shared with config, schema, and authorization loading. |
 | `src/migration/startup.zig` | Public entry point used by the server, `migrate apply`, and test helpers. Builds the run (history checks, bridge, migration and final steps, version rules) and executes it. |
 | `src/migration/scaffold.zig` | Generates `migration.sql` scaffolds from a diff. |
 | `src/migration/cli.zig` | `migrate status`, `new`, `check` and `apply`. |

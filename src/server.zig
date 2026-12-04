@@ -28,9 +28,9 @@ const Config = @import("config/state.zig").Config;
 const SendQueueType = @import("connection/send_queue.zig").SendQueue;
 const WakeRegistry = @import("connection/wake_registry.zig").WakeRegistry;
 const DataLock = @import("data_lock.zig").DataLock;
+const Diagnostics = @import("diagnostics.zig").Diagnostics;
 const MemoryStrategy = @import("memory/strategy.zig").MemoryStrategy;
 const MessageHandler = @import("message_handler.zig").MessageHandler;
-const Diagnostics = @import("migration/diagnostics.zig").Diagnostics;
 const ServerMetrics = @import("observability/metrics.zig").ServerMetrics;
 const PresenceManager = @import("presence/manager.zig").PresenceManager;
 const PresenceService = @import("presence/service.zig").PresenceService;
@@ -578,13 +578,8 @@ pub const ZyncBaseServer = struct {
         const allocator = self.memory_strategy.generalAllocator();
         var environ = try self.environ.createMap(allocator);
         defer environ.deinit();
-        return ConfigLoader.load(self.io, &environ, allocator, path) catch |err| switch (err) {
-            error.FileNotFound => {
-                std.log.warn("Failed to load config from {s}, using defaults: {}", .{ path, err });
-                return ConfigLoader.loadDefaults(allocator);
-            },
-            else => return err,
-        };
+        // A missing file already yields the defaults; other failures are logged with the path.
+        return ConfigLoader.load(self.io, &environ, allocator, path);
     }
 
     fn loadSchema(self: *ZyncBaseServer, config: *const Config) !void {
@@ -595,25 +590,33 @@ pub const ZyncBaseServer = struct {
     }
 
     fn loadAuthConfig(self: *ZyncBaseServer, config: *const Config) !void {
-        if (config.authorization_file) |file| {
-            const auth_json = std.Io.Dir.cwd().readFileAlloc(
-                self.io,
-                file,
-                self.memory_strategy.generalAllocator(),
-                .limited(1 * 1024 * 1024),
-            ) catch |err| {
-                if (err == error.FileNotFound) {
-                    std.log.info("Auth file '{s}' not found, using implicit defaults", .{file});
-                    self.auth_config = try authorization_defaults.implicitConfig(self.memory_strategy.generalAllocator(), &self.schema);
-                    return;
-                }
-                return err;
-            };
-            defer self.memory_strategy.generalAllocator().free(auth_json);
-            self.auth_config = try authorization_parse.initFromJson(self.memory_strategy.generalAllocator(), auth_json, &self.schema);
-        } else {
-            self.auth_config = try authorization_defaults.implicitConfig(self.memory_strategy.generalAllocator(), &self.schema);
-        }
+        const gpa = self.memory_strategy.generalAllocator();
+        const file = config.authorization_file orelse {
+            self.auth_config = try authorization_defaults.implicitConfig(gpa, &self.schema);
+            return;
+        };
+        var diag = Diagnostics.init(gpa);
+        defer diag.deinit();
+        self.auth_config = parseAuthFile(self.io, gpa, file, &self.schema, &config.authentication.session.claims, &diag) catch |err| {
+            diag.logFor(file, err);
+            return err;
+        };
+    }
+
+    fn parseAuthFile(
+        io: std.Io,
+        gpa: std.mem.Allocator,
+        file: []const u8,
+        schema: *const Schema,
+        claims: *const authorization_parse.ClaimsMapping,
+        diag: *Diagnostics,
+    ) !authorization_types.AuthConfig {
+        const auth_json = std.Io.Dir.cwd().readFileAlloc(io, file, gpa, .limited(1 * 1024 * 1024)) catch |err| {
+            diag.add("cannot read the file ({s})", .{@errorName(err)});
+            return err;
+        };
+        defer gpa.free(auth_json);
+        return authorization_parse.initFromJson(gpa, auth_json, schema, .{ .claims = claims, .diag = diag });
     }
 
     fn runMigrationsAndStartEngine(self: *ZyncBaseServer) !void {

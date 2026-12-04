@@ -418,7 +418,7 @@ pub const JwtValidator = struct {
         try verifyTokenSignature(self.config, decoded);
         try validateStandardClaims(self.io, self.config, decoded.payload);
 
-        const sub = (try json_read.getString(decoded.payload.object, self.config.subject_claim)) orelse return error.SubjectClaimMissing;
+        const sub = (try json_read.getString(null, decoded.payload.object, self.config.subject_claim)) orelse return error.SubjectClaimMissing;
         var claims = try extractClaimsFromPayload(allocator, decoded.payload, claims_mapping);
         errdefer {
             var it = claims.iterator();
@@ -561,7 +561,7 @@ fn validateStandardClaims(io: std.Io, config: JwtValidationConfig, payload: std.
     }
 
     if (config.issuer) |expected_iss| {
-        const iss = (try json_read.getString(payload.object, "iss")) orelse return error.IssuerMismatch;
+        const iss = (try json_read.getString(null, payload.object, "iss")) orelse return error.IssuerMismatch;
         if (!std.mem.eql(u8, iss, expected_iss)) return error.IssuerMismatch;
     }
 

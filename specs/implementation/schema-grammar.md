@@ -7,7 +7,7 @@ Public schema syntax and validation rules live in [API Schema](../api-design/sch
 | File | Responsibility |
 |------|----------------|
 | `src/schema/types.zig` | Defines table, field, array, index, and validation structure models. |
-| `src/schema/parse.zig` | Deserializes `schema.json`, validates naming rules, and performs dependency validation. |
+| `src/schema/parse.zig` | Deserializes `schema.json`, validates naming rules, and performs dependency validation. Errors follow [Configuration Grammar](./config-grammar.md#error-reporting) and print flattened names in dotted form. |
 | `src/schema/canonical.zig` | Whitespace-free schema JSON with source key order and its SHA-256 identity hash, stored as the applied schema snapshot. |
 | `src/schema/version.zig` | Strict `X.Y.Z` schema version parsing and ordering. |
 | `src/schema/diff.zig` | Logical diff and change classification between two schemas. See [Schema Migrations](./schema-migrations.md). |
