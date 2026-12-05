@@ -618,11 +618,13 @@ export class ConnectionManager {
 		this.presenceScopeReady = false;
 		this.presenceScopeGen++;
 		this.connectionGeneration++;
+		const attempt = this.connectionGeneration;
 		this.stopLiveness();
 		this.setStatus("connecting");
+		// A statusChange handler may have disconnected or restarted.
+		if (this.isStale(attempt)) throw cancelledAttempt();
 		this.processingPromise = Promise.resolve();
 		this.resetSchemaSyncPromise();
-		const attempt = this.connectionGeneration;
 
 		const ticket = await this.acquireTicket(serverUrl, attempt);
 		// A microtask between the ticket check and this continuation may have

@@ -812,6 +812,54 @@ describe("ZyncBaseClient", () => {
 		}
 	});
 
+	test("restarting from a connecting status callback starts one attempt", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		let tickets = 0;
+		installMockFetchTicket({
+			onRequest: () => {
+				tickets++;
+			},
+		});
+		const client = createClient(defaultOptions);
+		let replacement: Promise<void> | null = null;
+		let restarted = false;
+		client.on("statusChange", (status) => {
+			if (status !== "connecting" || restarted) return;
+			restarted = true;
+			client.disconnect();
+			replacement = client.connect();
+			replacement.catch(() => {});
+		});
+
+		try {
+			const initial = client.connect();
+			initial.catch(() => {});
+			await waitFor(() => sockets.length >= 1);
+			expect(sockets).toHaveLength(1);
+			expect(tickets).toBe(1);
+
+			const socket = sockets[0] as MockWebSocket;
+			socket.triggerOpen();
+			await handshakeNamespaces(socket);
+			triggerSchemaSync(socket);
+			if (replacement === null) throw new Error("restart did not start");
+			await replacement;
+			expect(client.status).toBe("connected");
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
 	test("a throwing synced handler does not prevent connect", async () => {
 		installMockWebSocket();
 		const originalError = console.error;
@@ -1457,6 +1505,11 @@ describe("ZyncBaseClient", () => {
 
 		// The fresh snapshot says the document is gone; A2 must not resurrect it.
 		expect(values.at(-1)).toBeNull();
+		expect(
+			values.some(
+				(value) => (value as { name?: JsonValue } | null)?.name === "A2",
+			),
+		).toBe(false);
 		await handle.unlisten();
 		client.disconnect();
 		restoreWebSocket();

@@ -172,6 +172,7 @@ Every deferred continuation carries an owner and is inert when that owner is sta
 
 | Work | Owner | Cancel / guard |
 |---|---|---|
+| Connect setup before ticket | attempt id | stale check after `connecting` callbacks |
 | Ticket fetch and its continuation | attempt id | `isStale(attempt)` before use |
 | Socket open/handshake/error/close | socket + attempt id | current-socket check; handlers cleared on disconnect |
 | Inbound frame dispatch | connection generation at frame start | stops before the next message after a replacement |
