@@ -27,7 +27,7 @@ The launch command builds the SDK and a ReleaseFast ZyncBase executable, then st
 bun run demo:game:dev
 ```
 
-Stop with Ctrl+C. Territory is stored in `data/cordon-off/`; generated history and assets live in `examples/cordon-off/dist/history/`. The world resets on its own every round; to force a fresh world at the next start, run `bun run demo:game:dev --reset`. The reset removes game chunks and countries and starts a fresh round. It does not touch other ZyncBase data directories or the history archive. Schema 0.8.1 changes the country-chunk RLE encoding, so a data directory written by an earlier version must be discarded (or started once with `--reset`) before 0.8.1 can run. A data directory written by a ZyncBase build from before schema migrations is refused at startup with `UnrecognizedDatabase`; discard its database once with `zig-out/bin/zyncbase reset --yes --data-dir data/cordon-off`, then start with `--reset` for a fresh round.
+Stop with Ctrl+C. Territory is stored in `examples/cordon-off/data/`; generated history and assets live in `examples/cordon-off/dist/history/`. The world resets on its own every round; to force a fresh world at the next start, run `bun run demo:game:dev --reset`. The reset removes game chunks and countries and starts a fresh round. It does not touch other ZyncBase data directories or the history archive. Schema 0.8.1 changes the country-chunk RLE encoding, so a data directory written by an earlier version must be discarded (or started once with `--reset`) before 0.8.1 can run. A data directory written by a ZyncBase build from before schema migrations is refused at startup with `UnrecognizedDatabase`; discard its database once with `zig-out/bin/zyncbase reset --yes --data-dir examples/cordon-off/data`, then start with `--reset` for a fresh round.
 
 ## Cloudflare and VPS
 
@@ -41,9 +41,9 @@ Build an uploadable browser directory with `bun run demo:game:build`. Its output
 | `HOST` | `127.0.0.1` | Bind address for both VM listeners. Use `::` for IPv6 deployment. |
 | `PORT` | `8081` | Bun login/health port. Deployment example: `8444`. |
 | `ZYNCBASE_PORT` | `3001` | ZyncBase ticket/WebSocket port. Deployment example: `8443`. |
-| `TLS_CERT`, `TLS_KEY` | Unset | PEM certificate and key for both listeners. Set both to enable TLS. |
+| `TLS_CERT`, `TLS_KEY` | Unset | PEM certificate and key for both listeners. `TLS_CERT` selects `zyncbase-config.tls.json`; set both. |
 | `NODE_EXTRA_CA_CERTS` | Unset | CA PEM trusted by the simulation's HTTPS/WSS client. |
-| `ZYNCBASE_DATA_DIR` | `<repo>/data/cordon-off` | Persistent game data. Run one simulation against a data directory. |
+| `ZYNCBASE_DATA_DIR` | `examples/cordon-off/data` | Persistent game data. Run one simulation against a data directory. |
 | `ZYNCBASE_SERVER_BIN` | `<repo>/zig-out/bin/zyncbase` | Prebuilt ZyncBase executable. |
 | `GAME_ROUND_MS` | `3600000` | Round boundary period; the default aligns with the top of each UTC hour. |
 | `GAME_IDLE_WIPE_MS` | `600000` | Restart a quiet world after this long with no players; `0` disables. |
@@ -52,8 +52,11 @@ Build an uploadable browser directory with `bun run demo:game:build`. Its output
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Unset | Set both to deploy changed assets at boot (see below). |
 | `DEV_PORT` | `8080` | Development router port, used only by `demo:game:dev`. |
 
-The common variables (`ORIGINS`, `HOST`, `PORT`, `ZYNCBASE_*`, `TLS_*`) use the
-same contract as the other examples; see [the shared README](../shared/README.md).
+ZyncBase runs [`zyncbase-config.json`](./zyncbase-config.json), or
+[`zyncbase-config.tls.json`](./zyncbase-config.tls.json) when `TLS_CERT` is
+set: an unset placeholder stays literal, so one file cannot make TLS optional.
+The common variables (`ORIGINS`, `HOST`, `PORT`, `ZYNCBASE_*`) use the same
+contract as the other examples; see [the shared README](../shared/README.md).
 With TLS, the simulation connects to the hostname from `ORIGINS` on
 `ZYNCBASE_PORT`. Map that hostname to `::1` in the VM's `/etc/hosts` so simulation
 traffic stays local while certificate verification stays enabled. Without TLS it

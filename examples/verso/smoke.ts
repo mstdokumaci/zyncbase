@@ -61,8 +61,7 @@ const localOrigin = `http://localhost:${appPort}`;
 const secondOrigin = `http://second-origin.test:${appPort}`;
 const server = await startVersoServer({
 	port: appPort,
-	databasePort: 0,
-	ephemeral: true,
+	overrides: { databasePort: 0, ephemeral: true },
 	env: false,
 	origins: [localOrigin, secondOrigin],
 	quiet: true,

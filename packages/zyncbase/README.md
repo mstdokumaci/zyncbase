@@ -23,25 +23,53 @@ bunx zyncbase@latest --help
 
 ## Development command
 
-`zyncbase dev` starts a local ZyncBase, waits for readiness, injects the
-environment below into an app command, and stops both on exit:
+`zyncbase dev` runs your `zyncbase-config.json`, the same file production runs
+with `zyncbase --config`, waits for readiness, starts your commands, and stops
+everything on exit:
 
 ```sh
-zyncbase dev --schema ./schema.json --authorization ./authorization.json -- bun run server.ts
+zyncbase dev --config zyncbase-config.json --run "bun run server.ts" --run "bun run worker.ts"
 ```
 
-The app command can also start ZyncBase itself through `zyncbase/dev`; if
-`ZYNCBASE_URL` is set, `startZyncBase` connects to that server instead of
-spawning another one.
+| Flag | Purpose |
+| --- | --- |
+| `--config <file>` | Config to run. Relative paths inside it resolve against its directory. |
+| `--reset` | Delete the config's data directory first. |
+| `--ephemeral` | Use a temporary data directory, deleted on exit. |
+| `--db-port <port>` | Override `server.port`; `0` picks a free port. |
+| `--host <host>` | Bind address for ZyncBase and the app. `0.0.0.0` adds LAN origins and prints the LAN URL. |
+| `--run <command>` | Shell command started once ZyncBase is ready. Repeat it for an app, a worker, a static server. The first command to exit stops the rest. |
+
+The launcher changes only these things in the config, and prints each one at
+startup: the data directory (`--ephemeral`, `--reset`), the port and host,
+`security.allowLocalhost: true`, the app origins added to
+`security.allowedOrigins`, and a random value for every unset
+`${ZYNCBASE_*}` placeholder in a secret field. Placeholders stay in the file
+for the server to resolve; the generated values reach the server and every
+`--run` command through the environment:
+
+```json
+{
+	"schema": "./schema.json",
+	"authentication": {
+		"jwt": { "secret": "${ZYNCBASE_JWT_SECRET}" },
+		"service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" }
+	}
+}
+```
+
+In production, set those variables and run `zyncbase --config
+zyncbase-config.json` from the config's directory.
+
+An app can also start ZyncBase itself through `zyncbase/dev`. When
+`ZYNCBASE_URL` is set, as it is for `--run` commands, `startZyncBase`
+connects to that server instead of spawning another one, and reads the same
+secrets from the config's placeholders.
 
 ```ts
 import { startZyncBase } from "zyncbase/dev";
 
-const runtime = await startZyncBase({
-	name: "my-app",
-	schema: "./schema.json",
-	authorization: "./authorization.json",
-});
+const runtime = await startZyncBase({ config: "./zyncbase-config.json" });
 
 // Stopped newest first, then the database. Return a promise when the
 // resource closes asynchronously; shutdown awaits it.
@@ -64,47 +92,47 @@ For tests, ask for a throwaway runtime:
 
 ```ts
 const runtime = await startZyncBase({
-	schema: "./schema.json",
-	databasePort: 0,  // the server picks a free port; read runtime.databasePort
-	ephemeral: true,  // temporary data dir, deleted on stop()
-	env: false,       // ignore PORT, ZYNCBASE_*, TLS_* from the shell
+	config: "./zyncbase-config.json",
+	overrides: {
+		databasePort: 0, // the server picks a free port; read runtime.databasePort
+		ephemeral: true, // temporary data dir, deleted on stop()
+	},
+	env: false, // ignore PORT, HOST, ORIGINS, ZYNCBASE_* from the shell
 });
 ```
 
 `startZyncBase` returns `host`, `port`, `origins`, `dataDir`, `databaseHost`,
 `databasePort`, `databaseUrl`, `jwtSecret`, `serviceSecret`, `tls`, `config`,
-`external`, `exited`, `onStop`, `stop`, and `stopOnSignals`. `jwtSecret` signs development user tokens with
-`mintToken`; `serviceSecret` signs tokens for your own backend processes with
-`serviceAuth` from `@zyncbase/backend`.
-
-The generated secrets are only valid for a server that `startZyncBase` spawns.
-When `ZYNCBASE_URL` is set, pass the external server's secrets through
-`ZYNCBASE_JWT_SECRET` and `ZYNCBASE_SERVICE_SECRET` (or the matching options)
-before minting tokens; otherwise the returned random values will not be
-accepted.
+`external`, `exited`, `onStop`, `stop`, and `stopOnSignals`. `jwtSecret` and
+`serviceSecret` are the config's secrets with placeholders resolved (undefined
+when the config has none): `jwtSecret` signs development user tokens with
+`mintToken`, and `serviceSecret` signs tokens for your own backend processes
+with `serviceAuth` from `@zyncbase/backend`. `tls` is the config's
+`server.tls`, for an app listener that reuses the certificate.
 
 ### Development environment
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PORT` | `8080` | App HTTP listener injected into the app command. |
-| `HOST` | `127.0.0.1` | Bind address for the app and ZyncBase. |
-| `ORIGINS` | `http://localhost:$PORT` | Exact browser origins, comma-separated. |
-| `ZYNCBASE_PORT` | `3001` | ZyncBase listener. `0` picks a free port. |
-| `ZYNCBASE_HOST` | `$HOST` | ZyncBase bind address. |
-| `ZYNCBASE_DATA_DIR` | `data/<name>` | Persistent ZyncBase data. |
+| `PORT` | `8080` | App HTTP listener, passed to `--run` commands. |
+| `HOST` | config `server.host` | Bind address override for ZyncBase and the app (app default `127.0.0.1`). |
+| `ORIGINS` | `http://localhost:$PORT` | The app's browser origins, comma-separated; added to the config's `allowedOrigins`. |
+| `ZYNCBASE_PORT` | config `server.port` | ZyncBase port override. `0` picks a free port. |
+| `ZYNCBASE_DATA_DIR` | config `dataDir` | Data directory override. |
 | `ZYNCBASE_SERVER_BIN` | `zig-out/bin/zyncbase` or `zyncbase` in `PATH` | ZyncBase executable. |
-| `ZYNCBASE_JWT_SECRET` | random per start | Stable JWT signing secret when set. At least 32 bytes. |
-| `ZYNCBASE_SERVICE_SECRET` | random per start | Stable service token secret when set. At least 32 bytes. |
 | `ZYNCBASE_URL` | unset | Connect to an external ZyncBase instead of spawning one. |
-| `ZYNCBASE_QUIET` | unset | `1` silences the child process. |
-| `TLS_CERT`, `TLS_KEY` | unset | Enable TLS for both listeners. Set both. |
+| `ZYNCBASE_QUIET` | unset | `1` silences the server and the override report. |
+| `ZYNCBASE_*` secrets | random per start | Values for the config's `${ZYNCBASE_*}` secret placeholders; set them for stable secrets. |
 
-For LAN access, bind both listeners:
+For LAN access, bind to every interface. The LAN origins join the app's
+origins, and with them the config's `allowedOrigins`:
 
 ```sh
-HOST=0.0.0.0 ORIGINS="http://localhost:8080,http://192.168.1.20:8080" zyncbase dev --schema ./schema.json -- bun run server.ts
+zyncbase dev --config zyncbase-config.json --host 0.0.0.0 --run "bun run server.ts"
 ```
+
+See the [launcher spec](https://github.com/mstdokumaci/zyncbase/blob/main/specs/implementation/launcher.md)
+for the full contract.
 
 ## Environment
 

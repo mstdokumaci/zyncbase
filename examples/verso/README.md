@@ -14,25 +14,23 @@ bun run test:verso
 To open the demo from another machine on your network:
 
 ```sh
-LAN_IP=$(ipconfig getifaddr en0)   # your LAN address; `ip -4 addr` on Linux
-HOST=0.0.0.0 \
-ORIGINS="http://localhost:8080,http://$LAN_IP:8080" \
-  bun run demo:verso:dev
+HOST=0.0.0.0 bun run demo:verso:dev
 ```
 
-`HOST` is the bind address for both the app server and ZyncBase; it defaults
-to `127.0.0.1`, so nothing is exposed unless you ask. `ORIGINS` is an
-exact-match, comma-separated allowlist. The app server enforces exactly that
-list. ZyncBase also uses it for `allowedOrigins`, but its default
-`allowLocalhost` additionally accepts `localhost`, `127.0.0.1`, and `[::1]`
-origins on any port, even when they are absent from `ORIGINS`. The two
-listeners therefore enforce slightly different browser-origin policies. Two
-ports are exposed: the app on `8080` and ZyncBase on `3001`, so open
-`http://$LAN_IP:8080` and allow both through the firewall. Identity is claimed,
-so anyone who can reach the URL can edit every page.
+`HOST` is the bind address for both the app server and ZyncBase; without it
+ZyncBase binds the `127.0.0.1` from `zyncbase-config.json`, so nothing is
+exposed unless you ask. A wildcard host adds `http://<LAN address>:8080` for
+each network interface to the app's origins, which ZyncBase also adds to its
+`allowedOrigins`. The app server enforces exactly its origin list. ZyncBase
+also allows `localhost`, `127.0.0.1`, and `[::1]` origins on any port in
+development, so the two listeners enforce slightly different browser-origin
+policies. Two ports are exposed: the app on `8080` and ZyncBase on `3001`, so
+open `http://<LAN address>:8080` and allow both through the firewall. Identity
+is claimed, so anyone who can reach the URL can edit every page.
 
-Runtime settings use the shared `PORT`, `HOST`, `ORIGINS`, and `ZYNCBASE_*`
-variables; see [the shared README](../shared/README.md).
+ZyncBase runs [`zyncbase-config.json`](./zyncbase-config.json); data lives in
+`examples/verso/data/`. Runtime settings use the shared `PORT`, `HOST`,
+`ORIGINS`, and `ZYNCBASE_*` variables; see [the shared README](../shared/README.md).
 
 The demo uses one workspace (`verso:main`) and one claimed identity per browser
 tab: open a second window, enter a different email, and you are a second person

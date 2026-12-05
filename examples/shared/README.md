@@ -22,16 +22,15 @@ import { startZyncBase } from "zyncbase/dev";
 import { mintToken, serviceAuth } from "@zyncbase/backend";
 
 const runtime = await startZyncBase({
-  name: "quorum",
-  schema: join(import.meta.dir, "schema.json"),
-  authorization: join(import.meta.dir, "authorization.json"),
-  claims: { role: "role", room: "room", sub: "external" },
-  security: { maxConnections: 2048, maxMessagesPerSecond: 2000 },
+  config: join(import.meta.dir, "zyncbase-config.json"),
 });
 ```
 
-The app starts its own HTTP server on `runtime.port`, serves its routes, and
-returns `runtime.external ? runtime.databaseUrl : databaseUrlFor(req,
+Each example's `zyncbase-config.json` holds its schema, authorization, claims
+and limits, with `${ZYNCBASE_JWT_SECRET}` and `${ZYNCBASE_SERVICE_SECRET}`
+placeholders that the launcher fills in development. The app starts its own
+HTTP server on `runtime.port`, serves its routes, and returns
+`runtime.external ? runtime.databaseUrl : databaseUrlFor(req,
 runtime.databasePort)` from the session endpoint. Both secrets stay on the
 backend: user tokens use `mintToken({ secret: runtime.jwtSecret, ... })`, and
 workers and compactors connect with `serviceAuth({ secret:
@@ -45,7 +44,7 @@ token comes from your identity provider and ZyncBase verifies it through
 unchanged.
 
 See the `zyncbase` launcher README for the shared environment contract
-(`PORT`, `HOST`, `ORIGINS`, `ZYNCBASE_*`, `TLS_*`).
+(`PORT`, `HOST`, `ORIGINS`, `ZYNCBASE_*`).
 
 Cordon-off keeps a local edge because it mirrors the Cloudflare production
 routing and is exercised by the TLS smoke test. That proxy is intentionally not

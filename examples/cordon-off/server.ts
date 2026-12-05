@@ -58,22 +58,21 @@ import {
 import { reservedBotCountry, World } from "./world";
 
 const directory = import.meta.dir;
+// TLS cannot be optional inside one config (an unset placeholder stays
+// literal), so TLS deployments run their own config file.
+const configFile = process.env.TLS_CERT
+	? "zyncbase-config.tls.json"
+	: "zyncbase-config.json";
 const runtime = await startZyncBase({
-	name: "cordon-off",
-	schema: join(directory, "schema.json"),
-	authorization: join(directory, "authorization.json"),
-	claims: { role: "role" },
-	security: {
-		maxConnections: 2048,
-		maxMessagesPerSecond: 2000,
-		// 500-op slices of 1 KB owner rows plus bounded dots/roster rows
-		// stay under ~1 MB; keep headroom for the SDK's msgpack framing.
-		maxMessageSize: 4_194_304,
-	},
+	config: join(directory, configFile),
 	port: Number(process.env.PORT ?? 8081),
 	origins: process.env.ORIGINS ? undefined : ["http://localhost:8080"],
-	idleTimeoutSeconds: 4,
 });
+const { jwtSecret, serviceSecret } = runtime;
+if (!jwtSecret || !serviceSecret) {
+	await runtime.stop();
+	throw new Error(`${configFile} needs the JWT and service secrets`);
+}
 const port = runtime.port;
 const host = runtime.host;
 const origin = runtime.origins[0] ?? "http://localhost:8080";
@@ -406,7 +405,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
 			holdSession(pool, countryId, sessionId);
 			return sendJson(res, 200, {
 				token: mintToken({
-					secret: runtime.jwtSecret,
+					secret: jwtSecret,
 					sub,
 					claims: { role: "player" },
 					ttlSeconds: 86_400,
@@ -449,7 +448,7 @@ try {
 const client = createAppClient({
 	url: runtime.databaseUrl,
 	auth: serviceAuth({
-		secret: runtime.serviceSecret,
+		secret: serviceSecret,
 		sub: "service:simulation",
 	}),
 	storeNamespace: NAMESPACE,

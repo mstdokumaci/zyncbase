@@ -14,7 +14,7 @@ The root must be a JSON object. Every property is optional; omitted properties u
 | `logging` | object | `{}` | Log level and format. |
 | `performance` | object | `{}` | Queue, batching, and cache settings. |
 | `storage` | object | `{}` | Write durability mode. |
-| `dataDir` | string | `"./data"` | Directory for persistent data, relative to the process working directory. |
+| `dataDir` | string | `"./data"` | Directory for persistent data, relative to the process working directory. `zyncbase dev` runs the server from the config file's directory. |
 | `schema` | string or object | `"./schema.json"` | Schema file path or inline schema object. An explicit path must exist. See [Schema](./schema.md). |
 | `authorization` | string | omitted | Path to `authorization.json`. See [Authorization](./authorization.md). |
 | `migrations` | object | `{}` | Migration directory and pre-migration snapshots. See [Schema Migrations](./schema-migrations.md). |
@@ -225,6 +225,8 @@ ZyncBase does not use client IPs; per-IP policy lives at the edge. Every limit a
 ## Environment Variables
 
 The server substitutes `${NAME}` in strings in `zyncbase-config.json` using the process environment before parsing the JSON. If a variable is unset, its `${NAME}` text remains unchanged. The server does not load `.env` files; provide variables through the shell, service manager, or deployment environment.
+
+For local development, `zyncbase dev --config zyncbase-config.json` runs the same file with a small set of printed overrides. It generates a random value for each unset `${ZYNCBASE_*}` placeholder in a secret field and passes it to the server and to its `--run` commands, so name secrets like `${ZYNCBASE_JWT_SECRET}` to get them for free in development. See [Launcher](../implementation/launcher.md).
 
 ```sh
 export JWT_SECRET="$(openssl rand -hex 32)"     # 64 characters; HS256 needs at least 32 bytes

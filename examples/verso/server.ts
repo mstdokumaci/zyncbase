@@ -24,11 +24,8 @@ const WELCOME_SLUG = "welcome";
 
 export { collections };
 
-/** Runtime options pass through to `startZyncBase`; the app fixes the rest. */
-export type VersoServerOptions = Omit<
-	ZyncBaseRuntimeOptions,
-	"name" | "schema" | "authorization" | "claims" | "security"
-> & {
+/** Runtime options pass through to `startZyncBase`; the app fixes the config. */
+export type VersoServerOptions = Omit<ZyncBaseRuntimeOptions, "config"> & {
 	assetsDir?: string;
 	/** Compactor pass interval; tests shorten it. */
 	compactorIntervalMs?: number;
@@ -107,22 +104,19 @@ export async function startVersoServer(
 	} = options;
 	const runtime = await startZyncBase({
 		...runtimeOptions,
-		name: "verso",
-		schema: join(import.meta.dir, "schema.json"),
-		authorization: join(import.meta.dir, "authorization.json"),
-		claims: { sub: "external", workspace: "workspace" },
-		security: {
-			maxConnections: 256,
-			maxMessagesPerSecond: 2000,
-			maxMessageSize: 1_048_576,
-		},
+		config: join(import.meta.dir, "zyncbase-config.json"),
 	});
+	const { jwtSecret, serviceSecret } = runtime;
+	if (!jwtSecret || !serviceSecret) {
+		await runtime.stop();
+		throw new Error("zyncbase-config.json needs the JWT and service secrets");
+	}
 	let ready = true;
 	let stopping = false;
 	const quiet = options.quiet === true;
 	const mint = (sub: string) =>
 		mintToken({
-			secret: runtime.jwtSecret,
+			secret: jwtSecret,
 			sub,
 			claims: { workspace: WORKSPACE },
 			ttlSeconds: 86_400,
@@ -133,7 +127,7 @@ export async function startVersoServer(
 	const appClient = createAppClient({
 		url: runtime.databaseUrl,
 		auth: serviceAuth({
-			secret: runtime.serviceSecret,
+			secret: serviceSecret,
 			sub: "service:compactor",
 			claims: { workspace: WORKSPACE },
 		}),
@@ -260,7 +254,7 @@ export async function startVersoServer(
 
 if (import.meta.main) {
 	const handle = await startVersoServer({
-		reset: process.argv.includes("--reset"),
+		overrides: { reset: process.argv.includes("--reset") },
 	});
 	console.log(
 		`Verso app on ${handle.port}, ZyncBase on ${handle.databasePort}`,
