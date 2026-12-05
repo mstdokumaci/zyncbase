@@ -642,6 +642,63 @@ describe("ZyncBaseClient", () => {
 		}
 	});
 
+	test("a new connected session clears the previous restore retry timer", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 5,
+		});
+		const internals = client as unknown as {
+			restoreTimer: ReturnType<typeof setTimeout> | null;
+			restoreAttempt: number;
+		};
+		try {
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			let fired = false;
+			internals.restoreTimer = setTimeout(() => {
+				fired = true;
+			}, 100);
+			internals.restoreAttempt = 3;
+
+			firstSocket.triggerClose(1006, "dropped");
+			await waitFor(() => sockets.length === 2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+			expect(internals.restoreTimer).toBeNull();
+			expect(internals.restoreAttempt).toBe(0);
+
+			triggerSchemaSync(secondSocket);
+			await waitFor(() => client.synced);
+			await new Promise((r) => setTimeout(r, 120));
+			expect(fired).toBe(false);
+			client.disconnect();
+		} finally {
+			if (internals.restoreTimer !== null) {
+				clearTimeout(internals.restoreTimer);
+				internals.restoreTimer = null;
+			}
+			restoreWebSocket();
+		}
+	});
+
 	test("disconnect() from a retryable disconnected callback stops reconnecting", async () => {
 		const sockets: MockWebSocket[] = [];
 		function wsFactory() {
