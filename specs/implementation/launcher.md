@@ -31,7 +31,7 @@ These are the only changes the launcher makes. Each applied override is printed 
 | Data directory | `--ephemeral` / `ephemeral` | A new temporary directory, written to `dataDir` and deleted on stop. |
 | | `dataDir`, then `ZYNCBASE_DATA_DIR` | Resolved against the caller's working directory and written to `dataDir`. |
 | | `--reset` / `reset` | Deletes the data directory before start. The config is unchanged. |
-| Database port | `--db-port`, `databasePort`, then `ZYNCBASE_PORT` | Written to `server.port`. `0` lets the OS pick; the launcher reads the bound port from the server's `Listening on` log. |
+| Database port | `--db-port`, `databasePort`, then `ZYNCBASE_PORT` | Written to `server.port`. `0` lets the OS pick; the launcher reads the bound port from the server's info-level `Listening on` log, so a `logging.level` of `warn` or `error` is raised to `info` for that run. |
 | Bind host | `--host`, `host`, then `HOST` | Written to `server.host`; also the app host. Adds LAN origins (below). |
 | Localhost origins | Always | `security.allowLocalhost: true`. |
 | App origins | Always | The app origins (`origins`, then `ORIGINS`, then `http(s)://localhost:$PORT`, plus LAN origins) are appended to `security.allowedOrigins`. The app's pages open the WebSocket, so every origin the app serves must reach the server. |
@@ -52,16 +52,19 @@ Generated secrets reach the server and every `--run` command through the environ
 | `ZYNCBASE_SERVER_BIN` | Server executable | See binary resolution |
 | `ZYNCBASE_QUIET` | `1` silences the server and the override report | Unset |
 
-`env: false` ignores every variable above and removes `ZYNCBASE_*` from the server's environment, so a test does not inherit the developer's secrets.
+`env: false` ignores every variable above and removes `ZYNCBASE_*` variables from the environment placeholders resolve from, so a test does not inherit the developer's `ZYNCBASE_*` secrets. Other variables stay: a `${JWT_SECRET}` or `${HOST}` placeholder in the config still resolves from the shell.
 
 ## Commands
 
 - Each `--run <command>` is a shell command, started once ZyncBase accepts connections, in its own process group. `--run` repeats; there is no `--` form.
 - A command's environment is the launcher's, plus generated secrets, plus `PORT`, `HOST`, `ORIGINS` (with LAN origins), `ZYNCBASE_PORT`, `ZYNCBASE_DATA_DIR`, and `ZYNCBASE_URL`.
 - A command that calls `startZyncBase` with the same config sees `ZYNCBASE_URL`, connects to the running server, and resolves the same secrets from the config's placeholders.
-- The first command to exit on its own stops the others and ZyncBase; its exit code becomes the launcher's (1 if a signal killed it).
-- SIGINT or SIGTERM is forwarded once to every command group. A command that then exits with a non-zero code sets the launcher's code.
+- Stopping a command signals its whole process group, even after the shell has exited, so background processes it started stop too.
+- The first command to exit on its own stops the others with SIGINT, then ZyncBase; its exit code becomes the launcher's (1 if a signal killed it). How the others exit does not change it.
+- SIGINT or SIGTERM is forwarded to every command group. A command that then exits with a non-zero code sets the launcher's code.
 - If ZyncBase exits unexpectedly, the commands are stopped and the code is 1.
+- Once the commands are stopping, another SIGINT or SIGTERM sends SIGKILL to every command group, for commands that ignore the first signal.
+- The launcher handles SIGINT and SIGTERM until ZyncBase has stopped, so a repeated signal never skips its shutdown or cleanup.
 - Without `--run`, the launcher waits for a signal; an unexpected server exit ends it with code 1.
 
 ## LAN Testing
@@ -71,7 +74,7 @@ Generated secrets reach the server and every `--run` command through the environ
 
 ## Runtime
 
-- `startZyncBase` resolves once the server accepts TCP connections, within 30 seconds.
+- For a spawned server, `startZyncBase` resolves once it accepts TCP connections, within 30 seconds. An external server (`databaseUrl` or `ZYNCBASE_URL`) is not checked.
 - The runtime reports the app `host`, `port`, `origins`; `dataDir`; `databaseHost`, `databasePort`, `databaseUrl`; `jwtSecret` and `serviceSecret`; `tls` (the config's `server.tls`, resolved, for an app listener to reuse); and `config` (the written config).
 - `jwtSecret` and `serviceSecret` are getters typed `string`. Reading one throws, naming the config file and field, when the config has no such secret or its placeholder is unset in this process. An app that never mints tokens never reads them.
 - With `databaseUrl` or `ZYNCBASE_URL`, nothing is spawned and no override applies. Secrets resolve from the process environment; `ephemeral` is rejected.

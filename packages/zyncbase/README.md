@@ -98,7 +98,7 @@ const runtime = await startZyncBase({
 		databasePort: 0, // the server picks a free port; read runtime.databasePort
 		ephemeral: true, // temporary data dir, deleted on stop()
 	},
-	env: false, // ignore PORT, HOST, ORIGINS, ZYNCBASE_* from the shell
+	env: false, // ignore PORT, HOST, ORIGINS, ZYNCBASE_*; other ${VARS} still resolve
 });
 ```
 

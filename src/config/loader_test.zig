@@ -425,7 +425,6 @@ test "config: env var substitution" {
 
     var environ = std.process.Environ.Map.init(allocator);
     defer environ.deinit();
-    try environ.put("TEST_PORT", "8080");
     try environ.put("TEST_HOST", "192.168.1.1");
     try environ.put("TEST_JWT_SECRET", "test-secret-key-at-least-32-bytes");
     try environ.put("TEST_DATA_DIR", context.test_dir);
@@ -439,7 +438,6 @@ test "config: env var substitution" {
     const config_content = try std.fmt.allocPrint(allocator,
         \\{{
         \\  "server": {{
-        \\    "port": ${{TEST_PORT}},
         \\    "host": "${{TEST_HOST}}"
         \\  }},
         \\  "authentication": {{
@@ -460,7 +458,6 @@ test "config: env var substitution" {
     defer config.deinit();
 
     // Verify environment variables were substituted
-    try std.testing.expectEqual(@as(u16, 8080), config.server.port);
     try std.testing.expectEqualStrings("192.168.1.1", config.server.host);
     try std.testing.expect(config.authentication.jwt_secret != null);
     try std.testing.expectEqualStrings("test-secret-key-at-least-32-bytes", config.authentication.jwt_secret.?);
@@ -509,7 +506,6 @@ test "config: env var substitution - multiple variables" {
     defer environ.deinit();
     try environ.put("TEST_ORIGIN_1", "https://example.com");
     try environ.put("TEST_ORIGIN_2", "https://app.example.com");
-    try environ.put("TEST_RATE_LIMIT", "200");
 
     var context = try schema_helpers.TestContext.init(allocator, "config-multiple-env");
     defer context.deinit();
@@ -523,8 +519,7 @@ test "config: env var substitution - multiple variables" {
     const config_content = try std.fmt.allocPrint(allocator,
         \\{{
         \\  "security": {{
-        \\    "allowedOrigins": ["${{TEST_ORIGIN_1}}", "${{TEST_ORIGIN_2}}"],
-        \\    "maxMessagesPerSecond": ${{TEST_RATE_LIMIT}}
+        \\    "allowedOrigins": ["${{TEST_ORIGIN_1}}", "${{TEST_ORIGIN_2}}"]
         \\  }},
         \\  "schema": "{s}"
         \\}}
@@ -541,7 +536,35 @@ test "config: env var substitution - multiple variables" {
     try std.testing.expectEqual(@as(usize, 2), config.security.allowed_origins.len);
     try std.testing.expectEqualStrings("https://example.com", config.security.allowed_origins[0]);
     try std.testing.expectEqualStrings("https://app.example.com", config.security.allowed_origins[1]);
-    try std.testing.expectEqual(@as(u32, 200), config.security.max_messages_per_second);
+}
+
+// Invariant: substitution happens in parsed string values, so a value is
+// used byte for byte and a placeholder outside a string is invalid JSON.
+test "config: env var values keep quotes and backslashes" {
+    const allocator = std.testing.allocator;
+    var context = try schema_helpers.TestContext.init(allocator, "config-env-bytes");
+    defer context.deinit();
+
+    var environ = std.process.Environ.Map.init(allocator);
+    defer environ.deinit();
+    const secret = "has \"quotes\", a \\n backslash, and over 32 bytes";
+    try environ.put("TEST_RAW_SECRET", secret);
+    try environ.put("TEST_PORT", "8080");
+
+    const path = try std.fs.path.join(allocator, &.{ context.test_dir, "config.json" });
+    defer allocator.free(path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{
+        .sub_path = path,
+        .data = "{\"authentication\": {\"jwt\": {\"secret\": \"${TEST_RAW_SECRET}\"}}}",
+    });
+    var diag = Diagnostics.init(allocator);
+    defer diag.deinit();
+    var config = try ConfigLoader.loadWithDiagnostics(std.testing.io, &environ, allocator, path, &diag);
+    defer config.deinit();
+    try std.testing.expectEqualStrings(secret, config.authentication.jwt_secret orelse return error.TestExpectedValue);
+
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = "{\"server\": {\"port\": ${TEST_PORT}}}" });
+    try std.testing.expectError(error.SyntaxError, ConfigLoader.loadWithDiagnostics(std.testing.io, &environ, allocator, path, &diag));
 }
 
 // Server configuration properties

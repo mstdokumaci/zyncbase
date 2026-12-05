@@ -18,7 +18,8 @@ export interface ZyncBaseDevOverrides {
 	reset?: boolean;
 	/**
 	 * `server.port`; defaults to `ZYNCBASE_PORT`. `0` lets the server pick a
-	 * free port; `runtime.databasePort` reports it.
+	 * free port; `runtime.databasePort` reports it. With `0`, a `warn` or
+	 * `error` log level is raised to `info`, whose log line reports the port.
 	 */
 	databasePort?: number;
 	/**
@@ -46,7 +47,8 @@ export interface ZyncBaseRuntimeOptions {
 	databaseUrl?: string;
 	/**
 	 * `false` ignores `PORT`, `HOST`, `ORIGINS` and `ZYNCBASE_*` from the
-	 * shell, so a test does not pick up the developer's environment.
+	 * shell, so a test does not pick up the developer's environment. Other
+	 * `${NAME}` placeholders in the config still resolve from the shell.
 	 */
 	env?: boolean;
 	serverBin?: string;

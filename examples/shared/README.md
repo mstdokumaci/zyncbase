@@ -18,6 +18,7 @@ ZyncBase process startup lives in `zyncbase/dev`; worker helpers live in
 A typical app boot uses the launcher and backend packages:
 
 ```ts
+import { join } from "node:path";
 import { startZyncBase } from "zyncbase/dev";
 import { mintToken, serviceAuth } from "@zyncbase/backend";
 

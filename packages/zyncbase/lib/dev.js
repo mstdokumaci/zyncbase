@@ -337,10 +337,11 @@ function pinPaths(config, settings, file) {
  */
 function applyOverrides(source, settings, file, ephemeral) {
 	const config = { ...source };
+	// Before `section` below: it copies `server`, which pinning also writes.
+	pinPaths(config, settings, file);
 	const server = section(config, "server");
 	const security = section(config, "security");
 	const notes = [dataDirNote(settings, ephemeral)];
-	pinPaths(config, settings, file);
 	if (settings.portOverridden) {
 		server.port = settings.databasePort;
 		notes.push(`server.port: ${settings.databasePort}`);
@@ -357,6 +358,15 @@ function applyOverrides(source, settings, file, ephemeral) {
 	if (added.length > 0 && Array.isArray(allowed)) {
 		security.allowedOrigins = [...allowed, ...added];
 		notes.push(`security.allowedOrigins: + ${added.join(", ")}`);
+	}
+	// An assigned port is read from the server's info-level `Listening on` line.
+	if (settings.databasePort === 0) {
+		const logging = section(config, "logging");
+		const level = configString(logging.level, settings.lookup);
+		if (level === "warn" || level === "error") {
+			logging.level = "info";
+			notes.push("logging.level: info (to read the assigned port)");
+		}
 	}
 	const generated = Object.keys(settings.generated);
 	if (generated.length > 0) notes.push(`generated: ${generated.join(", ")}`);
@@ -713,15 +723,15 @@ function parseDevArgs(args) {
 }
 
 function killProcess(child, signal) {
-	if (!child.pid || child.exitCode !== null || child.signalCode !== null) {
-		return;
-	}
+	if (!child.pid) return;
+	// Signalled even after the shell exits: what it started can outlive it.
 	if (process.platform !== "win32") {
 		try {
 			process.kill(-child.pid, signal);
 			return;
 		} catch {}
 	}
+	if (child.exitCode !== null || child.signalCode !== null) return;
 	child.kill(signal);
 }
 
@@ -758,65 +768,83 @@ function startCommand(command, commandEnvironment) {
 	return { child, exited };
 }
 
+/**
+ * Runs `work` with SIGINT and SIGTERM handled by `onSignal`. The handlers stay
+ * until `work` finishes, so a repeated signal never falls back to the default
+ * handler and skips ZyncBase's shutdown and cleanup.
+ */
+async function withSignals(onSignal, work) {
+	const onSigint = () => onSignal("SIGINT");
+	const onSigterm = () => onSignal("SIGTERM");
+	process.on("SIGINT", onSigint);
+	process.on("SIGTERM", onSigterm);
+	try {
+		return await work();
+	} finally {
+		process.off("SIGINT", onSigint);
+		process.off("SIGTERM", onSigterm);
+	}
+}
+
 /** Resolves with the exit code once ZyncBase stops after a signal or a crash. */
 async function waitForSignal(runtime) {
 	console.log("Press Ctrl+C to stop.");
 	let onSignal;
 	const signalled = new Promise((resolveSignal) => {
 		onSignal = () => resolveSignal(null);
-		process.once("SIGINT", onSignal);
-		process.once("SIGTERM", onSignal);
 	});
-	const crashCode = await Promise.race([signalled, runtime.exited]);
-	process.off("SIGINT", onSignal);
-	process.off("SIGTERM", onSignal);
-	if (crashCode !== null)
-		console.error(`ZyncBase exited with code ${crashCode}`);
-	await runtime.stop();
-	return crashCode === null ? 0 : 1;
+	return withSignals(onSignal, async () => {
+		const crashCode = await Promise.race([signalled, runtime.exited]);
+		if (crashCode !== null) {
+			console.error(`ZyncBase exited with code ${crashCode}`);
+		}
+		await runtime.stop();
+		return crashCode === null ? 0 : 1;
+	});
 }
 
 /**
  * The first command to exit stops the others and sets the exit code. After a
- * signal or a ZyncBase crash, a command that fails its shutdown sets it.
+ * signal, a command that fails its shutdown sets it; after a ZyncBase crash it
+ * is 1. A second signal kills commands that ignore the first.
  */
 async function runCommands(commands, commandEnvironment, runtime) {
-	let stopping = false;
+	// Why the commands are stopping: "command", "signal", or "database".
+	let reason;
 	let code = 0;
 	const children = commands.map((command) =>
 		startCommand(command, commandEnvironment),
 	);
-	const stopAll = (signal) => {
-		if (stopping) return;
-		stopping = true;
+	const stopAll = (why, signal) => {
+		reason = why;
 		for (const { child } of children) killProcess(child, signal);
 	};
-	const onSigint = () => stopAll("SIGINT");
-	const onSigterm = () => stopAll("SIGTERM");
-	process.on("SIGINT", onSigint);
-	process.on("SIGTERM", onSigterm);
-	void runtime.exited.then((exitCode) => {
-		if (stopping) return;
-		console.error(`ZyncBase exited with code ${exitCode}`);
-		code = 1;
-		stopAll("SIGINT");
+	const onSignal = (signal) => {
+		if (reason === undefined) stopAll("signal", signal);
+		else for (const { child } of children) killProcess(child, "SIGKILL");
+	};
+	return withSignals(onSignal, async () => {
+		void runtime.exited.then((exitCode) => {
+			if (reason !== undefined) return;
+			console.error(`ZyncBase exited with code ${exitCode}`);
+			code = 1;
+			stopAll("database", "SIGINT");
+		});
+		await Promise.all(
+			children.map(({ exited }) =>
+				exited.then((exitCode) => {
+					if (reason === undefined) {
+						code = exitCode ?? 1;
+						stopAll("command", "SIGINT");
+					} else if (reason === "signal" && code === 0 && exitCode) {
+						code = exitCode;
+					}
+				}),
+			),
+		);
+		await runtime.stop();
+		return code;
 	});
-	await Promise.all(
-		children.map(({ exited }) =>
-			exited.then((exitCode) => {
-				if (!stopping) {
-					code = exitCode ?? 1;
-					stopAll("SIGINT");
-				} else if (code === 0 && exitCode) {
-					code = exitCode;
-				}
-			}),
-		),
-	);
-	process.off("SIGINT", onSigint);
-	process.off("SIGTERM", onSigterm);
-	await runtime.stop();
-	return code;
 }
 
 /** CLI entry for `zyncbase dev`; the launcher passes the resolved binary. */

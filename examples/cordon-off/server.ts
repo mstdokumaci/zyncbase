@@ -60,9 +60,10 @@ import { reservedBotCountry, World } from "./world";
 const directory = import.meta.dir;
 // TLS cannot be optional inside one config (an unset placeholder stays
 // literal), so TLS deployments run their own config file.
-const configFile = process.env.TLS_CERT
-	? "zyncbase-config.tls.json"
-	: "zyncbase-config.json";
+const tls = Boolean(process.env.TLS_CERT);
+if (tls !== Boolean(process.env.TLS_KEY))
+	throw new Error("Set both TLS_CERT and TLS_KEY to enable TLS, or neither");
+const configFile = tls ? "zyncbase-config.tls.json" : "zyncbase-config.json";
 const runtime = await startZyncBase({
 	config: join(directory, configFile),
 	port: Number(process.env.PORT ?? 8081),

@@ -62,11 +62,9 @@ pub const ConfigLoader = struct {
         };
         defer allocator.free(file_content);
 
-        const substituted = try substituteEnvVars(environ, allocator, file_content);
-        defer allocator.free(substituted);
-
-        var parsed = try json_read.parseValue(allocator, substituted, diag);
+        var parsed = try json_read.parseValue(allocator, file_content, diag);
         defer parsed.deinit();
+        try substituteEnvVars(environ, parsed.arena.allocator(), &parsed.value);
 
         var config = try buildConfig(diag, allocator, parsed.value);
         errdefer config.deinit();
@@ -97,7 +95,22 @@ pub const ConfigLoader = struct {
         };
     }
 
-    fn substituteEnvVars(environ: *const std.process.Environ.Map, allocator: Allocator, content: []const u8) ![]const u8 {
+    /// Substitutes `${NAME}` in string values after parsing, so a value is used
+    /// byte for byte: quotes and backslashes in it need no JSON escaping.
+    fn substituteEnvVars(environ: *const std.process.Environ.Map, arena: Allocator, value: *std.json.Value) Allocator.Error!void {
+        switch (value.*) {
+            .string => |s| value.* = .{ .string = try substituteString(environ, arena, s) },
+            .array => |*array| for (array.items) |*item| try substituteEnvVars(environ, arena, item),
+            .object => |*object| {
+                var it = object.iterator();
+                while (it.next()) |entry| try substituteEnvVars(environ, arena, entry.value_ptr);
+            },
+            else => {},
+        }
+    }
+
+    fn substituteString(environ: *const std.process.Environ.Map, allocator: Allocator, content: []const u8) Allocator.Error![]const u8 {
+        if (std.mem.indexOf(u8, content, "${") == null) return content;
         var result: std.ArrayListUnmanaged(u8) = .empty;
         errdefer result.deinit(allocator);
 

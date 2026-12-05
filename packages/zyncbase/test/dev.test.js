@@ -167,7 +167,8 @@ describe("config file", () => {
 			expect(config.authorization).toBe(join(dir, "rules/authorization.json"));
 			expect(config.dataDir).toBe(join(dir, "data"));
 			expect(config.migrations.dir).toBe(join(dir, "db/migrations"));
-			expect(config.server.tls).toEqual(tls);
+			// TLS pinning keeps the port override.
+			expect(config.server).toEqual({ port: 0, tls });
 		} finally {
 			delete process.env.TEST_MIGRATIONS_DIR;
 			await runtime.stop();
@@ -253,6 +254,7 @@ describe("dev overrides", () => {
 				allowLocalhost: false,
 				allowedOrigins: ["https://app.example.com"],
 			},
+			logging: { level: "warn", format: "text" },
 		});
 		const printed = spyOn(console, "error").mockImplementation(() => {});
 		let output;
@@ -279,6 +281,9 @@ describe("dev overrides", () => {
 				allowLocalhost: true,
 				allowedOrigins: ["https://app.example.com", "http://localhost:8080"],
 			});
+			// Port 0 needs the info-level `Listening on` line.
+			expect(config.logging).toEqual({ level: "info", format: "text" });
+			expect(output).toContain("logging.level: info");
 			expect(output).toContain(`dataDir: ${runtime.dataDir} (ephemeral)`);
 			expect(output).toContain("server.port: 0");
 			expect(output).toContain("security.allowLocalhost: true");
@@ -422,6 +427,8 @@ describe("zyncbase dev --run", () => {
 		const { dir, path } = writeConfig(secrets);
 		const first = join(dir, "first.json");
 		const second = join(dir, "second.json");
+		// The first exits 0 once the second runs; the second exits 130 when
+		// stopped, which must not replace the first command's code.
 		const code = await runCli([
 			"--config",
 			path,
@@ -435,7 +442,7 @@ describe("zyncbase dev --run", () => {
 		expect(code).toBe(0);
 		const server = serverRecord().env;
 		for (const file of [first, second]) {
-			const env = JSON.parse(readFileSync(file, "utf8"));
+			const { env } = JSON.parse(readFileSync(file, "utf8"));
 			expect(env.ZYNCBASE_JWT_SECRET).toBe(server.ZYNCBASE_JWT_SECRET);
 			expect(env.ZYNCBASE_SERVICE_SECRET).toBe(server.ZYNCBASE_SERVICE_SECRET);
 			expect(env.ZYNCBASE_URL).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/ws$/);
@@ -456,6 +463,39 @@ describe("zyncbase dev --run", () => {
 			command(join(dir, "running.json")),
 		]);
 		expect(code).toBe(3);
+	});
+
+	test("a stop reaches what a command left running after it exited", async () => {
+		const { dir, path } = writeConfig(secrets);
+		const out = join(dir, "orphan.json");
+		const orphan = [process.execPath, fixture("orphan.js"), out]
+			.map((arg) => JSON.stringify(arg))
+			.join(" ");
+		const code = await runCli([
+			"--config",
+			path,
+			"--db-port",
+			"0",
+			"--run",
+			orphan,
+		]);
+		expect(code).toBe(0);
+		const { pid } = JSON.parse(readFileSync(out, "utf8"));
+		const alive = () => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		try {
+			const deadline = Date.now() + 10_000;
+			while (alive() && Date.now() < deadline) await Bun.sleep(50);
+			expect(alive()).toBe(false);
+		} finally {
+			if (alive()) process.kill(pid, "SIGKILL");
+		}
 	});
 
 	test("rejects the old -- form", async () => {

@@ -228,7 +228,7 @@ ZyncBase does not use client IPs; per-IP policy lives at the edge. Every limit a
 
 ## Environment Variables
 
-The server substitutes `${NAME}` in strings in `zyncbase-config.json` using the process environment before parsing the JSON. If a variable is unset, its `${NAME}` text remains unchanged. The server does not load `.env` files; provide variables through the shell, service manager, or deployment environment.
+The server substitutes `${NAME}` inside string values of `zyncbase-config.json` using the process environment, after parsing the JSON. The value is used byte for byte, so quotes and backslashes in it need no escaping. Keys are not substituted, and a placeholder outside a string, such as `"port": ${PORT}`, is invalid JSON. If a variable is unset, its `${NAME}` text remains unchanged. The server does not load `.env` files; provide variables through the shell, service manager, or deployment environment.
 
 For local development, `zyncbase dev --config zyncbase-config.json` runs the same file with a small set of printed overrides. It generates a random value for each unset `${ZYNCBASE_*}` placeholder in a secret field and passes it to the server and to its `--run` commands, so name secrets like `${ZYNCBASE_JWT_SECRET}` to get them for free in development.
 
