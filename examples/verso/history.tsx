@@ -3,13 +3,7 @@ import * as Y from "yjs";
 import { useQuery } from "./bindings";
 import { DocEditor } from "./editor/DocEditor";
 import { assembleChanges } from "./history-data";
-import {
-	type ChangeRow,
-	type Identity,
-	type PageRow,
-	type People,
-	userOf,
-} from "./shared";
+import { type Identity, type PageRow, type People, userOf } from "./shared";
 
 const HISTORY_LIMIT = 200;
 /** Five seconds in microseconds: a gap means the page is older than this log. */
@@ -48,8 +42,7 @@ export function HistoryPanel({
 		limit: HISTORY_LIMIT,
 	});
 	const entries = useMemo(
-		() =>
-			assembleChanges([...(changes.data as readonly ChangeRow[])].reverse()),
+		() => assembleChanges([...changes.data].reverse()),
 		[changes.data],
 	);
 	const [index, setIndex] = useState(0);

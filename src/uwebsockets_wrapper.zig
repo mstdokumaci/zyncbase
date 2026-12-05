@@ -228,6 +228,15 @@ pub const WebSocketServer = struct {
         if (listen_socket == null) return error.ListenFailed;
     }
 
+    /// The port the OS bound after `listen()`; differs from `port` when it was 0.
+    pub fn boundPort(self: *const WebSocketServer) !u16 {
+        const listen_socket = self.listen_socket orelse return error.ListenFailed;
+        // A listen socket begins with its us_socket_t (usockets internal.h).
+        const port = c.us_socket_local_port(if (self.ssl) 1 else 0, @ptrCast(listen_socket));
+        if (port <= 0 or port > std.math.maxInt(u16)) return error.ListenFailed;
+        return @intCast(port);
+    }
+
     pub fn run(self: *WebSocketServer) void {
         c.uws_app_run(if (self.ssl) 1 else 0, self.app);
     }

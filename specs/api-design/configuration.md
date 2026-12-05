@@ -111,7 +111,7 @@ When `zyncbase-config.json` is missing, the server uses these defaults. When `sc
 
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
-| `port` | integer | `3000` | Must be between 1 and 65535. |
+| `port` | integer | `3000` | Must be between 0 and 65535. `0` asks the operating system for a free port; the server logs the bound one as `Listening on <host>:<port>`. |
 | `host` | string | `"0.0.0.0"` | Listener bind address. |
 | `idleTimeoutSeconds` | integer | `15` | Must be between 2 and 239. The server sends a WebSocket ping before the timeout and closes an unresponsive connection. |
 | `tls` | object | omitted | Enables HTTPS and secure WebSockets on the listener. Both certificate properties are required together. `null` is invalid. |

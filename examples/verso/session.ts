@@ -1,5 +1,4 @@
-import { createClient } from "@zyncbase/client";
-import type { ZyncBasePresence, ZyncBaseSchema } from "./schema-types";
+import { createAppClient } from "./schema-types";
 import {
 	type AppClient,
 	COLORS,
@@ -37,11 +36,6 @@ export function storedIdentity(): Identity | null {
 	return null;
 }
 
-function websocketUrl(): string {
-	const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-	return `${protocol}//${location.host}/ws`;
-}
-
 async function requestSession(
 	email: string,
 ): Promise<{ token: string; database_url?: string }> {
@@ -72,8 +66,8 @@ export async function joinWorkspace(input: Identity): Promise<VersoSession> {
 	// shortcut: AuthConfig cannot take an initial token plus a refresh
 	// provider, so the first handshake reuses this one; drop it once it can.
 	let nextToken: string | undefined = initial.token;
-	const client = createClient<ZyncBaseSchema, never, ZyncBasePresence>({
-		url: initial.database_url ?? websocketUrl(),
+	const client = createAppClient({
+		url: initial.database_url ?? "/ws",
 		// Reconnects and token expiry ask the app for a fresh token.
 		auth: {
 			tokenProvider: async () => {

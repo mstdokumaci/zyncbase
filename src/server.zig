@@ -671,13 +671,20 @@ pub const ZyncBaseServer = struct {
 
     /// Start both reactors and run loop 0 on the main thread.
     pub fn start(self: *ZyncBaseServer) !void {
-        std.log.info("Starting ZyncBase server on {s}:{d}", .{
-            self.config.server.host,
-            self.config.server.port,
-        });
+        std.log.info("Starting ZyncBase server", .{});
         try self.registerLoopRoutes(0);
         try self.checkpoint_manager.spawn();
         try self.activateSignalHandling();
+
+        // Port 0 asks the OS for a free port. Every loop listens on the same
+        // port through SO_REUSEPORT, so loop 0 binds first and the others
+        // read the resolved port from the config when they initialize.
+        const os_assigned_port = self.config.server.port == 0;
+        if (os_assigned_port) {
+            try self.ws(0).listen();
+            self.config.server.port = try self.ws(0).boundPort();
+            self.logListening();
+        }
 
         const loop_count = self.thread_budget.event_loops;
         for (1..loop_count) |index| {
@@ -690,10 +697,13 @@ pub const ZyncBaseServer = struct {
             while (!self.event_loops[index].ready.load(.acquire)) try std.Thread.yield();
         }
 
-        self.ws(0).listen() catch |err| {
-            self.shutdownStartedLoops();
-            return err;
-        };
+        if (!os_assigned_port) {
+            self.ws(0).listen() catch |err| {
+                self.shutdownStartedLoops();
+                return err;
+            };
+            self.logListening();
+        }
         if (self.ws(0).loop.load(.acquire)) |reactor| {
             self.wake_registry.set(0, reactor);
             // A signal parked before the loop existed was replayed into
@@ -714,6 +724,10 @@ pub const ZyncBaseServer = struct {
             if (self.event_loops[index].thread) |thread| thread.join();
         }
         try self.finishShutdown();
+    }
+    /// `zyncbase/dev` reads the port from this line when it asked for port 0.
+    fn logListening(self: *ZyncBaseServer) void {
+        std.log.info("Listening on {s}:{d}", .{ self.config.server.host, self.config.server.port });
     }
     /// Stop and join any reactors spawned by `start`. Each loop is driven through
     /// its own shutdown path so it stops its timers before exiting; closing the

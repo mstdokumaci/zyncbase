@@ -14,18 +14,17 @@ import {
 } from "./pages";
 import type { PageRow } from "./shared";
 
-function page(
-	id: string,
-	position: number,
-	parentId?: string,
-): PageRow & { created_at: number } {
+/** The columns the server adds to every row. */
+const system = { owner_id: "u0", created_at: 1, updated_at: 1 };
+
+function page(id: string, position: number, parentId?: string): PageRow {
 	return {
+		...system,
 		id,
 		title: id,
 		position,
 		compaction_version: 0,
 		...(parentId ? { parent_id: parentId } : {}),
-		created_at: 1,
 	};
 }
 
@@ -220,6 +219,7 @@ describe("presence cursor", () => {
 
 describe("history assembly", () => {
 	const base = {
+		...system,
 		id: "row-1",
 		document_id: "p1",
 		update_id: "u1",
@@ -228,11 +228,10 @@ describe("history assembly", () => {
 		data: new Uint8Array([1, 2, 3]),
 		created_at: 10,
 	};
+	const entry = { at: 10, bytes: new Uint8Array([1, 2, 3]), ownerId: "u0" };
 
 	test("single-part payloads are complete on arrival", () => {
-		expect(assembleChanges([base])).toEqual([
-			{ at: 10, bytes: new Uint8Array([1, 2, 3]) },
-		]);
+		expect(assembleChanges([base])).toEqual([entry]);
 	});
 
 	test("multi-part payloads need every part and a commit row", () => {
@@ -257,8 +256,6 @@ describe("history assembly", () => {
 		const committed = rows.map((row, index) =>
 			index === 2 ? { ...row, committed: true } : row,
 		);
-		expect(assembleChanges(committed)).toEqual([
-			{ at: 10, bytes: new Uint8Array([1, 2, 3]) },
-		]);
+		expect(assembleChanges(committed)).toEqual([entry]);
 	});
 });

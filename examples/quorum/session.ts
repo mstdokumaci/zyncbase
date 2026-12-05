@@ -1,11 +1,6 @@
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: token exchange and credential retry form one linear session flow.
-import { createClient, ErrorCodes, ZyncBaseError } from "@zyncbase/client";
-import type {
-	ZyncBaseActions,
-	ZyncBasePresence,
-	ZyncBaseSchema,
-} from "./schema-types";
-import type { AppClient } from "./shared";
+import { ErrorCodes, ZyncBaseError } from "@zyncbase/client";
+import { type AppClient, createAppClient } from "./schema-types";
 import { roomNamespace } from "./shared";
 
 const CREDENTIAL_KEY = "quorum:credential";
@@ -100,11 +95,6 @@ export interface RoomSession {
 	name: string;
 }
 
-function websocketUrl(): string {
-	const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-	return `${protocol}//${location.host}/ws`;
-}
-
 interface SessionResponse {
 	token: string;
 	/** The credential this token was minted for. */
@@ -170,68 +160,39 @@ async function requestSession(
 
 export async function connectRoom(code: string): Promise<AppClient> {
 	const connectionAttempt = ++connectAttempts;
-	const deadline = Date.now() + 15_000;
-	const controller = new AbortController();
-	const abortTimer = setTimeout(() => controller.abort(), 15_000);
-	let initial: SessionResponse;
+	// One deadline covers the session request and the connection.
+	const deadline = AbortSignal.timeout(15_000);
 	try {
-		initial = await requestSession(code, connectionAttempt, controller.signal);
-	} catch (error) {
-		if (controller.signal.aborted) {
-			throw new Error("The room took too long to connect");
-		}
-		throw error;
-	} finally {
-		clearTimeout(abortTimer);
-	}
-
-	let nextToken: string | undefined = initial.token;
-	const tokenProvider = async (): Promise<string> => {
-		if (nextToken) {
-			const token = nextToken;
-			nextToken = undefined;
-			return token;
-		}
-		return (
-			await requestSession(
-				code,
-				connectionAttempt,
-				undefined,
-				initial.credential,
-			)
-		).token;
-	};
-
-	const client = createClient<
-		ZyncBaseSchema,
-		ZyncBaseActions,
-		ZyncBasePresence
-	>({
-		url: initial.database_url ?? websocketUrl(),
-		auth: { tokenProvider },
-		storeNamespace: roomNamespace(code),
-	});
-	const remaining = deadline - Date.now();
-	if (remaining <= 0) {
-		client.disconnect();
-		throw new Error("The room took too long to connect");
-	}
-	let timeout: ReturnType<typeof setTimeout> | undefined;
-	try {
-		await Promise.race([
-			client.connect(),
-			new Promise<never>((_, reject) => {
-				timeout = setTimeout(
-					() => reject(new Error("The room took too long to connect")),
-					remaining,
-				);
-			}),
-		]);
+		const initial = await requestSession(code, connectionAttempt, deadline);
+		let nextToken: string | undefined = initial.token;
+		const tokenProvider = async (): Promise<string> => {
+			if (nextToken) {
+				const token = nextToken;
+				nextToken = undefined;
+				return token;
+			}
+			return (
+				await requestSession(
+					code,
+					connectionAttempt,
+					undefined,
+					initial.credential,
+				)
+			).token;
+		};
+		const client = createAppClient({
+			url: initial.database_url ?? "/ws",
+			auth: { tokenProvider },
+			storeNamespace: roomNamespace(code),
+		});
+		// Giving up disconnects, so no reconnect loop is left behind.
+		await client.connect({ signal: deadline }).catch((error: unknown) => {
+			client.disconnect();
+			throw error;
+		});
 		return client;
 	} catch (error) {
-		client.disconnect();
+		if (deadline.aborted) throw new Error("The room took too long to connect");
 		throw error;
-	} finally {
-		if (timeout) clearTimeout(timeout);
 	}
 }

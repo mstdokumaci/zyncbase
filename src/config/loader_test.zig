@@ -543,30 +543,46 @@ test "config: env var substitution - multiple variables" {
 // Server configuration properties
 // Invariant: Configuration validation
 // For any configuration, validation should catch invalid values and return descriptive errors.
-test "config: validation - port zero" {
+test "config: validation - port range" {
     const allocator = std.heap.smp_allocator;
 
-    var context = try schema_helpers.TestContext.init(allocator, "config-port-zero");
+    var context = try schema_helpers.TestContext.init(allocator, "config-port-range");
     defer context.deinit();
 
-    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-schema-port-zero.json" });
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-schema-port-range.json" });
     defer allocator.free(schema_file_path);
 
-    const config_content = try std.fmt.allocPrint(allocator,
-        \\{{
-        \\  "server": {{
-        \\    "port": 0
-        \\  }},
-        \\  "schema": "{s}"
-        \\}}
-    , .{schema_file_path});
-    defer allocator.free(config_content);
+    // 0 asks the OS for a free port.
+    const cases = [_]struct { port: i64, expected: ?anyerror }{
+        .{ .port = 0, .expected = null },
+        .{ .port = 65535, .expected = null },
+        .{ .port = -1, .expected = error.InvalidPort },
+        .{ .port = 65536, .expected = error.InvalidPort },
+    };
+    for (cases, 0..) |case, i| {
+        const config_content = try std.fmt.allocPrint(allocator,
+            \\{{
+            \\  "server": {{
+            \\    "port": {d}
+            \\  }},
+            \\  "schema": "{s}"
+            \\}}
+        , .{ case.port, schema_file_path });
+        defer allocator.free(config_content);
 
-    const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, "test-config-port-zero.json", schema_file_path, config_content);
-    defer allocator.free(temp_file_path);
+        const name = try std.fmt.allocPrint(allocator, "test-config-port-range-{d}.json", .{i});
+        defer allocator.free(name);
+        const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, name, schema_file_path, config_content);
+        defer allocator.free(temp_file_path);
 
-    const result = loadConfig(allocator, temp_file_path);
-    try std.testing.expectError(error.InvalidPort, result);
+        if (case.expected) |expected| {
+            try std.testing.expectError(expected, loadConfig(allocator, temp_file_path));
+        } else {
+            var config = try loadConfig(allocator, temp_file_path);
+            defer config.deinit();
+            try std.testing.expectEqual(@as(u16, @intCast(case.port)), config.server.port);
+        }
+    }
 }
 
 test "config: server idle timeout accepts 2 through 239 seconds" {
@@ -1230,7 +1246,7 @@ test "config: errors name the offending key or value" {
         .{ .content = "{\"servr\": {}}", .expected = error.UnknownConfigKey, .line = "unknown key \"servr\"" },
         .{ .content = "{\"security\": {\"allowedOrign\": []}}", .expected = error.UnknownConfigKey, .line = "unknown key \"allowedOrign\"" },
         .{ .content = "{\"server\": {\"port\": \"3000\"}}", .expected = error.TypeMismatch, .line = "\"port\" must be an integer" },
-        .{ .content = "{\"server\": {\"port\": 70000}}", .expected = error.InvalidPort, .line = "\"port\" must be between 1 and 65535, got 70000" },
+        .{ .content = "{\"server\": {\"port\": 70000}}", .expected = error.InvalidPort, .line = "\"port\" must be between 0 and 65535, got 70000" },
         .{ .content = "{\"logging\": {\"level\": \"verbose\"}}", .expected = error.InvalidLogLevel, .line = "unknown log level \"verbose\"; use debug, info, warn, or error" },
         .{ .content = "{\"security\": {\"allowedOrigins\": [\"example.com\"]}}", .expected = error.InvalidAllowedOrigin, .line = "invalid origin \"example.com\"; use an exact origin like \"https://app.example.com\"" },
         .{ .content = "{\"authentication\": {\"session\": {\"claims\": {\"uid\": \"userId\"}}}}", .expected = error.ReservedSessionClaim, .line = "claim \"uid\" cannot map to the built-in \"$session.userId\"" },

@@ -1,7 +1,7 @@
-import type { DocumentRowOf, ZyncBaseClient } from "@zyncbase/client";
-import type { ZyncBasePresence, ZyncBaseSchema } from "./schema-types";
+import type { DocumentRowOf } from "@zyncbase/client";
+import type { ZyncBaseSchema } from "./schema-types";
 
-export type AppClient = ZyncBaseClient<ZyncBaseSchema, never, ZyncBasePresence>;
+export type { AppClient } from "./schema-types";
 
 export const WORKSPACE = "main";
 export const STORE_NAMESPACE = `verso:${WORKSPACE}`;
@@ -13,19 +13,9 @@ export const collections = {
 	updates: "page_changes",
 } as const;
 
-/** Row shape as the app uses it: schema fields plus the server timestamps. */
-export type PageRow = DocumentRowOf<ZyncBaseSchema, "pages"> & {
-	created_at?: number;
-	updated_at?: number;
-	/** Server-stamped creator; never rewritten by later updates. */
-	owner_id?: string;
-};
-
-export type ChangeRow = DocumentRowOf<ZyncBaseSchema, "page_changes"> & {
-	created_at?: number;
-	/** The connection that wrote the change, so the person who typed it. */
-	owner_id?: string;
-};
+export type PageRow = DocumentRowOf<ZyncBaseSchema, "pages">;
+/** `owner_id` is the connection that wrote the change, so the person who typed it. */
+export type ChangeRow = DocumentRowOf<ZyncBaseSchema, "page_changes">;
 
 export type UserRow = DocumentRowOf<ZyncBaseSchema, "users">;
 

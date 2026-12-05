@@ -501,7 +501,10 @@ LIBUS_SOCKET_DESCRIPTOR bsd_create_listen_socket(const char *host, int port, int
         return LIBUS_SOCKET_ERROR;
     }
 
-    if (port != 0) {
+    /* ZyncBase: also for port 0, so every event loop can join the port the OS
+     * assigned to the first one. bind(0) still picks a port no other socket
+     * holds (Linux skips ports that would need SO_REUSEPORT sharing). */
+    {
         /* Otherwise, always enable SO_REUSEPORT and SO_REUSEADDR _unless_ options specify otherwise */
 #ifdef _WIN32
         if (options & LIBUS_LISTEN_EXCLUSIVE_PORT) {

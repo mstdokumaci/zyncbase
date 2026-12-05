@@ -1,13 +1,8 @@
-import type {
-	DocumentOf,
-	DocumentRowOf,
-	ZyncBaseClient,
-} from "@zyncbase/client";
+import type { DocumentOf } from "@zyncbase/client";
 import map from "./land.json";
-import type { ZyncBaseActions, ZyncBaseSchema } from "./schema-types";
+import type { ZyncBaseSchema } from "./schema-types";
 
-/** The game's client bound to its generated schema and action map. */
-export type AppClient = ZyncBaseClient<ZyncBaseSchema, ZyncBaseActions>;
+export type { AppClient } from "./schema-types";
 
 export const WIDTH = map.width;
 export const HEIGHT = map.height;
@@ -149,7 +144,8 @@ export type Dot = {
 // with one direct read. slot links the row to the packed dots.
 // The schema leaves roster fields optional (identity stubs exist before
 // admission); this type adds the invariant admission establishes.
-export type PlayerRow = DocumentRowOf<ZyncBaseSchema, "users"> & {
+export type PlayerRow = DocumentOf<ZyncBaseSchema, "users"> & {
+	id: string;
 	country_id: number;
 	is_bot: boolean;
 	last_x: number;
@@ -161,8 +157,14 @@ export type PlayerRow = DocumentRowOf<ZyncBaseSchema, "users"> & {
 // owner code written into chunk bitmaps. Writes carry no id; the row id is the
 // path segment.
 export type Country = DocumentOf<ZyncBaseSchema, "countries">;
-export type CountryChunkRow = DocumentRowOf<ZyncBaseSchema, "country_chunks">;
-export type UserChunkRow = DocumentRowOf<ZyncBaseSchema, "user_chunks">;
+// The simulation builds these rows before writing them, so they carry only
+// the id of the server-issued columns.
+export type CountryChunkRow = DocumentOf<ZyncBaseSchema, "country_chunks"> & {
+	id: string;
+};
+export type UserChunkRow = DocumentOf<ZyncBaseSchema, "user_chunks"> & {
+	id: string;
+};
 export type RoundInfo = {
 	number: number;
 	startedAt: number;

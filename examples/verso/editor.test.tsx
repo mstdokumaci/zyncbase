@@ -84,6 +84,9 @@ describe("editor wiring", () => {
 
 		const row = (id: string, text: string) => ({
 			id,
+			owner_id: "u0",
+			created_at: 1,
+			updated_at: 1,
 			title: text,
 			position: 1000,
 			compaction_version: 0,

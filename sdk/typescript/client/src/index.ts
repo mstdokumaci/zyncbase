@@ -28,6 +28,7 @@ export type {
 	CollectionsOf,
 	ConditionalWriteOptions,
 	ConnectionStatus,
+	ConnectOptions,
 	DisconnectDetail,
 	DocumentOf,
 	DocumentRowOf,

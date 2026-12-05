@@ -170,8 +170,9 @@ pub const ConfigLoader = struct {
         try json_read.rejectUnknownKeys(diag, error.UnknownConfigKey, &server_keys, server_obj);
         const port_opt = try json_read.getInt(diag, server_obj, "port");
         if (port_opt) |port| {
-            if (port < 1 or port > 65535) {
-                return diagnostics.fail(diag, error.InvalidPort, "\"port\" must be between 1 and 65535, got {d}", .{port});
+            // 0 asks the OS for a free port; the server logs the one it bound.
+            if (port < 0 or port > 65535) {
+                return diagnostics.fail(diag, error.InvalidPort, "\"port\" must be between 0 and 65535, got {d}", .{port});
             }
             config.server.port = @intCast(port);
         }

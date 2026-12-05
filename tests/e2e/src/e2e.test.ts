@@ -11,6 +11,7 @@ import {
 	PRESENCE_E2E_JWT_SECRET,
 	resetE2ERoots,
 	runE2ETest,
+	SERVER_BIN,
 	withServer,
 } from "./harness";
 import { run as runActions } from "./test-actions";
@@ -25,6 +26,7 @@ import { run as runErrors } from "./test-errors";
 import { run as runFilterConformance } from "./test-filter-conformance";
 import { run as runFilters } from "./test-filters";
 import { run as runGlobalSubscription } from "./test-global-subscription";
+import { run as runLauncher } from "./test-launcher";
 import { run as runMigrations } from "./test-migrations";
 import { run as runObservability } from "./test-observability";
 import { run as runPersistence } from "./test-persistence";
@@ -303,6 +305,12 @@ describe("ZyncBase E2E", () => {
 					await runAuthRefresh(port, PRESENCE_E2E_JWT_SECRET);
 				},
 			);
+		});
+	});
+
+	test("zyncbase/dev: database port 0 and an ephemeral data dir", async () => {
+		await runE2ETest("Launcher", async (ctx) => {
+			await runLauncher(ctx.schemaPath("schema-sync.json"), SERVER_BIN);
 		});
 	});
 

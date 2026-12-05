@@ -1,16 +1,7 @@
-import type { DocumentRowOf, ZyncBaseClient } from "@zyncbase/client";
-import type {
-	ZyncBaseActions,
-	ZyncBasePresence,
-	ZyncBaseSchema,
-} from "./schema-types";
+import type { DocumentRowOf } from "@zyncbase/client";
+import type { ZyncBasePresence, ZyncBaseSchema } from "./schema-types";
 
-/** The app's client bound to its generated schema, actions, and presence. */
-export type AppClient = ZyncBaseClient<
-	ZyncBaseSchema,
-	ZyncBaseActions,
-	ZyncBasePresence
->;
+export type { AppClient } from "./schema-types";
 
 export type RoomRow = DocumentRowOf<ZyncBaseSchema, "rooms">;
 export type MemberRow = DocumentRowOf<ZyncBaseSchema, "members">;

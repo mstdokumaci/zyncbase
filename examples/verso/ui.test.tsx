@@ -16,7 +16,7 @@ setDefaultTimeout(120_000);
 const NativeFetch = globalThis.fetch;
 const NativeWebSocket = globalThis.WebSocket;
 
-const [APP_PORT, DATABASE_PORT] = await Promise.all([freePort(), freePort()]);
+const APP_PORT = await freePort();
 const DATA_DIR = await mkdtemp(join(tmpdir(), "verso-ui-"));
 
 GlobalRegistrator.register({ url: `http://localhost:${APP_PORT}/` });
@@ -46,7 +46,7 @@ beforeAll(async () => {
 			PORT: String(APP_PORT),
 			HOST: "127.0.0.1",
 			ORIGINS: `http://localhost:${APP_PORT}`,
-			ZYNCBASE_PORT: String(DATABASE_PORT),
+			ZYNCBASE_PORT: "0",
 			ZYNCBASE_DATA_DIR: DATA_DIR,
 		}),
 		stdout: "ignore",

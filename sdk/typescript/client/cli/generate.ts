@@ -414,9 +414,14 @@ export function generateTypes(schema: SchemaFile): string {
 		"",
 	];
 
-	if (usesJsonValue(store, actions, presence)) {
-		parts.push('import type { JsonValue } from "@zyncbase/client";', "");
-	}
+	const hasActions = actions !== undefined && Object.keys(actions).length > 0;
+	const imports = [
+		"\ttype ClientOptions,",
+		"\tcreateClient,",
+		...(usesJsonValue(store, actions, presence) ? ["\ttype JsonValue,"] : []),
+		"\ttype ZyncBaseClient,",
+	];
+	parts.push("import {", ...imports, '} from "@zyncbase/client";', "");
 
 	parts.push(
 		"/** The schema `version` these types describe. Compare it with `client.schemaVersion`. */",
@@ -425,14 +430,49 @@ export function generateTypes(schema: SchemaFile): string {
 	);
 	parts.push(emitZyncBaseSchema(store), "");
 
-	if (actions && Object.keys(actions).length > 0) {
+	if (hasActions) {
 		parts.push(emitActions(actions), "");
 	}
 	if (presence) {
 		parts.push(emitPresence(presence), "");
 	}
 
+	parts.push(
+		emitAppClient([
+			"ZyncBaseSchema",
+			hasActions ? "ZyncBaseActions" : "never",
+			presence ? "ZyncBasePresence" : "never",
+		]),
+		"",
+	);
+
 	return parts.join("\n");
+}
+
+/** Matches the formatter's line width so generated files pass `biome check`. */
+const LINE_WIDTH = 80;
+
+function emitAppClient(typeArgs: string[]): string {
+	// Trailing `never` arguments are the defaults.
+	while (typeArgs.length > 1 && typeArgs.at(-1) === "never") typeArgs.pop();
+	const inline = `export type AppClient = ZyncBaseClient<${typeArgs.join(", ")}>;`;
+	const alias =
+		inline.length <= LINE_WIDTH
+			? inline
+			: [
+					"export type AppClient = ZyncBaseClient<",
+					typeArgs.map((arg) => `\t${arg}`).join(",\n"),
+					">;",
+				].join("\n");
+	return [
+		"/** A client typed by this schema. */",
+		alias,
+		"",
+		"/** `createClient` typed by this schema. */",
+		"export function createAppClient(options: ClientOptions): AppClient {",
+		"\treturn createClient(options);",
+		"}",
+	].join("\n");
 }
 
 export type {

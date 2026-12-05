@@ -818,7 +818,12 @@ export async function startWorker(options: {
 			if (budget.votes_left < 1) {
 				throw new ActionError("NO_VOTES_LEFT", "You have used all your votes");
 			}
-			let ballot = await ballotFor(code, room.round, actor, cardId);
+			let ballot: Pick<BallotRow, "id" | "count"> | null = await ballotFor(
+				code,
+				room.round,
+				actor,
+				cardId,
+			);
 			if (ballot && ballot.count >= room.max_per_card) {
 				throw new ActionError(
 					"CARD_LIMIT",
@@ -844,14 +849,7 @@ export async function startWorker(options: {
 					}
 				}
 				if (created) {
-					ballot = {
-						id: ballotId,
-						room_code: code,
-						round: room.round,
-						user_id: actor,
-						card_id: cardId,
-						count: 0,
-					};
+					ballot = { id: ballotId, count: 0 };
 				} else {
 					for (let attempt = 0; attempt < 5 && !ballot; attempt++) {
 						ballot = await ballotFor(code, room.round, actor, cardId);

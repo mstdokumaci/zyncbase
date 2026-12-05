@@ -8,7 +8,6 @@ import { HistoryPanel } from "./history";
 import { createPage, positionAtEnd, renamePage, siblingsOf } from "./pages";
 import type { VersoSession } from "./session";
 import {
-	type ChangeRow,
 	collections,
 	ICONS,
 	initials,
@@ -63,7 +62,7 @@ export function PageScreen({
 		orderBy: [{ created_at: "desc" }],
 		limit: 1,
 	});
-	const lastChange = (changes.data as ChangeRow[])[0];
+	const lastChange = changes.data[0];
 	const creator = userOf(page?.owner_id, people);
 	const editor = userOf(lastChange?.owner_id, people);
 

@@ -1,13 +1,12 @@
 import {
 	ActionExecutionError,
-	createClient,
 	type DocumentRowOf,
 	type SubscriptionHandle,
 } from "@zyncbase/client";
 import nipplejs from "nipplejs";
 import { JoystickSteering, type MotionDot } from "./motion";
 import { setMood, setMusicTempo, startMusic, stopMusic } from "./music";
-import type { ZyncBaseActions, ZyncBaseSchema } from "./schema-types";
+import { createAppClient, type ZyncBaseSchema } from "./schema-types";
 import { sfx } from "./sfx";
 import {
 	type AppClient,
@@ -1116,7 +1115,7 @@ function noteOwnRowMissing() {
 
 function hasOwnRow(
 	me: DocumentRowOf<ZyncBaseSchema, "users"> | null | undefined,
-): me is PlayerRow {
+): me is DocumentRowOf<ZyncBaseSchema, "users"> & PlayerRow {
 	if (me == null) return false;
 	// Remaining checks validate exactly the fields PlayerRow requires.
 	const row = me as PlayerRow;
@@ -1273,8 +1272,8 @@ function wireLifecycle(next: AppClient) {
 // Creates and connects the session client, then retries the join action
 // while the worker may still be booting.
 async function startSessionClient(session: SessionInfo) {
-	const next = createClient<ZyncBaseSchema, ZyncBaseActions>({
-		url: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
+	const next = createAppClient({
+		url: "/ws",
 		auth: { token: session.token },
 		storeNamespace: NAMESPACE,
 	});
