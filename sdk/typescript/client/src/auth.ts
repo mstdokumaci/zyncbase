@@ -18,9 +18,20 @@ export function deriveHttpBase(wsUrl: string): string {
 	return result;
 }
 
+/** A tokenProvider resolved no token: the user is signed out, so never retry. */
+export function noSessionError(): ZyncBaseError {
+	return new ZyncBaseError("tokenProvider returned no token", {
+		code: ErrorCodes.AUTH_FAILED,
+		category: "authentication",
+		retryable: false,
+	});
+}
+
 async function resolveToken(auth: AuthConfig): Promise<string> {
 	if ("tokenProvider" in auth) {
-		return await auth.tokenProvider();
+		const token = await auth.tokenProvider();
+		if (!token) throw noSessionError();
+		return token;
 	}
 	if ("token" in auth) {
 		return auth.token;
