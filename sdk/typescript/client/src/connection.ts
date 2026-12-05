@@ -6,7 +6,12 @@ import {
 	errorResponseToError,
 	type OutboundRequest,
 } from "./connection_wire.js";
-import { ErrorCodes, toConnectionError, ZyncBaseError } from "./errors.js";
+import {
+	ErrorCodes,
+	reportListenerError,
+	toConnectionError,
+	ZyncBaseError,
+} from "./errors.js";
 import { PendingRequests } from "./pending_requests.js";
 import { backoffDelay, RetryPolicy } from "./retry_policy.js";
 import type {
@@ -415,6 +420,7 @@ export class ConnectionManager {
 	 * event.
 	 */
 	private handleAttemptFailure(error: ZyncBaseError): void {
+		const attempt = this.connectionGeneration;
 		const retry =
 			!this.intentionalDisconnect &&
 			(this.options.reconnect ?? true) &&
@@ -430,7 +436,7 @@ export class ConnectionManager {
 		this.setStatus("disconnected", { error });
 		this.emit("error", error);
 		if (retry) {
-			this.scheduleReconnect(error);
+			this.scheduleReconnect(error, attempt);
 			this.recoveryPending = false;
 		} else if (detail) {
 			this.emit("disconnected", detail);
@@ -541,6 +547,7 @@ export class ConnectionManager {
 		}
 		this.stopLiveness();
 		this.teardownSocket(expected);
+		const scheduleAttempt = this.connectionGeneration;
 		this.pending.rejectAll(err);
 		this.rejectSchemaSync(err);
 		this.setStatus("disconnected", { error: err as ZyncBaseError });
@@ -550,7 +557,7 @@ export class ConnectionManager {
 		// reconnect loop alive — only an intentional disconnect
 		// may end it.
 		if (retry) {
-			this.scheduleReconnect(err as ZyncBaseError);
+			this.scheduleReconnect(err as ZyncBaseError, scheduleAttempt);
 			this.recoveryPending = false;
 		} else if (detail) {
 			// A caller waiting on the first sync must not stay pending.
@@ -630,7 +637,17 @@ export class ConnectionManager {
 						if (!current()) return abandon();
 						this.reconnectAttempt = 0;
 						this.setStatus("connected");
+						// A statusChange handler may have disconnected or
+						// restarted before the connected event.
+						if (!current() || this.currentStatus !== "connected") {
+							reject(cancelledAttempt());
+							return;
+						}
 						this.emit("connected");
+						if (!current() || this.currentStatus !== "connected") {
+							reject(cancelledAttempt());
+							return;
+						}
 						resolve();
 					})
 					.catch((err) => {
@@ -1023,6 +1040,7 @@ export class ConnectionManager {
 
 	private handleSocketClose(code: number, reason: string): void {
 		this.connectionGeneration++;
+		const attempt = this.connectionGeneration;
 		this.currentUserId = null;
 		this.stopLiveness();
 		const closeError = socketCloseError(code, reason);
@@ -1052,7 +1070,7 @@ export class ConnectionManager {
 			this.emit("disconnected", detail);
 		}
 		if (willRetry) {
-			this.scheduleReconnect(err);
+			this.scheduleReconnect(err, attempt);
 			this.recoveryPending = false;
 			return;
 		}
@@ -1085,9 +1103,12 @@ export class ConnectionManager {
 		};
 	}
 
-	private scheduleReconnect(error?: ZyncBaseError): void {
-		// A public callback from this attempt may have disconnected already.
-		if (this.intentionalDisconnect) return;
+	private scheduleReconnect(
+		error: ZyncBaseError | undefined,
+		attempt: number,
+	): void {
+		// The failed attempt may have been replaced by a public callback.
+		if (this.isStale(attempt)) return;
 		const maxAttempts = this.options.maxReconnectAttempts ?? Infinity;
 		if (this.reconnectAttempt >= maxAttempts) {
 			const detail = {
@@ -1100,6 +1121,7 @@ export class ConnectionManager {
 			this.recoveryPending = false;
 			this.notifyTerminal(detail);
 			this.setStatus("disconnected", { error });
+			if (this.isStale(attempt)) return;
 			this.emit("disconnected", detail);
 			return;
 		}
@@ -1115,13 +1137,14 @@ export class ConnectionManager {
 			retryIn: delay,
 			error,
 		});
-		if (this.intentionalDisconnect) return;
+		if (this.isStale(attempt)) return;
 		this.emit("reconnecting", this.reconnectAttempt, delay);
-		// statusChange or reconnecting handlers may have disconnected.
-		if (this.intentionalDisconnect) return;
+		// statusChange or reconnecting handlers may have disconnected/restarted.
+		if (this.isStale(attempt)) return;
 
 		this.reconnectTimer = setTimeout(() => {
 			this.reconnectTimer = null;
+			if (this.isStale(attempt)) return;
 			this.connect().catch(() => {});
 		}, delay);
 	}
@@ -1131,7 +1154,11 @@ export class ConnectionManager {
 		if (!handlers) return;
 		// Snapshot: a handler may unsubscribe itself (or others) mid-emission.
 		for (const handler of [...handlers]) {
-			handler(...args);
+			try {
+				handler(...args);
+			} catch (err) {
+				reportListenerError(event, err);
+			}
 		}
 	}
 

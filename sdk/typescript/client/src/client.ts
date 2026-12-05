@@ -2,7 +2,12 @@
 
 import { ActionsImpl } from "./actions.js";
 import { ConnectionManager } from "./connection.js";
-import { ErrorCodes, toZyncError, ZyncBaseError } from "./errors.js";
+import {
+	ErrorCodes,
+	reportListenerError,
+	toZyncError,
+	ZyncBaseError,
+} from "./errors.js";
 import { PresenceImpl } from "./presence.js";
 import { backoffDelay } from "./retry_policy.js";
 import { StoreImpl } from "./store.js";
@@ -24,7 +29,7 @@ import { generateUUIDv7 } from "./uuid.js";
 
 interface ConnectLifecycle {
 	promise: Promise<void>;
-	onSynced: () => void;
+	succeed: () => void;
 	offTerminal: () => void;
 	fail: (reason: unknown) => void;
 	settled: boolean;
@@ -85,7 +90,11 @@ export class ZyncBaseClient<
 		// It forwards to any callbacks registered via client.on('error', cb).
 		const emitError = (err: ZyncBaseError) => {
 			for (const cb of this.errorCallbacks) {
-				cb(err);
+				try {
+					cb(err);
+				} catch (handlerErr) {
+					reportListenerError("error", handlerErr);
+				}
 			}
 		};
 		this.emitError = emitError;
@@ -104,11 +113,17 @@ export class ZyncBaseClient<
 		// callbacks run; statusChange is emitted before the connected event.
 		this.conn.on("statusChange", (status) => {
 			if (status !== "connected") return;
+			if (this.restoreTimer !== null) {
+				clearTimeout(this.restoreTimer);
+				this.restoreTimer = null;
+			}
+			this.restoreAttempt = 0;
 			this.restoreGeneration++;
 			this.restoreComplete = false;
 		});
 		// On connect/reconnect: restore everything, then emit `synced`.
 		this.conn.on("connected", () => {
+			if (this.conn.status !== "connected") return;
 			if (this.hasConnectedOnce) {
 				queueMicrotask(() => this.emitLocal("reconnected"));
 			}
@@ -189,12 +204,11 @@ export class ZyncBaseClient<
 		const finish = (action: () => void): void => {
 			if (lifecycle === null || this.connectLifecycle !== lifecycle) return;
 			lifecycle.settled = true;
-			this.off("synced", lifecycle.onSynced);
 			lifecycle.offTerminal();
 			this.connectLifecycle = null;
 			action();
 		};
-		const onSynced = (): void => finish(resolve);
+		const succeed = (): void => finish(resolve);
 		const fail = (reason: unknown): void => finish(() => reject(reason));
 		const offTerminal = this.conn.onTerminalDisconnect((detail) => {
 			fail(
@@ -204,9 +218,8 @@ export class ZyncBaseClient<
 				}),
 			);
 		});
-		lifecycle = { promise, onSynced, offTerminal, fail, settled: false };
+		lifecycle = { promise, succeed, offTerminal, fail, settled: false };
 		this.connectLifecycle = lifecycle;
-		this.on("synced", onSynced);
 
 		if (this.conn.status === "disconnected" && !this.conn.isRecovering) {
 			// The public promise is event-driven. This catch is only a fallback
@@ -298,6 +311,7 @@ export class ZyncBaseClient<
 				}
 				this.restoreAttempt = 0;
 				this.restoreComplete = true;
+				this.connectLifecycle?.succeed();
 				this.emitLocal("synced");
 			})
 			.catch((err: unknown) => {
@@ -331,9 +345,15 @@ export class ZyncBaseClient<
 			jitter: false,
 		});
 		this.restoreAttempt++;
+		const generation = this.restoreGeneration;
 		this.restoreTimer = setTimeout(() => {
 			this.restoreTimer = null;
-			if (this.conn.status === "connected") this.scheduleRestore();
+			if (
+				generation === this.restoreGeneration &&
+				this.conn.status === "connected"
+			) {
+				this.scheduleRestore();
+			}
 		}, delay);
 	}
 
@@ -470,7 +490,13 @@ export class ZyncBaseClient<
 	private emitLocal(event: "synced" | "reconnected"): void {
 		const handlers = this.localListeners.get(event);
 		if (!handlers) return;
-		for (const handler of [...handlers]) handler();
+		for (const handler of [...handlers]) {
+			try {
+				handler();
+			} catch (err) {
+				reportListenerError(event, err);
+			}
+		}
 	}
 
 	/**

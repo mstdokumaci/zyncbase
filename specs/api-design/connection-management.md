@@ -110,7 +110,7 @@ All callers joined to one attempt share its outcome. If one caller times out or 
 A non-retryable failure from the **store restore path** (for example a schema sync error or a failed store session replay) rejects `connect()` with that error and disconnects the client, so it never remains connected but unsynced. Call `connect()` again to start a fresh session. Per-subscription and registration failures are not fatal:
 
 - A denied subscription replay is dropped and emits an error.
-- Non-retryable store or presence action-registration failures are dropped without an error event.
+- A denied `ActionRegister` replay emits an error before `ActionsImpl.register()` rejects; `replayRegistrations()` keeps the handler for a later restore retry.
 - A non-retryable presence restore failure emits an error.
 
 These failures do not reject `connect()` by themselves; a concurrent fatal store-restore failure still does. Otherwise `connect()` can still resolve at `synced` and the client stays connected.
@@ -126,6 +126,72 @@ Gracefully closes the connection. Automatically clears presence in the active na
 ```typescript
 client.disconnect()
 ```
+
+---
+
+## Connection Lifecycle Model (normative)
+
+The connection lifecycle has exactly two public moves: `connect()` and `disconnect()`. Everything else is an internal transition.
+
+### States
+
+| State | Meaning |
+|---|---|
+| `IDLE` | No attempt, socket, reconnect timer, or restore timer. |
+| `CONNECTING` | Ticket/socket/handshake attempt alive. |
+| `RECONNECTING` | Retryable failure; backoff timer armed; no live socket. |
+| `CONNECTED` | Socket and namespace ready; restore in progress; `synced` is false. |
+| `SYNCED` | Restore complete; `synced` is true. |
+
+A terminal failure ends in `IDLE` with a rejected connect lifecycle.
+
+### Public moves
+
+| From | `connect()` | `disconnect()` |
+|---|---|---|
+| `IDLE` | start one attempt → `CONNECTING` | no-op |
+| `CONNECTING` | join the existing lifecycle | cancel attempt → `IDLE` |
+| `RECONNECTING` | join the existing lifecycle; do not start another attempt | clear retry timer → `IDLE` |
+| `CONNECTED` | join the existing lifecycle; wait for `synced` | cancel restore/socket → `IDLE` |
+| `SYNCED` | resolve immediately | close → `IDLE` |
+
+`connect()` never replaces an active attempt. Only `disconnect()` followed by `connect()` restarts. An already-aborted signal rejects without a state change. Timeout/abort wrappers decide when to call `disconnect()`; they add no state.
+
+### Internal transitions
+
+| From | Event | To | Action |
+|---|---|---|---|
+| `IDLE` | attempt starts | `CONNECTING` | status `connecting` |
+| `CONNECTING` | namespace handshake succeeds | `CONNECTED` | readiness reset, public `connected`, start restore |
+| `CONNECTED` | restore succeeds | `SYNCED` | internal lifecycle success, public `synced` |
+| `CONNECTING` / `CONNECTED` / `SYNCED` | retryable failure | `RECONNECTING` | attempt-owned backoff timer |
+| `RECONNECTING` | backoff fires | `CONNECTING` | only if the attempt is still current |
+| any | terminal failure | `IDLE` | reject lifecycle, public `error`/`disconnected` |
+| `CONNECTED` | fatal store-restore failure | `IDLE` | reject lifecycle with the restore error, disconnect |
+| any | `disconnect()` | `IDLE` | cancel attempt, timers, pending work, lifecycle |
+
+### Deferred-work ownership
+
+Every deferred continuation carries an owner and is inert when that owner is stale.
+
+| Work | Owner | Cancel / guard |
+|---|---|---|
+| Ticket fetch and its continuation | attempt id | `isStale(attempt)` before use |
+| Socket open/handshake/error/close | socket + attempt id | current-socket check; handlers cleared on disconnect |
+| Reconnect timer | attempt id | `scheduleReconnect(error, attempt)` checks `isStale` at entry, after status, after `reconnecting`, and at fire; `disconnect()` clears it |
+| Restore run | restore generation + connected status | generation/status checks on completion |
+| Restore retry timer | restore generation | cleared/reset on a new `connected` and on `disconnect()`; fire checks generation/status |
+| Connect timeout/abort wrapper | per-caller wrapper | settles once; giving up calls `disconnect()` |
+| Liveness ping | current socket | stopped on close/disconnect |
+| Write timeout | pending request entry | removed on settle/reject; pending cleared on close |
+| Server send retry sleep | session generation | generation rechecked after sleep |
+| Presence scope | connection generation | existing generation checks |
+
+### Emission and exception rules
+
+1. Internal state is final before public callbacks: terminal lifecycle rejection, `synced` success, and the readiness reset happen before `error`/`disconnected`, `synced`, and `connected` callbacks respectively.
+2. After a public callback that can invoke a move, internal code revalidates the attempt/status before scheduling or mutating anything.
+3. Lifecycle handlers run synchronously and must return promptly. A handler that throws is logged and cannot change the connection state or re-enter the error event. Blocking the event loop is outside the SDK's control.
 
 ---
 

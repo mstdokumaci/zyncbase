@@ -34,7 +34,9 @@ fatal failure in the store restore path rejects `connect()` and disconnects
 the client; individual subscription or action-registration failures are
 dropped or reported without rejecting `connect()`. In a browser, `url` may be
 relative (`"/ws"`) when your dev server or proxy forwards `/ws` and
-`/auth/ticket` to ZyncBase.
+`/auth/ticket` to ZyncBase. Lifecycle callbacks run synchronously; return
+promptly, and note that a throwing callback is logged without changing the
+connection state.
 
 ## Typed schema
 
