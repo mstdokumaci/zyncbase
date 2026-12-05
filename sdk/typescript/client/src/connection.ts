@@ -510,6 +510,31 @@ export class ConnectionManager {
 		}
 	}
 
+	/**
+	 * Terminates a live session. The connect lifecycle is settled with the
+	 * cause before the socket is torn down, and public events follow teardown.
+	 */
+	private failSession(error: ZyncBaseError): void {
+		const detail = this.terminalDetail(error);
+		this.notifyTerminal(detail);
+		this.stopLiveness();
+		this.presenceScopePromise = null;
+		this.presenceScopeReady = false;
+		this.presenceScopeGen++;
+		this.recoveryPending = false;
+		if (this.reconnectTimer !== null) {
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = null;
+		}
+		this.pendingDisconnectError = null;
+		this.teardownSocket();
+		this.rejectSchemaSync(error);
+		this.pending.rejectAll(error);
+		this.setStatus("disconnected", { error });
+		this.emit("disconnected", detail);
+		this.emit("error", error);
+	}
+
 	private shouldReconnectAfterHandshake(err: unknown): boolean {
 		return (
 			!this.intentionalDisconnect &&
@@ -1335,11 +1360,9 @@ export class ConnectionManager {
 								retryable: false,
 							},
 						);
-			// The restore path emits the error after tearing the failed
-			// session down, so a terminal error handler can call connect().
-			const restoreWaiting = this.schemaSyncReject !== null;
-			this.rejectSchemaSync(error);
-			if (!restoreWaiting) this.emit("error", error);
+			// A schema the client cannot apply is a terminal session failure;
+			// tear down now rather than waiting for unrelated restore work.
+			this.failSession(error);
 			throw error;
 		}
 

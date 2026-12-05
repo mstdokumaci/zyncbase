@@ -2836,6 +2836,80 @@ describe("ZyncBaseClient", () => {
 		}
 	});
 
+	test("invalid SchemaSync tears down immediately while presence replay is pending", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 5,
+		});
+		try {
+			const errors: unknown[] = [];
+			const disconnected: string[] = [];
+			client.on("error", (err) => errors.push(err));
+			client.on("disconnected", (detail) => disconnected.push(detail.code));
+
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			// Hold presence replay on the next session.
+			let replayStarted = false;
+			const presence = client as unknown as {
+				presenceImpl: { replaySubscriptions: () => Promise<void> };
+			};
+			presence.presenceImpl.replaySubscriptions = () => {
+				replayStarted = true;
+				return new Promise<void>(() => {});
+			};
+
+			firstSocket.triggerClose(1006, "dropped");
+			await waitFor(() => sockets.length === 2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+			await waitFor(() => replayStarted);
+			expect(client.status).toBe("connected");
+			expect(client.synced).toBe(false);
+
+			secondSocket.triggerMessage(
+				encodeToBuffer({
+					type: "SchemaSync",
+					version: "1.0.0",
+					tables: ["users"],
+					fields: [["id"]],
+					fieldFlags: [],
+				}),
+			);
+			await new Promise((r) => setTimeout(r, 0));
+
+			expect(client.status).toBe("disconnected");
+			expect(
+				errors.some(
+					(err) => (err as { code?: string }).code === "INVALID_MESSAGE",
+				),
+			).toBe(true);
+			expect(disconnected).toContain("INVALID_MESSAGE");
+			expect(secondSocket.readyState).toBe(MockWebSocket.CLOSED);
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
 	test("utils.id() returns a valid UUIDv7 string", () => {
 		const client = createClient(defaultOptions);
 		const id = client.utils.id();

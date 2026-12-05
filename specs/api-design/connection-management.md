@@ -107,15 +107,9 @@ Giving up disconnects the client, so no reconnect loop continues behind the reje
 
 All callers joined to one attempt share its outcome. If one caller times out or aborts, it disconnects the client; that caller rejects with `TIMEOUT` or its signal reason, while the others reject with `CLIENT_DISCONNECT`.
 
-A terminal connection or restore failure disconnects the failed session and rejects the pending `connect()` **before** the terminal `error` event is emitted. Calling `connect()` from a terminal error handler therefore starts a fresh session; no `disconnect()` is required. A retryable error during automatic recovery needs no move either: `connect()` joins the recovery, and `disconnect()` is only for stopping it or forcing a restart.
+A terminal failure disconnects the failed session and rejects the pending `connect()` **before** the terminal `error` event is emitted. Calling `connect()` from a terminal error handler therefore starts a fresh session; no `disconnect()` is required. A retryable failure is recovered automatically: `connect()` joins the recovery, and `disconnect()` is only for stopping it or forcing a restart.
 
-A non-retryable failure from the **store restore path** (for example a schema sync error or a failed store session replay) follows that terminal rule: it rejects `connect()` with the error and disconnects the client, so it never remains connected but unsynced. Per-subscription and registration failures are not fatal:
-
-- A denied subscription replay is dropped and emits an error.
-- A denied `ActionRegister` replay emits an error before `ActionsImpl.register()` rejects; `replayRegistrations()` keeps the handler for a later restore retry.
-- A non-retryable presence restore failure emits an error.
-
-These failures do not reject `connect()` by themselves; a concurrent fatal store-restore failure still does. Otherwise `connect()` can still resolve at `synced` and the client stays connected.
+Failures scoped to one subscription or action registration are reported as errors but do not terminate the session.
 
 **Parameters:** `options?: { timeoutMs?: number; signal?: AbortSignal }`  
 **Returns:** `Promise<void>`  
