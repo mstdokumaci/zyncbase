@@ -18,6 +18,7 @@ import {
 	type Direction,
 	MAX_COUNTRIES,
 	NAMESPACE,
+	nextRoundBoundary,
 	readColorIndexes,
 	readCoordinates,
 	type UserChunkRow,
@@ -146,11 +147,16 @@ async function reselectPorts() {
 	await Bun.sleep(200);
 }
 
+// Last measured spawn-to-healthy time; lets round tests boot just past a boundary.
+let startupMs = 0;
+
 async function start(reset = false, env: Record<string, string> = {}) {
 	for (let attempt = 0; attempt < 3; attempt++) {
+		const spawnedAt = Date.now();
 		spawnGame(reset, env);
 		try {
 			await waitForStartup();
+			startupMs = Date.now() - spawnedAt;
 			return;
 		} catch (error) {
 			if (processHandle?.exitCode == null) throw error;
@@ -191,7 +197,14 @@ async function startWithRunway(
 	minRunwayMs: number,
 	reset = false,
 ): Promise<{ number: number; startedAt: number; endsAt: number }> {
+	// Mirrors the server's default round period.
+	const roundMs = Number(env.GAME_ROUND_MS ?? 3_600_000);
 	for (let attempt = 0; attempt < 6; attempt++) {
+		// Booting into a round too short for startup plus the runway would only
+		// cost a wasted boot: wait for the boundary and boot into a full round.
+		const untilBoundary = nextRoundBoundary(Date.now(), roundMs) - Date.now();
+		if (untilBoundary < minRunwayMs + startupMs)
+			await Bun.sleep(untilBoundary + 100);
 		try {
 			await start(reset, env);
 		} catch {
@@ -224,8 +237,8 @@ async function runLifecycle() {
 	// 1. A scheduled boundary with a human archives a round and restarts.
 	await stop();
 	const roundInPlay = await startWithRunway(
-		{ GAME_ROUND_MS: "20000" },
-		10_000,
+		{ GAME_ROUND_MS: "12000" },
+		5000,
 		true,
 	);
 	const player = await connect("Rounders");
@@ -260,7 +273,7 @@ async function runLifecycle() {
 	);
 	assert.equal(index[0].number, roundInPlay.number);
 	// The next boot wipes the world and serves results through the edge.
-	const next = await startWithRunway({ GAME_ROUND_MS: "20000" }, 10_000);
+	const next = await startWithRunway({ GAME_ROUND_MS: "12000" }, 2000);
 	assert.equal(next.number, roundInPlay.number + 1);
 	assert.equal((await fetch(`${origin}/history.html`)).status, 200);
 	assert.equal(
@@ -280,9 +293,10 @@ async function runLifecycle() {
 	console.log("PASS: scheduled boundary archives, restarts, and wipes");
 
 	// 2. An idle reset restarts without touching the archive or round number.
+	// Sections that must not hit a boundary keep the hour-long default round.
 	await stop();
 	const idleRound = await startWithRunway(
-		{ GAME_ROUND_MS: "120000", GAME_IDLE_WIPE_MS: "1500" },
+		{ GAME_IDLE_WIPE_MS: "1500" },
 		30_000,
 		true,
 	);
@@ -301,10 +315,7 @@ async function runLifecycle() {
 		"idle reset restarts the process",
 	);
 	assert.equal(processHandle?.exitCode, 0);
-	const afterIdle = await startWithRunway(
-		{ GAME_ROUND_MS: "120000", GAME_IDLE_WIPE_MS: "0" },
-		30_000,
-	);
+	const afterIdle = await startWithRunway({}, 30_000);
 	assert.equal(
 		afterIdle.number,
 		idleRound.number,
@@ -319,15 +330,15 @@ async function runLifecycle() {
 	// 3. A boundary without humans also writes no history.
 	await stop();
 	const emptyRound = await startWithRunway(
-		{ GAME_ROUND_MS: "15000" },
-		5000,
+		{ GAME_ROUND_MS: "10000" },
+		2000,
 		true,
 	);
 	await eventually(
 		async () => processHandle?.exitCode != null,
 		"empty boundary restarts the process",
 	);
-	const afterEmpty = await startWithRunway({ GAME_ROUND_MS: "15000" }, 5000);
+	const afterEmpty = await startWithRunway({ GAME_ROUND_MS: "10000" }, 2000);
 	assert.equal(
 		afterEmpty.number,
 		emptyRound.number,
@@ -342,11 +353,7 @@ async function runLifecycle() {
 	// 4. A round whose boundary passed while the process was down is archived
 	// by the next boot before the fresh world starts.
 	await stop();
-	const crashed = await startWithRunway(
-		{ GAME_ROUND_MS: "120000" },
-		30_000,
-		true,
-	);
+	const crashed = await startWithRunway({}, 30_000, true);
 	const crasher = await connect("Crashers");
 	await joinPlayer(
 		crasher.client,
@@ -368,7 +375,7 @@ async function runLifecycle() {
 		cursorPath,
 		JSON.stringify({ ...cursor, endsAt: Date.now() - 1000 }),
 	);
-	const recovered = await startWithRunway({ GAME_ROUND_MS: "120000" }, 30_000);
+	const recovered = await startWithRunway({}, 30_000);
 	assert.equal(
 		recovered.number,
 		crashed.number + 1,
@@ -390,8 +397,8 @@ async function runLifecycle() {
 	// 5. A played round archives at its boundary even when every human left.
 	await stop();
 	const leftRound = await startWithRunway(
-		{ GAME_ROUND_MS: "30000" },
-		15_000,
+		{ GAME_ROUND_MS: "12000" },
+		5000,
 		true,
 	);
 	const leaver = await connect("Leavers");
@@ -425,7 +432,7 @@ async function runLifecycle() {
 		0,
 		"the archive records the round after its humans left",
 	);
-	const afterLeft = await startWithRunway({ GAME_ROUND_MS: "30000" }, 15_000);
+	const afterLeft = await startWithRunway({ GAME_ROUND_MS: "12000" }, 2000);
 	assert.equal(
 		afterLeft.number,
 		leftRound.number + 1,
@@ -436,7 +443,7 @@ async function runLifecycle() {
 	// 6. A short disconnect keeps the session outliving the tombstone, so a
 	// same-token reconnect re-admits the same player.
 	await stop();
-	await startWithRunway({ GAME_ROUND_MS: "120000" }, 30_000, true);
+	await startWithRunway({}, 30_000, true);
 	const blip = await connect("Blip");
 	const { id: blipId, slot: blipSlot } = await joinPlayer(
 		blip.client,
@@ -613,7 +620,9 @@ async function userChunks(client: AppClient) {
 }
 
 try {
-	await start();
+	// A short reconnect window keeps the departed-dot checks below from
+	// sitting on the production grace period.
+	await start(false, { GAME_SESSION_LEASE_MS: "3000" });
 	const {
 		countries: lobbyCountries,
 		round: lobbyRound,
