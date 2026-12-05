@@ -2772,6 +2772,74 @@ describe("ZyncBaseClient", () => {
 		}
 	});
 
+	test("a replacement started by a fatal restore error handler survives", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient(defaultOptions);
+			let errorCalls = 0;
+			let replacement: Promise<void> | null = null;
+			client.on("error", () => {
+				errorCalls++;
+				if (errorCalls !== 2 || replacement) return;
+				client.disconnect();
+				replacement = client.connect();
+				replacement.catch(() => {});
+			});
+
+			const first = client.connect();
+			first.catch(() => {});
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			firstSocket.triggerMessage(
+				encodeToBuffer({
+					type: "SchemaSync",
+					version: "1.0.0",
+					tables: ["users"],
+					fields: [["id"]],
+					fieldFlags: [],
+				}),
+			);
+
+			await expect(first).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+			await waitFor(() => replacement !== null);
+			const retry = replacement;
+			if (retry === null) throw new Error("replacement did not start");
+			const early = await Promise.race([
+				retry.then(
+					() => "resolved",
+					(err) => `rejected:${(err as { code?: string }).code ?? "unknown"}`,
+				),
+				new Promise<string>((resolve) =>
+					setTimeout(() => resolve("pending"), 30),
+				),
+			]);
+			expect(early).toBe("pending");
+
+			await waitFor(() => sockets.length === 2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+			triggerSchemaSync(secondSocket);
+			await expect(retry).resolves.toBeUndefined();
+			expect(client.status).toBe("connected");
+			expect(client.synced).toBe(true);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
 	test("utils.id() returns a valid UUIDv7 string", () => {
 		const client = createClient(defaultOptions);
 		const id = client.utils.id();

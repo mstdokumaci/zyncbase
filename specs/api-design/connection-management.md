@@ -107,7 +107,7 @@ Giving up disconnects the client, so no reconnect loop continues behind the reje
 
 All callers joined to one attempt share its outcome. If one caller times out or aborts, it disconnects the client; that caller rejects with `TIMEOUT` or its signal reason, while the others reject with `CLIENT_DISCONNECT`.
 
-A non-retryable failure from the **store restore path** (for example a schema sync error or a failed store session replay) rejects `connect()` with that error and disconnects the client, so it never remains connected but unsynced. Call `connect()` again to start a fresh session. Per-subscription and registration failures are not fatal:
+A non-retryable failure from the **store restore path** (for example a schema sync error or a failed store session replay) rejects `connect()` with that error and disconnects the client, so it never remains connected but unsynced. The failed session is torn down before the error event is emitted, so an error handler may start a replacement. Call `connect()` again to start a fresh session. Per-subscription and registration failures are not fatal:
 
 - A denied subscription replay is dropped and emits an error.
 - A denied `ActionRegister` replay emits an error before `ActionsImpl.register()` rejects; `replayRegistrations()` keeps the handler for a later restore retry.

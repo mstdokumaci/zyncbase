@@ -332,8 +332,10 @@ export class ZyncBaseClient<
 				// in a connected-but-unsynced state.
 				const error = toZyncError(err, "Restore failed", false);
 				this.connectLifecycle?.fail(error);
-				this.emitError(error);
+				// Tear the failed session down before handlers run, so an error
+				// handler may start a replacement without this path killing it.
 				this.disconnect();
+				this.emitError(error);
 			});
 	}
 
