@@ -2767,7 +2767,7 @@ describe("ZyncBaseClient", () => {
 		}
 	});
 
-	test("a replacement started by a fatal restore error handler survives", async () => {
+	test("a terminal error handler can start a replacement with connect()", async () => {
 		const sockets: MockWebSocket[] = [];
 		function wsFactory() {
 			const ws = new MockWebSocket("");
@@ -2784,8 +2784,7 @@ describe("ZyncBaseClient", () => {
 			let replacement: Promise<void> | null = null;
 			client.on("error", () => {
 				errorCalls++;
-				if (errorCalls !== 2 || replacement) return;
-				client.disconnect();
+				if (replacement) return;
 				replacement = client.connect();
 				replacement.catch(() => {});
 			});
@@ -2807,9 +2806,11 @@ describe("ZyncBaseClient", () => {
 			);
 
 			await expect(first).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+			expect(errorCalls).toBe(1);
 			await waitFor(() => replacement !== null);
 			const retry = replacement;
 			if (retry === null) throw new Error("replacement did not start");
+			expect(retry).not.toBe(first);
 			const early = await Promise.race([
 				retry.then(
 					() => "resolved",

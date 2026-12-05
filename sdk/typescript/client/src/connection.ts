@@ -1335,8 +1335,11 @@ export class ConnectionManager {
 								retryable: false,
 							},
 						);
+			// The restore path emits the error after tearing the failed
+			// session down, so a terminal error handler can call connect().
+			const restoreWaiting = this.schemaSyncReject !== null;
 			this.rejectSchemaSync(error);
-			this.emit("error", error);
+			if (!restoreWaiting) this.emit("error", error);
 			throw error;
 		}
 
