@@ -95,6 +95,15 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("disconnect() while idle is a no-op", () => {
+		const client = createClient(defaultOptions);
+		const events: string[] = [];
+		client.on("disconnected", () => events.push("disconnected"));
+		client.disconnect();
+		expect(events).toHaveLength(0);
+		expect(client.status).toBe("disconnected");
+	});
+
 	test("on(event, cb) delegates to ConnectionManager — 'connected' fires", async () => {
 		installMockWebSocket();
 		const client = createClient(defaultOptions);

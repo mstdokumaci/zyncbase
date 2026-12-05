@@ -964,6 +964,15 @@ export class ConnectionManager {
 	}
 
 	disconnect(): void {
+		// Already idle: no attempt, socket, or timer to cancel.
+		if (
+			this.currentStatus === "disconnected" &&
+			this.ws === null &&
+			this.reconnectTimer === null &&
+			!this.recoveryPending
+		) {
+			return;
+		}
 		this.intentionalDisconnect = true;
 		this.presenceScopePromise = null;
 		this.presenceScopeReady = false;
