@@ -1086,6 +1086,8 @@ export class ConnectionManager {
 	}
 
 	private scheduleReconnect(error?: ZyncBaseError): void {
+		// A public callback from this attempt may have disconnected already.
+		if (this.intentionalDisconnect) return;
 		const maxAttempts = this.options.maxReconnectAttempts ?? Infinity;
 		if (this.reconnectAttempt >= maxAttempts) {
 			const detail = {
@@ -1113,7 +1115,10 @@ export class ConnectionManager {
 			retryIn: delay,
 			error,
 		});
+		if (this.intentionalDisconnect) return;
 		this.emit("reconnecting", this.reconnectAttempt, delay);
+		// statusChange or reconnecting handlers may have disconnected.
+		if (this.intentionalDisconnect) return;
 
 		this.reconnectTimer = setTimeout(() => {
 			this.reconnectTimer = null;

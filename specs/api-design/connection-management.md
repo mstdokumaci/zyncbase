@@ -103,11 +103,17 @@ await client.connect({ timeoutMs: 15_000 }) // rejects with TIMEOUT
 await client.connect({ signal })            // rejects with signal.reason
 ```
 
-Giving up disconnects the client, so no reconnect loop continues behind the rejected promise. A `disconnect()` while the ticket request is in flight cancels the attempt before a socket opens.
+Giving up disconnects the client, so no reconnect loop continues behind the rejected promise. An already-aborted signal rejects without starting an attempt or changing an existing connection. A `disconnect()` while the ticket request is in flight cancels the attempt before a socket opens.
 
 All callers joined to one attempt share its outcome. If one caller times out or aborts, it disconnects the client; that caller rejects with `TIMEOUT` or its signal reason, while the others reject with `CLIENT_DISCONNECT`.
 
-A fatal restore failure — a non-retryable error while restoring subscriptions or registrations — rejects `connect()` with that error and disconnects the client, so it never remains connected but unsynced. Call `connect()` again to start a fresh session.
+A non-retryable failure from the **store restore path** (for example a schema sync error or a failed store session replay) rejects `connect()` with that error and disconnects the client, so it never remains connected but unsynced. Call `connect()` again to start a fresh session. Per-subscription and registration failures are not fatal:
+
+- A denied subscription replay is dropped and emits an error.
+- Non-retryable store or presence action-registration failures are dropped without an error event.
+- A non-retryable presence restore failure emits an error.
+
+These failures do not reject `connect()` by themselves; a concurrent fatal store-restore failure still does. Otherwise `connect()` can still resolve at `synced` and the client stays connected.
 
 **Parameters:** `options?: { timeoutMs?: number; signal?: AbortSignal }`  
 **Returns:** `Promise<void>`  

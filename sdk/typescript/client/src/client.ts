@@ -100,10 +100,15 @@ export class ZyncBaseClient<
 
 		this.utils = { id: generateUUIDv7 };
 
-		// On connect/reconnect: restore everything, then emit `synced`.
-		this.conn.on("connected", () => {
+		// Readiness must drop before a replacement session's `connected`
+		// callbacks run; statusChange is emitted before the connected event.
+		this.conn.on("statusChange", (status) => {
+			if (status !== "connected") return;
 			this.restoreGeneration++;
 			this.restoreComplete = false;
+		});
+		// On connect/reconnect: restore everything, then emit `synced`.
+		this.conn.on("connected", () => {
 			if (this.hasConnectedOnce) {
 				queueMicrotask(() => this.emitLocal("reconnected"));
 			}
@@ -279,7 +284,7 @@ export class ZyncBaseClient<
 	/**
 	 * Restores subscriptions for the current connection. A retryable failure
 	 * is retried with backoff while the connection stays up; a non-retryable
-	 * one is surfaced to the error callbacks instead of retrying forever.
+	 * one rejects the pending connect and stops instead of retrying forever.
 	 */
 	private scheduleRestore(): void {
 		const generation = this.restoreGeneration;
