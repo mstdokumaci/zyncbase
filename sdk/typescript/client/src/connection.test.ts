@@ -1728,6 +1728,72 @@ describe("ConnectionManager", () => {
 			).toBe(false);
 		});
 
+		test("a refresh pending on a replaced connection neither blocks nor reaches the new one", async () => {
+			const refreshes: Array<(token: string | null) => void> = [];
+			let calls = 0;
+			const { manager, mockWs } = makeManager({
+				auth: {
+					token: "initial",
+					// Call 1 is the reconnect ticket; every other call is a refresh.
+					tokenProvider: () =>
+						calls++ === 1
+							? Promise.resolve("ticket-b")
+							: new Promise((resolve) => refreshes.push(resolve)),
+				},
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			let tickets = 0;
+			installMockFetchTicket({ onRequest: () => tickets++ });
+			const expire = async () => {
+				mockWs.triggerMessage(
+					encodeToBuffer({
+						type: "error",
+						code: "TOKEN_EXPIRED",
+						message: "Token expired",
+					}),
+				);
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			};
+			const sentRefreshTokens = () =>
+				mockWs.sentMessages
+					.map((message) => decodeSent(message))
+					.filter((message) => message.type === WireMessageType.AuthRefresh)
+					.map((message) => message.token);
+
+			await connectManager(manager, mockWs);
+			await expire();
+			expect(refreshes).toHaveLength(1);
+
+			// Replace the connection while the first refresh is still pending.
+			mockWs.triggerClose(1006, "");
+			for (let i = 0; i < 50 && tickets < 2; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			mockWs.triggerOpen();
+			const storeAck = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array);
+			expect(storeAck.type).toBe(WireMessageType.StoreSetNamespace);
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: storeAck.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(manager.status).toBe("connected");
+
+			await expire();
+			expect(refreshes).toHaveLength(2);
+
+			refreshes[0]("stale");
+			refreshes[1]("fresh");
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(sentRefreshTokens()).toEqual(["fresh"]);
+			manager.disconnect();
+		});
+
 		test("uses ServerDisconnect when the transport close code is unavailable", async () => {
 			const { manager, mockWs } = makeManager({ reconnect: false });
 			await connectManager(manager, mockWs);

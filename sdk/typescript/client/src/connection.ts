@@ -200,7 +200,8 @@ export class ConnectionManager {
 	private schemaSyncReject: ((reason?: unknown) => void) | null = null;
 	private schemaSyncPromise: Promise<void> = new Promise(() => {});
 
-	private _refreshInFlight: Promise<void> | null = null;
+	/** Connection generation whose provider refresh is still pending. */
+	private refreshGeneration: number | null = null;
 	private readonly livenessEnabled: boolean;
 	private readonly livenessIntervalMs: number;
 	private readonly livenessTimeoutMs: number;
@@ -1407,27 +1408,32 @@ export class ConnectionManager {
 	private handleTokenExpired(): void {
 		const auth = this.options.auth;
 		if (auth && "tokenProvider" in auth) {
-			if (this._refreshInFlight) {
-				return;
-			}
 			const generation = this.connectionGeneration;
-			this._refreshInFlight = auth
+			// A refresh still pending for a replaced connection must not block this one.
+			if (this.refreshGeneration === generation) return;
+			this.refreshGeneration = generation;
+			void auth
 				.tokenProvider()
 				.then((newToken) => {
+					// A superseded connection's result is discarded.
+					if (generation !== this.connectionGeneration) return;
 					if (newToken) return this.authRefresh(newToken);
 					// Signed out: end now instead of waiting out the grace window.
-					if (generation === this.connectionGeneration) {
-						this.failSession(noSessionError());
-					}
+					this.failSession(noSessionError());
 				})
 				.catch((err) => {
 					if (this.options.debug) {
 						console.error("[SDK] Auto-refresh failed:", err);
 					}
-					this.emit("tokenExpired");
+					if (generation === this.connectionGeneration) {
+						this.emit("tokenExpired");
+					}
 				})
 				.finally(() => {
-					this._refreshInFlight = null;
+					// Only the refresh that owns the latch may release it.
+					if (this.refreshGeneration === generation) {
+						this.refreshGeneration = null;
+					}
 				});
 		} else {
 			this.emit("tokenExpired");

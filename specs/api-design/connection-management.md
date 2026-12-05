@@ -497,7 +497,7 @@ client.on('tokenExpired', async () => {
 | `null` | Stops with `AUTH_FAILED`, not retryable | Disconnects at once with `AUTH_FAILED`, not retryable |
 | Throws | `CONNECTION_FAILED`, retried on the normal backoff | `tokenExpired` is emitted; when the window closes, the SDK reconnects and calls the provider again |
 
-Resolve `null` when the user has no session (for example, the app's backend answered 401). Throw for transient failures. A thrown `ZyncBaseError` is used as-is, so a non-retryable one also stops the client.
+Resolve `null` when the user has no session (for example, the app's backend answered 401). Throw for transient failures. During ticket acquisition, a thrown `ZyncBaseError` is used as-is, so a non-retryable one also stops the client. During an automatic refresh, any thrown error emits `tokenExpired` and does not stop the client; the grace window then applies.
 
 `auth.token` next to a provider covers the first ticket only. Use it when the app already holds a token before creating the client:
 
