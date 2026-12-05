@@ -82,6 +82,36 @@ jobs:
       - name: Run TypeScript E2E tests
         run: bun run test:e2e
 
+  examples:
+    name: Examples
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup project
+        uses: ./.github/actions/setup-project
+
+      - name: Install Bun dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check specs
+        run: bun run specs:check
+
+      # The example launchers run zig-out/bin/zyncbase.
+      - name: Build ZyncBase
+        run: zig build -Doptimize=ReleaseFast
+
+      - name: Test Quorum
+        run: bun run test:quorum
+
+      - name: Test Verso
+        run: bun run test:verso
+
+      # The --tls smoke signs a throwaway certificate with the runner's openssl.
+      - name: Test Cordon Off
+        run: bun run test:game
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

@@ -113,41 +113,77 @@ await client.store.set("tasks.t1.status", "done");
 
 ### Track who's online
 
+Without a `presence` section in the schema, each user has one `status` string.
+Declare more fields, such as cursors, in [the schema](specs/api-design/schema.md#presence-schema-presence).
+
 ```ts
-await client.presence.set({ cursor: { x: 100, y: 200 }, status: "active" });
+await client.presence.set({ status: "active" });
 
 await client.presence.subscribe((users) => {
-	users.forEach((u) => renderCursor(u.userId, u.data.cursor));
+	users.forEach((u) => renderStatus(u.userId, u.data.status));
 });
 ```
 
 ### Call server actions
 
+Actions are declared in the schema. Add this to the quick-start schema:
+
+```json
+"actions": {
+	"complete_task": {
+		"params": { "task_id": { "type": "string" } },
+		"required": ["task_id"],
+		"returns": { "status": { "type": "string" } }
+	}
+}
+```
+
 ```ts
 // Client
-const result = await client.actions.call("checkout", { cart_id: "cart_1" });
+const { status } = await client.actions.call("complete_task", { task_id: "t1" });
 
-// Worker (a backend client with the 'register' grant; connect it with
-// serviceAuth from @zyncbase/backend)
-await server.actions.handle("checkout", async (ctx, params) => {
-	await server.store.increment(["users", ctx.userId, "coins"], -100, {
-		if: { coins: { gte: 100 } },
+// Worker: a backend client connected with serviceAuth from @zyncbase/backend.
+// It needs authentication.service.secret in the config and an
+// authorization.json that grants it 'register'.
+await worker.actions.handle("complete_task", async (ctx, params) => {
+	await worker.store.set(["tasks", params.task_id, "status"], "done", {
+		if: { status: { eq: "active" } },
 	});
-	return { order_id: server.utils.id(), remaining_coins: 900 };
+	return { status: "done" };
 });
 ```
 
 ### Use React hooks
 
 ```tsx
-import { useQuery, useListen, usePresence } from "@zyncbase/client/react";
+import { createClient } from "@zyncbase/client";
+import {
+	ZyncBaseProvider,
+	useListen,
+	usePresence,
+	useQuery,
+} from "@zyncbase/client/react";
+
+const client = createClient({
+	url: "ws://localhost:3000",
+	auth: { anonymous: true },
+});
+await client.connect(); // the provider does not connect
 
 function Tasks() {
-	const { data, isLoading } = useQuery("tasks", { where: { done: false } });
-	const title = useListen("projects.p1.name");
+	const { data, isLoading } = useQuery("tasks", {
+		where: { status: { eq: "active" } },
+	});
+	const { value: status } = useListen("tasks.t1.status");
 	const { peers, publish } = usePresence();
 	// ...
 }
+
+root.render(
+	<ZyncBaseProvider client={client}>
+		<Tasks />
+	</ZyncBaseProvider>,
+);
 ```
 
 See [sdk/typescript/client/README.md](sdk/typescript/client/README.md) for typed schemas,

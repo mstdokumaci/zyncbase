@@ -193,7 +193,9 @@ Anonymous subjects start with `anon:` followed by at least 32 hex digits; the SD
 | `security.maxSubscriptions` | integer | `1000000` | Maximum store subscriptions across all connections. Must be greater than zero. |
 | `security.maxMessageSize` | integer | `1048576` | Maximum WebSocket message size in bytes. Must be greater than zero. |
 | `security.maxQueryResponseSize` | integer | `8388608` | Maximum store read response size in bytes. Must be greater than zero. |
-| `security.violationThreshold` | integer | `10` | Number of security violations before a temporary IP ban. |
+| `security.violationThreshold` | integer | `10` | Number of messages exceeding the MessagePack decoding limits (nesting depth, or array, map, string, binary, or extension size) that one connection may send before the server closes it. The count is per connection; a new connection starts at zero. |
+
+ZyncBase does not use client IPs; per-IP policy lives at the edge. Every limit above applies per connection or per server. Rate-limit `POST /auth/ticket` and WebSocket upgrades per client IP at your proxy, CDN, or load balancer.
 
 ## Logging
 
