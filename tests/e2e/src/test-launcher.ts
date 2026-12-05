@@ -3,23 +3,29 @@ import { existsSync } from "node:fs";
 import { mintToken } from "@zyncbase/backend";
 import { createClient, type ZyncBaseClient } from "@zyncbase/client";
 import { startZyncBase } from "zyncbase/dev";
+import { type E2ETestContext, writeServerConfig } from "./harness";
 
 type TasksSchema = { tasks: { title?: string } };
 
 /**
  * `databasePort: 0` gets a port from the OS that every event loop shares, and
- * an ephemeral runtime removes its data when it stops.
+ * an ephemeral runtime removes its data when it stops. The JWT secret is a
+ * placeholder the launcher fills with a generated value.
  */
 export async function run(
-	schemaPath: string,
+	ctx: E2ETestContext,
 	serverBin: string,
 ): Promise<void> {
+	const config = writeServerConfig(ctx, {
+		schemaPath: ctx.schemaPath("schema-sync.json"),
+		dataDir: ctx.dataPath("launcher"),
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: a config placeholder the launcher generates.
+		jwtSecret: "${ZYNCBASE_JWT_SECRET}",
+	});
 	const runtime = await startZyncBase({
-		name: "e2e-launcher",
-		schema: schemaPath,
+		config,
 		serverBin,
-		databasePort: 0,
-		ephemeral: true,
+		overrides: { databasePort: 0, ephemeral: true },
 		env: false,
 		quiet: true,
 	});

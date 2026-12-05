@@ -24,11 +24,10 @@ import {
 import { type StaticAssets, serveStatic } from "../shared/static";
 import { startWorker, type WorkerHandle } from "./worker";
 
-/** Runtime options pass through to `startZyncBase`; the app fixes the rest. */
-export type QuorumServerOptions = Omit<
-	ZyncBaseRuntimeOptions,
-	"name" | "schema" | "authorization" | "claims" | "security"
-> & { assetsDir?: string };
+/** Runtime options pass through to `startZyncBase`; the app fixes the config. */
+export type QuorumServerOptions = Omit<ZyncBaseRuntimeOptions, "config"> & {
+	assetsDir?: string;
+};
 
 export interface QuorumServerHandle {
 	port: number;
@@ -65,15 +64,7 @@ export async function startQuorumServer(
 		options;
 	const runtime = await startZyncBase({
 		...runtimeOptions,
-		name: "quorum",
-		schema: join(import.meta.dir, "schema.json"),
-		authorization: join(import.meta.dir, "authorization.json"),
-		claims: { role: "role", room: "room", sub: "external" },
-		security: {
-			maxConnections: 2048,
-			maxMessagesPerSecond: 2000,
-			maxMessageSize: 1_048_576,
-		},
+		config: join(import.meta.dir, "zyncbase-config.json"),
 	});
 	let ready = true;
 	let stopping = false;
@@ -272,7 +263,7 @@ export async function startQuorumServer(
 
 if (import.meta.main) {
 	const handle = await startQuorumServer({
-		reset: process.argv.includes("--reset"),
+		overrides: { reset: process.argv.includes("--reset") },
 	});
 	console.log(
 		`Quorum app server on :${handle.port} (database :${handle.databasePort})`,

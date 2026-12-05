@@ -14,7 +14,7 @@ The root must be a JSON object. Every property is optional; omitted properties u
 | `logging` | object | `{}` | Log level and format. |
 | `performance` | object | `{}` | Queue, batching, and cache settings. |
 | `storage` | object | `{}` | Write durability mode. |
-| `dataDir` | string | `"./data"` | Directory for persistent data, relative to the process working directory. |
+| `dataDir` | string | `"./data"` | Directory for persistent data. See [Relative Paths](#relative-paths). |
 | `schema` | string or object | `"./schema.json"` | Schema file path or inline schema object. An explicit path must exist. See [Schema](./schema.md). |
 | `authorization` | string | omitted | Path to `authorization.json`. See [Authorization](./authorization.md). |
 | `migrations` | object | `{}` | Migration directory and pre-migration snapshots. See [Schema Migrations](./schema-migrations.md). |
@@ -118,7 +118,11 @@ When `zyncbase-config.json` is missing, the server uses these defaults. When `sc
 | `tls.certFile` | string | — | PEM certificate-chain file. |
 | `tls.keyFile` | string | — | PEM private-key file. |
 
-TLS paths are relative to the process working directory unless absolute. Both paths must be non-empty. A certificate loading error stops startup; the server does not fall back to plaintext. Restart the server after replacing certificates.
+Both TLS paths must be non-empty. A certificate loading error stops startup; the server does not fall back to plaintext. Restart the server after replacing certificates.
+
+## Relative Paths
+
+Relative paths in the config file (`dataDir`, `schema`, `authorization`, `migrations.dir`, `server.tls.certFile`, `server.tls.keyFile`) and their defaults resolve against the directory that contains the config file, so a config means the same thing from any working directory. Absolute paths are used as written. Paths given as command-line flags, such as `--data-dir` and `--db`, resolve against the working directory. Without a config file, the defaults resolve against the working directory.
 
 ## Schema and Authorization Paths
 
@@ -130,7 +134,7 @@ The `authorization` value selects `authorization.json`. If omitted, the server u
 
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
-| `migrations.dir` | string | `migrations` next to the schema file; `"./migrations"` for an inline schema | Directory containing migration folders. Explicit relative paths resolve from the process working directory. A missing directory means there are no migrations. |
+| `migrations.dir` | string | `migrations` next to the schema file; `migrations` next to the config file for an inline schema | Directory containing migration folders. A missing directory means there are no migrations. |
 | `migrations.snapshot` | boolean | `true` | Write a verified snapshot before a pending developer migration. Set to `false` when another restore point is available. |
 
 ## Authentication
@@ -224,7 +228,9 @@ ZyncBase does not use client IPs; per-IP policy lives at the edge. Every limit a
 
 ## Environment Variables
 
-The server substitutes `${NAME}` in strings in `zyncbase-config.json` using the process environment before parsing the JSON. If a variable is unset, its `${NAME}` text remains unchanged. The server does not load `.env` files; provide variables through the shell, service manager, or deployment environment.
+The server substitutes `${NAME}` inside string values of `zyncbase-config.json` using the process environment, after parsing the JSON. The value is used byte for byte, so quotes and backslashes in it need no escaping. Keys are not substituted, and a placeholder outside a string, such as `"port": ${PORT}`, is invalid JSON. If a variable is unset, its `${NAME}` text remains unchanged. The server does not load `.env` files; provide variables through the shell, service manager, or deployment environment.
+
+For local development, `zyncbase dev --config zyncbase-config.json` runs the same file with a small set of printed overrides. It generates a random value for each unset `${ZYNCBASE_*}` placeholder in a secret field and passes it to the server and to its `--run` commands, so name secrets like `${ZYNCBASE_JWT_SECRET}` to get them for free in development.
 
 ```sh
 export JWT_SECRET="$(openssl rand -hex 32)"     # 64 characters; HS256 needs at least 32 bytes

@@ -13,8 +13,7 @@ beforeAll(async () => {
 	try {
 		server = await startVersoServer({
 			port: await freePort(),
-			databasePort: 0,
-			ephemeral: true,
+			overrides: { databasePort: 0, ephemeral: true },
 			env: false,
 			quiet: true,
 		});

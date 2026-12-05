@@ -1,0 +1,21 @@
+{
+	"server": {
+		"host": "127.0.0.1",
+		"port": 3001,
+		"idleTimeoutSeconds": 4,
+		"tls": { "certFile": "${TLS_CERT}", "keyFile": "${TLS_KEY}" }
+	},
+	"dataDir": "./data",
+	"schema": "./schema.json",
+	"authorization": "./authorization.json",
+	"authentication": {
+		"jwt": { "secret": "${ZYNCBASE_JWT_SECRET}" },
+		"service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" },
+		"session": { "claims": { "role": "role" } }
+	},
+	"security": {
+		"maxConnections": 2048,
+		"maxMessagesPerSecond": 2000,
+		"maxMessageSize": 4194304
+	}
+}

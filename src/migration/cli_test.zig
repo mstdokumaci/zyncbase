@@ -45,12 +45,12 @@ test "migrate cli: arguments are parsed per subcommand" {
     try std.testing.expectEqualStrings("./--dry-run", relative.db orelse return error.TestExpectedValue);
 }
 
-/// Writes `<root>/zyncbase-config.json` (data in `<root>/data`) and loads it.
-fn loadConfig(root: []const u8, schema_path: []const u8) !Config {
+/// Writes `<root>/zyncbase-config.json` (data in `<root>/data`, schema in
+/// `<root>/schema.json`) and loads it.
+fn loadConfig(root: []const u8) !Config {
     const config_path = try std.fs.path.join(allocator, &.{ root, "zyncbase-config.json" });
     defer allocator.free(config_path);
-    const config_json = try std.fmt.allocPrint(allocator, "{{\"dataDir\":\"{s}/data\",\"schema\":\"{s}\"}}", .{ root, schema_path });
-    defer allocator.free(config_json);
+    const config_json = "{\"dataDir\":\"./data\",\"schema\":\"./schema.json\"}";
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = config_path, .data = config_json });
 
     var environ = try std.testing.environ.createMap(allocator);
@@ -81,7 +81,7 @@ const Harness = struct {
         errdefer allocator.free(migrations_dir);
 
         try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = schema_path, .data = schema_json });
-        const config = try loadConfig(root, schema_path);
+        const config = try loadConfig(root);
         return .{
             .tmp = tmp,
             .root = root,

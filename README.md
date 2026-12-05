@@ -76,15 +76,26 @@ bun add --exact zyncbase @zyncbase/client
 bun add --exact @zyncbase/backend   # worker/backends only
 ```
 
-Run the server. bunx uses the installed launcher, which downloads the matching
-native binary for your platform on first run:
+Start a development server. bunx uses the installed launcher, which downloads
+the matching native binary for your platform on first run:
+
+```sh
+bunx zyncbase dev --config zyncbase-config.json
+```
+
+`zyncbase dev` runs the config as written, plus a short list of development
+overrides that it prints at startup, such as allowing `localhost` origins and
+generating secrets. `--ephemeral` gives you a throwaway data directory, and
+`--run "<command>"` starts your app or worker once the server is ready. In
+production, run the same file directly:
 
 ```sh
 bunx zyncbase --config zyncbase-config.json
 ```
 
 See [configuration](specs/api-design/configuration.md) for the full config and
-schema reference, and [BUILD.md](BUILD.md) to build from source.
+schema reference, the [launcher](packages/zyncbase/README.md) for every
+`zyncbase dev` flag, and [BUILD.md](BUILD.md) to build from source.
 
 ### Subscribe to live data
 
@@ -139,8 +150,19 @@ Actions are declared in the schema. Add this to the quick-start schema:
 ```
 
 The worker is a backend client connected with `serviceAuth` from
-`@zyncbase/backend`. Add `authentication.service.secret` (at least 32 bytes)
-and `"authorization": "./authorization.json"` to the config. Registering the
+`@zyncbase/backend`. Add a service secret and the authorization file to the
+config:
+
+```json
+"authentication": {
+	"anonymous": { "enabled": true },
+	"service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" }
+},
+"authorization": "./authorization.json"
+```
+
+`zyncbase dev` generates `ZYNCBASE_SERVICE_SECRET` when it is unset; in
+production, set it to at least 32 random bytes. Registering the
 action is not enough: the worker also needs store permission for the client's
 task. This `authorization.json` keeps the anonymous client's own-task writes
 and adds service writes:
@@ -180,17 +202,22 @@ and adds service writes:
 Restart the server after editing the schema or config; connected clients
 reconnect automatically and load the new action list.
 
-The worker runs in a separate process. Start it before the client calls the
-action, using the same value as `authentication.service.secret` in the config:
+The worker runs in a separate process. Let the launcher start it, so it gets
+the server URL and the generated secret through its environment:
+
+```sh
+bunx zyncbase dev --config zyncbase-config.json --run "bun worker.ts"
+```
 
 ```ts
+// worker.ts
 import { serviceAuth } from "@zyncbase/backend";
 import { createClient } from "@zyncbase/client";
 
 const worker = createClient({
-	url: "ws://localhost:3000",
+	url: process.env.ZYNCBASE_URL ?? "ws://localhost:3000",
 	auth: serviceAuth({
-		secret: "local-dev-service-secret-at-least-32-bytes",
+		secret: process.env.ZYNCBASE_SERVICE_SECRET ?? "",
 		sub: "service:worker",
 	}),
 });

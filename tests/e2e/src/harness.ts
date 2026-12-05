@@ -438,8 +438,9 @@ export async function createE2ETestContext(
 	name: string,
 ): Promise<E2ETestContext> {
 	const slug = `${slugify(name)}-${crypto.randomUUID().slice(0, 8)}`;
-	const artifactDir = path.join(ARTIFACT_DIR, slug);
-	const dataDir = path.join(DATA_DIR, slug);
+	// Absolute: the server resolves relative config paths against the config's directory.
+	const artifactDir = path.resolve(ARTIFACT_DIR, slug);
+	const dataDir = path.resolve(DATA_DIR, slug);
 	ensureDir(artifactDir);
 	ensureDir(dataDir);
 	const port = await getFreePort();
@@ -450,7 +451,7 @@ export async function createE2ETestContext(
 		port,
 		artifactPath: (...parts: string[]) => path.join(artifactDir, ...parts),
 		dataPath: (...parts: string[]) => path.join(dataDir, ...parts),
-		schemaPath: (fileName: string) => path.join("tests/e2e", fileName),
+		schemaPath: (fileName: string) => path.resolve("tests/e2e", fileName),
 	};
 }
 
@@ -532,7 +533,7 @@ export async function startServerExpectFailure(
 }
 
 /** Writes the server config for `options` and returns its path. */
-function writeServerConfig(
+export function writeServerConfig(
 	ctx: E2ETestContext,
 	options: ServerOptions,
 ): string {

@@ -30,8 +30,7 @@ function clientFor(port: number, room: string, token: string) {
 const appPort = await freePort();
 const server = await startQuorumServer({
 	port: appPort,
-	databasePort: 0,
-	ephemeral: true,
+	overrides: { databasePort: 0, ephemeral: true },
 	env: false,
 	origins: [`http://127.0.0.1:${appPort}`],
 	quiet: true,

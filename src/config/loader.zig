@@ -62,15 +62,14 @@ pub const ConfigLoader = struct {
         };
         defer allocator.free(file_content);
 
-        const substituted = try substituteEnvVars(environ, allocator, file_content);
-        defer allocator.free(substituted);
-
-        var parsed = try json_read.parseValue(allocator, substituted, diag);
+        var parsed = try json_read.parseValue(allocator, file_content, diag);
         defer parsed.deinit();
+        try substituteEnvVars(environ, parsed.arena.allocator(), &parsed.value);
 
         var config = try buildConfig(diag, allocator, parsed.value);
         errdefer config.deinit();
 
+        if (std.fs.path.dirname(path)) |config_dir| try resolvePaths(allocator, &config, config_dir);
         try validateConfig(io, diag, &config);
 
         return config;
@@ -96,7 +95,22 @@ pub const ConfigLoader = struct {
         };
     }
 
-    fn substituteEnvVars(environ: *const std.process.Environ.Map, allocator: Allocator, content: []const u8) ![]const u8 {
+    /// Substitutes `${NAME}` in string values after parsing, so a value is used
+    /// byte for byte: quotes and backslashes in it need no JSON escaping.
+    fn substituteEnvVars(environ: *const std.process.Environ.Map, arena: Allocator, value: *std.json.Value) Allocator.Error!void {
+        switch (value.*) {
+            .string => |s| value.* = .{ .string = try substituteString(environ, arena, s) },
+            .array => |*array| for (array.items) |*item| try substituteEnvVars(environ, arena, item),
+            .object => |*object| {
+                var it = object.iterator();
+                while (it.next()) |entry| try substituteEnvVars(environ, arena, entry.value_ptr);
+            },
+            else => {},
+        }
+    }
+
+    fn substituteString(environ: *const std.process.Environ.Map, allocator: Allocator, content: []const u8) Allocator.Error![]const u8 {
+        if (std.mem.indexOf(u8, content, "${") == null) return content;
         var result: std.ArrayListUnmanaged(u8) = .empty;
         errdefer result.deinit(allocator);
 
@@ -375,6 +389,30 @@ pub const ConfigLoader = struct {
             config.storage.synchronous = std.meta.stringToEnum(Synchronous, sync) orelse
                 return diagnostics.fail(diag, error.InvalidSynchronousMode, "unknown \"synchronous\" mode \"{s}\"; use full or normal", .{sync});
         }
+    }
+
+    /// Relative paths, including the defaults, resolve against the config
+    /// file's directory, so a config means the same from any working directory.
+    fn resolvePaths(allocator: Allocator, config: *Config, config_dir: []const u8) !void {
+        try resolvePath(allocator, config_dir, &config.data_dir);
+        try resolvePath(allocator, config_dir, &config.schema_file);
+        if (config.authorization_file) |*file| try resolvePath(allocator, config_dir, file);
+        if (config.server.tls_cert_file) |*file| try resolvePath(allocator, config_dir, file);
+        if (config.server.tls_key_file) |*file| try resolvePath(allocator, config_dir, file);
+        if (config.migrations.dir) |*dir| {
+            try resolvePath(allocator, config_dir, dir);
+        } else if (config.schema_content != null) {
+            // A schema file already carries its directory; an inline schema has none.
+            config.migrations.dir = try std.fs.path.resolve(allocator, &.{ config_dir, "migrations" });
+        }
+    }
+
+    /// Empty paths stay empty so validation still reports them.
+    fn resolvePath(allocator: Allocator, config_dir: []const u8, path: *[]const u8) !void {
+        if (path.len == 0 or std.fs.path.isAbsolute(path.*)) return;
+        const resolved = try std.fs.path.resolve(allocator, &.{ config_dir, path.* });
+        allocator.free(path.*);
+        path.* = resolved;
     }
 
     fn validateConfig(io: std.Io, diag: *Diagnostics, config: *Config) !void {

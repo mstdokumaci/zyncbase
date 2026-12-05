@@ -58,21 +58,16 @@ import {
 import { reservedBotCountry, World } from "./world";
 
 const directory = import.meta.dir;
+// TLS cannot be optional inside one config (an unset placeholder stays
+// literal), so TLS deployments run their own config file.
+const tls = Boolean(process.env.TLS_CERT);
+if (tls !== Boolean(process.env.TLS_KEY))
+	throw new Error("Set both TLS_CERT and TLS_KEY to enable TLS, or neither");
+const configFile = tls ? "zyncbase-config.tls.json" : "zyncbase-config.json";
 const runtime = await startZyncBase({
-	name: "cordon-off",
-	schema: join(directory, "schema.json"),
-	authorization: join(directory, "authorization.json"),
-	claims: { role: "role" },
-	security: {
-		maxConnections: 2048,
-		maxMessagesPerSecond: 2000,
-		// 500-op slices of 1 KB owner rows plus bounded dots/roster rows
-		// stay under ~1 MB; keep headroom for the SDK's msgpack framing.
-		maxMessageSize: 4_194_304,
-	},
+	config: join(directory, configFile),
 	port: Number(process.env.PORT ?? 8081),
 	origins: process.env.ORIGINS ? undefined : ["http://localhost:8080"],
-	idleTimeoutSeconds: 4,
 });
 const port = runtime.port;
 const host = runtime.host;

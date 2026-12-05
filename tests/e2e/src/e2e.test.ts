@@ -310,7 +310,7 @@ describe("ZyncBase E2E", () => {
 
 	test("zyncbase/dev: database port 0 and an ephemeral data dir", async () => {
 		await runE2ETest("Launcher", async (ctx) => {
-			await runLauncher(ctx.schemaPath("schema-sync.json"), SERVER_BIN);
+			await runLauncher(ctx, SERVER_BIN);
 		});
 	});
 
