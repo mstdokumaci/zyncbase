@@ -138,15 +138,59 @@ Actions are declared in the schema. Add this to the quick-start schema:
 }
 ```
 
-```ts
-// Client
-const { status } = await client.actions.call("complete_task", { task_id: "t1" });
+The worker is a backend client connected with `serviceAuth` from
+`@zyncbase/backend`. Add `authentication.service.secret` (at least 32 bytes)
+and `"authorization": "./authorization.json"` to the config. Registering the
+action is not enough: the worker also needs store permission for the client's
+task. This `authorization.json` keeps the anonymous client's own-task writes
+and adds service writes:
 
-// Worker: a backend client connected with serviceAuth from @zyncbase/backend.
-// It needs authentication.service.secret in the config and an
-// authorization.json that grants it 'register'.
+```json
+{
+	"namespaces": [
+		{
+			"pattern": "public",
+			"storeFilter": true,
+			"presenceRead": true,
+			"presenceWrite": true
+		}
+	],
+	"store": [
+		{
+			"collection": "tasks",
+			"read": true,
+			"write": {
+				"or": [
+					{ "$doc.owner_id": { "eq": "$session.userId" } },
+					{ "$session.isService": { "eq": true } }
+				]
+			}
+		}
+	],
+	"actions": [
+		{
+			"action": "complete_task",
+			"invoke": true,
+			"register": { "$session.isService": { "eq": true } }
+		}
+	]
+}
+```
+
+Restart the server after editing the schema or config; connected clients
+reconnect automatically and load the new action list.
+
+```ts
+// Client: complete_task only updates an existing active task.
+await client.store.set("tasks.t1", { status: "active" });
+const { status } = (await client.actions.call("complete_task", {
+	task_id: "t1",
+})) as { status: string };
+
+// Worker
 await worker.actions.handle("complete_task", async (ctx, params) => {
-	await worker.store.set(["tasks", params.task_id, "status"], "done", {
+	const taskId = String(params.task_id);
+	await worker.store.set(["tasks", taskId, "status"], "done", {
 		if: { status: { eq: "active" } },
 	});
 	return { status: "done" };
