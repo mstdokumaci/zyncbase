@@ -81,6 +81,7 @@ Each owner file documents the full flow; other files link rather than duplicate.
 ## SDK Internals
 
 - [TypeScript SDK](./typescript-sdk.md) - Client module ownership, pending requests, stores, presence, and SDK-local errors.
+- [Launcher](./launcher.md) - The `zyncbase` npm package: binary resolution, `zyncbase dev --config`, dev overrides, and `startZyncBase`.
 
 ## Security & Reliability
 

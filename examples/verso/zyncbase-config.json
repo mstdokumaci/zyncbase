@@ -1,0 +1,17 @@
+{
+	"server": { "host": "127.0.0.1", "port": 3001, "idleTimeoutSeconds": 10 },
+	"dataDir": "./data",
+	"schema": "./schema.json",
+	"authorization": "./authorization.json",
+	"authentication": {
+		"jwt": { "secret": "${ZYNCBASE_JWT_SECRET}" },
+		"service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" },
+		"session": { "claims": { "sub": "external", "workspace": "workspace" } }
+	},
+	"security": {
+		"allowedOrigins": ["http://localhost:8080"],
+		"maxConnections": 256,
+		"maxMessagesPerSecond": 2000,
+		"maxMessageSize": 1048576
+	}
+}

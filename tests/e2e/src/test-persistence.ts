@@ -13,8 +13,7 @@ export async function run(
 	artifactDir: string = "test-artifacts/e2e",
 ) {
 	const client = new ZyncBaseClient(`ws://localhost:${port}`);
-	const timestampFile = path_pkg.join(
-		process.cwd(),
+	const timestampFile = path_pkg.resolve(
 		artifactDir,
 		"persistence_timestamp.txt",
 	);

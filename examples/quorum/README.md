@@ -29,8 +29,9 @@ A data directory written by a ZyncBase build from before schema migrations is re
 
 Stop with Ctrl+C.
 
-Runtime settings use the shared `PORT`, `HOST`, `ORIGINS`, and `ZYNCBASE_*`
-variables; see [the shared README](../shared/README.md).
+ZyncBase runs [`zyncbase-config.json`](./zyncbase-config.json); data lives in
+`examples/quorum/data/`. Runtime settings use the shared `PORT`, `HOST`,
+`ORIGINS`, and `ZYNCBASE_*` variables; see [the shared README](../shared/README.md).
 
 ### The 60-second demo
 

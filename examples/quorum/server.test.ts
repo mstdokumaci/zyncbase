@@ -14,8 +14,7 @@ beforeAll(async () => {
 	appPort = await freePort();
 	server = await startQuorumServer({
 		port: appPort,
-		databasePort: 0,
-		ephemeral: true,
+		overrides: { databasePort: 0, ephemeral: true },
 		env: false,
 		quiet: true,
 	});

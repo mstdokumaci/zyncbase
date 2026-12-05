@@ -24,11 +24,8 @@ const WELCOME_SLUG = "welcome";
 
 export { collections };
 
-/** Runtime options pass through to `startZyncBase`; the app fixes the rest. */
-export type VersoServerOptions = Omit<
-	ZyncBaseRuntimeOptions,
-	"name" | "schema" | "authorization" | "claims" | "security"
-> & {
+/** Runtime options pass through to `startZyncBase`; the app fixes the config. */
+export type VersoServerOptions = Omit<ZyncBaseRuntimeOptions, "config"> & {
 	assetsDir?: string;
 	/** Compactor pass interval; tests shorten it. */
 	compactorIntervalMs?: number;
@@ -107,15 +104,7 @@ export async function startVersoServer(
 	} = options;
 	const runtime = await startZyncBase({
 		...runtimeOptions,
-		name: "verso",
-		schema: join(import.meta.dir, "schema.json"),
-		authorization: join(import.meta.dir, "authorization.json"),
-		claims: { sub: "external", workspace: "workspace" },
-		security: {
-			maxConnections: 256,
-			maxMessagesPerSecond: 2000,
-			maxMessageSize: 1_048_576,
-		},
+		config: join(import.meta.dir, "zyncbase-config.json"),
 	});
 	let ready = true;
 	let stopping = false;
@@ -260,7 +249,7 @@ export async function startVersoServer(
 
 if (import.meta.main) {
 	const handle = await startVersoServer({
-		reset: process.argv.includes("--reset"),
+		overrides: { reset: process.argv.includes("--reset") },
 	});
 	console.log(
 		`Verso app on ${handle.port}, ZyncBase on ${handle.databasePort}`,

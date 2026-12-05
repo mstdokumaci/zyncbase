@@ -3,56 +3,56 @@ export interface TlsFiles {
 	keyFile: string;
 }
 
-export interface ZyncBaseSecurityOptions {
-	allowedOrigins?: string[];
-	allowLocalhost?: boolean;
-	maxConnections?: number;
-	maxMessagesPerSecond?: number;
-	maxMessageSize?: number;
-	maxQueryResponseSize?: number;
-	violationThreshold?: number;
-}
-
-export interface ZyncBaseRuntimeOptions {
-	/** Used for the default data directory and log labels. */
-	name?: string;
-	schema: string | object;
-	authorization?: string;
-	claims?: Record<string, string>;
-	security?: ZyncBaseSecurityOptions;
-	tls?: TlsFiles;
-	/** Application listener. ZyncBase does not start it. */
-	port?: number;
-	host?: string;
-	origins?: string[];
-	/** `0` lets the server pick a free port; `runtime.databasePort` reports it. */
-	databasePort?: number;
-	databaseHost?: string;
-	/** Connect to an already running server instead of spawning one. */
-	databaseUrl?: string;
+/**
+ * The only changes `startZyncBase` makes to the config file. It also sets
+ * `security.allowLocalhost: true`, appends the app origins to
+ * `security.allowedOrigins`, and generates unset `${ZYNCBASE_*}` secrets.
+ * Every override is printed at startup unless `quiet`.
+ */
+export interface ZyncBaseDevOverrides {
+	/** Data directory, relative to the working directory. Defaults to `ZYNCBASE_DATA_DIR`. */
 	dataDir?: string;
 	/** Use a new temporary data directory and delete it on `stop()`. */
 	ephemeral?: boolean;
+	/** Remove the data directory before starting. */
+	reset?: boolean;
 	/**
-	 * `false` ignores `PORT`, `HOST`, `ORIGINS`, `ZYNCBASE_*` and `TLS_*`, so a
-	 * test does not pick up the developer's shell.
+	 * `server.port`; defaults to `ZYNCBASE_PORT`. `0` lets the server pick a
+	 * free port; `runtime.databasePort` reports it. With `0`, a `warn` or
+	 * `error` log level is raised to `info`, whose log line reports the port.
+	 */
+	databasePort?: number;
+	/**
+	 * Bind address for ZyncBase and the app; defaults to `HOST`. A wildcard or
+	 * LAN address adds the matching LAN origins.
+	 */
+	host?: string;
+}
+
+export interface ZyncBaseRuntimeOptions {
+	/**
+	 * Path to `zyncbase-config.json`. Relative paths inside it resolve against
+	 * its directory, as the server resolves them.
+	 */
+	config: string;
+	overrides?: ZyncBaseDevOverrides;
+	/** Application listener. ZyncBase does not start it. */
+	port?: number;
+	/**
+	 * Browser origins of the application listener, also allowed by the
+	 * server; defaults to `ORIGINS`.
+	 */
+	origins?: string[];
+	/** Connect to an already running server instead of spawning one. */
+	databaseUrl?: string;
+	/**
+	 * `false` ignores `PORT`, `HOST`, `ORIGINS` and `ZYNCBASE_*` from the
+	 * shell, so a test does not pick up the developer's environment. Other
+	 * `${NAME}` placeholders in the config still resolve from the shell.
 	 */
 	env?: boolean;
 	serverBin?: string;
-	/**
-	 * Secret for `mintToken`. When connecting to an external server, pass its
-	 * configured secret; generated defaults only work for a spawned server.
-	 */
-	jwtSecret?: string;
-	/**
-	 * Secret for `mintServiceToken`/`serviceAuth`. When connecting to an
-	 * external server, pass its configured secret; generated defaults only
-	 * work for a spawned server.
-	 */
-	serviceSecret?: string;
-	idleTimeoutSeconds?: number;
 	quiet?: boolean;
-	reset?: boolean;
 }
 
 export interface ZyncBaseRuntime {
@@ -63,9 +63,24 @@ export interface ZyncBaseRuntime {
 	readonly databaseHost: string;
 	readonly databasePort: number;
 	readonly databaseUrl: string;
+	/**
+	 * `authentication.jwt.secret` with placeholders resolved; signs tokens for
+	 * `mintToken`. Reading it throws when the config has none or its
+	 * placeholder is unset in this process.
+	 */
 	readonly jwtSecret: string;
+	/**
+	 * `authentication.service.secret`, for `mintServiceToken`/`serviceAuth`.
+	 * Throws on read like `jwtSecret`.
+	 */
 	readonly serviceSecret: string;
+	/** The config's `server.tls`, resolved; an app listener can reuse it. */
 	readonly tls: TlsFiles | undefined;
+	/**
+	 * The config ZyncBase started with: the file plus the dev overrides, with
+	 * absolute paths and other placeholders unresolved. External runtimes
+	 * return the file as read.
+	 */
 	readonly config: Readonly<Record<string, unknown>>;
 	readonly external: boolean;
 	/** Resolves when the spawned server exits. Never resolves for external URLs. */
@@ -88,8 +103,8 @@ export interface ZyncBaseRuntime {
 }
 
 /**
- * Starts a local ZyncBase process for development. Production runs the server
- * binary or container directly.
+ * Starts a local ZyncBase from a config file for development and tests.
+ * Production runs the server binary or container with the same file.
  */
 export function startZyncBase(
 	options: ZyncBaseRuntimeOptions,

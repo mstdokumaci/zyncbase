@@ -14,7 +14,10 @@ import { generateRoomCode, roomNamespace } from "./shared";
 setDefaultTimeout(120_000);
 
 /** A throwaway runtime that ignores the developer's shell. */
-const testRuntime = { databasePort: 0, ephemeral: true, env: false } as const;
+const testRuntime = {
+	overrides: { databasePort: 0, ephemeral: true },
+	env: false,
+} as const;
 
 let server: Awaited<ReturnType<typeof startQuorumServer>>;
 let appPort: number;
