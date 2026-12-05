@@ -1111,6 +1111,85 @@ describe("ConnectionManager", () => {
 				(received[0] as { ops: { path: string[] }[] }).ops[0].path,
 			).toEqual(["users", "u1"]);
 		});
+
+		test("a stale schema failure does not tear down a replacement", async () => {
+			const { manager, mockWs } = makeManager();
+			await connectManager(manager, mockWs);
+
+			let rejectSchema!: (reason: unknown) => void;
+			const gate = new Promise<never>((_, reject) => {
+				rejectSchema = reject;
+			});
+			(
+				manager.schemaDictionary as unknown as {
+					processSchemaSync: () => Promise<never>;
+				}
+			).processSchemaSync = () => gate;
+
+			const disconnected: string[] = [];
+			manager.on("disconnected", (detail) => disconnected.push(detail.code));
+
+			const stale = (
+				manager as unknown as {
+					handleSchemaSync: (msg: unknown) => Promise<void>;
+				}
+			).handleSchemaSync({
+				type: "SchemaSync",
+				version: "1.0.0",
+				tables: ["users"],
+				fields: [["id"]],
+				fieldFlags: [[1]],
+			});
+			stale.catch(() => {});
+
+			manager.disconnect();
+			expect(manager.status).toBe("disconnected");
+			expect(disconnected).toHaveLength(1);
+
+			rejectSchema(new Error("invalid schema"));
+			await expect(stale).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+			expect(disconnected).toHaveLength(1);
+		});
+
+		test("a stale schema success is ignored", async () => {
+			const { manager, mockWs } = makeManager();
+			await connectManager(manager, mockWs);
+
+			let resolveSchema!: (
+				value: { previousVersion: string; version: string } | null,
+			) => void;
+			const gate = new Promise<{
+				previousVersion: string;
+				version: string;
+			} | null>((resolve) => {
+				resolveSchema = resolve;
+			});
+			(
+				manager.schemaDictionary as unknown as {
+					processSchemaSync: () => typeof gate;
+				}
+			).processSchemaSync = () => gate;
+
+			const changes: unknown[] = [];
+			manager.on("schemaChange", (detail) => changes.push(detail));
+
+			const stale = (
+				manager as unknown as {
+					handleSchemaSync: (msg: unknown) => Promise<void>;
+				}
+			).handleSchemaSync({
+				type: "SchemaSync",
+				version: "2.0.0",
+				tables: ["users"],
+				fields: [["id"]],
+				fieldFlags: [[1]],
+			});
+
+			manager.disconnect();
+			resolveSchema({ previousVersion: "1.0.0", version: "2.0.0" });
+			await expect(stale).resolves.toBeUndefined();
+			expect(changes).toHaveLength(0);
+		});
 	});
 
 	describe("schema version", () => {

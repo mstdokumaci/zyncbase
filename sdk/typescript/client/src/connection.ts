@@ -1346,6 +1346,7 @@ export class ConnectionManager {
 
 	private async handleSchemaSync(msg: SchemaSync): Promise<void> {
 		let schemaChange: SchemaChangeDetail | null;
+		const attempt = this.connectionGeneration;
 		try {
 			schemaChange = await this.wire.applySchemaSync(msg);
 		} catch (err) {
@@ -1360,12 +1361,13 @@ export class ConnectionManager {
 								retryable: false,
 							},
 						);
-			// A schema the client cannot apply is a terminal session failure;
-			// tear down now rather than waiting for unrelated restore work.
-			this.failSession(error);
+			// A schema the client cannot apply is terminal for the session that
+			// sent it; never tear down a replacement that started meanwhile.
+			if (attempt === this.connectionGeneration) this.failSession(error);
 			throw error;
 		}
 
+		if (attempt !== this.connectionGeneration) return;
 		if (schemaChange) {
 			this.emit("schemaChange", schemaChange);
 		}
