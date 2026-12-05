@@ -1225,10 +1225,14 @@ export class ConnectionManager {
 
 	private async processInbound(data: ArrayBuffer | Uint8Array): Promise<void> {
 		const arr = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+		// A public callback during one message may replace the session; the
+		// rest of the old frame must not reach the new one.
+		const generation = this.connectionGeneration;
 		try {
 			// A frame may carry one or more complete messages (the server
 			// concatenates per-connection deltas); dispatch each in order.
 			for (const msg of this.wire.decodeMulti(arr)) {
+				if (generation !== this.connectionGeneration) return;
 				const pending = this.dispatchInbound(msg);
 				if (pending) await pending;
 			}

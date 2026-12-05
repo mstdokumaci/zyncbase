@@ -1387,6 +1387,81 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("a listener reconnect drops the rest of the old frame", async () => {
+		const userId = "019c1e50-7d11-7000-8000-000000000001";
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const values: JsonValue[] = [];
+		let reconnecting: Promise<void> | null = null;
+
+		const subscribes = () =>
+			mockWs.sentMessages
+				.map((message) => decodeSent(message) as { id: number; type: number })
+				.filter((message) => message.type === WireMessageType.StoreSubscribe);
+
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		triggerSchemaSync(mockWs);
+		await connected;
+
+		const pendingListen = client.store.listen(["users", userId], (value) => {
+			values.push(value);
+			const record = value as { name?: JsonValue } | null;
+			if (record?.name === "A1") {
+				client.disconnect();
+				reconnecting = client.connect();
+				reconnecting.catch(() => {});
+			}
+		});
+		await waitFor(() => subscribes().length === 1);
+		const initial = subscribes()[0] as { id: number };
+		mockWs.triggerMessage(
+			encodeToBuffer({ type: "ok", id: initial.id, subId: 1, value: [] }),
+		);
+		const handle = await pendingListen;
+		await new Promise((r) => setTimeout(r, 0));
+		expect(values).toEqual([null]);
+
+		const delta = (name: string) =>
+			encodeToBuffer({
+				type: "StoreDelta",
+				subId: 1,
+				ops: [
+					{
+						op: "set",
+						path: [0, userId],
+						value: [packDocId(userId), 1, name, 0, 0],
+					},
+				],
+			});
+		const first = delta("A1");
+		const second = delta("A2");
+		const frame = new Uint8Array(first.byteLength + second.byteLength);
+		frame.set(new Uint8Array(first), 0);
+		frame.set(new Uint8Array(second), first.byteLength);
+		mockWs.triggerMessage(frame.buffer as ArrayBuffer);
+		await new Promise((r) => setTimeout(r, 0));
+
+		if (reconnecting === null) throw new Error("reconnect did not start");
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await waitFor(() => subscribes().length === 2);
+		const replay = subscribes()[1] as { id: number };
+		mockWs.triggerMessage(
+			encodeToBuffer({ type: "ok", id: replay.id, subId: 1, value: [] }),
+		);
+		await reconnecting;
+
+		// The fresh snapshot says the document is gone; A2 must not resurrect it.
+		expect(values.at(-1)).toBeNull();
+		await handle.unlisten();
+		client.disconnect();
+		restoreWebSocket();
+	});
+
 	test("a reconnect without store subscriptions re-enables delta delivery", async () => {
 		const userId = "019c1e50-7d11-7000-8000-000000000001";
 		installMockWebSocket();

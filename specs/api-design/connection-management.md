@@ -174,6 +174,7 @@ Every deferred continuation carries an owner and is inert when that owner is sta
 |---|---|---|
 | Ticket fetch and its continuation | attempt id | `isStale(attempt)` before use |
 | Socket open/handshake/error/close | socket + attempt id | current-socket check; handlers cleared on disconnect |
+| Inbound frame dispatch | connection generation at frame start | stops before the next message after a replacement |
 | Schema apply | connection generation | stale success/failure ignored |
 | Reconnect timer | attempt id | `scheduleReconnect(error, attempt)` checks `isStale` at entry, after status, after `reconnecting`, and at fire; `disconnect()` clears it |
 | Restore run | restore generation + connected status | generation/status checks on completion |
