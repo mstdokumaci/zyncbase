@@ -11,9 +11,9 @@ ZyncBase process startup lives in `zyncbase/dev`; worker helpers live in
 
 | File | Purpose |
 |---|---|
-| `http.ts` | JSON responses and request bodies, origin checks, request paths, the browser-facing ZyncBase URL, and HTTP/HTTPS app server creation. |
+| `http.ts` | JSON responses and request bodies, origin checks, request paths, the browser-facing app and ZyncBase URLs, and HTTP/HTTPS app server creation. |
 | `static.ts` | Serves prebuilt browser assets with an optional SPA fallback. |
-| `test-helpers.ts` | `freePort`, `waitForHttp`, `eventually`, and `decodeJwt` for smoke and UI tests. |
+| `test-helpers.ts` | Smoke and UI test helpers: `freePort`, `waitForHttp`, `eventually`, `recordWebSockets` (captures the sockets a client opens so a test can drop them), `decodeJwt`, and `isolatedRuntimeEnv` (a child environment with the shell's runtime overrides, such as `ZYNCBASE_URL`, secrets and `TLS_*`, removed). |
 
 A typical app boot uses the launcher and backend packages:
 

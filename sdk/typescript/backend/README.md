@@ -74,7 +74,7 @@ also limits reconnects after the worker is running.
 import { createActionWorker } from "@zyncbase/backend";
 
 const worker = await createActionWorker({
-	url: "ws://localhost:3001/ws",
+	url: "ws://localhost:3000",
 	auth: serviceAuth({ secret, sub: "service:room-1" }),
 	storeNamespace: "room:1",
 });
@@ -188,7 +188,7 @@ An action is not a transaction: each store call in a handler commits on its
 own, and two calls can interleave. These rules keep handlers correct anyway:
 
 - **Only workers write.** Give app collections a write rule such as
-  `{ "$session.role": { "eq": "service" } }`, so clients can't change data
+  `{ "$session.isService": { "eq": true } }`, so clients can't change data
   behind a handler's back.
 - **Read, decide, then write once.** Finish with one `store.batch` whose
   operations carry `if` guards on what you read, such as a phase or a version

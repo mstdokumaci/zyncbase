@@ -97,7 +97,13 @@ const deployEnabled =
 	process.env.GAME_DEPLOY !== "0" &&
 	Boolean(cloudflareApiToken) &&
 	Boolean(cloudflareAccountId);
-let world = new World(terrain());
+// A disconnected player's session and saved cell share one reconnect window.
+const sessionLeaseMs = Number(
+	process.env.GAME_SESSION_LEASE_MS ?? PLAYER_RESUME_GRACE_MS,
+);
+if (!Number.isSafeInteger(sessionLeaseMs) || sessionLeaseMs < 0)
+	throw new Error("GAME_SESSION_LEASE_MS must be a non-negative integer");
+let world = new World(terrain(), sessionLeaseMs);
 let round: RoundCursor = {
 	number: 1,
 	startedAt: 0,
@@ -158,12 +164,6 @@ const countryLeaseMs = Number(
 );
 if (!Number.isSafeInteger(countryLeaseMs) || countryLeaseMs < 0)
 	throw new Error("GAME_COUNTRY_LEASE_MS must be a non-negative integer");
-// A disconnected player's session and saved cell share one reconnect window.
-const sessionLeaseMs = Number(
-	process.env.GAME_SESSION_LEASE_MS ?? PLAYER_RESUME_GRACE_MS,
-);
-if (!Number.isSafeInteger(sessionLeaseMs) || sessionLeaseMs < 0)
-	throw new Error("GAME_SESSION_LEASE_MS must be a non-negative integer");
 // Latest reservation generation per country id; stale timers no-op.
 const countryLeases = new Map<number, number>();
 // Bump the generation so earlier reservation timers no-op; the fresh timer
@@ -795,7 +795,7 @@ try {
 			number += 1;
 		}
 		await wipeWorldRows(countries, countryChunks, playerRows, meta);
-		world = new World(terrain());
+		world = new World(terrain(), sessionLeaseMs);
 		await startRound(number);
 	} else {
 		world.restore(

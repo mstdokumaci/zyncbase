@@ -175,7 +175,10 @@ export class World {
 	// Spawn-point wave latch: 1 = first three points, 2 = six, 3 = all nine.
 	private wave = 1;
 
-	constructor(readonly land: Uint8Array) {}
+	constructor(
+		readonly land: Uint8Array,
+		private readonly graceMs = PLAYER_RESUME_GRACE_MS,
+	) {}
 
 	get humanCount() {
 		return [...this.players.values()].filter((player) => !player.is_bot).length;
@@ -934,7 +937,7 @@ export class World {
 		if (player.name !== undefined) row.name = player.name;
 		this.graveyard.set(id, {
 			row,
-			expires: now + PLAYER_RESUME_GRACE_MS,
+			expires: now + this.graceMs,
 			point: player.point,
 		});
 		this.dirtyPlayerRows.add(id);

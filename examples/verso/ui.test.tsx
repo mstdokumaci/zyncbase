@@ -30,9 +30,12 @@ globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 	return NativeFetch(input, init);
 }) as typeof fetch;
 
-const { render, screen, fireEvent, waitFor, cleanup } = await import(
+const { render, within, fireEvent, waitFor, cleanup } = await import(
 	"@testing-library/react"
 );
+// `screen` binds to the body of the first DOM registered in this process;
+// bind queries to the body this test file just registered instead.
+const screen = within(document.body);
 const { createElement } = await import("react");
 const { App } = await import("./app");
 const { joinWorkspace, leaveWorkspace } = await import("./session");
