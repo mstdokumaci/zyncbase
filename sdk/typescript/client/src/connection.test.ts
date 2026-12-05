@@ -1606,6 +1606,128 @@ describe("ConnectionManager", () => {
 			manager.disconnect();
 		});
 
+		test("a tokenProvider resolving null stops without retrying", async () => {
+			let calls = 0;
+			const { manager } = makeManager({
+				auth: {
+					tokenProvider: async () => {
+						calls++;
+						return null;
+					},
+				},
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			let reconnecting = false;
+			manager.on("reconnecting", () => (reconnecting = true));
+
+			await expect(manager.connect()).rejects.toMatchObject({
+				code: "AUTH_FAILED",
+				retryable: false,
+			});
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(reconnecting).toBe(false);
+			expect(calls).toBe(1);
+		});
+
+		test("a token next to a tokenProvider covers only the first ticket", async () => {
+			const { manager, mockWs } = makeManager({
+				auth: { token: "initial", tokenProvider: async () => "fresh" },
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			const authHeaders: Array<string | null> = [];
+			installMockFetchTicket({
+				onRequest: (init) =>
+					authHeaders.push(
+						new Headers(init.headers as HeadersInit).get("authorization"),
+					),
+			});
+
+			await connectManager(manager, mockWs);
+			mockWs.triggerClose(1006, "");
+			for (let i = 0; i < 50 && authHeaders.length < 2; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			expect(authHeaders).toEqual(["Bearer initial", "Bearer fresh"]);
+			manager.disconnect();
+		});
+
+		test("with a tokenProvider, a TOKEN_EXPIRED close reconnects", async () => {
+			const { manager, mockWs } = makeManager({
+				auth: { tokenProvider: async () => "token" },
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			await connectManager(manager, mockWs);
+
+			const details: Array<{ code: string; retryable: boolean }> = [];
+			manager.on("disconnected", (detail) =>
+				details.push(detail as { code: string; retryable: boolean }),
+			);
+			mockWs.triggerClose(4006, "token expired");
+
+			expect(details[0]).toMatchObject({
+				code: "TOKEN_EXPIRED",
+				retryable: true,
+			});
+			manager.disconnect();
+		});
+
+		test("without a tokenProvider, a TOKEN_EXPIRED close is terminal", async () => {
+			const { manager, mockWs } = makeManager({
+				auth: { token: "token" },
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			await connectManager(manager, mockWs);
+
+			let reconnecting = false;
+			manager.on("reconnecting", () => (reconnecting = true));
+			mockWs.triggerClose(4006, "token expired");
+			await new Promise((resolve) => setTimeout(resolve, 20));
+
+			expect(reconnecting).toBe(false);
+			expect(manager.status).toBe("disconnected");
+		});
+
+		test("a tokenProvider resolving null on refresh ends the session at once", async () => {
+			let calls = 0;
+			const { manager, mockWs } = makeManager({
+				auth: { tokenProvider: async () => (calls++ === 0 ? "token" : null) },
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			await connectManager(manager, mockWs);
+
+			const details: Array<{ code: string; retryable: boolean }> = [];
+			let reconnecting = false;
+			manager.on("disconnected", (detail) =>
+				details.push(detail as { code: string; retryable: boolean }),
+			);
+			manager.on("reconnecting", () => (reconnecting = true));
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "error",
+					code: "TOKEN_EXPIRED",
+					message: "Token expired",
+				}),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+
+			expect(details).toEqual([
+				expect.objectContaining({ code: "AUTH_FAILED", retryable: false }),
+			]);
+			expect(reconnecting).toBe(false);
+			expect(manager.status).toBe("disconnected");
+			// No AuthRefresh was sent for the missing token.
+			expect(
+				mockWs.sentMessages.some(
+					(message) => sentType(message) === WireMessageType.AuthRefresh,
+				),
+			).toBe(false);
+		});
+
 		test("uses ServerDisconnect when the transport close code is unavailable", async () => {
 			const { manager, mockWs } = makeManager({ reconnect: false });
 			await connectManager(manager, mockWs);

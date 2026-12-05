@@ -1,6 +1,6 @@
 // Connection Manager
 
-import { acquireTicket } from "./auth.js";
+import { acquireTicket, noSessionError } from "./auth.js";
 import {
 	ConnectionWireCodec,
 	errorResponseToError,
@@ -16,6 +16,7 @@ import { PendingRequests } from "./pending_requests.js";
 import { backoffDelay, RetryPolicy } from "./retry_policy.js";
 import type {
 	ActionForward,
+	AuthConfig,
 	ClientOptions,
 	ConnectionStatus,
 	DisconnectDetail,
@@ -210,6 +211,8 @@ export class ConnectionManager {
 	/** Last token submitted through authRefresh; used by the next ticket when
 	 * the configured auth is a static token. A tokenProvider stays authoritative. */
 	private latestToken: string | null = null;
+	/** True once the first ticket spent `auth.token` given next to a tokenProvider. */
+	private initialTokenSpent = false;
 
 	constructor(options: ClientOptions) {
 		this.options = options;
@@ -453,16 +456,9 @@ export class ConnectionManager {
 		serverUrl: string,
 		attempt: number,
 	): Promise<string> {
-		const auth = this.options.auth ?? { anonymous: true as const };
-		// A manual authRefresh must survive the reconnect it may trigger;
-		// "token" excludes anonymous and tokenProvider configs.
-		const effective =
-			this.latestToken !== null && "token" in auth
-				? { token: this.latestToken }
-				: auth;
 		let ticketResponse: Awaited<ReturnType<typeof acquireTicket>>;
 		try {
-			ticketResponse = await acquireTicket(serverUrl, effective);
+			ticketResponse = await acquireTicket(serverUrl, this.ticketAuth());
 		} catch (err) {
 			// A cancelled attempt must not touch the state of the one after it.
 			if (this.isStale(attempt)) throw cancelledAttempt();
@@ -470,6 +466,20 @@ export class ConnectionManager {
 		}
 		if (this.isStale(attempt)) throw cancelledAttempt();
 		return ticketResponse.ticket;
+	}
+
+	private ticketAuth(): AuthConfig {
+		const auth = this.options.auth ?? { anonymous: true as const };
+		if ("tokenProvider" in auth) {
+			// The app's own token covers the first ticket; the provider mints the rest.
+			const first = !this.initialTokenSpent;
+			this.initialTokenSpent = true;
+			return first && auth.token ? { token: auth.token } : auth;
+		}
+		// A manual authRefresh must survive the reconnect it may trigger.
+		return this.latestToken !== null && "token" in auth
+			? { token: this.latestToken }
+			: auth;
 	}
 
 	/** disconnect() or a newer attempt ran while this one awaited its ticket. */
@@ -1088,6 +1098,14 @@ export class ConnectionManager {
 					? messageError
 					: closeError;
 		this.pendingDisconnectError = null;
+		// A tokenProvider can mint a fresh token, so an expired session reconnects.
+		if (
+			err.code === ErrorCodes.TOKEN_EXPIRED &&
+			this.options.auth !== undefined &&
+			"tokenProvider" in this.options.auth
+		) {
+			err.retryable = true;
+		}
 		const willRetry = this.willRetryAfter(err);
 		const detail = this.disconnectDetail(err, willRetry);
 		if (willRetry) {
@@ -1392,9 +1410,16 @@ export class ConnectionManager {
 			if (this._refreshInFlight) {
 				return;
 			}
+			const generation = this.connectionGeneration;
 			this._refreshInFlight = auth
 				.tokenProvider()
-				.then((newToken) => this.authRefresh(newToken))
+				.then((newToken) => {
+					if (newToken) return this.authRefresh(newToken);
+					// Signed out: end now instead of waiting out the grace window.
+					if (generation === this.connectionGeneration) {
+						this.failSession(noSessionError());
+					}
+				})
 				.catch((err) => {
 					if (this.options.debug) {
 						console.error("[SDK] Auto-refresh failed:", err);

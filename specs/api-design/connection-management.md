@@ -41,7 +41,7 @@ const client = createClient({
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `url` | string | *(required)* | WebSocket server URL |
-| `auth.token` | string | *(required)* | External JWT for authentication |
+| `auth` | `{ token }` \| `{ tokenProvider, token? }` \| `{ anonymous: true }` | `{ anonymous: true }` | External JWT, a [token provider](#token-providers), or an SDK-generated anonymous subject |
 | `storeNamespace` | string | `'public'` | Namespace for store operations. Can also be derived from JWT on the server. |
 | `presenceNamespace` | string | same as `storeNamespace` | Namespace for presence. Usually more specific (e.g., document-scoped). |
 | `reconnect` | boolean | `true` | Auto-reconnect on unexpected disconnect |
@@ -473,7 +473,7 @@ Refresh the connection's session with a new external JWT. The server re-validate
 
 The token submitted through `authRefresh` is remembered for the next ticket when the client uses a static `auth.token`; otherwise the reconnect would present the stale token and be closed again.
 
-`tokenExpired` is emitted **before** the connection closes, so `authRefresh()` is sent on a live socket and a valid refresh with unchanged claims completes without a reconnect. The window is bounded by the server's configured [`session.tokenGracePeriodSeconds`](./configuration.md). If no replacement is submitted — because there is no `auth.tokenProvider`, the provider fails, or the window times out — the server closes with `TOKEN_EXPIRED`/`4006`. An application supplying tokens itself therefore has until the window closes to call `authRefresh()`; once `disconnected` has fired the socket is gone and reconnecting with a fresh ticket via `connect()` is the only remaining option.
+`tokenExpired` is emitted **before** the connection closes, so `authRefresh()` is sent on a live socket and a valid refresh with unchanged claims completes without a reconnect. The window is bounded by the server's configured [`session.tokenGracePeriodSeconds`](./configuration.md). If no replacement is submitted — because there is no `auth.tokenProvider`, the provider throws, or the window times out — the server closes with `TOKEN_EXPIRED`/`4006`. With an `auth.tokenProvider`, that close is retryable: the SDK reconnects and asks the provider for a fresh token. Without one, an application supplying tokens itself has until the window closes to call `authRefresh()`; once `disconnected` has fired the socket is gone and reconnecting with a fresh ticket via `connect()` is the only remaining option.
 
 If a submitted JWT is invalid, expired, or has a different subject, the server immediately sends `ServerDisconnect` with code `AUTH_FAILED`, closes with code `4001`, and the SDK emits `disconnected` with `retryable: false`. A rejected token is distinct from no submitted replacement: the former is an authentication failure; the latter reaches the end of the grace window and becomes `TOKEN_EXPIRED`/`4006`.
 
@@ -486,6 +486,35 @@ client.on('tokenExpired', async () => {
 
 **Parameters:** `token` (string) — new external JWT  
 **Returns:** `Promise<void>`
+
+### Token Providers
+
+`auth.tokenProvider` returns `Promise<string | null>`. The SDK calls it for every ticket and for each automatic refresh after `tokenExpired`. Its result decides what happens next:
+
+| Provider result | Connect or reconnect | Refresh after `tokenExpired` |
+|---|---|---|
+| A token | Used for the ticket | Submitted through `authRefresh()` |
+| `null` | Stops with `AUTH_FAILED`, not retryable | Disconnects at once with `AUTH_FAILED`, not retryable |
+| Throws | `CONNECTION_FAILED`, retried on the normal backoff | `tokenExpired` is emitted; when the window closes, the SDK reconnects and calls the provider again |
+
+Resolve `null` when the user has no session (for example, the app's backend answered 401). Throw for transient failures. A thrown `ZyncBaseError` is used as-is, so a non-retryable one also stops the client.
+
+`auth.token` next to a provider covers the first ticket only. Use it when the app already holds a token before creating the client:
+
+```typescript
+const client = createClient({
+  url,
+  auth: {
+    token: initialToken,
+    tokenProvider: async () => {
+      const res = await fetch('/session', { method: 'POST' })
+      if (res.status === 401) return null // signed out: stop
+      if (!res.ok) throw new Error('Session service unavailable') // retry
+      return (await res.json()).token
+    },
+  },
+})
+```
 
 ---
 

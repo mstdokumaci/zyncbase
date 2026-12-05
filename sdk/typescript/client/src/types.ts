@@ -215,9 +215,15 @@ export type LifecycleEvent = keyof ClientEvents;
 
 // ─── Client configuration ────────────────────────────────────────────────────
 
+/**
+ * `tokenProvider` supplies the token for every ticket and in-place refresh.
+ * Resolving `null` means the user has no session: the client stops with a
+ * non-retryable `AUTH_FAILED`. A throw is transient and retried on backoff.
+ * A `token` next to a provider covers the first ticket only.
+ */
 export type AuthConfig =
 	| { token: string }
-	| { tokenProvider: () => Promise<string> }
+	| { tokenProvider: () => Promise<string | null>; token?: string }
 	| { anonymous: true };
 
 export interface TicketResponse {

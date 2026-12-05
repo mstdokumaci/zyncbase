@@ -134,7 +134,7 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 
 | Code | Category | Origin | Meaning |
 |------|----------|--------|---------|
-| `AUTH_FAILED` | `authentication` | Server | Identity verification failed or the connection lacks required external identity. |
+| `AUTH_FAILED` | `authentication` | Server, SDK | Identity verification failed, the connection lacks required external identity, or `auth.tokenProvider` resolved `null`. |
 | `TOKEN_EXPIRED` | `authentication` | Server | Session token expired. The client is notified and may replace the token in place before the connection is terminated. |
 | `SESSION_CLAIMS_CHANGED` | `authentication` | Server | Refreshed credentials carry different session claims. The server answers `ok`, closes with `4007`, and the client reconnects to re-authorize. |
 | `NAMESPACE_UNAUTHORIZED` | `authorization` | Server | Namespace-level authorization denied access. |
@@ -178,7 +178,7 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `ServerDisconnect` code | Retryable | Client behavior |
 |-------------------------|-----------|-----------------|
 | `AUTH_FAILED` | No | Credentials are broken; stop retrying until they change. |
-| `TOKEN_EXPIRED` | No | The refresh window closed without a replacement. Reconnect with a fresh ticket. |
+| `TOKEN_EXPIRED` | Only with `auth.tokenProvider` | The refresh window closed without a replacement. With a provider, the SDK reconnects and asks it for a fresh token; otherwise reconnect with a fresh ticket via `connect()`. |
 | `SESSION_CLAIMS_CHANGED` | Yes | Reconnect with the refreshed token; every registration is re-authorized on the new connection. |
 | `SERVER_SHUTDOWN` | Yes | Reconnect on the standard backoff. |
 | `BACKPRESSURE_LIMIT` | Yes | Reconnect on normal backoff. See [Connection Management](./connection-management.md#reconnection-strategy) if it recurs. |
