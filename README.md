@@ -180,21 +180,41 @@ and adds service writes:
 Restart the server after editing the schema or config; connected clients
 reconnect automatically and load the new action list.
 
+The worker runs in a separate process. Start it before the client calls the
+action, using the same value as `authentication.service.secret` in the config:
+
 ```ts
-// Client: complete_task only updates an existing active task.
+import { serviceAuth } from "@zyncbase/backend";
+import { createClient } from "@zyncbase/client";
+
+const worker = createClient({
+	url: "ws://localhost:3000",
+	auth: serviceAuth({
+		secret: "local-dev-service-secret-at-least-32-bytes",
+		sub: "service:worker",
+	}),
+});
+await worker.connect();
+
+await worker.actions.handle("complete_task", async (ctx, params) => {
+	const taskId = String(params.task_id);
+	await worker.store.set(["tasks", taskId, "status"], "done", {
+		if: {
+			status: { eq: "active" },
+			owner_id: { eq: ctx.userId },
+		},
+	});
+	return { status: "done" };
+});
+```
+
+The client creates the task and calls the action:
+
+```ts
 await client.store.set("tasks.t1", { status: "active" });
 const { status } = (await client.actions.call("complete_task", {
 	task_id: "t1",
 })) as { status: string };
-
-// Worker
-await worker.actions.handle("complete_task", async (ctx, params) => {
-	const taskId = String(params.task_id);
-	await worker.store.set(["tasks", taskId, "status"], "done", {
-		if: { status: { eq: "active" } },
-	});
-	return { status: "done" };
-});
 ```
 
 ### Use React hooks
