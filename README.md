@@ -113,41 +113,121 @@ await client.store.set("tasks.t1.status", "done");
 
 ### Track who's online
 
+Without a `presence` section in the schema, each user has one `status` string.
+Declare more fields, such as cursors, in [the schema](specs/api-design/schema.md#presence-schema-presence).
+
 ```ts
-await client.presence.set({ cursor: { x: 100, y: 200 }, status: "active" });
+await client.presence.set({ status: "active" });
 
 await client.presence.subscribe((users) => {
-	users.forEach((u) => renderCursor(u.userId, u.data.cursor));
+	users.forEach((u) => renderStatus(u.userId, u.data.status));
 });
 ```
 
 ### Call server actions
 
-```ts
-// Client
-const result = await client.actions.call("checkout", { cart_id: "cart_1" });
+Actions are declared in the schema. Add this to the quick-start schema:
 
-// Worker (a backend client with the 'register' grant; connect it with
-// serviceAuth from @zyncbase/backend)
-await server.actions.handle("checkout", async (ctx, params) => {
-	await server.store.increment(["users", ctx.userId, "coins"], -100, {
-		if: { coins: { gte: 100 } },
+```json
+"actions": {
+	"complete_task": {
+		"params": { "task_id": { "type": "string" } },
+		"required": ["task_id"],
+		"returns": { "status": { "type": "string" } }
+	}
+}
+```
+
+The worker is a backend client connected with `serviceAuth` from
+`@zyncbase/backend`. Add `authentication.service.secret` (at least 32 bytes)
+and `"authorization": "./authorization.json"` to the config. Registering the
+action is not enough: the worker also needs store permission for the client's
+task. This `authorization.json` keeps the anonymous client's own-task writes
+and adds service writes:
+
+```json
+{
+	"namespaces": [
+		{
+			"pattern": "public",
+			"storeFilter": true,
+			"presenceRead": true,
+			"presenceWrite": true
+		}
+	],
+	"store": [
+		{
+			"collection": "tasks",
+			"read": true,
+			"write": {
+				"or": [
+					{ "$doc.owner_id": { "eq": "$session.userId" } },
+					{ "$session.isService": { "eq": true } }
+				]
+			}
+		}
+	],
+	"actions": [
+		{
+			"action": "complete_task",
+			"invoke": true,
+			"register": { "$session.isService": { "eq": true } }
+		}
+	]
+}
+```
+
+Restart the server after editing the schema or config; connected clients
+reconnect automatically and load the new action list.
+
+```ts
+// Client: complete_task only updates an existing active task.
+await client.store.set("tasks.t1", { status: "active" });
+const { status } = (await client.actions.call("complete_task", {
+	task_id: "t1",
+})) as { status: string };
+
+// Worker
+await worker.actions.handle("complete_task", async (ctx, params) => {
+	const taskId = String(params.task_id);
+	await worker.store.set(["tasks", taskId, "status"], "done", {
+		if: { status: { eq: "active" } },
 	});
-	return { order_id: server.utils.id(), remaining_coins: 900 };
+	return { status: "done" };
 });
 ```
 
 ### Use React hooks
 
 ```tsx
-import { useQuery, useListen, usePresence } from "@zyncbase/client/react";
+import { createClient } from "@zyncbase/client";
+import {
+	ZyncBaseProvider,
+	useListen,
+	usePresence,
+	useQuery,
+} from "@zyncbase/client/react";
+
+const client = createClient({
+	url: "ws://localhost:3000",
+	auth: { anonymous: true },
+});
+await client.connect(); // the provider does not connect
 
 function Tasks() {
-	const { data, isLoading } = useQuery("tasks", { where: { done: false } });
-	const title = useListen("projects.p1.name");
+	const { data, isLoading } = useQuery("tasks", {
+		where: { status: { eq: "active" } },
+	});
+	const { value: status } = useListen("tasks.t1.status");
 	const { peers, publish } = usePresence();
 	// ...
 }
+
+root.render(
+	<ZyncBaseProvider client={client}>
+		<Tasks />
+	</ZyncBaseProvider>,
+);
 ```
 
 See [sdk/typescript/client/README.md](sdk/typescript/client/README.md) for typed schemas,

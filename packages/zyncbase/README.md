@@ -12,7 +12,7 @@ both are released at the same version:
 ```sh
 bun add --exact zyncbase @zyncbase/client
 bun add --exact @zyncbase/backend   # workers/backends only
-bunx zyncbase --config zyncbase.json
+bunx zyncbase --config zyncbase-config.json
 ```
 
 To try it without a project:
@@ -71,9 +71,9 @@ const runtime = await startZyncBase({
 });
 ```
 
-`startZyncBase` returns `host`, `port`, `origins`, `dataDir`, `databasePort`,
-`databaseUrl`, `jwtSecret`, `serviceSecret`, `tls`, `config`, `external`,
-`exited`, and `stop`. `jwtSecret` signs development user tokens with
+`startZyncBase` returns `host`, `port`, `origins`, `dataDir`, `databaseHost`,
+`databasePort`, `databaseUrl`, `jwtSecret`, `serviceSecret`, `tls`, `config`,
+`external`, `exited`, `onStop`, `stop`, and `stopOnSignals`. `jwtSecret` signs development user tokens with
 `mintToken`; `serviceSecret` signs tokens for your own backend processes with
 `serviceAuth` from `@zyncbase/backend`.
 
