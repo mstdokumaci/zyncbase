@@ -1,5 +1,4 @@
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: token exchange and credential retry form one linear session flow.
-import { ErrorCodes, ZyncBaseError } from "@zyncbase/client";
 import { type AppClient, createAppClient } from "./schema-types";
 import { roomNamespace } from "./shared";
 
@@ -102,13 +101,16 @@ interface SessionResponse {
 	database_url?: string;
 }
 
-/** `joined` pins a reconnecting client to the identity it joined with. */
+/**
+ * `joined` pins a reconnecting client to the identity it joined with; `null`
+ * means the server refused that identity.
+ */
 async function requestSession(
 	code: string,
 	connectionAttempt: number,
 	signal?: AbortSignal,
 	joined?: string,
-): Promise<SessionResponse> {
+): Promise<SessionResponse | null> {
 	for (let retry = 0; retry < 2; retry++) {
 		const credential = joined ?? storedCredential();
 		const response = await fetch("/session", {
@@ -121,15 +123,9 @@ async function requestSession(
 			signal,
 		});
 		if (response.status === 401 && credential) {
-			// A fresh identity would silently drop the room membership; fail so
-			// the client stops reconnecting instead.
-			if (joined) {
-				throw new ZyncBaseError("Your session expired. Rejoin the room.", {
-					code: ErrorCodes.AUTH_FAILED,
-					category: "authentication",
-					retryable: false,
-				});
-			}
+			// A fresh identity would silently drop the room membership; end the
+			// session instead of reconnecting as someone else.
+			if (joined) return null;
 			if (connectionAttempt === connectAttempts) forgetCredential();
 			continue;
 		}
@@ -164,25 +160,23 @@ export async function connectRoom(code: string): Promise<AppClient> {
 	const deadline = AbortSignal.timeout(15_000);
 	try {
 		const initial = await requestSession(code, connectionAttempt, deadline);
-		let nextToken: string | undefined = initial.token;
-		const tokenProvider = async (): Promise<string> => {
-			if (nextToken) {
-				const token = nextToken;
-				nextToken = undefined;
-				return token;
-			}
-			return (
-				await requestSession(
-					code,
-					connectionAttempt,
-					undefined,
-					initial.credential,
-				)
-			).token;
-		};
+		// Only a pinned reconnect can be refused, so this never fires on join.
+		if (!initial) throw new Error("Could not start the room");
 		const client = createAppClient({
 			url: initial.database_url ?? "/ws",
-			auth: { tokenProvider },
+			auth: {
+				token: initial.token,
+				// A refused identity resolves null, which stops reconnecting.
+				tokenProvider: async () =>
+					(
+						await requestSession(
+							code,
+							connectionAttempt,
+							undefined,
+							initial.credential,
+						)
+					)?.token ?? null,
+			},
 			storeNamespace: roomNamespace(code),
 		});
 		// Giving up disconnects, so no reconnect loop is left behind.

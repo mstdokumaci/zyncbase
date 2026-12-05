@@ -63,18 +63,12 @@ export async function joinWorkspace(input: Identity): Promise<VersoSession> {
 		name: cleanText(input.name, 64) || email.split("@")[0] || "Someone",
 		color: input.color,
 	};
-	// shortcut: AuthConfig cannot take an initial token plus a refresh
-	// provider, so the first handshake reuses this one; drop it once it can.
-	let nextToken: string | undefined = initial.token;
 	const client = createAppClient({
 		url: initial.database_url ?? "/ws",
 		// Reconnects and token expiry ask the app for a fresh token.
 		auth: {
-			tokenProvider: async () => {
-				const token = nextToken;
-				nextToken = undefined;
-				return token ?? (await requestSession(email)).token;
-			},
+			token: initial.token,
+			tokenProvider: async () => (await requestSession(email)).token,
 		},
 		storeNamespace: STORE_NAMESPACE,
 	});
