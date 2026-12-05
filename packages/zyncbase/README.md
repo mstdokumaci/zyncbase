@@ -105,10 +105,12 @@ const runtime = await startZyncBase({
 `startZyncBase` returns `host`, `port`, `origins`, `dataDir`, `databaseHost`,
 `databasePort`, `databaseUrl`, `jwtSecret`, `serviceSecret`, `tls`, `config`,
 `external`, `exited`, `onStop`, `stop`, and `stopOnSignals`. `jwtSecret` and
-`serviceSecret` are the config's secrets with placeholders resolved (undefined
-when the config has none): `jwtSecret` signs development user tokens with
-`mintToken`, and `serviceSecret` signs tokens for your own backend processes
-with `serviceAuth` from `@zyncbase/backend`. `tls` is the config's
+`serviceSecret` are strings: the config's secrets with placeholders resolved.
+Reading one throws when the config has no such secret or its placeholder is
+unset in this process, so an app that mints no tokens needs neither.
+`jwtSecret` signs development user tokens with `mintToken`, and
+`serviceSecret` signs tokens for your own backend processes with
+`serviceAuth` from `@zyncbase/backend`. `tls` is the config's
 `server.tls`, for an app listener that reuses the certificate.
 
 ### Development environment

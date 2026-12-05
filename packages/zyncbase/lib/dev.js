@@ -722,14 +722,20 @@ function parseDevArgs(args) {
 	return flags;
 }
 
+/** Command groups found gone; their id may be reused, so they are not signalled again. */
+const goneGroups = new WeakSet();
+
 function killProcess(child, signal) {
 	if (!child.pid) return;
 	// Signalled even after the shell exits: what it started can outlive it.
-	if (process.platform !== "win32") {
+	if (process.platform !== "win32" && !goneGroups.has(child)) {
 		try {
 			process.kill(-child.pid, signal);
 			return;
-		} catch {}
+		} catch {
+			// ESRCH: the group is empty. EPERM: the id now belongs to someone else.
+			goneGroups.add(child);
+		}
 	}
 	if (child.exitCode !== null || child.signalCode !== null) return;
 	child.kill(signal);

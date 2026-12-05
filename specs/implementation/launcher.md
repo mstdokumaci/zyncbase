@@ -59,7 +59,7 @@ Generated secrets reach the server and every `--run` command through the environ
 - Each `--run <command>` is a shell command, started once ZyncBase accepts connections, in its own process group. `--run` repeats; there is no `--` form.
 - A command's environment is the launcher's, plus generated secrets, plus `PORT`, `HOST`, `ORIGINS` (with LAN origins), `ZYNCBASE_PORT`, `ZYNCBASE_DATA_DIR`, and `ZYNCBASE_URL`.
 - A command that calls `startZyncBase` with the same config sees `ZYNCBASE_URL`, connects to the running server, and resolves the same secrets from the config's placeholders.
-- Stopping a command signals its whole process group, even after the shell has exited, so background processes it started stop too.
+- Stopping a command signals its whole process group, even after the shell has exited, so background processes it started stop too. A group that is found gone is never signalled again, because its id may be reused.
 - The first command to exit on its own stops the others with SIGINT, then ZyncBase; its exit code becomes the launcher's (1 if a signal killed it). How the others exit does not change it.
 - SIGINT or SIGTERM is forwarded to every command group. A command that then exits with a non-zero code sets the launcher's code.
 - If ZyncBase exits unexpectedly, the commands are stopped and the code is 1.

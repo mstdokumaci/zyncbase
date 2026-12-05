@@ -20,8 +20,9 @@ HOST=0.0.0.0 bun run demo:verso:dev
 `HOST` is the bind address for both the app server and ZyncBase; without it
 ZyncBase binds the `127.0.0.1` from `zyncbase-config.json`, so nothing is
 exposed unless you ask. A wildcard host adds `http://<LAN address>:8080` for
-each network interface to the app's origins, which ZyncBase also adds to its
-`allowedOrigins`. The app server enforces exactly its origin list. ZyncBase
+each IPv4 network interface to the app's origins, which ZyncBase also adds to
+its `allowedOrigins`. For IPv6 access, also set
+`ORIGINS="http://localhost:8080,http://[<LAN IPv6 address>]:8080"`. The app server enforces exactly its origin list. ZyncBase
 also allows `localhost`, `127.0.0.1`, and `[::1]` origins on any port in
 development, so the two listeners enforce slightly different browser-origin
 policies. Two ports are exposed: the app on `8080` and ZyncBase on `3001`, so
