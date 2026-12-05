@@ -3,6 +3,9 @@
 		"sdk/*/*",
 		"packages/*"
 	],
+	"engines": {
+		"bun": ">=1.3.13"
+	},
 	"scripts": {
 		"specs:check": "bun scripts/check-specs.js",
 		"release:check": "bun scripts/release-check.ts",
