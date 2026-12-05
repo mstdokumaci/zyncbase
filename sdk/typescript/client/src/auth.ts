@@ -38,7 +38,6 @@ async function resolveToken(auth: AuthConfig): Promise<string> {
 function buildFetchRequest(
 	endpoint: string,
 	auth: AuthConfig,
-	signal?: AbortSignal,
 ): Promise<Response> {
 	if ("anonymous" in auth && auth.anonymous) {
 		const anonymousSubject = getOrCreateAnonymousSubject();
@@ -47,14 +46,12 @@ function buildFetchRequest(
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body,
-			signal,
 		});
 	}
 	return resolveToken(auth).then((token) =>
 		fetch(endpoint, {
 			method: "POST",
 			headers: { Authorization: `Bearer ${token}` },
-			signal,
 		}),
 	);
 }
@@ -102,13 +99,12 @@ async function parseErrorResponse(response: Response): Promise<never> {
 export async function acquireTicket(
 	wsUrl: string,
 	auth: AuthConfig,
-	signal?: AbortSignal,
 ): Promise<TicketResponse> {
 	const endpoint = `${deriveHttpBase(wsUrl)}/auth/ticket`;
 
 	let response: Response;
 	try {
-		response = await buildFetchRequest(endpoint, auth, signal);
+		response = await buildFetchRequest(endpoint, auth);
 	} catch (err) {
 		throw toConnectionError(err, "Ticket request failed");
 	}

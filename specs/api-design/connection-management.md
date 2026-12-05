@@ -105,9 +105,13 @@ await client.connect({ signal })            // rejects with signal.reason
 
 Giving up disconnects the client, so no reconnect loop continues behind the rejected promise. A `disconnect()` while the ticket request is in flight cancels the attempt before a socket opens.
 
+All callers joined to one attempt share its outcome. If one caller times out or aborts, it disconnects the client; that caller rejects with `TIMEOUT` or its signal reason, while the others reject with `CLIENT_DISCONNECT`.
+
+A fatal restore failure — a non-retryable error while restoring subscriptions or registrations — rejects `connect()` with that error and disconnects the client, so it never remains connected but unsynced. Call `connect()` again to start a fresh session.
+
 **Parameters:** `options?: { timeoutMs?: number; signal?: AbortSignal }`  
 **Returns:** `Promise<void>`  
-**Throws:** `ZyncBaseError` with code `AUTH_FAILED`, `CONNECTION_FAILED`, or `TIMEOUT`; the signal's reason on abort
+**Throws:** `ZyncBaseError` with the terminal failure's code (for example `AUTH_FAILED`, `CONNECTION_FAILED`, `TIMEOUT`, `CLIENT_DISCONNECT`, or `RETRIES_EXHAUSTED`); the signal's reason on abort
 
 ### `client.disconnect()`
 

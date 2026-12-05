@@ -174,6 +174,10 @@ export class ConnectionManager {
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	private intentionalDisconnect = false;
 	private currentStatus: ConnectionStatus = "disconnected";
+	/** True while a retryable failure is deciding/arming its retry. */
+	private recoveryPending = false;
+	/** Internal lifecycle listener; runs before the public disconnected event. */
+	private terminalListener: ((detail: DisconnectDetail) => void) | null = null;
 
 	private storeNamespace: string;
 	private currentUserId: string | null = null;
@@ -198,8 +202,6 @@ export class ConnectionManager {
 	private livenessTimer: ReturnType<typeof setTimeout> | null = null;
 	private livenessPingId: number | null = null;
 	private pendingDisconnectError: ZyncBaseError | null = null;
-	/** Aborts the ticket fetch of the attempt currently being started. */
-	private attemptAbort: AbortController | null = null;
 	/** Last token submitted through authRefresh; used by the next ticket when
 	 * the configured auth is a static token. A tokenProvider stays authoritative. */
 	private latestToken: string | null = null;
@@ -228,6 +230,25 @@ export class ConnectionManager {
 	/** Current connection status. */
 	get status(): ConnectionStatus {
 		return this.currentStatus;
+	}
+
+	/** A retry is pending or being armed; a new attempt must not start. */
+	get isRecovering(): boolean {
+		return (
+			this.recoveryPending ||
+			this.reconnectTimer !== null ||
+			this.currentStatus === "reconnecting"
+		);
+	}
+
+	/** Internal: settle the public connect lifecycle before public callbacks. */
+	onTerminalDisconnect(
+		handler: (detail: DisconnectDetail) => void,
+	): () => void {
+		this.terminalListener = handler;
+		return () => {
+			if (this.terminalListener === handler) this.terminalListener = null;
+		};
 	}
 
 	/** The server's schema version, or null before the first SchemaSync. */
@@ -394,17 +415,25 @@ export class ConnectionManager {
 	 * event.
 	 */
 	private handleAttemptFailure(error: ZyncBaseError): void {
+		const retry =
+			!this.intentionalDisconnect &&
+			(this.options.reconnect ?? true) &&
+			error.retryable;
+		const detail = retry ? null : this.terminalDetail(error);
+		if (retry) {
+			this.recoveryPending = true;
+		} else if (detail) {
+			this.recoveryPending = false;
+			this.notifyTerminal(detail);
+		}
 		this.rejectSchemaSync(error);
 		this.setStatus("disconnected", { error });
 		this.emit("error", error);
-		if (
-			!this.intentionalDisconnect &&
-			(this.options.reconnect ?? true) &&
-			error.retryable
-		) {
+		if (retry) {
 			this.scheduleReconnect(error);
-		} else {
-			this.emitTerminalDisconnect(error);
+			this.recoveryPending = false;
+		} else if (detail) {
+			this.emit("disconnected", detail);
 		}
 	}
 
@@ -417,7 +446,6 @@ export class ConnectionManager {
 	private async acquireTicket(
 		serverUrl: string,
 		attempt: number,
-		signal: AbortSignal,
 	): Promise<string> {
 		const auth = this.options.auth ?? { anonymous: true as const };
 		// A manual authRefresh must survive the reconnect it may trigger;
@@ -428,7 +456,7 @@ export class ConnectionManager {
 				: auth;
 		let ticketResponse: Awaited<ReturnType<typeof acquireTicket>>;
 		try {
-			ticketResponse = await acquireTicket(serverUrl, effective, signal);
+			ticketResponse = await acquireTicket(serverUrl, effective);
 		} catch (err) {
 			// A cancelled attempt must not touch the state of the one after it.
 			if (this.isStale(attempt)) throw cancelledAttempt();
@@ -447,15 +475,19 @@ export class ConnectionManager {
 		return this.ws === ws && attempt === this.connectionGeneration;
 	}
 
-	/** Tells a caller waiting on the first sync that recovery has ended. */
-	private emitTerminalDisconnect(error: ZyncBaseError): void {
-		this.emit("disconnected", {
+	private terminalDetail(error: ZyncBaseError): DisconnectDetail {
+		return {
 			code: error.code,
 			reason: error.message,
 			category: error.category,
 			retryable: false,
 			attempt: this.reconnectAttempt,
-		} satisfies DisconnectDetail);
+		};
+	}
+
+	/** Settles the lifecycle before application callbacks observe the failure. */
+	private notifyTerminal(detail: DisconnectDetail): void {
+		this.terminalListener?.(detail);
 	}
 
 	private teardownSocket(expected?: WebSocket): void {
@@ -491,6 +523,22 @@ export class ConnectionManager {
 			return;
 		}
 		const wasDisconnected = this.currentStatus === "disconnected";
+		const retry =
+			this.reconnectTimer === null && this.shouldReconnectAfterHandshake(err);
+		const terminal =
+			!retry &&
+			this.reconnectTimer === null &&
+			!wasDisconnected &&
+			!this.intentionalDisconnect;
+		const detail = terminal
+			? this.terminalDetail(toConnectionError(err, "Handshake failed"))
+			: null;
+		if (retry) {
+			this.recoveryPending = true;
+		} else if (detail) {
+			this.recoveryPending = false;
+			this.notifyTerminal(detail);
+		}
 		this.stopLiveness();
 		this.teardownSocket(expected);
 		this.pending.rejectAll(err);
@@ -501,19 +549,12 @@ export class ConnectionManager {
 		// namespace messages were in flight) must keep the
 		// reconnect loop alive — only an intentional disconnect
 		// may end it.
-		if (
-			this.reconnectTimer === null &&
-			this.shouldReconnectAfterHandshake(err)
-		) {
+		if (retry) {
 			this.scheduleReconnect(err as ZyncBaseError);
-		} else if (
-			this.reconnectTimer === null &&
-			!wasDisconnected &&
-			!this.intentionalDisconnect
-		) {
-			// Same gap as a terminal ticket failure: no retry is scheduled, so
-			// a caller waiting on the first sync must not stay pending.
-			this.emitTerminalDisconnect(toConnectionError(err, "Handshake failed"));
+			this.recoveryPending = false;
+		} else if (detail) {
+			// A caller waiting on the first sync must not stay pending.
+			this.emit("disconnected", detail);
 		}
 		reject(err);
 	}
@@ -537,6 +578,7 @@ export class ConnectionManager {
 			throw error;
 		}
 		if (this.currentStatus === "disconnected") this.reconnectAttempt = 0;
+		this.recoveryPending = false;
 		this.intentionalDisconnect = false;
 		this.pendingDisconnectError = null;
 		this.currentUserId = null;
@@ -549,11 +591,8 @@ export class ConnectionManager {
 		this.processingPromise = Promise.resolve();
 		this.resetSchemaSyncPromise();
 		const attempt = this.connectionGeneration;
-		this.attemptAbort?.abort();
-		const abort = new AbortController();
-		this.attemptAbort = abort;
 
-		const ticket = await this.acquireTicket(serverUrl, attempt, abort.signal);
+		const ticket = await this.acquireTicket(serverUrl, attempt);
 		// A microtask between the ticket check and this continuation may have
 		// superseded the attempt; never open or assign a socket for it.
 		if (this.isStale(attempt)) throw cancelledAttempt();
@@ -915,8 +954,6 @@ export class ConnectionManager {
 		this.connectionGeneration++;
 		this.currentUserId = null;
 		this.stopLiveness();
-		this.attemptAbort?.abort();
-		this.attemptAbort = null;
 		if (this.reconnectTimer !== null) {
 			clearTimeout(this.reconnectTimer);
 			this.reconnectTimer = null;
@@ -936,16 +973,19 @@ export class ConnectionManager {
 			category: "network",
 			retryable: false,
 		});
-		this.rejectSchemaSync(err);
-		this.pending.rejectAll(err);
-		this.setStatus("disconnected");
-		this.emit("disconnected", {
+		const detail = {
 			code: ErrorCodes.CLIENT_DISCONNECT,
 			reason: err.message,
 			category: err.category,
 			retryable: false,
 			attempt: this.reconnectAttempt,
-		} satisfies DisconnectDetail);
+		} satisfies DisconnectDetail;
+		this.recoveryPending = false;
+		this.notifyTerminal(detail);
+		this.rejectSchemaSync(err);
+		this.pending.rejectAll(err);
+		this.setStatus("disconnected");
+		this.emit("disconnected", detail);
 	}
 
 	on(event: LifecycleEvent, handler: EventHandler): void {
@@ -994,18 +1034,26 @@ export class ConnectionManager {
 					? messageError
 					: closeError;
 		this.pendingDisconnectError = null;
+		const willRetry = this.willRetryAfter(err);
+		const detail = this.disconnectDetail(err, willRetry);
+		if (willRetry) {
+			this.recoveryPending = true;
+		} else {
+			this.recoveryPending = false;
+			this.notifyTerminal(detail);
+		}
 		this.rejectSchemaSync(err);
 		this.pending.rejectAll(err);
 
-		const willRetry = this.willRetryAfter(err);
 		// Established connections and terminal closes surface a `disconnected`
 		// event; a failed reconnect attempt that will simply be retried does not.
 		if (this.currentStatus === "connected" || !willRetry) {
 			this.setStatus("disconnected", { error: err });
-			this.emit("disconnected", this.disconnectDetail(err, willRetry));
+			this.emit("disconnected", detail);
 		}
 		if (willRetry) {
 			this.scheduleReconnect(err);
+			this.recoveryPending = false;
 			return;
 		}
 		this.emit("error", err);
@@ -1040,14 +1088,17 @@ export class ConnectionManager {
 	private scheduleReconnect(error?: ZyncBaseError): void {
 		const maxAttempts = this.options.maxReconnectAttempts ?? Infinity;
 		if (this.reconnectAttempt >= maxAttempts) {
-			this.setStatus("disconnected", { error });
-			this.emit("disconnected", {
+			const detail = {
 				code: ErrorCodes.RETRIES_EXHAUSTED,
 				reason: error?.message ?? "Retries exhausted",
 				category: error?.category ?? "network",
 				retryable: false,
 				attempt: this.reconnectAttempt,
-			} satisfies DisconnectDetail);
+			} satisfies DisconnectDetail;
+			this.recoveryPending = false;
+			this.notifyTerminal(detail);
+			this.setStatus("disconnected", { error });
+			this.emit("disconnected", detail);
 			return;
 		}
 

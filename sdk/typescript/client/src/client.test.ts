@@ -355,15 +355,10 @@ describe("ZyncBaseClient", () => {
 
 	test("a disconnect during the ticket request opens no socket", async () => {
 		let release: (() => void) | undefined;
-		let ticketSignal: AbortSignal | undefined;
 		const ticketHeld = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		(globalThis as Record<string, unknown>).fetch = async (
-			_input: RequestInfo | URL,
-			init?: RequestInit,
-		) => {
-			ticketSignal = init?.signal ?? undefined;
+		(globalThis as Record<string, unknown>).fetch = async () => {
 			await ticketHeld;
 			return Response.json({ ticket: "zyc_tk_held", expiresAt: 0 });
 		};
@@ -378,7 +373,6 @@ describe("ZyncBaseClient", () => {
 		const client = createClient(defaultOptions);
 		const p = client.connect();
 		client.disconnect();
-		expect(ticketSignal?.aborted).toBe(true);
 		await expect(p).rejects.toMatchObject({ code: "CLIENT_DISCONNECT" });
 		release?.();
 		await new Promise((r) => setTimeout(r, 10));
@@ -659,6 +653,101 @@ describe("ZyncBaseClient", () => {
 		}
 	});
 
+	test("connect() from a terminal disconnected callback starts a new connection", async () => {
+		let tickets = 0;
+		(globalThis as Record<string, unknown>).fetch = async (input) => {
+			if (!String(input).endsWith("/auth/ticket")) {
+				return new Response("unexpected", { status: 500 });
+			}
+			tickets++;
+			if (tickets === 1) {
+				return Response.json(
+					{ code: "AUTH_FAILED", message: "bad credentials" },
+					{ status: 401 },
+				);
+			}
+			return Response.json({ ticket: "zyc_tk_second", expiresAt: 0 });
+		};
+		const ws = new MockWebSocket("");
+		let sockets = 0;
+		function wsFactory() {
+			sockets++;
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient(defaultOptions);
+			let retry: Promise<void> | null = null;
+			client.on("disconnected", () => {
+				if (retry) return;
+				retry = client.connect();
+				retry.catch(() => {});
+			});
+			await expect(client.connect()).rejects.toMatchObject({
+				code: "AUTH_FAILED",
+			});
+			await waitFor(() => retry !== null && sockets === 1);
+			ws.triggerOpen();
+			await handshakeNamespaces(ws);
+			triggerSchemaSync(ws);
+			await expect(retry).resolves.toBeUndefined();
+			expect(tickets).toBe(2);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("connect() from a retryable disconnected callback joins the recovery", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 5,
+			});
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			let fromHandler: Promise<void> | null = null;
+			client.on("disconnected", (detail) => {
+				if (!detail.retryable || fromHandler) return;
+				fromHandler = client.connect();
+				fromHandler.catch(() => {});
+			});
+			firstSocket.triggerClose(1006, "dropped");
+			await waitFor(() => sockets.length === 2);
+			// The automatic retry owns the second socket; no competing attempt.
+			await new Promise((r) => setTimeout(r, 30));
+			expect(sockets).toHaveLength(2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+			triggerSchemaSync(secondSocket);
+			await expect(fromHandler).resolves.toBeUndefined();
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
 	test("connect({ timeoutMs }) rejects and disconnects when the server never syncs", async () => {
 		installMockWebSocket();
 		const client = createClient({ ...defaultOptions, reconnect: true });
@@ -688,6 +777,33 @@ describe("ZyncBaseClient", () => {
 		).rejects.toBe(reason);
 		expect(aborted.status).toBe("disconnected");
 		restoreWebSocket();
+	});
+
+	test("connect({ signal }) rechecks an abort that lands during setup", async () => {
+		const reason = new Error("aborted during setup");
+		const controller = new AbortController();
+		let sockets = 0;
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			controller.abort(reason);
+			return Response.json({ ticket: "zyc_tk_aborted", expiresAt: 0 });
+		};
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = class {
+			static OPEN = 1;
+			constructor() {
+				sockets++;
+			}
+			close() {}
+		};
+		try {
+			const client = createClient(defaultOptions);
+			await expect(client.connect({ signal: controller.signal })).rejects.toBe(
+				reason,
+			);
+			expect(client.status).toBe("disconnected");
+			expect(sockets).toBe(0);
+		} finally {
+			restoreWebSocket();
+		}
 	});
 
 	test("connect options do not outlive a successful connect", async () => {
@@ -2201,6 +2317,46 @@ describe("ZyncBaseClient", () => {
 		await queuedHandle.unlisten();
 		client.disconnect();
 		restoreWebSocket();
+	});
+
+	test("a fatal restore failure rejects connect and disconnects", async () => {
+		installMockWebSocket();
+		try {
+			const client = createClient(defaultOptions);
+			const errors: unknown[] = [];
+			client.on("error", (err) => errors.push(err));
+
+			const p = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			await handshakeNamespaces(mockWs);
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "SchemaSync",
+					version: "1.0.0",
+					tables: ["users"],
+					fields: [["id"]],
+					fieldFlags: [],
+				}),
+			);
+
+			await expect(p).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+			expect(client.status).toBe("disconnected");
+			expect(
+				errors.some(
+					(err) => (err as { code?: string }).code === "INVALID_MESSAGE",
+				),
+			).toBe(true);
+
+			// The client is not a connected-but-unsynced zombie: a new connect
+			// starts a fresh attempt.
+			const next = client.connect();
+			next.catch(() => {});
+			expect(client.status).toBe("connecting");
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
 	});
 
 	test("utils.id() returns a valid UUIDv7 string", () => {

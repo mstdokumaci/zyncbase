@@ -13,7 +13,6 @@ import type {
 	ClientOptions,
 	ConnectionStatus,
 	ConnectOptions,
-	DisconnectDetail,
 	JsonValue,
 	LifecycleEvent,
 	Presence,
@@ -26,7 +25,8 @@ import { generateUUIDv7 } from "./uuid.js";
 interface ConnectLifecycle {
 	promise: Promise<void>;
 	onSynced: () => void;
-	onDisconnected: (detail: DisconnectDetail) => void;
+	offTerminal: () => void;
+	fail: (reason: unknown) => void;
 	settled: boolean;
 }
 
@@ -185,28 +185,25 @@ export class ZyncBaseClient<
 			if (lifecycle === null || this.connectLifecycle !== lifecycle) return;
 			lifecycle.settled = true;
 			this.off("synced", lifecycle.onSynced);
-			this.off("disconnected", lifecycle.onDisconnected);
+			lifecycle.offTerminal();
 			this.connectLifecycle = null;
 			action();
 		};
 		const onSynced = (): void => finish(resolve);
-		const onDisconnected = (detail: DisconnectDetail): void => {
-			if (detail.retryable) return;
-			finish(() =>
-				reject(
-					ZyncBaseError.fromServerResponse({
-						code: detail.code,
-						message: detail.reason,
-					}),
-				),
+		const fail = (reason: unknown): void => finish(() => reject(reason));
+		const offTerminal = this.conn.onTerminalDisconnect((detail) => {
+			fail(
+				ZyncBaseError.fromServerResponse({
+					code: detail.code,
+					message: detail.reason,
+				}),
 			);
-		};
-		lifecycle = { promise, onSynced, onDisconnected, settled: false };
+		});
+		lifecycle = { promise, onSynced, offTerminal, fail, settled: false };
 		this.connectLifecycle = lifecycle;
 		this.on("synced", onSynced);
-		this.on("disconnected", onDisconnected);
 
-		if (this.conn.status === "disconnected") {
+		if (this.conn.status === "disconnected" && !this.conn.isRecovering) {
 			// The public promise is event-driven. This catch is only a fallback
 			// for an attempt failure that emitted no terminal event.
 			void this.conn.connect().catch((err: unknown) => {
@@ -263,6 +260,8 @@ export class ZyncBaseClient<
 					timeoutMs,
 				);
 			}
+			// The signal can abort synchronously while the lifecycle starts.
+			if (signal?.aborted) onAbort();
 		});
 	}
 
@@ -309,10 +308,13 @@ export class ZyncBaseClient<
 					this.retryRestoreLater();
 					return;
 				}
-				// A non-retryable replay failure is surfaced instead of retried
-				// forever: a restore that can never succeed must not hold
-				// readiness hostage silently.
-				this.emitError(toZyncError(err, "Restore failed", false));
+				// A non-retryable replay failure is fatal: reject the pending
+				// connect loudly and stop instead of holding readiness hostage
+				// in a connected-but-unsynced state.
+				const error = toZyncError(err, "Restore failed", false);
+				this.connectLifecycle?.fail(error);
+				this.emitError(error);
+				this.disconnect();
 			});
 	}
 
