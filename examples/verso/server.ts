@@ -106,17 +106,12 @@ export async function startVersoServer(
 		...runtimeOptions,
 		config: join(import.meta.dir, "zyncbase-config.json"),
 	});
-	const { jwtSecret, serviceSecret } = runtime;
-	if (!jwtSecret || !serviceSecret) {
-		await runtime.stop();
-		throw new Error("zyncbase-config.json needs the JWT and service secrets");
-	}
 	let ready = true;
 	let stopping = false;
 	const quiet = options.quiet === true;
 	const mint = (sub: string) =>
 		mintToken({
-			secret: jwtSecret,
+			secret: runtime.jwtSecret,
 			sub,
 			claims: { workspace: WORKSPACE },
 			ttlSeconds: 86_400,
@@ -127,7 +122,7 @@ export async function startVersoServer(
 	const appClient = createAppClient({
 		url: runtime.databaseUrl,
 		auth: serviceAuth({
-			secret: serviceSecret,
+			secret: runtime.serviceSecret,
 			sub: "service:compactor",
 			claims: { workspace: WORKSPACE },
 		}),

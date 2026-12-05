@@ -31,7 +31,7 @@ export interface ZyncBaseDevOverrides {
 export interface ZyncBaseRuntimeOptions {
 	/**
 	 * Path to `zyncbase-config.json`. Relative paths inside it resolve against
-	 * its directory, where the server runs.
+	 * its directory, as the server resolves them.
 	 */
 	config: string;
 	overrides?: ZyncBaseDevOverrides;
@@ -63,16 +63,21 @@ export interface ZyncBaseRuntime {
 	readonly databaseUrl: string;
 	/**
 	 * `authentication.jwt.secret` with placeholders resolved; signs tokens for
-	 * `mintToken`. Undefined when the config has none or it is unresolved.
+	 * `mintToken`. Reading it throws when the config has none or its
+	 * placeholder is unset in this process.
 	 */
-	readonly jwtSecret: string | undefined;
-	/** `authentication.service.secret`, for `mintServiceToken`/`serviceAuth`. */
-	readonly serviceSecret: string | undefined;
+	readonly jwtSecret: string;
+	/**
+	 * `authentication.service.secret`, for `mintServiceToken`/`serviceAuth`.
+	 * Throws on read like `jwtSecret`.
+	 */
+	readonly serviceSecret: string;
 	/** The config's `server.tls`, resolved; an app listener can reuse it. */
 	readonly tls: TlsFiles | undefined;
 	/**
 	 * The config ZyncBase started with: the file plus the dev overrides, with
-	 * placeholders unresolved. External runtimes return the file as read.
+	 * absolute paths and other placeholders unresolved. External runtimes
+	 * return the file as read.
 	 */
 	readonly config: Readonly<Record<string, unknown>>;
 	readonly external: boolean;

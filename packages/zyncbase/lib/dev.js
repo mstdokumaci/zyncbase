@@ -146,10 +146,23 @@ function authSection(config, name) {
 	return isObject(auth[name]) ? auth[name] : {};
 }
 
-/** A secret that still holds a placeholder is unknown to this process. */
-function configSecret(config, name, lookup) {
-	const value = configString(authSection(config, name).secret, lookup);
-	return value === undefined || HAS_PLACEHOLDER.test(value) ? undefined : value;
+/**
+ * Reads a secret when it is used, so an app that mints no tokens needs none.
+ * A secret that still holds a placeholder is unknown to this process.
+ */
+function configSecret(file, name, lookup) {
+	const raw = authSection(file.config, name).secret;
+	const value = configString(raw, lookup);
+	if (value !== undefined && !HAS_PLACEHOLDER.test(value)) return () => value;
+	const problem =
+		value === undefined
+			? "is not set"
+			: `is "${raw}", and that variable is unset in this process`;
+	return () => {
+		throw new Error(
+			`${file.configPath}: authentication.${name}.secret ${problem}`,
+		);
+	};
 }
 
 /** Unset `${ZYNCBASE_*}` placeholders in secret fields get a random value. */
@@ -252,7 +265,6 @@ function resolveRuntimeSettings(options, file) {
 		portOverride === undefined
 			? portValue(server.port, 3000, "server.port", 0)
 			: portValue(portOverride, 3000, "databasePort", 0);
-	const serverBin = options.serverBin ?? defaultServerBin(read);
 	return {
 		...app,
 		...dataDirSetting(overrides, read, file, lookup),
@@ -263,12 +275,12 @@ function resolveRuntimeSettings(options, file) {
 		portOverridden: portOverride !== undefined,
 		databaseHost:
 			app.hostOverride ?? configString(server.host, lookup) ?? "0.0.0.0",
-		jwtSecret: configSecret(file.config, "jwt", lookup),
-		serviceSecret: configSecret(file.config, "service", lookup),
+		jwtSecret: configSecret(file, "jwt", lookup),
+		serviceSecret: configSecret(file, "service", lookup),
 		externalUrl,
 		quiet: options.quiet ?? read("ZYNCBASE_QUIET") === "1",
-		// The server runs in the config's directory; keep a relative binary path ours.
-		serverBin: serverBin.includes("/") ? resolve(serverBin) : serverBin,
+		serverBin: options.serverBin ?? defaultServerBin(read),
+		lookup,
 		serverEnv,
 		generated,
 	};
@@ -292,15 +304,43 @@ function dataDirNote(settings, ephemeral) {
 }
 
 /**
- * The dev overrides, and nothing else: data dir, database port and host,
- * `allowLocalhost`, app origins. Placeholders stay for the server to resolve.
+ * The server resolves relative paths against its config file's directory,
+ * and the written copy lives elsewhere, so every path, defaults included, is
+ * made absolute against the original file. Placeholders in paths resolve here.
  */
-function applyOverrides(source, settings, ephemeral) {
+function pinPaths(config, settings, file) {
+	const pin = (value) =>
+		typeof value === "string" && value.length > 0
+			? resolve(file.configDir, substitute(value, settings.lookup))
+			: value;
+	config.dataDir = settings.dataDir;
+	const defaultSchema = join(file.configDir, "schema.json");
+	// Without schema.json the server falls back to its implicit schema.
+	if (config.schema == null && existsSync(defaultSchema)) {
+		config.schema = defaultSchema;
+	} else {
+		config.schema = pin(config.schema);
+	}
+	config.authorization = pin(config.authorization);
+	const migrations = section(config, "migrations");
+	if (migrations.dir != null) migrations.dir = pin(migrations.dir);
+	else if (isObject(config.schema)) {
+		migrations.dir = join(file.configDir, "migrations");
+	}
+	if (settings.tls) section(config, "server").tls = settings.tls;
+}
+
+/**
+ * The dev overrides, and nothing else: data dir, database port and host,
+ * `allowLocalhost`, app origins. Placeholders outside paths stay for the
+ * server to resolve.
+ */
+function applyOverrides(source, settings, file, ephemeral) {
 	const config = { ...source };
 	const server = section(config, "server");
 	const security = section(config, "security");
 	const notes = [dataDirNote(settings, ephemeral)];
-	if (settings.dataDirOverridden) config.dataDir = settings.dataDir;
+	pinPaths(config, settings, file);
 	if (settings.portOverridden) {
 		server.port = settings.databasePort;
 		notes.push(`server.port: ${settings.databasePort}`);
@@ -387,8 +427,8 @@ function withLifecycle(runtime, stopDatabase) {
 		stopping = Promise.resolve().then(() => runEach(steps));
 		return stopping;
 	};
-	return {
-		...runtime,
+	// Assigned onto the runtime, not spread: spreading would call the secret getters.
+	return Object.assign(runtime, {
 		onStop(callback) {
 			callbacks.push(callback);
 		},
@@ -412,19 +452,26 @@ function withLifecycle(runtime, stopDatabase) {
 			process.on("SIGINT", onSignal);
 			process.on("SIGTERM", onSignal);
 		},
-	};
+	});
 }
 
-function runtimeFields(settings) {
-	return {
-		host: settings.host,
-		port: settings.port,
-		origins: settings.origins,
-		dataDir: settings.dataDir,
-		jwtSecret: settings.jwtSecret,
-		serviceSecret: settings.serviceSecret,
-		tls: settings.tls,
-	};
+function runtimeFields(settings, fields) {
+	return Object.assign(
+		{
+			host: settings.host,
+			port: settings.port,
+			origins: settings.origins,
+			dataDir: settings.dataDir,
+			get jwtSecret() {
+				return settings.jwtSecret();
+			},
+			get serviceSecret() {
+				return settings.serviceSecret();
+			},
+			tls: settings.tls,
+		},
+		fields,
+	);
 }
 
 function externalRuntime(settings, file) {
@@ -436,15 +483,14 @@ function externalRuntime(settings, file) {
 				? 443
 				: 80;
 	return withLifecycle(
-		{
-			...runtimeFields(settings),
+		runtimeFields(settings, {
 			databaseHost: parsed.hostname,
 			databasePort,
 			databaseUrl: settings.externalUrl,
 			config: file.config,
 			external: true,
 			exited: new Promise(() => {}),
-		},
+		}),
 		async () => {},
 	);
 }
@@ -507,15 +553,13 @@ function tempDirName(name, kind) {
 	);
 }
 
-async function spawnServer(settings, config, cwd, pipeLog) {
+async function spawnServer(settings, config, pipeLog) {
 	const runtimeDir = await mkdtemp(tempDirName(settings.name, ""));
 	const configPath = join(runtimeDir, "config.json");
 	await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
 	const output = settings.quiet ? "ignore" : "inherit";
 	try {
 		const child = spawn(settings.serverBin, ["--config", configPath], {
-			// Relative paths in the config resolve against its directory.
-			cwd,
 			env: settings.serverEnv,
 			// The log goes to stderr; it is read when the port is assigned.
 			stdio: [output, output, pipeLog ? "pipe" : output],
@@ -551,18 +595,18 @@ async function spawnedRuntime(settings, file) {
 	let runtimeDir;
 	try {
 		let notes;
-		({ config, notes } = applyOverrides(file.config, settings, ephemeral));
+		({ config, notes } = applyOverrides(
+			file.config,
+			settings,
+			file,
+			ephemeral,
+		));
 		if (!settings.quiet) {
 			console.error(
 				`zyncbase dev: ${file.configPath} with dev overrides:\n${notes.map((note) => `  ${note}`).join("\n")}`,
 			);
 		}
-		({ child, runtimeDir } = await spawnServer(
-			settings,
-			config,
-			file.configDir,
-			assignedPort,
-		));
+		({ child, runtimeDir } = await spawnServer(settings, config, assignedPort));
 	} catch (error) {
 		await removeEphemeral();
 		throw error;
@@ -605,15 +649,14 @@ async function spawnedRuntime(settings, file) {
 	}
 
 	return withLifecycle(
-		{
-			...runtimeFields(settings),
+		runtimeFields(settings, {
 			databaseHost: settings.databaseHost,
 			databasePort: settings.databasePort,
 			databaseUrl: databaseUrlFor(settings, waitHost, settings.databasePort),
 			config,
 			external: false,
 			exited,
-		},
+		}),
 		stopDatabase,
 	);
 }

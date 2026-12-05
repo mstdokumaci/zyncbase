@@ -69,12 +69,6 @@ export async function startQuorumServer(
 	let ready = true;
 	let stopping = false;
 
-	const { jwtSecret, serviceSecret } = runtime;
-	if (!jwtSecret || !serviceSecret) {
-		await runtime.stop();
-		throw new Error("zyncbase-config.json needs the JWT and service secrets");
-	}
-
 	let sessionKey: Buffer;
 	try {
 		await mkdir(runtime.dataDir, { recursive: true });
@@ -117,7 +111,7 @@ export async function startQuorumServer(
 				code,
 				url: runtime.databaseUrl,
 				auth: serviceAuth({
-					secret: serviceSecret,
+					secret: runtime.serviceSecret,
 					sub: `service:${code}`,
 					claims: { room: code },
 				}),
@@ -197,7 +191,7 @@ export async function startQuorumServer(
 				}
 				return sendJson(res, 200, {
 					token: mintToken({
-						secret: jwtSecret,
+						secret: runtime.jwtSecret,
 						sub: subject,
 						claims: { role: "member", room: input.room },
 						ttlSeconds: 86_400,

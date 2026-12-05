@@ -59,7 +59,8 @@ for the server to resolve; the generated values reach the server and every
 ```
 
 In production, set those variables and run `zyncbase --config
-zyncbase-config.json` from the config's directory.
+zyncbase-config.json`. The server resolves relative paths against the
+config's directory too, so the file means the same from anywhere.
 
 An app can also start ZyncBase itself through `zyncbase/dev`. When
 `ZYNCBASE_URL` is set, as it is for `--run` commands, `startZyncBase`

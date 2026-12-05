@@ -14,7 +14,7 @@ The root must be a JSON object. Every property is optional; omitted properties u
 | `logging` | object | `{}` | Log level and format. |
 | `performance` | object | `{}` | Queue, batching, and cache settings. |
 | `storage` | object | `{}` | Write durability mode. |
-| `dataDir` | string | `"./data"` | Directory for persistent data, relative to the process working directory. `zyncbase dev` runs the server from the config file's directory. |
+| `dataDir` | string | `"./data"` | Directory for persistent data. See [Relative Paths](#relative-paths). |
 | `schema` | string or object | `"./schema.json"` | Schema file path or inline schema object. An explicit path must exist. See [Schema](./schema.md). |
 | `authorization` | string | omitted | Path to `authorization.json`. See [Authorization](./authorization.md). |
 | `migrations` | object | `{}` | Migration directory and pre-migration snapshots. See [Schema Migrations](./schema-migrations.md). |
@@ -118,7 +118,11 @@ When `zyncbase-config.json` is missing, the server uses these defaults. When `sc
 | `tls.certFile` | string | — | PEM certificate-chain file. |
 | `tls.keyFile` | string | — | PEM private-key file. |
 
-TLS paths are relative to the process working directory unless absolute. Both paths must be non-empty. A certificate loading error stops startup; the server does not fall back to plaintext. Restart the server after replacing certificates.
+Both TLS paths must be non-empty. A certificate loading error stops startup; the server does not fall back to plaintext. Restart the server after replacing certificates.
+
+## Relative Paths
+
+Relative paths in the config file (`dataDir`, `schema`, `authorization`, `migrations.dir`, `server.tls.certFile`, `server.tls.keyFile`) and their defaults resolve against the directory that contains the config file, so a config means the same thing from any working directory. Absolute paths are used as written. Paths given as command-line flags, such as `--data-dir` and `--db`, resolve against the working directory. Without a config file, the defaults resolve against the working directory.
 
 ## Schema and Authorization Paths
 
@@ -130,7 +134,7 @@ The `authorization` value selects `authorization.json`. If omitted, the server u
 
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
-| `migrations.dir` | string | `migrations` next to the schema file; `"./migrations"` for an inline schema | Directory containing migration folders. Explicit relative paths resolve from the process working directory. A missing directory means there are no migrations. |
+| `migrations.dir` | string | `migrations` next to the schema file; `migrations` next to the config file for an inline schema | Directory containing migration folders. A missing directory means there are no migrations. |
 | `migrations.snapshot` | boolean | `true` | Write a verified snapshot before a pending developer migration. Set to `false` when another restore point is available. |
 
 ## Authentication

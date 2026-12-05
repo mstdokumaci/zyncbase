@@ -205,8 +205,12 @@ test "ConfigLoader requires a complete TLS certificate and key pair" {
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = content });
     var config = try loadConfig(allocator, path);
     defer config.deinit();
-    try std.testing.expectEqualStrings("cert.pem", config.server.tls_cert_file.?);
-    try std.testing.expectEqualStrings("key.pem", config.server.tls_key_file.?);
+    const cert = try std.fs.path.join(allocator, &.{ context.test_dir, "cert.pem" });
+    defer allocator.free(cert);
+    const key = try std.fs.path.join(allocator, &.{ context.test_dir, "key.pem" });
+    defer allocator.free(key);
+    try std.testing.expectEqualStrings(cert, config.server.tls_cert_file.?);
+    try std.testing.expectEqualStrings(key, config.server.tls_key_file.?);
 }
 
 test "ConfigLoader validates numeric ranges" {
@@ -920,7 +924,9 @@ test "config: missing schema file is allowed only when not configured" {
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = default_path, .data = "{}" });
     var defaulted = try loadConfig(allocator, default_path);
     defer defaulted.deinit();
-    try std.testing.expectEqualStrings("./schema.json", defaulted.schema_file);
+    const default_schema = try std.fs.path.join(allocator, &.{ context.test_dir, "schema.json" });
+    defer allocator.free(default_schema);
+    try std.testing.expectEqualStrings(default_schema, defaulted.schema_file);
     try std.testing.expect(!defaulted.schema_file_explicit);
 
     const explicit_path = try std.fs.path.join(allocator, &.{ context.test_dir, "explicit-schema.json" });
@@ -1217,10 +1223,12 @@ test "config: migrations settings are parsed" {
     try std.testing.expect(!config.migrations.snapshot);
     const dir = try config.migrationsDir(allocator);
     defer allocator.free(dir);
-    try std.testing.expectEqualStrings("db/migrations", dir);
+    const expected = try std.fs.path.join(allocator, &.{ context.test_dir, "db", "migrations" });
+    defer allocator.free(expected);
+    try std.testing.expectEqualStrings(expected, dir);
 }
 
-test "config: inline schemas default to ./migrations" {
+test "config: inline schemas default to migrations next to the config" {
     const allocator = std.testing.allocator;
     var context = try schema_helpers.TestContext.init(allocator, "config-migrations-inline");
     defer context.deinit();
@@ -1233,7 +1241,50 @@ test "config: inline schemas default to ./migrations" {
     defer config.deinit();
     const dir = try config.migrationsDir(allocator);
     defer allocator.free(dir);
-    try std.testing.expectEqualStrings("./migrations", dir);
+    const expected = try std.fs.path.join(allocator, &.{ context.test_dir, "migrations" });
+    defer allocator.free(expected);
+    try std.testing.expectEqualStrings(expected, dir);
+}
+
+test "config: relative paths resolve against the config file's directory" {
+    const allocator = std.testing.allocator;
+    var context = try schema_helpers.TestContext.init(allocator, "config-relative-paths");
+    defer context.deinit();
+
+    // Named relative to the working directory, as a caller passes it.
+    const app_dir = try std.fs.path.join(allocator, &.{ context.test_dir, "app" });
+    defer allocator.free(app_dir);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, app_dir);
+    const files = [_][]const u8{ "schema.json", "authorization.json" };
+    for (files) |name| {
+        const file = try std.fs.path.join(allocator, &.{ app_dir, name });
+        defer allocator.free(file);
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = file, .data = "{}" });
+    }
+    const path = try std.fs.path.join(allocator, &.{ app_dir, "zyncbase-config.json" });
+    defer allocator.free(path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{
+        .sub_path = path,
+        .data =
+        \\{"schema":"./schema.json","authorization":"authorization.json","dataDir":"../data","migrations":{"dir":"db"}}
+        ,
+    });
+
+    var config = try loadConfig(allocator, path);
+    defer config.deinit();
+    const authorization = config.authorization_file orelse return error.TestExpectedValue;
+    const migrations_dir = config.migrations.dir orelse return error.TestExpectedValue;
+    const expected = [_]struct { want: []const []const u8, got: []const u8 }{
+        .{ .want = &.{ app_dir, "schema.json" }, .got = config.schema_file },
+        .{ .want = &.{ app_dir, "authorization.json" }, .got = authorization },
+        .{ .want = &.{ context.test_dir, "data" }, .got = config.data_dir },
+        .{ .want = &.{ app_dir, "db" }, .got = migrations_dir },
+    };
+    for (expected) |case| {
+        const want = try std.fs.path.join(allocator, case.want);
+        defer allocator.free(want);
+        try std.testing.expectEqualStrings(want, case.got);
+    }
 }
 
 test "config: errors name the offending key or value" {

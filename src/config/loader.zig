@@ -71,6 +71,7 @@ pub const ConfigLoader = struct {
         var config = try buildConfig(diag, allocator, parsed.value);
         errdefer config.deinit();
 
+        if (std.fs.path.dirname(path)) |config_dir| try resolvePaths(allocator, &config, config_dir);
         try validateConfig(io, diag, &config);
 
         return config;
@@ -375,6 +376,30 @@ pub const ConfigLoader = struct {
             config.storage.synchronous = std.meta.stringToEnum(Synchronous, sync) orelse
                 return diagnostics.fail(diag, error.InvalidSynchronousMode, "unknown \"synchronous\" mode \"{s}\"; use full or normal", .{sync});
         }
+    }
+
+    /// Relative paths, including the defaults, resolve against the config
+    /// file's directory, so a config means the same from any working directory.
+    fn resolvePaths(allocator: Allocator, config: *Config, config_dir: []const u8) !void {
+        try resolvePath(allocator, config_dir, &config.data_dir);
+        try resolvePath(allocator, config_dir, &config.schema_file);
+        if (config.authorization_file) |*file| try resolvePath(allocator, config_dir, file);
+        if (config.server.tls_cert_file) |*file| try resolvePath(allocator, config_dir, file);
+        if (config.server.tls_key_file) |*file| try resolvePath(allocator, config_dir, file);
+        if (config.migrations.dir) |*dir| {
+            try resolvePath(allocator, config_dir, dir);
+        } else if (config.schema_content != null) {
+            // A schema file already carries its directory; an inline schema has none.
+            config.migrations.dir = try std.fs.path.resolve(allocator, &.{ config_dir, "migrations" });
+        }
+    }
+
+    /// Empty paths stay empty so validation still reports them.
+    fn resolvePath(allocator: Allocator, config_dir: []const u8, path: *[]const u8) !void {
+        if (path.len == 0 or std.fs.path.isAbsolute(path.*)) return;
+        const resolved = try std.fs.path.resolve(allocator, &.{ config_dir, path.* });
+        allocator.free(path.*);
+        path.* = resolved;
     }
 
     fn validateConfig(io: std.Io, diag: *Diagnostics, config: *Config) !void {

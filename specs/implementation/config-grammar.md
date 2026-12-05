@@ -32,7 +32,7 @@ This document maps configuration loading and validation to the implementation. P
 
 ## Load Path
 
-With a config file present, `ConfigLoader.load` parses JSON, builds a `Config` from defaults and recognized sections, then calls `validateConfig`. A missing file returns defaults. `state.zig` owns the destination types and defaults; `loader.zig` owns parsing and startup checks. Accepted keys and their behavior live in [Server Configuration](../api-design/configuration.md). `validateConfig` creates `dataDir` last, so a rejected config leaves nothing on disk.
+With a config file present, `ConfigLoader.load` parses JSON, builds a `Config` from defaults and recognized sections, resolves relative paths (defaults included) against the file's directory in `resolvePaths`, then calls `validateConfig`, so validation errors name the resolved paths. A missing file returns defaults relative to the working directory. `state.zig` owns the destination types and defaults; `loader.zig` owns parsing and startup checks. Accepted keys and their behavior live in [Server Configuration](../api-design/configuration.md). `validateConfig` creates `dataDir` last, so a rejected config leaves nothing on disk.
 
 ## Error Reporting
 

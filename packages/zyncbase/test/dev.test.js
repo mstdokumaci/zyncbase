@@ -14,7 +14,6 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	realpathSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -46,9 +45,10 @@ function writeConfig(config) {
 	return { dir, path };
 }
 
-/** What the fake server saw: its cwd, the config it read, its environment. */
-function serverRecord(dir) {
-	return JSON.parse(readFileSync(join(dir, "fake-server.json"), "utf8"));
+// The fake server records the config and environment it got here.
+process.env.FAKE_SERVER_RECORD = join(root, "fake-server.json");
+function serverRecord() {
+	return JSON.parse(readFileSync(process.env.FAKE_SERVER_RECORD, "utf8"));
 }
 
 const secrets = {
@@ -119,18 +119,34 @@ describe("startZyncBase options", () => {
 		const isolated = await startZyncBase({ ...external, env: false });
 		expect(isolated.port).toBe(8080);
 		// An external server's secret is unknown unless the environment has it.
-		expect(isolated.jwtSecret).toBeUndefined();
+		expect(() => isolated.jwtSecret).toThrow(
+			'authentication.jwt.secret is "${ZYNCBASE_JWT_SECRET}"',
+		);
+	});
+
+	test("a secret the config does not set throws only when read", async () => {
+		const runtime = await startZyncBase({
+			...external,
+			config: writeConfig({}).path,
+		});
+		expect(runtime.port).toBe(8080);
+		expect(() => runtime.serviceSecret).toThrow(
+			"authentication.service.secret is not set",
+		);
 	});
 });
 
 describe("config file", () => {
-	test("relative paths resolve against its directory, where the server runs", async () => {
+	test("relative paths resolve against its directory", async () => {
 		const { dir, path } = writeConfig({
 			...secrets,
 			schema: "./schema.json",
+			authorization: "rules/authorization.json",
 			dataDir: "./data",
+			migrations: { dir: "${TEST_MIGRATIONS_DIR}" },
 			server: { tls: { certFile: "./cert.pem", keyFile: "./key.pem" } },
 		});
+		process.env.TEST_MIGRATIONS_DIR = "db/migrations";
 		const runtime = await startZyncBase({
 			...spawned,
 			config: relative(process.cwd(), path),
@@ -139,23 +155,49 @@ describe("config file", () => {
 		try {
 			expect(runtime.dataDir).toBe(join(dir, "data"));
 			expect(existsSync(runtime.dataDir)).toBe(true);
-			expect(runtime.tls).toEqual({
+			const tls = {
 				certFile: join(dir, "cert.pem"),
 				keyFile: join(dir, "key.pem"),
-			});
+			};
+			expect(runtime.tls).toEqual(tls);
 			expect(runtime.databaseUrl).toStartWith("wss://localhost:");
-			const record = serverRecord(dir);
-			expect(realpathSync(record.cwd)).toBe(realpathSync(dir));
-			expect(record.config.schema).toBe("./schema.json");
-			expect(record.config.dataDir).toBe("./data");
-			expect(record.config.server.tls.certFile).toBe("./cert.pem");
+			// The written copy lives elsewhere, so its paths are absolute.
+			const { config } = serverRecord();
+			expect(config.schema).toBe(join(dir, "schema.json"));
+			expect(config.authorization).toBe(join(dir, "rules/authorization.json"));
+			expect(config.dataDir).toBe(join(dir, "data"));
+			expect(config.migrations.dir).toBe(join(dir, "db/migrations"));
+			expect(config.server.tls).toEqual(tls);
 		} finally {
+			delete process.env.TEST_MIGRATIONS_DIR;
 			await runtime.stop();
 		}
 	});
 
+	test("default paths are pinned where the server would find them", async () => {
+		const withFile = writeConfig(secrets);
+		writeFileSync(join(withFile.dir, "schema.json"), "{}");
+		const inline = writeConfig({ ...secrets, schema: { store: {} } });
+		const without = writeConfig(secrets);
+		const seen = [];
+		for (const { path } of [withFile, inline, without]) {
+			const runtime = await startZyncBase({
+				...spawned,
+				config: path,
+				overrides: { databasePort: 0 },
+			});
+			seen.push(serverRecord().config);
+			await runtime.stop();
+		}
+		expect(seen[0].schema).toBe(join(withFile.dir, "schema.json"));
+		expect(seen[0].dataDir).toBe(join(withFile.dir, "data"));
+		expect(seen[1].migrations.dir).toBe(join(inline.dir, "migrations"));
+		// No schema.json: the server keeps its implicit schema.
+		expect(seen[2].schema).toBeUndefined();
+	});
+
 	test("placeholders reach the server unresolved, with generated secrets", async () => {
-		const { dir, path } = writeConfig({
+		const { path } = writeConfig({
 			authentication: {
 				jwt: { secret: "${ZYNCBASE_JWT_SECRET}", issuer: "${ZYNCBASE_ISSUER}" },
 				ticket: { secret: "${ZYNCBASE_TICKET_SECRET}" },
@@ -168,7 +210,7 @@ describe("config file", () => {
 			overrides: { databasePort: 0 },
 		});
 		try {
-			const { config, env } = serverRecord(dir);
+			const { config, env } = serverRecord();
 			expect(config.authentication.jwt.secret).toBe("${ZYNCBASE_JWT_SECRET}");
 			expect(runtime.jwtSecret).toHaveLength(64);
 			expect(env.ZYNCBASE_JWT_SECRET).toBe(runtime.jwtSecret);
@@ -184,7 +226,7 @@ describe("config file", () => {
 
 	test("a secret set in the environment is used, not generated", async () => {
 		process.env.ZYNCBASE_JWT_SECRET = "s".repeat(40);
-		const { dir, path } = writeConfig(secrets);
+		const { path } = writeConfig(secrets);
 		const runtime = await startZyncBase({
 			...spawned,
 			env: true,
@@ -193,7 +235,7 @@ describe("config file", () => {
 		});
 		try {
 			expect(runtime.jwtSecret).toBe("s".repeat(40));
-			expect(serverRecord(dir).env.ZYNCBASE_JWT_SECRET).toBe("s".repeat(40));
+			expect(serverRecord().env.ZYNCBASE_JWT_SECRET).toBe("s".repeat(40));
 			expect(runtime.serviceSecret).toHaveLength(64);
 		} finally {
 			await runtime.stop();
@@ -227,7 +269,7 @@ describe("dev overrides", () => {
 			printed.mockRestore();
 		}
 		try {
-			const { config } = serverRecord(dir);
+			const { config } = serverRecord();
 			expect(runtime.dataDir).not.toBe(join(dir, "data"));
 			expect(config.dataDir).toBe(runtime.dataDir);
 			expect(config.server.port).toBe(0);
@@ -265,14 +307,14 @@ describe("dev overrides", () => {
 		try {
 			expect(runtime.dataDir).toBe(join(dir, "data"));
 			expect(existsSync(join(dir, "data", "stale"))).toBe(false);
-			expect(serverRecord(dir).config.dataDir).toBeUndefined();
+			expect(serverRecord().config.dataDir).toBe(join(dir, "data"));
 		} finally {
 			await runtime.stop();
 		}
 	});
 
 	test("app origins reach the server, once each", async () => {
-		const { dir, path } = writeConfig({
+		const { path } = writeConfig({
 			...secrets,
 			security: { allowedOrigins: ["https://app.example.com"] },
 		});
@@ -283,7 +325,7 @@ describe("dev overrides", () => {
 			overrides: { databasePort: 0 },
 		});
 		try {
-			expect(serverRecord(dir).config.security.allowedOrigins).toEqual([
+			expect(serverRecord().config.security.allowedOrigins).toEqual([
 				"https://app.example.com",
 				"https://tunnel.example.dev",
 			]);
@@ -293,7 +335,7 @@ describe("dev overrides", () => {
 	});
 
 	test("a data dir override resolves against the working directory", async () => {
-		const { dir, path } = writeConfig({ ...secrets, dataDir: "./data" });
+		const { path } = writeConfig({ ...secrets, dataDir: "./data" });
 		const custom = join(root, `custom-data-${apps}`);
 		const runtime = await startZyncBase({
 			...spawned,
@@ -302,7 +344,7 @@ describe("dev overrides", () => {
 		});
 		try {
 			expect(runtime.dataDir).toBe(custom);
-			expect(serverRecord(dir).config.dataDir).toBe(custom);
+			expect(serverRecord().config.dataDir).toBe(custom);
 		} finally {
 			await runtime.stop();
 		}
@@ -315,7 +357,7 @@ describe("LAN origins", () => {
 			.flat()
 			.filter((address) => address?.family === "IPv4" && !address.internal)
 			.map((address) => `http://${address.address}:8080`);
-		const { dir, path } = writeConfig({
+		const { path } = writeConfig({
 			...secrets,
 			security: { allowedOrigins: ["https://app.example.com"] },
 		});
@@ -325,7 +367,7 @@ describe("LAN origins", () => {
 			overrides: { host: "0.0.0.0", databasePort: 0 },
 		});
 		try {
-			const { config } = serverRecord(dir);
+			const { config } = serverRecord();
 			expect(config.server.host).toBe("0.0.0.0");
 			expect(config.security.allowedOrigins).toEqual([
 				"https://app.example.com",
@@ -391,7 +433,7 @@ describe("zyncbase dev --run", () => {
 			command(second),
 		]);
 		expect(code).toBe(0);
-		const server = serverRecord(dir).env;
+		const server = serverRecord().env;
 		for (const file of [first, second]) {
 			const env = JSON.parse(readFileSync(file, "utf8"));
 			expect(env.ZYNCBASE_JWT_SECRET).toBe(server.ZYNCBASE_JWT_SECRET);

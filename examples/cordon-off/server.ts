@@ -68,11 +68,6 @@ const runtime = await startZyncBase({
 	port: Number(process.env.PORT ?? 8081),
 	origins: process.env.ORIGINS ? undefined : ["http://localhost:8080"],
 });
-const { jwtSecret, serviceSecret } = runtime;
-if (!jwtSecret || !serviceSecret) {
-	await runtime.stop();
-	throw new Error(`${configFile} needs the JWT and service secrets`);
-}
 const port = runtime.port;
 const host = runtime.host;
 const origin = runtime.origins[0] ?? "http://localhost:8080";
@@ -405,7 +400,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
 			holdSession(pool, countryId, sessionId);
 			return sendJson(res, 200, {
 				token: mintToken({
-					secret: jwtSecret,
+					secret: runtime.jwtSecret,
 					sub,
 					claims: { role: "player" },
 					ttlSeconds: 86_400,
@@ -448,7 +443,7 @@ try {
 const client = createAppClient({
 	url: runtime.databaseUrl,
 	auth: serviceAuth({
-		secret: serviceSecret,
+		secret: runtime.serviceSecret,
 		sub: "service:simulation",
 	}),
 	storeNamespace: NAMESPACE,

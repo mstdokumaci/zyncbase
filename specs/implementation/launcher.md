@@ -19,8 +19,8 @@ The `zyncbase` npm package installs and runs the server binary, and runs a local
 `zyncbase dev --config <file>` and `startZyncBase({ config })` run the same `zyncbase-config.json` that production runs with `zyncbase --config`. No launcher option builds config in code.
 
 - The launcher parses the file as JSON, applies the dev overrides below, writes the result to a private temporary file (mode `0600`), and starts the server with `--config <temp file>`. The temporary file is removed on stop.
-- The server runs with its working directory set to the config file's directory. Relative paths (`schema`, `authorization`, `dataDir`, `migrations.dir`, `server.tls`) therefore resolve against that directory, including paths a placeholder produces. Production gets the same result by running the server from the config's directory.
-- `${NAME}` placeholders stay unresolved in the written file. The server substitutes them from its environment ([configuration](../api-design/configuration.md#environment-variables)). The launcher mirrors the substitution only to report values: `dataDir`, `tls`, the bind host, and the JWT and service secrets.
+- The server resolves relative paths against its config file's directory ([configuration](../api-design/configuration.md#relative-paths)). The written copy lives in a temporary directory, so the launcher writes every path as an absolute path against the original file: `dataDir`, `schema`, `authorization`, `migrations.dir`, and `server.tls`. It also pins the defaults the server would find next to the original: `dataDir`, `schema.json` when that file exists (otherwise the server keeps its implicit schema), and `migrations` for an inline schema.
+- `${NAME}` placeholders outside those path fields stay unresolved in the written file. The server substitutes them from its environment ([configuration](../api-design/configuration.md#environment-variables)). Path fields resolve their placeholders in the launcher, from the same environment the server gets. The launcher also mirrors the substitution to report the bind host and the JWT and service secrets.
 
 ## Dev Overrides
 
@@ -72,11 +72,11 @@ Generated secrets reach the server and every `--run` command through the environ
 ## Runtime
 
 - `startZyncBase` resolves once the server accepts TCP connections, within 30 seconds.
-- The runtime reports the app `host`, `port`, `origins`; `dataDir`; `databaseHost`, `databasePort`, `databaseUrl`; `jwtSecret` and `serviceSecret` (undefined when the config has none or a placeholder is unresolved); `tls` (the config's `server.tls`, resolved, for an app listener to reuse); and `config` (the written config, placeholders unresolved).
+- The runtime reports the app `host`, `port`, `origins`; `dataDir`; `databaseHost`, `databasePort`, `databaseUrl`; `jwtSecret` and `serviceSecret`; `tls` (the config's `server.tls`, resolved, for an app listener to reuse); and `config` (the written config).
+- `jwtSecret` and `serviceSecret` are getters typed `string`. Reading one throws, naming the config file and field, when the config has no such secret or its placeholder is unset in this process. An app that never mints tokens never reads them.
 - With `databaseUrl` or `ZYNCBASE_URL`, nothing is spawned and no override applies. Secrets resolve from the process environment; `ephemeral` is rejected.
 - `stop()` runs `onStop` callbacks newest first, then sends SIGINT to the server, SIGKILL after 5 seconds, and removes the temporary config and an ephemeral data directory. Every call returns the same shutdown. `stopOnSignals()` stops on SIGINT or SIGTERM and exits 0, or 1 if stopping failed.
 
 ## Limits
 
 - TLS cannot be optional inside one config: an unset placeholder stays literal, so a `server.tls` block always loads its files. A deployment that toggles TLS keeps a second config; Cordon Off selects `zyncbase-config.tls.json` when `TLS_CERT` is set.
-- Server subcommands (`migrate`, `backup`, `restore`, `reset`) resolve relative paths from their own working directory. Run them from the config's directory to match the launcher.

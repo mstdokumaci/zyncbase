@@ -272,9 +272,16 @@ pub const TestContext = struct {
         // Ensure the directory itself exists
         try std.Io.Dir.cwd().createDirPath(std.testing.io, dir_name);
 
+        // Absolute, so a config written inside it can name it as is: the
+        // loader resolves relative config paths against the config's directory.
+        const absolute = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, dir_name, allocator);
+        defer allocator.free(absolute);
+        const test_dir = try allocator.dupe(u8, absolute);
+        allocator.free(dir_name);
+
         return TestContext{
             .allocator = allocator,
-            .test_dir = dir_name,
+            .test_dir = test_dir,
         };
     }
 
