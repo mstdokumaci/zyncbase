@@ -1412,8 +1412,9 @@ export class ConnectionManager {
 			// A refresh still pending for a replaced connection must not block this one.
 			if (this.refreshGeneration === generation) return;
 			this.refreshGeneration = generation;
-			void auth
-				.tokenProvider()
+			// Called in a continuation so a synchronous throw still reaches the cleanup.
+			void Promise.resolve()
+				.then(() => auth.tokenProvider())
 				.then((newToken) => {
 					// A superseded connection's result is discarded.
 					if (generation !== this.connectionGeneration) return;

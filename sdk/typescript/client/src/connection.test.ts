@@ -1728,6 +1728,33 @@ describe("ConnectionManager", () => {
 			).toBe(false);
 		});
 
+		test("a tokenProvider throwing synchronously on refresh emits tokenExpired and releases the latch", async () => {
+			const { manager, mockWs } = makeManager({
+				auth: {
+					token: "initial",
+					tokenProvider: () => {
+						throw new Error("provider failed");
+					},
+				},
+			});
+			await connectManager(manager, mockWs);
+			let expired = 0;
+			manager.on("tokenExpired", () => expired++);
+
+			for (let i = 0; i < 2; i++) {
+				mockWs.triggerMessage(
+					encodeToBuffer({
+						type: "error",
+						code: "TOKEN_EXPIRED",
+						message: "Token expired",
+					}),
+				);
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			}
+			expect(expired).toBe(2);
+			manager.disconnect();
+		});
+
 		test("a refresh pending on a replaced connection neither blocks nor reaches the new one", async () => {
 			const refreshes: Array<(token: string | null) => void> = [];
 			let calls = 0;
