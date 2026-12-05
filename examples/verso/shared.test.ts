@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { relativeTime, type UserRow, userOf } from "./shared";
 
 function user(id: string, name: string): UserRow {
-	return { id, name, color: "#c96a4b" };
+	return {
+		id,
+		owner_id: id,
+		created_at: 1,
+		updated_at: 1,
+		name,
+		color: "#c96a4b",
+	};
 }
 
 describe("people lookup", () => {

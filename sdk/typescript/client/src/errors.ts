@@ -310,6 +310,14 @@ export class ActionExecutionError extends ZyncBaseError {
 	}
 }
 
+/**
+ * Lifecycle listeners are application callbacks. A throw must not break the
+ * connection state machine or re-enter the error event.
+ */
+export function reportListenerError(event: string, err: unknown): void {
+	console.error(`[ZyncBase] "${event}" listener failed:`, err);
+}
+
 /** Error thrown by worker handlers to send a structured error back to the caller. */
 export class ActionError extends Error {
 	readonly code: string;

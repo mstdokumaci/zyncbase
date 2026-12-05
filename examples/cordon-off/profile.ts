@@ -5,13 +5,13 @@ import { mkdir } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type BatchOperation, createClient } from "@zyncbase/client";
+import type { BatchOperation } from "@zyncbase/client";
 import {
 	buildServerIfNeeded,
 	createE2ETestContext,
 	withServer,
 } from "../../tests/e2e/src/harness";
-import type { ZyncBaseActions, ZyncBaseSchema } from "./schema-types";
+import { createAppClient } from "./schema-types";
 import type { AppClient } from "./shared";
 import {
 	countryChunkIndex,
@@ -454,7 +454,7 @@ if (values.publish) {
 			maxMessagesPerSecond: values.unpaced ? 1_000_000 : undefined,
 		},
 		async ({ port }) => {
-			const client = createClient<ZyncBaseSchema, ZyncBaseActions>({
+			const client = createAppClient({
 				url: `ws://127.0.0.1:${port}`,
 				storeNamespace: NAMESPACE,
 				reconnect: false,

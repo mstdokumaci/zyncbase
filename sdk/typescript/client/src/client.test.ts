@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createClient, ZyncBaseClient } from "./client";
 import { WireMessageType } from "./connection_wire";
 import { packDocId, unpackDocId } from "./doc_id";
+import { ErrorCodes, ZyncBaseError } from "./errors";
 import {
 	decodeSent,
 	encodeToBuffer,
@@ -92,6 +93,15 @@ describe("ZyncBaseClient", () => {
 		client.disconnect();
 		expect(mockWs.readyState).toBe(MockWebSocket.CLOSED);
 		restoreWebSocket();
+	});
+
+	test("disconnect() while idle is a no-op", () => {
+		const client = createClient(defaultOptions);
+		const events: string[] = [];
+		client.on("disconnected", () => events.push("disconnected"));
+		client.disconnect();
+		expect(events).toHaveLength(0);
+		expect(client.status).toBe("disconnected");
 	});
 
 	test("on(event, cb) delegates to ConnectionManager — 'connected' fires", async () => {
@@ -352,6 +362,963 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("a disconnect during the ticket request opens no socket", async () => {
+		let release: (() => void) | undefined;
+		const ticketHeld = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			await ticketHeld;
+			return Response.json({ ticket: "zyc_tk_held", expiresAt: 0 });
+		};
+		let sockets = 0;
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = class {
+			static OPEN = 1;
+			constructor() {
+				sockets++;
+			}
+			close() {}
+		};
+		const client = createClient(defaultOptions);
+		const p = client.connect();
+		client.disconnect();
+		await expect(p).rejects.toMatchObject({ code: "CLIENT_DISCONNECT" });
+		release?.();
+		await new Promise((r) => setTimeout(r, 10));
+		expect(sockets).toBe(0);
+		restoreWebSocket();
+	});
+
+	test("a stale ticket failure does not disturb the next attempt", async () => {
+		// The first ticket request outlives its attempt and fails late.
+		let failFirst: (() => void) | undefined;
+		let calls = 0;
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			calls++;
+			if (calls === 1) {
+				await new Promise<void>((resolve) => {
+					failFirst = resolve;
+				});
+				throw new TypeError("network down");
+			}
+			return Response.json({ ticket: "zyc_tk_second", expiresAt: 0 });
+		};
+		installMockWebSocket();
+		const client = createClient({ ...defaultOptions, reconnect: true });
+		await expect(client.connect({ timeoutMs: 20 })).rejects.toMatchObject({
+			code: "TIMEOUT",
+		});
+
+		const statuses: string[] = [];
+		const errors: unknown[] = [];
+		client.on("statusChange", (status) => statuses.push(status));
+		client.on("error", (error) => errors.push(error));
+		const retry = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		failFirst?.();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		triggerSchemaSync(mockWs);
+		await retry;
+		expect(statuses).toEqual(["connecting", "connected"]);
+		expect(errors).toEqual([]);
+		client.disconnect();
+		restoreWebSocket();
+	});
+
+	test("a terminal ticket failure on a retry rejects the initial connect", async () => {
+		// The first attempt keeps the caller pending; the retry ends recovery.
+		let calls = 0;
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			calls++;
+			if (calls === 1) throw new TypeError("network down");
+			return Response.json(
+				{ code: "AUTH_FAILED", message: "bad credentials" },
+				{ status: 401 },
+			);
+		};
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 1,
+		});
+		await expect(client.connect()).rejects.toMatchObject({
+			code: "AUTH_FAILED",
+		});
+		expect(calls).toBe(2);
+		client.disconnect();
+	});
+
+	test("a terminal handshake failure on a retry rejects the initial connect", async () => {
+		let calls = 0;
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			calls++;
+			if (calls === 1) throw new TypeError("network down");
+			return Response.json({ ticket: "zyc_tk_retry", expiresAt: 0 });
+		};
+		installMockWebSocket();
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			const p = client.connect();
+			await waitFor(() => calls === 2);
+			mockWs.triggerOpen();
+			await waitFor(() => mockWs.sentMessages.length > 0);
+			const handshake = decodeSent(
+				mockWs.sentMessages.at(-1) as Uint8Array,
+			) as {
+				id: number;
+			};
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "error",
+					id: handshake.id,
+					code: "PERMISSION_DENIED",
+					message: "namespace denied",
+				}),
+			);
+			await expect(p).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("a second connect() while connecting shares the attempt", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory(url: string) {
+			const ws = new MockWebSocket(url);
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient(defaultOptions);
+			const first = client.connect();
+			const second = client.connect();
+			expect(second).toBe(first);
+
+			await waitFor(() => sockets.length === 1);
+			const ws = sockets[0] as MockWebSocket;
+			ws.triggerOpen();
+			await handshakeNamespaces(ws);
+			triggerSchemaSync(ws);
+			await Promise.all([first, second]);
+			expect(sockets).toHaveLength(1);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("connect() while synced resolves immediately", async () => {
+		installMockWebSocket();
+		try {
+			const client = createClient(defaultOptions);
+			const p = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			await handshakeNamespaces(mockWs);
+			triggerSchemaSync(mockWs);
+			await p;
+
+			const sent = mockWs.sentMessages.length;
+			await expect(client.connect()).resolves.toBeUndefined();
+			expect(mockWs.sentMessages).toHaveLength(sent);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("connect() while reconnecting waits for the recovery", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory(url: string) {
+			const ws = new MockWebSocket(url);
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 5,
+			});
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			firstSocket.triggerClose(1006, "dropped");
+			expect(client.status).toBe("reconnecting");
+			const duringRecovery = client.connect();
+			expect(sockets).toHaveLength(1);
+
+			await waitFor(() => sockets.length === 2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+			triggerSchemaSync(secondSocket);
+			await duringRecovery;
+			expect(sockets).toHaveLength(2);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("a reconnect is not synced until its restore completes", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 5,
+			});
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			const readiness: boolean[] = [];
+			let fromStatus: Promise<void> | null = null;
+			client.on("statusChange", (status) => {
+				if (status !== "connected") return;
+				readiness.push(client.synced);
+				fromStatus ??= client.connect();
+			});
+
+			firstSocket.triggerClose(1006, "dropped");
+			await waitFor(() => sockets.length === 2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+
+			expect(readiness).toEqual([false]);
+			expect(client.synced).toBe(false);
+			const outcome = await Promise.race([
+				fromStatus.then(
+					() => "settled",
+					() => "settled",
+				),
+				new Promise<string>((resolve) =>
+					setTimeout(() => resolve("pending"), 20),
+				),
+			]);
+			expect(outcome).toBe("pending");
+
+			triggerSchemaSync(secondSocket);
+			await expect(fromStatus).resolves.toBeUndefined();
+			expect(client.synced).toBe(true);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("a new connected session clears the previous restore retry timer", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 5,
+		});
+		const internals = client as unknown as {
+			restoreTimer: ReturnType<typeof setTimeout> | null;
+			restoreAttempt: number;
+		};
+		try {
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			internals.restoreTimer = setTimeout(() => {}, 60_000);
+			internals.restoreAttempt = 3;
+
+			firstSocket.triggerClose(1006, "dropped");
+			await waitFor(() => sockets.length === 2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+			expect(internals.restoreTimer).toBeNull();
+			expect(internals.restoreAttempt).toBe(0);
+
+			triggerSchemaSync(secondSocket);
+			await waitFor(() => client.synced);
+			client.disconnect();
+		} finally {
+			if (internals.restoreTimer !== null) {
+				clearTimeout(internals.restoreTimer);
+				internals.restoreTimer = null;
+			}
+			restoreWebSocket();
+		}
+	});
+
+	test("disconnect() from a retryable disconnected callback stops reconnecting", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 5,
+			});
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			client.on("disconnected", (detail) => {
+				if (detail.retryable) client.disconnect();
+			});
+			firstSocket.triggerClose(1006, "dropped");
+			await new Promise((r) => setTimeout(r, 40));
+			expect(sockets).toHaveLength(1);
+			expect(client.status).toBe("disconnected");
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("disconnect() from a reconnecting callback stops the armed retry", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 5,
+			});
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			client.on("reconnecting", () => client.disconnect());
+			firstSocket.triggerClose(1006, "dropped");
+			await new Promise((r) => setTimeout(r, 40));
+			expect(sockets).toHaveLength(1);
+			expect(client.status).toBe("disconnected");
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("a throwing statusChange handler does not break the connection", async () => {
+		installMockWebSocket();
+		const originalError = console.error;
+		console.error = () => {};
+		try {
+			const client = createClient(defaultOptions);
+			client.on("statusChange", () => {
+				throw new Error("status boom");
+			});
+			const p = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			await handshakeNamespaces(mockWs);
+			triggerSchemaSync(mockWs);
+			await expect(p).resolves.toBeUndefined();
+			expect(client.status).toBe("connected");
+			client.disconnect();
+		} finally {
+			console.error = originalError;
+			restoreWebSocket();
+		}
+	});
+
+	test("disconnecting from a connected status callback prevents the connected event", async () => {
+		installMockWebSocket();
+		try {
+			const client = createClient(defaultOptions);
+			const events: string[] = [];
+			client.on("connected", () => events.push("connected"));
+			client.on("statusChange", (status) => {
+				if (status === "connected") client.disconnect();
+			});
+			const p = client.connect();
+			p.catch(() => {});
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			await handshakeNamespaces(mockWs);
+			await new Promise((r) => setTimeout(r, 0));
+			expect(events).toHaveLength(0);
+			expect(client.status).toBe("disconnected");
+			await expect(p).rejects.toMatchObject({ code: "CLIENT_DISCONNECT" });
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("restarting from a connecting status callback starts one attempt", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		let tickets = 0;
+		installMockFetchTicket({
+			onRequest: () => {
+				tickets++;
+			},
+		});
+		const client = createClient(defaultOptions);
+		let replacement: Promise<void> | null = null;
+		let restarted = false;
+		client.on("statusChange", (status) => {
+			if (status !== "connecting" || restarted) return;
+			restarted = true;
+			client.disconnect();
+			replacement = client.connect();
+			replacement.catch(() => {});
+		});
+
+		try {
+			const initial = client.connect();
+			initial.catch(() => {});
+			await waitFor(() => sockets.length >= 1);
+			expect(sockets).toHaveLength(1);
+			expect(tickets).toBe(1);
+
+			const socket = sockets[0] as MockWebSocket;
+			socket.triggerOpen();
+			await handshakeNamespaces(socket);
+			triggerSchemaSync(socket);
+			if (replacement === null) throw new Error("restart did not start");
+			await replacement;
+			expect(client.status).toBe("connected");
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
+	test("a throwing synced handler does not prevent connect", async () => {
+		installMockWebSocket();
+		const originalError = console.error;
+		console.error = () => {};
+		try {
+			const client = createClient(defaultOptions);
+			client.on("synced", () => {
+				throw new Error("synced boom");
+			});
+			const p = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			await handshakeNamespaces(mockWs);
+			triggerSchemaSync(mockWs);
+			await expect(p).resolves.toBeUndefined();
+			expect(client.status).toBe("connected");
+			expect(client.synced).toBe(true);
+			client.disconnect();
+		} finally {
+			console.error = originalError;
+			restoreWebSocket();
+		}
+	});
+
+	test("a throwing error handler does not prevent terminal connect failure", async () => {
+		(globalThis as Record<string, unknown>).fetch = async () =>
+			Response.json(
+				{ code: "AUTH_FAILED", message: "bad credentials" },
+				{ status: 401 },
+			);
+		const originalError = console.error;
+		console.error = () => {};
+		try {
+			const client = createClient(defaultOptions);
+			const disconnected: string[] = [];
+			client.on("error", () => {
+				throw new Error("error boom");
+			});
+			client.on("disconnected", (detail) => disconnected.push(detail.code));
+			await expect(client.connect()).rejects.toMatchObject({
+				code: "AUTH_FAILED",
+			});
+			expect(disconnected).toContain("AUTH_FAILED");
+			expect(client.status).toBe("disconnected");
+			client.disconnect();
+		} finally {
+			console.error = originalError;
+		}
+	});
+
+	test("restarting from a reconnecting callback does not arm the old retry", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 5,
+			});
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			let manual: Promise<void> | null = null;
+			client.on("reconnecting", () => {
+				if (manual) return;
+				client.disconnect();
+				manual = client.connect();
+				manual.catch(() => {});
+			});
+			firstSocket.triggerClose(1006, "dropped");
+			await waitFor(() => sockets.length === 2);
+			await new Promise((r) => setTimeout(r, 30));
+			expect(sockets).toHaveLength(2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+			triggerSchemaSync(secondSocket);
+			await expect(manual).resolves.toBeUndefined();
+			expect(client.status).toBe("connected");
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("restarting from an error callback does not arm the failed attempt's retry", async () => {
+		let tickets = 0;
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			tickets++;
+			if (tickets === 1) throw new TypeError("network down");
+			return Response.json({ ticket: "zyc_tk_manual", expiresAt: 0 });
+		};
+		const ws = new MockWebSocket("");
+		let sockets = 0;
+		function wsFactory() {
+			sockets++;
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 5,
+			});
+			let manual: Promise<void> | null = null;
+			client.on("error", () => {
+				if (manual) return;
+				client.disconnect();
+				manual = client.connect();
+				manual.catch(() => {});
+			});
+			const first = client.connect();
+			first.catch(() => {});
+			await waitFor(() => manual !== null && sockets === 1);
+			ws.triggerOpen();
+			await handshakeNamespaces(ws);
+			triggerSchemaSync(ws);
+			await expect(manual).resolves.toBeUndefined();
+			await new Promise((r) => setTimeout(r, 30));
+			expect(tickets).toBe(2);
+			expect(sockets).toBe(1);
+			expect(client.status).toBe("connected");
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("a WebSocket constructor failure rejects connect and resets status", async () => {
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = class {
+			static OPEN = 1;
+			constructor() {
+				throw new TypeError("mixed content blocked");
+			}
+		};
+		try {
+			const client = createClient(defaultOptions);
+			await expect(client.connect()).rejects.toThrow("mixed content blocked");
+			expect(client.status).toBe("disconnected");
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("a retryable WebSocket constructor failure retries", async () => {
+		const ws = new MockWebSocket("");
+		let attempts = 0;
+		function wsFactory() {
+			attempts++;
+			if (attempts === 1) throw new TypeError("temporary failure");
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			const p = client.connect();
+			await waitFor(() => attempts === 2);
+			ws.triggerOpen();
+			await handshakeNamespaces(ws);
+			triggerSchemaSync(ws);
+			await expect(p).resolves.toBeUndefined();
+			expect(attempts).toBe(2);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("a non-retryable constructor failure on a retry rejects the initial connect", async () => {
+		let tickets = 0;
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			tickets++;
+			if (tickets === 1) throw new TypeError("network down");
+			return Response.json({ ticket: "zyc_tk_retry", expiresAt: 0 });
+		};
+		function wsFactory() {
+			throw new ZyncBaseError("websocket blocked", {
+				code: ErrorCodes.AUTH_FAILED,
+				category: "network",
+				retryable: false,
+			});
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			await expect(client.connect()).rejects.toMatchObject({
+				code: "AUTH_FAILED",
+			});
+			expect(tickets).toBe(2);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("connect() from a terminal disconnected callback starts a new connection", async () => {
+		let tickets = 0;
+		(globalThis as Record<string, unknown>).fetch = async (input) => {
+			if (!String(input).endsWith("/auth/ticket")) {
+				return new Response("unexpected", { status: 500 });
+			}
+			tickets++;
+			if (tickets === 1) {
+				return Response.json(
+					{ code: "AUTH_FAILED", message: "bad credentials" },
+					{ status: 401 },
+				);
+			}
+			return Response.json({ ticket: "zyc_tk_second", expiresAt: 0 });
+		};
+		const ws = new MockWebSocket("");
+		let sockets = 0;
+		function wsFactory() {
+			sockets++;
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient(defaultOptions);
+			let retry: Promise<void> | null = null;
+			client.on("disconnected", () => {
+				if (retry) return;
+				retry = client.connect();
+				retry.catch(() => {});
+			});
+			await expect(client.connect()).rejects.toMatchObject({
+				code: "AUTH_FAILED",
+			});
+			await waitFor(() => retry !== null && sockets === 1);
+			ws.triggerOpen();
+			await handshakeNamespaces(ws);
+			triggerSchemaSync(ws);
+			await expect(retry).resolves.toBeUndefined();
+			expect(tickets).toBe(2);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("connect() from a retryable disconnected callback joins the recovery", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient({
+				...defaultOptions,
+				reconnect: true,
+				reconnectDelay: 5,
+			});
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			let fromHandler: Promise<void> | null = null;
+			client.on("disconnected", (detail) => {
+				if (!detail.retryable || fromHandler) return;
+				fromHandler = client.connect();
+				fromHandler.catch(() => {});
+			});
+			firstSocket.triggerClose(1006, "dropped");
+			await waitFor(() => sockets.length === 2);
+			// The automatic retry owns the second socket; no competing attempt.
+			await new Promise((r) => setTimeout(r, 30));
+			expect(sockets).toHaveLength(2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+			triggerSchemaSync(secondSocket);
+			await expect(fromHandler).resolves.toBeUndefined();
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("connect({ timeoutMs }) rejects and disconnects when the server never syncs", async () => {
+		installMockWebSocket();
+		const client = createClient({ ...defaultOptions, reconnect: true });
+		const p = client.connect({ timeoutMs: 20 });
+		await expect(p).rejects.toMatchObject({ code: "TIMEOUT" });
+		expect(client.status).toBe("disconnected");
+		expect(mockWs.readyState).toBe(MockWebSocket.CLOSED);
+		restoreWebSocket();
+	});
+
+	test("connect({ signal }) rejects with the abort reason and disconnects", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const controller = new AbortController();
+		const p = client.connect({ signal: controller.signal });
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		const reason = new Error("user left");
+		controller.abort(reason);
+		await expect(p).rejects.toBe(reason);
+		expect(client.status).toBe("disconnected");
+
+		// An already-aborted signal never starts connecting.
+		const aborted = createClient(defaultOptions);
+		await expect(
+			aborted.connect({ signal: AbortSignal.abort(reason) }),
+		).rejects.toBe(reason);
+		expect(aborted.status).toBe("disconnected");
+		restoreWebSocket();
+	});
+
+	test("connect({ signal }) rechecks an abort that lands during setup", async () => {
+		const reason = new Error("aborted during setup");
+		const controller = new AbortController();
+		let sockets = 0;
+		(globalThis as Record<string, unknown>).fetch = async () => {
+			controller.abort(reason);
+			return Response.json({ ticket: "zyc_tk_aborted", expiresAt: 0 });
+		};
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = class {
+			static OPEN = 1;
+			constructor() {
+				sockets++;
+			}
+			close() {}
+		};
+		try {
+			const client = createClient(defaultOptions);
+			await expect(client.connect({ signal: controller.signal })).rejects.toBe(
+				reason,
+			);
+			expect(client.status).toBe("disconnected");
+			expect(sockets).toBe(0);
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("an already-aborted signal does not disturb an existing connection", async () => {
+		installMockWebSocket();
+		try {
+			const client = createClient(defaultOptions);
+			const p = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await p;
+
+			const reason = new Error("stale abort");
+			await expect(
+				client.connect({ signal: AbortSignal.abort(reason) }),
+			).rejects.toBe(reason);
+			expect(client.status).toBe("connected");
+			expect(client.synced).toBe(true);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("connect options do not outlive a successful connect", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const controller = new AbortController();
+		const p = client.connect({ timeoutMs: 50, signal: controller.signal });
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		triggerSchemaSync(mockWs);
+		await p;
+		controller.abort();
+		await new Promise((r) => setTimeout(r, 80));
+		expect(client.status).toBe("connected");
+		client.disconnect();
+		restoreWebSocket();
+	});
+
+	test("a relative url resolves against the page location", async () => {
+		const location = { href: "https://app.example.test/rooms/42" };
+		(globalThis as Record<string, unknown>).location = location;
+		const tickets: string[] = [];
+		installMockFetchTicket({
+			onRequest: () => {},
+		});
+		const fetchWithTicket = globalThis.fetch;
+		(globalThis as Record<string, unknown>).fetch = (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			tickets.push(String(input));
+			return fetchWithTicket(input, init);
+		};
+		installMockWebSocket();
+		try {
+			const client = createClient({ ...defaultOptions, url: "/ws" });
+			const p = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			expect(tickets).toEqual(["https://app.example.test/auth/ticket"]);
+			expect(mockWs.url).toStartWith("wss://app.example.test/ws?ticket=");
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await p;
+			client.disconnect();
+		} finally {
+			delete (globalThis as Record<string, unknown>).location;
+			restoreWebSocket();
+		}
+	});
+
+	test("a relative url outside a browser fails at connect, not at import", async () => {
+		// Server-side rendering may create the client without ever connecting.
+		const client = createClient({ ...defaultOptions, url: "/ws" });
+		await expect(client.connect()).rejects.toThrow("absolute");
+		expect(client.status).toBe("disconnected");
+	});
+
 	test("a registration issued before the session is ready queues until synced", async () => {
 		installMockWebSocket();
 		const client = createClient(defaultOptions);
@@ -464,6 +1431,86 @@ describe("ZyncBaseClient", () => {
 		};
 		mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: unsubscribe.id }));
 		await pendingUnlisten;
+		client.disconnect();
+		restoreWebSocket();
+	});
+
+	test("a listener reconnect drops the rest of the old frame", async () => {
+		const userId = "019c1e50-7d11-7000-8000-000000000001";
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const values: JsonValue[] = [];
+		let reconnecting: Promise<void> | null = null;
+
+		const subscribes = () =>
+			mockWs.sentMessages
+				.map((message) => decodeSent(message) as { id: number; type: number })
+				.filter((message) => message.type === WireMessageType.StoreSubscribe);
+
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		triggerSchemaSync(mockWs);
+		await connected;
+
+		const pendingListen = client.store.listen(["users", userId], (value) => {
+			values.push(value);
+			const record = value as { name?: JsonValue } | null;
+			if (record?.name === "A1") {
+				client.disconnect();
+				reconnecting = client.connect();
+				reconnecting.catch(() => {});
+			}
+		});
+		await waitFor(() => subscribes().length === 1);
+		const initial = subscribes()[0] as { id: number };
+		mockWs.triggerMessage(
+			encodeToBuffer({ type: "ok", id: initial.id, subId: 1, value: [] }),
+		);
+		const handle = await pendingListen;
+		await new Promise((r) => setTimeout(r, 0));
+		expect(values).toEqual([null]);
+
+		const delta = (name: string) =>
+			encodeToBuffer({
+				type: "StoreDelta",
+				subId: 1,
+				ops: [
+					{
+						op: "set",
+						path: [0, userId],
+						value: [packDocId(userId), 1, name, 0, 0],
+					},
+				],
+			});
+		const first = delta("A1");
+		const second = delta("A2");
+		const frame = new Uint8Array(first.byteLength + second.byteLength);
+		frame.set(new Uint8Array(first), 0);
+		frame.set(new Uint8Array(second), first.byteLength);
+		mockWs.triggerMessage(frame.buffer as ArrayBuffer);
+		await new Promise((r) => setTimeout(r, 0));
+
+		if (reconnecting === null) throw new Error("reconnect did not start");
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await waitFor(() => subscribes().length === 2);
+		const replay = subscribes()[1] as { id: number };
+		mockWs.triggerMessage(
+			encodeToBuffer({ type: "ok", id: replay.id, subId: 1, value: [] }),
+		);
+		await reconnecting;
+
+		// The fresh snapshot says the document is gone; A2 must not resurrect it.
+		expect(values.at(-1)).toBeNull();
+		expect(
+			values.some(
+				(value) => (value as { name?: JsonValue } | null)?.name === "A2",
+			),
+		).toBe(false);
+		await handle.unlisten();
 		client.disconnect();
 		restoreWebSocket();
 	});
@@ -1806,6 +2853,189 @@ describe("ZyncBaseClient", () => {
 		await queuedHandle.unlisten();
 		client.disconnect();
 		restoreWebSocket();
+	});
+
+	test("a fatal restore failure rejects connect and disconnects", async () => {
+		installMockWebSocket();
+		try {
+			const client = createClient(defaultOptions);
+			const errors: unknown[] = [];
+			client.on("error", (err) => errors.push(err));
+
+			const p = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			await handshakeNamespaces(mockWs);
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "SchemaSync",
+					version: "1.0.0",
+					tables: ["users"],
+					fields: [["id"]],
+					fieldFlags: [],
+				}),
+			);
+
+			await expect(p).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+			expect(client.status).toBe("disconnected");
+			expect(
+				errors.some(
+					(err) => (err as { code?: string }).code === "INVALID_MESSAGE",
+				),
+			).toBe(true);
+
+			// The client is not a connected-but-unsynced zombie: a new connect
+			// starts a fresh attempt.
+			const next = client.connect();
+			next.catch(() => {});
+			expect(client.status).toBe("connecting");
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("a terminal error handler can start a replacement with connect()", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		try {
+			const client = createClient(defaultOptions);
+			let errorCalls = 0;
+			let replacement: Promise<void> | null = null;
+			client.on("error", () => {
+				errorCalls++;
+				if (replacement) return;
+				replacement = client.connect();
+				replacement.catch(() => {});
+			});
+
+			const first = client.connect();
+			first.catch(() => {});
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			firstSocket.triggerMessage(
+				encodeToBuffer({
+					type: "SchemaSync",
+					version: "1.0.0",
+					tables: ["users"],
+					fields: [["id"]],
+					fieldFlags: [],
+				}),
+			);
+
+			await expect(first).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+			expect(errorCalls).toBe(1);
+			await waitFor(() => replacement !== null);
+			const retry = replacement;
+			if (retry === null) throw new Error("replacement did not start");
+			expect(retry).not.toBe(first);
+			const early = await Promise.race([
+				retry.then(
+					() => "resolved",
+					(err) => `rejected:${(err as { code?: string }).code ?? "unknown"}`,
+				),
+				new Promise<string>((resolve) =>
+					setTimeout(() => resolve("pending"), 30),
+				),
+			]);
+			expect(early).toBe("pending");
+
+			await waitFor(() => sockets.length === 2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+			triggerSchemaSync(secondSocket);
+			await expect(retry).resolves.toBeUndefined();
+			expect(client.status).toBe("connected");
+			expect(client.synced).toBe(true);
+			client.disconnect();
+		} finally {
+			restoreWebSocket();
+		}
+	});
+
+	test("invalid SchemaSync tears down immediately while presence replay is pending", async () => {
+		const sockets: MockWebSocket[] = [];
+		function wsFactory() {
+			const ws = new MockWebSocket("");
+			sockets.push(ws);
+			return ws;
+		}
+		(globalThis as unknown as { WebSocket: unknown }).WebSocket = Object.assign(
+			wsFactory,
+			{ OPEN: MockWebSocket.OPEN },
+		);
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 5,
+		});
+		try {
+			const errors: unknown[] = [];
+			const disconnected: string[] = [];
+			client.on("error", (err) => errors.push(err));
+			client.on("disconnected", (detail) => disconnected.push(detail.code));
+
+			const initial = client.connect();
+			await waitFor(() => sockets.length === 1);
+			const firstSocket = sockets[0] as MockWebSocket;
+			firstSocket.triggerOpen();
+			await handshakeNamespaces(firstSocket);
+			triggerSchemaSync(firstSocket);
+			await initial;
+
+			// Hold presence replay on the next session.
+			let replayStarted = false;
+			const presence = client as unknown as {
+				presenceImpl: { replaySubscriptions: () => Promise<void> };
+			};
+			presence.presenceImpl.replaySubscriptions = () => {
+				replayStarted = true;
+				return new Promise<void>(() => {});
+			};
+
+			firstSocket.triggerClose(1006, "dropped");
+			await waitFor(() => sockets.length === 2);
+			const secondSocket = sockets[1] as MockWebSocket;
+			secondSocket.triggerOpen();
+			await handshakeNamespaces(secondSocket);
+			await waitFor(() => replayStarted);
+			expect(client.status).toBe("connected");
+			expect(client.synced).toBe(false);
+
+			secondSocket.triggerMessage(
+				encodeToBuffer({
+					type: "SchemaSync",
+					version: "1.0.0",
+					tables: ["users"],
+					fields: [["id"]],
+					fieldFlags: [],
+				}),
+			);
+			await new Promise((r) => setTimeout(r, 0));
+
+			expect(client.status).toBe("disconnected");
+			expect(
+				errors.some(
+					(err) => (err as { code?: string }).code === "INVALID_MESSAGE",
+				),
+			).toBe(true);
+			expect(disconnected).toContain("INVALID_MESSAGE");
+			expect(secondSocket.readyState).toBe(MockWebSocket.CLOSED);
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
 	});
 
 	test("utils.id() returns a valid UUIDv7 string", () => {

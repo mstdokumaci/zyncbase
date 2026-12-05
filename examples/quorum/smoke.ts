@@ -1,14 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createClient } from "@zyncbase/client";
-import { clearInheritedRuntimeEnv, freePort } from "../shared/test-helpers";
-import type {
-	ZyncBaseActions,
-	ZyncBasePresence,
-	ZyncBaseSchema,
-} from "./schema-types";
+import { freePort } from "../shared/test-helpers";
+import { createAppClient } from "./schema-types";
 import { startQuorumServer } from "./server";
 import { generateRoomCode, roomNamespace } from "./shared";
 
@@ -28,24 +20,23 @@ async function session(port: number, room: string) {
 }
 
 function clientFor(port: number, room: string, token: string) {
-	return createClient<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>({
+	return createAppClient({
 		url: `ws://127.0.0.1:${port}/ws`,
 		auth: { token },
 		storeNamespace: roomNamespace(room),
 	});
 }
 
-clearInheritedRuntimeEnv();
-
-const dataDir = await mkdtemp(join(tmpdir(), "quorum-smoke-"));
-const [appPort, databasePort] = await Promise.all([freePort(), freePort()]);
+const appPort = await freePort();
 const server = await startQuorumServer({
 	port: appPort,
-	databasePort,
-	dataDir,
-	origin: `http://127.0.0.1:${appPort}`,
+	databasePort: 0,
+	ephemeral: true,
+	env: false,
+	origins: [`http://127.0.0.1:${appPort}`],
 	quiet: true,
 });
+const databasePort = server.databasePort;
 
 let host: ReturnType<typeof clientFor> | undefined;
 let guest: ReturnType<typeof clientFor> | undefined;
@@ -130,10 +121,7 @@ try {
 		results: results.map((row) => ({ votes: row.votes, text: row.text })),
 	});
 } finally {
-	await Promise.allSettled([host?.disconnect(), guest?.disconnect()]);
-	try {
-		await server.stop();
-	} finally {
-		await rm(dataDir, { recursive: true, force: true });
-	}
+	host?.disconnect();
+	guest?.disconnect();
+	await server.stop();
 }

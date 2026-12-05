@@ -1,19 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createClient } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import * as Y from "yjs";
-import {
-	clearInheritedRuntimeEnv,
-	decodeJwt,
-	eventually,
-	freePort,
-} from "../shared/test-helpers";
+import { decodeJwt, eventually, freePort } from "../shared/test-helpers";
 import { cursorFromPresence, cursorToPresence } from "./editor/cursor-presence";
 import { assembleChanges } from "./history-data";
-import type { ZyncBasePresence, ZyncBaseSchema } from "./schema-types";
+import { createAppClient } from "./schema-types";
 import { startVersoServer } from "./server";
 import {
 	type AppClient,
@@ -37,7 +28,7 @@ function claims(token: string): { sub?: string; workspace?: string } {
 }
 
 function clientFor(port: number, token: string): AppClient {
-	return createClient<ZyncBaseSchema, never, ZyncBasePresence>({
+	return createAppClient({
 		url: `ws://127.0.0.1:${port}/ws`,
 		auth: { token },
 		storeNamespace: STORE_NAMESPACE,
@@ -65,17 +56,15 @@ async function createPage(
 	return id;
 }
 
-clearInheritedRuntimeEnv();
-
-const dataDir = await mkdtemp(join(tmpdir(), "verso-smoke-"));
 const appPort = await freePort();
 const localOrigin = `http://localhost:${appPort}`;
 const secondOrigin = `http://second-origin.test:${appPort}`;
 const server = await startVersoServer({
 	port: appPort,
-	databasePort: await freePort(),
+	databasePort: 0,
+	ephemeral: true,
+	env: false,
 	origins: [localOrigin, secondOrigin],
-	dataDir,
 	quiet: true,
 	compactorIntervalMs: 500,
 });
@@ -293,10 +282,10 @@ try {
 
 	// The change log replays to the live document.
 	const entries = assembleChanges(
-		(await b.store.query("page_changes", {
+		await b.store.query("page_changes", {
 			where: { document_id: parent },
 			orderBy: [{ created_at: "asc" }],
-		})) as never,
+		}),
 	);
 	const replayed = new Y.Doc();
 	for (const entry of entries) Y.applyUpdate(replayed, entry.bytes);
@@ -343,5 +332,4 @@ try {
 	console.log("verso smoke: ok");
 } finally {
 	await server.stop();
-	await rm(dataDir, { recursive: true, force: true });
 }

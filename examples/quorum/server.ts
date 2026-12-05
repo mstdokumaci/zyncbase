@@ -11,7 +11,7 @@ import {
 	mintToken,
 	serviceAuth,
 } from "@zyncbase/backend";
-import { startZyncBase } from "zyncbase/dev";
+import { startZyncBase, type ZyncBaseRuntimeOptions } from "zyncbase/dev";
 import {
 	appUrl,
 	createAppServer,
@@ -24,24 +24,18 @@ import {
 import { type StaticAssets, serveStatic } from "../shared/static";
 import { startWorker, type WorkerHandle } from "./worker";
 
-export interface QuorumServerOptions {
-	port?: number;
-	databasePort?: number;
-	host?: string;
-	origin?: string;
-	origins?: string[];
-	dataDir?: string;
-	serverBin?: string;
-	assetsDir?: string;
-	quiet?: boolean;
-	reset?: boolean;
-}
+/** Runtime options pass through to `startZyncBase`; the app fixes the rest. */
+export type QuorumServerOptions = Omit<
+	ZyncBaseRuntimeOptions,
+	"name" | "schema" | "authorization" | "claims" | "security"
+> & { assetsDir?: string };
 
 export interface QuorumServerHandle {
 	port: number;
 	databasePort: number;
 	url: string;
 	stop: () => Promise<void>;
+	stopOnSignals: () => void;
 }
 
 const ASSETS: StaticAssets = new Map([
@@ -67,7 +61,10 @@ function validRoom(value: unknown): value is string {
 export async function startQuorumServer(
 	options: QuorumServerOptions = {},
 ): Promise<QuorumServerHandle> {
+	const { assetsDir = join(import.meta.dir, "dist"), ...runtimeOptions } =
+		options;
 	const runtime = await startZyncBase({
+		...runtimeOptions,
 		name: "quorum",
 		schema: join(import.meta.dir, "schema.json"),
 		authorization: join(import.meta.dir, "authorization.json"),
@@ -77,21 +74,9 @@ export async function startQuorumServer(
 			maxMessagesPerSecond: 2000,
 			maxMessageSize: 1_048_576,
 		},
-		port: options.port,
-		databasePort: options.databasePort,
-		host: options.host,
-		origins:
-			options.origins && options.origins.length > 0
-				? options.origins
-				: options.origin
-					? [options.origin]
-					: undefined,
-		dataDir: options.dataDir,
-		serverBin: options.serverBin,
-		quiet: options.quiet,
-		reset: options.reset,
 	});
-	const assetsDir = options.assetsDir ?? join(import.meta.dir, "dist");
+	let ready = true;
+	let stopping = false;
 
 	let sessionKey: Buffer;
 	try {
@@ -154,9 +139,8 @@ export async function startQuorumServer(
 			console.error(`Quorum worker ${code}:`, error);
 		},
 	});
+	runtime.onStop(() => workers.stop());
 
-	let ready = true;
-	let runtimeStopping = false;
 	let logins = 0;
 	let loginWindow = Date.now();
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: request routing and session minting stay in one place.
@@ -239,35 +223,28 @@ export async function startQuorumServer(
 			}
 		}
 	}).catch(async (error) => {
-		runtimeStopping = true;
 		await runtime.stop();
 		throw error;
 	});
+	runtime.onStop(async () => {
+		server.closeAllConnections();
+		if (server.listening) {
+			await new Promise<void>((resolveClose) =>
+				server.close(() => resolveClose()),
+			);
+		}
+	});
+	// Registered last so it runs first: a database exit during shutdown is expected.
+	runtime.onStop(() => {
+		stopping = true;
+		ready = false;
+	});
 
 	void runtime.exited.then((code) => {
-		if (runtimeStopping) return;
+		if (stopping) return;
 		ready = false;
 		console.error(`Quorum ZyncBase exited with code ${code}`);
 	});
-
-	// Every caller waits for the same shutdown, so a repeated signal cannot
-	// exit while the database is still stopping.
-	let stopping: Promise<void> | undefined;
-	const stop = (): Promise<void> => {
-		stopping ??= (async () => {
-			runtimeStopping = true;
-			ready = false;
-			server.closeAllConnections();
-			if (server.listening) {
-				await new Promise<void>((resolveClose) =>
-					server.close(() => resolveClose()),
-				);
-			}
-			await workers.stop();
-			await runtime.stop();
-		})();
-		return stopping;
-	};
 
 	try {
 		await new Promise<void>((resolveListen, reject) => {
@@ -275,7 +252,7 @@ export async function startQuorumServer(
 			server.listen(runtime.port, runtime.host, resolveListen);
 		});
 	} catch (error) {
-		await stop();
+		await runtime.stop();
 		throw error;
 	}
 
@@ -288,7 +265,8 @@ export async function startQuorumServer(
 			runtime.tls !== undefined,
 			runtime.origins,
 		),
-		stop,
+		stop: runtime.stop,
+		stopOnSignals: runtime.stopOnSignals,
 	};
 }
 
@@ -299,12 +277,5 @@ if (import.meta.main) {
 	console.log(
 		`Quorum app server on :${handle.port} (database :${handle.databasePort})`,
 	);
-	const shutdown = () => {
-		void handle.stop().then(
-			() => process.exit(0),
-			() => process.exit(1),
-		);
-	};
-	process.on("SIGINT", shutdown);
-	process.on("SIGTERM", shutdown);
+	handle.stopOnSignals();
 }

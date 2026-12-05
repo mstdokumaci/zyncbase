@@ -97,9 +97,7 @@ describe("generateTypes", () => {
 		const output = generateSample();
 
 		expect(output).toContain("export type ZyncBaseSchema = {");
-		expect(output).toContain(
-			'import type { JsonValue } from "@zyncbase/client";',
-		);
+		expect(output).toContain("\ttype JsonValue,\n");
 		expect(output).toContain("color_indexes: Uint8Array;");
 		expect(output).toContain("tags?: JsonValue[];");
 		expect(output).toContain('role?: "admin" | "player";');
@@ -128,6 +126,27 @@ describe("generateTypes", () => {
 		expect(output).toContain("export type ZyncBasePresence = {");
 		expect(output).toContain('status?: "active" | "idle";');
 		expect(output).toContain("slide?: number;");
+	});
+
+	test("emits a typed client alias and factory", () => {
+		expect(generateSample()).toContain(
+			"export type AppClient = ZyncBaseClient<\n\tZyncBaseSchema,\n\tZyncBaseActions,\n\tZyncBasePresence\n>;",
+		);
+		expect(generateSample()).toContain(
+			"export function createAppClient(options: ClientOptions): AppClient {",
+		);
+		// Missing actions keep their position; trailing defaults are dropped.
+		const storeOnly = generateTypes({ ...sampleSchema, actions: undefined });
+		expect(storeOnly).toContain(
+			"export type AppClient = ZyncBaseClient<ZyncBaseSchema, never, ZyncBasePresence>;",
+		);
+		const bare = generateTypes({
+			version: "1.0.0",
+			store: { notes: { fields: { text: { type: "string" } } } },
+		});
+		expect(bare).toContain(
+			"export type AppClient = ZyncBaseClient<ZyncBaseSchema>;",
+		);
 	});
 });
 
@@ -281,16 +300,26 @@ describe("generated schema compiles against the typed API", () => {
 		const typesFile = path.join(tmpDir, "zync-types.ts");
 		const consumerFile = path.join(tmpDir, "consumer.ts");
 		const sdkTypes = path
-			.resolve(import.meta.dir, "../src/types.ts")
+			.resolve(import.meta.dir, "../src/index.ts")
 			.replace(/\\/g, "/");
 
 		const consumer = `import type { Actions, Presence, Store } from "@zyncbase/client";
 import {
+	type AppClient,
+	createAppClient,
 	schemaVersion,
 	type ZyncBaseActions,
 	type ZyncBasePresence,
 	type ZyncBaseSchema,
 } from "./zync-types";
+
+const client: AppClient = createAppClient({ url: "ws://localhost:3000" });
+const row = (await client.store.query("chunks"))[0];
+const owner: string = row.owner_id;
+const createdAt: number = row.created_at;
+await client.actions.call("player_move", { direction: "up", seq: 1 });
+void owner;
+void createdAt;
 
 const version: "1.0.0" = schemaVersion;
 declare const store: Store<ZyncBaseSchema>;
