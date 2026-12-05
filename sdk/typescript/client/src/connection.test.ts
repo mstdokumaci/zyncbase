@@ -1078,6 +1078,71 @@ describe("ConnectionManager", () => {
 	});
 
 	describe("SchemaSync race condition", () => {
+		function twoSockets(): [MockWebSocket, MockWebSocket] {
+			const sockets = [new MockWebSocket(""), new MockWebSocket("")];
+			let index = 0;
+			function factory() {
+				return sockets[index++] ?? (sockets[1] as MockWebSocket);
+			}
+			(globalThis as unknown as { WebSocket: unknown }).WebSocket =
+				Object.assign(factory, { OPEN: MockWebSocket.OPEN });
+			return [sockets[0] as MockWebSocket, sockets[1] as MockWebSocket];
+		}
+
+		async function waitForSocket(socket: MockWebSocket): Promise<void> {
+			for (let i = 0; i < 100 && socket.onopen === null; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 5));
+			}
+			if (socket.onopen === null) throw new Error("socket was not connected");
+		}
+
+		async function openReplacement(
+			manager: ConnectionManager,
+			socket: MockWebSocket,
+		): Promise<void> {
+			const connecting = manager.connect();
+			connecting.catch(() => {});
+			await waitForSocket(socket);
+			socket.triggerOpen();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			const handshake = decodeSent(
+				socket.sentMessages.at(-1) as Uint8Array,
+			) as { id: number };
+			socket.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: handshake.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await connecting;
+		}
+
+		const schemaMessage = (version = "2.0.0") => ({
+			type: "SchemaSync",
+			version,
+			tables: ["a", "users", "tasks"],
+			fields: [
+				["b", "c"],
+				["name", "age"],
+				["title", "meta"],
+			],
+			fieldFlags: [
+				[0, 0],
+				[0, 0],
+				[0, 0],
+			],
+		});
+
+		async function schemaSettles(manager: ConnectionManager): Promise<string> {
+			return await Promise.race([
+				manager.awaitSchemaSync().then(() => "resolved"),
+				new Promise<string>((resolve) =>
+					setTimeout(() => resolve("pending"), 20),
+				),
+			]);
+		}
+
 		test("processes StoreDelta only after SchemaSync is fully ready", async () => {
 			const { manager, mockWs } = makeManager();
 			await connectManager(manager, mockWs);
@@ -1113,18 +1178,19 @@ describe("ConnectionManager", () => {
 		});
 
 		test("a stale schema failure does not tear down a replacement", async () => {
-			const { manager, mockWs } = makeManager();
-			await connectManager(manager, mockWs);
+			const { manager } = makeManager();
+			const [firstSocket, secondSocket] = twoSockets();
+			await connectManager(manager, firstSocket);
 
+			const dictionary = manager.schemaDictionary as unknown as {
+				processSchemaSync: (payload: unknown) => Promise<unknown>;
+			};
+			const originalProcess = dictionary.processSchemaSync;
 			let rejectSchema!: (reason: unknown) => void;
 			const gate = new Promise<never>((_, reject) => {
 				rejectSchema = reject;
 			});
-			(
-				manager.schemaDictionary as unknown as {
-					processSchemaSync: () => Promise<never>;
-				}
-			).processSchemaSync = () => gate;
+			dictionary.processSchemaSync = () => gate;
 
 			const disconnected: string[] = [];
 			manager.on("disconnected", (detail) => disconnected.push(detail.code));
@@ -1133,42 +1199,44 @@ describe("ConnectionManager", () => {
 				manager as unknown as {
 					handleSchemaSync: (msg: unknown) => Promise<void>;
 				}
-			).handleSchemaSync({
-				type: "SchemaSync",
-				version: "1.0.0",
-				tables: ["users"],
-				fields: [["id"]],
-				fieldFlags: [[1]],
-			});
+			).handleSchemaSync(schemaMessage());
 			stale.catch(() => {});
 
 			manager.disconnect();
 			expect(manager.status).toBe("disconnected");
 			expect(disconnected).toHaveLength(1);
 
+			await openReplacement(manager, secondSocket);
+			expect(manager.status).toBe("connected");
+
+			dictionary.processSchemaSync = originalProcess;
 			rejectSchema(new Error("invalid schema"));
 			await expect(stale).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+
+			expect(manager.status).toBe("connected");
+			expect(secondSocket.readyState).toBe(MockWebSocket.OPEN);
 			expect(disconnected).toHaveLength(1);
+			expect(await schemaSettles(manager)).toBe("pending");
+
+			secondSocket.triggerMessage(encodeToBuffer(schemaMessage()));
+			await manager.awaitSchemaSync();
+			expect(manager.isSchemaReady()).toBe(true);
 		});
 
 		test("a stale schema success is ignored", async () => {
-			const { manager, mockWs } = makeManager();
-			await connectManager(manager, mockWs);
+			const { manager } = makeManager();
+			const [firstSocket, secondSocket] = twoSockets();
+			await connectManager(manager, firstSocket);
 
-			let resolveSchema!: (
-				value: { previousVersion: string; version: string } | null,
-			) => void;
-			const gate = new Promise<{
-				previousVersion: string;
-				version: string;
-			} | null>((resolve) => {
+			const dictionary = manager.schemaDictionary as unknown as {
+				processSchemaSync: (payload: unknown) => Promise<unknown>;
+			};
+			const originalProcess = dictionary.processSchemaSync;
+			let resolveSchema!: (value: unknown) => void;
+			const gate = new Promise<unknown>((resolve) => {
 				resolveSchema = resolve;
 			});
-			(
-				manager.schemaDictionary as unknown as {
-					processSchemaSync: () => typeof gate;
-				}
-			).processSchemaSync = () => gate;
+			dictionary.processSchemaSync = () => gate;
 
 			const changes: unknown[] = [];
 			manager.on("schemaChange", (detail) => changes.push(detail));
@@ -1177,18 +1245,61 @@ describe("ConnectionManager", () => {
 				manager as unknown as {
 					handleSchemaSync: (msg: unknown) => Promise<void>;
 				}
-			).handleSchemaSync({
-				type: "SchemaSync",
-				version: "2.0.0",
-				tables: ["users"],
-				fields: [["id"]],
-				fieldFlags: [[1]],
-			});
+			).handleSchemaSync(schemaMessage());
 
 			manager.disconnect();
+			await openReplacement(manager, secondSocket);
+			expect(manager.status).toBe("connected");
+
+			dictionary.processSchemaSync = originalProcess;
 			resolveSchema({ previousVersion: "1.0.0", version: "2.0.0" });
 			await expect(stale).resolves.toBeUndefined();
 			expect(changes).toHaveLength(0);
+			expect(manager.status).toBe("connected");
+			expect(secondSocket.readyState).toBe(MockWebSocket.OPEN);
+			expect(await schemaSettles(manager)).toBe("pending");
+
+			secondSocket.triggerMessage(encodeToBuffer(schemaMessage()));
+			await manager.awaitSchemaSync();
+			expect(manager.isSchemaReady()).toBe(true);
+		});
+
+		test("a schemaChange handler cannot resolve a replacement's schema", async () => {
+			const { manager } = makeManager();
+			const [firstSocket, secondSocket] = twoSockets();
+			await connectManager(manager, firstSocket);
+
+			let replacement: Promise<void> | null = null;
+			manager.on("schemaChange", () => {
+				if (replacement) return;
+				manager.disconnect();
+				replacement = manager.connect();
+				replacement.catch(() => {});
+			});
+
+			firstSocket.triggerMessage(encodeToBuffer(schemaMessage()));
+			await waitForSocket(secondSocket);
+			secondSocket.triggerOpen();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			const handshake = decodeSent(
+				secondSocket.sentMessages.at(-1) as Uint8Array,
+			) as { id: number };
+			secondSocket.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: handshake.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			if (replacement === null) throw new Error("replacement did not start");
+			await replacement;
+
+			expect(manager.status).toBe("connected");
+			expect(await schemaSettles(manager)).toBe("pending");
+
+			secondSocket.triggerMessage(encodeToBuffer(schemaMessage()));
+			await manager.awaitSchemaSync();
+			expect(manager.isSchemaReady()).toBe(true);
 		});
 	});
 

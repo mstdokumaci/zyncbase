@@ -1371,6 +1371,8 @@ export class ConnectionManager {
 		if (schemaChange) {
 			this.emit("schemaChange", schemaChange);
 		}
+		// A schemaChange handler may have replaced the session.
+		if (attempt !== this.connectionGeneration) return;
 		this.resolveSchemaSync();
 	}
 
