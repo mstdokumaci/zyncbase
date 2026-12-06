@@ -11,12 +11,7 @@ beforeAll(async () => {
 	// The compactor's client is the only socket the server opens.
 	const recorder = recordWebSockets();
 	try {
-		server = await startVersoServer({
-			port: await freePort(),
-			overrides: { databasePort: 0, ephemeral: true },
-			env: false,
-			quiet: true,
-		});
+		server = await startVersoServer({ port: await freePort(), test: true });
 	} finally {
 		recorder.restore();
 	}

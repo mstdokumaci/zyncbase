@@ -48,11 +48,28 @@ export interface ZyncBaseRuntimeOptions {
 	/**
 	 * `false` ignores `PORT`, `HOST`, `ORIGINS` and `ZYNCBASE_*` from the
 	 * shell, so a test does not pick up the developer's environment. Other
-	 * `${NAME}` placeholders in the config still resolve from the shell.
+	 * `${NAME}` placeholders in the config still resolve from the shell. The
+	 * binary variables (`ZYNCBASE_SERVER_BIN`, `ZYNCBASE_BINARY`,
+	 * `ZYNCBASE_RELEASE_BASE_URL`, `ZYNCBASE_CACHE_DIR`) still apply.
 	 */
 	env?: boolean;
+	/**
+	 * Server executable. Defaults to `ZYNCBASE_SERVER_BIN` or
+	 * `ZYNCBASE_BINARY`, then `zig-out/bin/zyncbase` in the working directory,
+	 * then the release binary for this package version, downloaded on first use.
+	 */
 	serverBin?: string;
+	/**
+	 * Silences the server log and the override report. A server that fails to
+	 * start still reports its last log lines in the thrown error.
+	 */
 	quiet?: boolean;
+	/**
+	 * A throwaway runtime for tests. Fills in, unless set: `env: false`,
+	 * `quiet: true`, `overrides.databasePort: 0`, and `overrides.ephemeral:
+	 * true` when there is no `overrides.dataDir`. Rejects `databaseUrl`.
+	 */
+	test?: boolean;
 }
 
 export interface ZyncBaseRuntime {
@@ -76,6 +93,8 @@ export interface ZyncBaseRuntime {
 	readonly serviceSecret: string;
 	/** The config's `server.tls`, resolved; an app listener can reuse it. */
 	readonly tls: TlsFiles | undefined;
+	/** Whether the runtime is quiet; an app can follow it for its own logs. */
+	readonly quiet: boolean;
 	/**
 	 * The config ZyncBase started with: the file plus the dev overrides, with
 	 * absolute paths and other placeholders unresolved. External runtimes
@@ -110,7 +129,7 @@ export function startZyncBase(
 	options: ZyncBaseRuntimeOptions,
 ): Promise<ZyncBaseRuntime>;
 
-/** CLI entry for `zyncbase dev`; the launcher passes the resolved binary. */
+/** CLI entry for `zyncbase dev`; `serverBin` skips the binary lookup. */
 export function runDevCli(
 	args: string[],
 	options?: { serverBin?: string },

@@ -27,9 +27,9 @@ function claims(token: string): { sub?: string; workspace?: string } {
 	return decodeJwt(token) as { sub?: string; workspace?: string };
 }
 
-function clientFor(port: number, token: string): AppClient {
+function clientFor(url: string, token: string): AppClient {
 	return createAppClient({
-		url: `ws://127.0.0.1:${port}/ws`,
+		url,
 		auth: { token },
 		storeNamespace: STORE_NAMESPACE,
 	});
@@ -61,10 +61,8 @@ const localOrigin = `http://localhost:${appPort}`;
 const secondOrigin = `http://second-origin.test:${appPort}`;
 const server = await startVersoServer({
 	port: appPort,
-	overrides: { databasePort: 0, ephemeral: true },
-	env: false,
 	origins: [localOrigin, secondOrigin],
-	quiet: true,
+	test: true,
 	compactorIntervalMs: 500,
 });
 
@@ -85,8 +83,8 @@ try {
 
 	const ada = await session(server.port, "ada@verso.test");
 	const grace = await session(server.port, "grace@verso.test");
-	const a = clientFor(server.databasePort, ada.token);
-	const b = clientFor(server.databasePort, grace.token);
+	const a = clientFor(server.databaseUrl, ada.token);
+	const b = clientFor(server.databaseUrl, grace.token);
 	await a.connect();
 	await b.connect();
 

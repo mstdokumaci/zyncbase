@@ -31,7 +31,8 @@ export type QuorumServerOptions = Omit<ZyncBaseRuntimeOptions, "config"> & {
 
 export interface QuorumServerHandle {
 	port: number;
-	databasePort: number;
+	/** The URL this process reaches ZyncBase at; browsers get theirs from `/session`. */
+	databaseUrl: string;
 	url: string;
 	stop: () => Promise<void>;
 	stopOnSignals: () => void;
@@ -249,7 +250,7 @@ export async function startQuorumServer(
 
 	return {
 		port: runtime.port,
-		databasePort: runtime.databasePort,
+		databaseUrl: runtime.databaseUrl,
 		url: appUrl(
 			runtime.host,
 			runtime.port,
@@ -266,7 +267,7 @@ if (import.meta.main) {
 		overrides: { reset: process.argv.includes("--reset") },
 	});
 	console.log(
-		`Quorum app server on :${handle.port} (database :${handle.databasePort})`,
+		`Quorum app server on :${handle.port} (database ${handle.databaseUrl})`,
 	);
 	handle.stopOnSignals();
 }

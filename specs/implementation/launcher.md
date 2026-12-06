@@ -4,7 +4,8 @@ The `zyncbase` npm package installs and runs the server binary, and runs a local
 
 | File | Role |
 | --- | --- |
-| `packages/zyncbase/bin/zyncbase.js` | Command entry: binary resolution, download and checksum check, `zyncbase dev` dispatch. |
+| `packages/zyncbase/bin/zyncbase.js` | Command entry: runs the binary with signal forwarding, `zyncbase dev` dispatch. |
+| `packages/zyncbase/lib/binary.js` | The release binary: cache lookup, download, and checksum check. |
 | `packages/zyncbase/lib/resolve.js` | Platform to release-asset mapping and the cache directory. |
 | `packages/zyncbase/lib/dev.js` | `zyncbase dev` (`runDevCli`) and `startZyncBase`. |
 | `packages/zyncbase/lib/dev.d.ts` | Public types for `zyncbase/dev`. |
@@ -12,7 +13,7 @@ The `zyncbase` npm package installs and runs the server binary, and runs a local
 ## Binary Resolution
 
 - `zyncbase <args>` runs `ZYNCBASE_BINARY` if set, otherwise the cached release for the package version, downloading and verifying it against `checksums.json` on first run. SIGINT and SIGTERM are forwarded; SIGHUP becomes SIGTERM.
-- `zyncbase dev` uses `ZYNCBASE_SERVER_BIN` or `ZYNCBASE_BINARY`, then `zig-out/bin/zyncbase` in the working directory, then the release binary.
+- `zyncbase dev` and `startZyncBase` use the `serverBin` option, then `ZYNCBASE_SERVER_BIN` or `ZYNCBASE_BINARY`, then `zig-out/bin/zyncbase` in the working directory, then the release binary. They resolve it in-process before spawning, so a test run started without `node_modules/.bin` on `PATH` still finds it, and a first-run download happens before the 30-second readiness wait. An external runtime resolves nothing.
 
 ## The Config File
 
@@ -52,7 +53,11 @@ Generated secrets reach the server and every `--run` command through the environ
 | `ZYNCBASE_SERVER_BIN` | Server executable | See binary resolution |
 | `ZYNCBASE_QUIET` | `1` silences the server and the override report | Unset |
 
-`env: false` ignores every variable above and removes `ZYNCBASE_*` variables from the environment placeholders resolve from, so a test does not inherit the developer's `ZYNCBASE_*` secrets. Other variables stay: a `${JWT_SECRET}` or `${HOST}` placeholder in the config still resolves from the shell.
+`env: false` ignores every variable above except `ZYNCBASE_SERVER_BIN`, and removes `ZYNCBASE_*` variables from the environment placeholders resolve from, so a test does not inherit the developer's `ZYNCBASE_*` secrets. Other variables stay: a `${JWT_SECRET}` or `${HOST}` placeholder in the config still resolves from the shell. The binary variables (`ZYNCBASE_SERVER_BIN`, `ZYNCBASE_BINARY`, `ZYNCBASE_RELEASE_BASE_URL`, `ZYNCBASE_CACHE_DIR`) always apply: ignoring the shell skips its runtime settings, not the choice of binary.
+
+## Test Runtime
+
+`test: true` fills in a throwaway runtime for tests: `env: false`, `quiet: true`, `overrides.databasePort: 0`, and `overrides.ephemeral: true` unless `overrides.dataDir` is set. Options the caller sets win. It rejects `databaseUrl`, and with `env: false` it ignores `ZYNCBASE_URL`, so a test under `zyncbase dev --run` starts its own server. App servers that pass runtime options through to `startZyncBase` accept it unchanged.
 
 ## Commands
 
@@ -75,7 +80,8 @@ Generated secrets reach the server and every `--run` command through the environ
 ## Runtime
 
 - For a spawned server, `startZyncBase` resolves once it accepts TCP connections, within 30 seconds. An external server (`databaseUrl` or `ZYNCBASE_URL`) is not checked.
-- The runtime reports the app `host`, `port`, `origins`; `dataDir`; `databaseHost`, `databasePort`, `databaseUrl`; `jwtSecret` and `serviceSecret`; `tls` (the config's `server.tls`, resolved, for an app listener to reuse); and `config` (the written config).
+- A quiet server's stderr is still piped and read for its whole life, so the pipe never fills. When it fails to start, the thrown error carries its last 20 log lines. A binary that fails to spawn fails at once.
+- The runtime reports the app `host`, `port`, `origins`; `dataDir`; `databaseHost`, `databasePort`, `databaseUrl`; `jwtSecret` and `serviceSecret`; `tls` (the config's `server.tls`, resolved, for an app listener to reuse); `quiet`, for an app that follows it in its own logs; and `config` (the written config).
 - `jwtSecret` and `serviceSecret` are getters typed `string`. Reading one throws, naming the config file and field, when the config has no such secret or its placeholder is unset in this process. An app that never mints tokens never reads them.
 - With `databaseUrl` or `ZYNCBASE_URL`, nothing is spawned and no override applies. Secrets resolve from the process environment; `ephemeral` is rejected.
 - `stop()` runs `onStop` callbacks newest first, then sends SIGINT to the server, SIGKILL after 5 seconds, and removes the temporary config and an ephemeral data directory. Every call returns the same shutdown. `stopOnSignals()` stops on SIGINT or SIGTERM and exits 0, or 1 if stopping failed.
