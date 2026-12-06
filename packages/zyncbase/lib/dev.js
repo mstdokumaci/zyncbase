@@ -6,11 +6,14 @@ import { connect } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { releaseBinary } from "./binary.js";
 
 /** `authentication.<section>.secret` fields that get generated values. */
 const SECRET_SECTIONS = ["jwt", "ticket", "service"];
 const PLACEHOLDERS = /\$\{([^}]*)\}/g;
 const HAS_PLACEHOLDER = /\$\{[^}]*\}/;
+/** Server log lines a failed quiet start reports. */
+const LOG_TAIL_LINES = 20;
 
 function env(name) {
 	const value = process.env[name]?.trim();
@@ -107,12 +110,35 @@ function lanHosts(host) {
 		.map((address) => address.address);
 }
 
-function defaultServerBin(read) {
-	const configured = read("ZYNCBASE_SERVER_BIN") ?? read("ZYNCBASE_BINARY");
+/**
+ * `serverBin`, then `ZYNCBASE_SERVER_BIN` or `ZYNCBASE_BINARY`, then a repo
+ * build, then the release binary. The variables are read even with
+ * `env: false`, which skips the shell's runtime settings, not the binary.
+ */
+async function serverBinary(serverBin) {
+	const configured =
+		serverBin ?? env("ZYNCBASE_SERVER_BIN") ?? env("ZYNCBASE_BINARY");
 	if (configured) return configured;
 	const repoBinary = resolve("zig-out/bin/zyncbase");
 	if (existsSync(repoBinary)) return repoBinary;
-	return "zyncbase";
+	return releaseBinary();
+}
+
+/** `test: true` fills in a throwaway runtime; options the caller sets win. */
+function withTestDefaults(options) {
+	if (options?.test !== true) return options;
+	if (options.databaseUrl !== undefined) {
+		throw new Error("test: true starts its own server; remove databaseUrl");
+	}
+	const overrides = { ...options.overrides };
+	overrides.databasePort ??= 0;
+	if (overrides.dataDir === undefined) overrides.ephemeral ??= true;
+	return {
+		...options,
+		overrides,
+		env: options.env ?? false,
+		quiet: options.quiet ?? true,
+	};
 }
 
 async function readConfigFile(path) {
@@ -279,7 +305,7 @@ function resolveRuntimeSettings(options, file) {
 		serviceSecret: configSecret(file, "service", lookup),
 		externalUrl,
 		quiet: options.quiet ?? read("ZYNCBASE_QUIET") === "1",
-		serverBin: options.serverBin ?? defaultServerBin(read),
+		serverBin: options.serverBin,
 		lookup,
 		serverEnv,
 		generated,
@@ -479,6 +505,7 @@ function runtimeFields(settings, fields) {
 				return settings.serviceSecret();
 			},
 			tls: settings.tls,
+			quiet: settings.quiet,
 		},
 		fields,
 	);
@@ -505,26 +532,56 @@ function externalRuntime(settings, file) {
 	);
 }
 
-/** Reads the port the server logs after binding port 0, forwarding its log. */
-function readBoundPort(child, quiet) {
+/**
+ * Reads the server's piped log for its whole life, so the pipe never fills:
+ * forwards it unless quiet, keeps the last lines for a failed start, and
+ * resolves `port` from the `Listening on` line a port-0 server logs.
+ */
+function readLog(child, quiet) {
 	const lines = createInterface({ input: child.stderr });
-	return new Promise((resolvePort, reject) => {
+	const recent = [];
+	const closed = new Promise((resolveClosed) =>
+		lines.once("close", resolveClosed),
+	);
+	const port = new Promise((resolvePort, reject) => {
 		lines.on("line", (line) => {
 			if (!quiet) process.stderr.write(`${line}\n`);
+			recent.push(line);
+			if (recent.length > LOG_TAIL_LINES) recent.shift();
 			const match = /Listening on \S+:(\d+)/.exec(line);
 			if (match) resolvePort(Number(match[1]));
 		});
-		lines.once("close", () =>
+		void closed.then(() =>
 			reject(new Error("ZyncBase exited before it reported its port")),
 		);
 	});
+	// A fixed-port server never awaits `port`; its rejection is not an error.
+	port.catch(() => {});
+	return { port, recent, closed };
 }
 
-async function waitForBoundPort(child, quiet, getSpawnError, timeoutMs) {
+/** Quiet drops the server's log, so a failed start carries its last lines. */
+async function startupError(error, log, quiet, spawnError) {
+	// A binary that never started has no log, and its pipe may never close.
+	if (!quiet || !log || spawnError) return error;
+	await log.closed;
+	if (log.recent.length === 0) return error;
+	return new Error(`${error.message}. Server log:\n${log.recent.join("\n")}`, {
+		cause: error,
+	});
+}
+
+async function waitForBoundPort(log, exited, getSpawnError, timeoutMs) {
 	let timer;
 	try {
 		return await Promise.race([
-			readBoundPort(child, quiet),
+			log.port,
+			// A binary that fails to spawn may never close its pipe.
+			exited.then(() => {
+				const spawnError = getSpawnError();
+				if (spawnError) throw spawnError;
+				return log.port;
+			}),
 			new Promise((_, reject) => {
 				timer = setTimeout(
 					() => reject(new Error("ZyncBase did not report its port")),
@@ -571,7 +628,7 @@ async function spawnServer(settings, config, pipeLog) {
 	try {
 		const child = spawn(settings.serverBin, ["--config", configPath], {
 			env: settings.serverEnv,
-			// The log goes to stderr; it is read when the port is assigned.
+			// The log goes to stderr; the banner goes to stdout.
 			stdio: [output, output, pipeLog ? "pipe" : output],
 			detached: process.platform !== "win32",
 		});
@@ -595,6 +652,8 @@ async function prepareDataDir(settings) {
 }
 
 async function spawnedRuntime(settings, file) {
+	// Before the data dir: a failed download leaves nothing to clean up.
+	settings.serverBin = await serverBinary(settings.serverBin);
 	const ephemeral = await prepareDataDir(settings);
 	const removeEphemeral = async () => {
 		if (ephemeral) await rm(settings.dataDir, { recursive: true, force: true });
@@ -616,7 +675,12 @@ async function spawnedRuntime(settings, file) {
 				`zyncbase dev: ${file.configPath} with dev overrides:\n${notes.map((note) => `  ${note}`).join("\n")}`,
 			);
 		}
-		({ child, runtimeDir } = await spawnServer(settings, config, assignedPort));
+		// The log is piped to read an assigned port, or kept for a failed quiet start.
+		({ child, runtimeDir } = await spawnServer(
+			settings,
+			config,
+			assignedPort || settings.quiet,
+		));
 	} catch (error) {
 		await removeEphemeral();
 		throw error;
@@ -626,6 +690,7 @@ async function spawnedRuntime(settings, file) {
 	child.once("error", (error) => {
 		spawnError = error;
 	});
+	const log = child.stderr ? readLog(child, settings.quiet) : undefined;
 	const exited = new Promise((resolveExit) => {
 		child.once("exit", (code) => resolveExit(code ?? 1));
 		child.once("error", () => resolveExit(1));
@@ -639,8 +704,8 @@ async function spawnedRuntime(settings, file) {
 	try {
 		if (assignedPort) {
 			settings.databasePort = await waitForBoundPort(
-				child,
-				settings.quiet,
+				log,
+				exited,
 				() => spawnError,
 				30_000,
 			);
@@ -655,7 +720,7 @@ async function spawnedRuntime(settings, file) {
 		);
 	} catch (error) {
 		await stopDatabase().catch(() => {});
-		throw error;
+		throw await startupError(error, log, settings.quiet, spawnError);
 	}
 
 	return withLifecycle(
@@ -672,7 +737,8 @@ async function spawnedRuntime(settings, file) {
 }
 
 /** Also returns what `zyncbase dev` passes to its commands. */
-async function startRuntime(options) {
+async function startRuntime(input) {
+	const options = withTestDefaults(input);
 	const file = await readConfigFile(options?.config);
 	const settings = resolveRuntimeSettings(options, file);
 	const runtime = settings.externalUrl
@@ -853,7 +919,7 @@ async function runCommands(commands, commandEnvironment, runtime) {
 	});
 }
 
-/** CLI entry for `zyncbase dev`; the launcher passes the resolved binary. */
+/** CLI entry for `zyncbase dev`; `serverBin` skips the binary lookup. */
 export async function runDevCli(args, options = {}) {
 	if (args[0] === "--help" || args[0] === "-h") {
 		console.log(DEV_USAGE);

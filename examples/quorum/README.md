@@ -122,6 +122,7 @@ This is the part a whiteboard sticker vote cannot guarantee: the reveal is a tra
 | `session.ts` | Server-issued identity credential, token exchange, client creation |
 | `shared.ts` | Templates, room codes, limits, row types |
 | `smoke.ts` | Two-client end-to-end flow |
+| `authorization.test.ts` | `authorization.json` against a real ZyncBase, with tokens minted per test |
 | `room.test.ts` | Concurrency, privacy, close-race, isolation, demo seed |
 | `ui.test.tsx` | Real server + happy-dom walk through the demo UI |
 | `build.ts` | Bun browser bundle |
@@ -132,7 +133,24 @@ This is the part a whiteboard sticker vote cannot guarantee: the reveal is a tra
 bun run test:quorum
 ```
 
-This checks generated types, runs the unit/integration/UI tests, and runs the two-client smoke. The integration tests start a real ZyncBase in a temporary data directory. The UI test starts the app server and clicks through the demo in happy-dom with native WebSocket and fetch.
+This checks generated types, runs the unit/integration/UI tests, and runs the two-client smoke. The integration tests start a real ZyncBase with `test: true`: a free port, a temporary data directory, and none of your shell's `ZYNCBASE_*` settings. The UI test starts the app server and clicks through the demo in happy-dom with native WebSocket and fetch.
+
+`authorization.test.ts` is the pattern to copy for your own rules. It starts ZyncBase from the app's config without the app server, signs in users with `mintToken` and workers with `serviceAuth`, the same calls `server.ts` makes, and checks what each identity may read, write, call, and handle:
+
+```ts
+const db = await startZyncBase({
+	config: join(import.meta.dir, "zyncbase-config.json"),
+	test: true,
+});
+afterAll(() => db.stop());
+
+const member = createAppClient({
+	url: db.databaseUrl,
+	auth: { token: mintToken({ secret: db.jwtSecret, sub, claims: { role: "member", room } }) },
+	storeNamespace: roomNamespace(room),
+});
+db.onStop(() => member.disconnect());
+```
 
 ```sh
 bun run typecheck:examples

@@ -13,15 +13,8 @@ import { generateRoomCode, roomNamespace } from "./shared";
 
 setDefaultTimeout(120_000);
 
-/** A throwaway runtime that ignores the developer's shell. */
-const testRuntime = {
-	overrides: { databasePort: 0, ephemeral: true },
-	env: false,
-} as const;
-
 let server: Awaited<ReturnType<typeof startQuorumServer>>;
 let appPort: number;
-let databasePort: number;
 const clients: AppClient[] = [];
 
 interface Identity {
@@ -67,7 +60,7 @@ async function openWithToken(
 	token: string,
 ): Promise<AppClient> {
 	const client = createAppClient({
-		url: `ws://127.0.0.1:${databasePort}/ws`,
+		url: server.databaseUrl,
 		auth: { token },
 		storeNamespace: roomNamespace(namespaceRoom),
 		reconnect: false,
@@ -90,12 +83,10 @@ async function openClient(
 beforeAll(async () => {
 	appPort = await freePort();
 	server = await startQuorumServer({
-		...testRuntime,
+		test: true,
 		port: appPort,
 		origins: [`http://127.0.0.1:${appPort}`],
-		quiet: true,
 	});
-	databasePort = server.databasePort;
 });
 
 afterAll(async () => {
@@ -332,7 +323,7 @@ describe("quorum voting", () => {
 		const identity = await newIdentity(roomA);
 		const token = await identityToken(roomA, identity);
 		const client = createAppClient({
-			url: `ws://127.0.0.1:${databasePort}/ws`,
+			url: server.databaseUrl,
 			auth: { token },
 			storeNamespace: roomNamespace(roomA),
 			presenceNamespace: roomNamespace(roomB),
@@ -347,7 +338,7 @@ describe("quorum voting", () => {
 
 	test("a failed HTTP listen cleans up the database and runtime", async () => {
 		await expect(
-			startQuorumServer({ ...testRuntime, port: appPort, quiet: true }),
+			startQuorumServer({ test: true, port: appPort }),
 		).rejects.toThrow();
 	});
 
@@ -357,7 +348,7 @@ describe("quorum voting", () => {
 		const foreign = await newIdentity(roomB);
 		const foreignToken = await identityToken(roomB, foreign);
 		const client = createAppClient({
-			url: `ws://127.0.0.1:${databasePort}/ws`,
+			url: server.databaseUrl,
 			auth: { token: foreignToken },
 			storeNamespace: roomNamespace(roomA),
 			reconnect: false,

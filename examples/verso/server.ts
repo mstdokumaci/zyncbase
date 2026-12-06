@@ -33,7 +33,8 @@ export type VersoServerOptions = Omit<ZyncBaseRuntimeOptions, "config"> & {
 
 export interface VersoServerHandle {
 	port: number;
-	databasePort: number;
+	/** The URL this process reaches ZyncBase at; browsers get theirs from `/session`. */
+	databaseUrl: string;
 	url: string;
 	client: AppClient;
 	stop: () => Promise<void>;
@@ -108,7 +109,7 @@ export async function startVersoServer(
 	});
 	let ready = true;
 	let stopping = false;
-	const quiet = options.quiet === true;
+	const quiet = runtime.quiet;
 	const mint = (sub: string) =>
 		mintToken({
 			secret: runtime.jwtSecret,
@@ -234,7 +235,7 @@ export async function startVersoServer(
 
 	return {
 		port: runtime.port,
-		databasePort: runtime.databasePort,
+		databaseUrl: runtime.databaseUrl,
 		url: appUrl(
 			runtime.host,
 			runtime.port,
@@ -251,8 +252,6 @@ if (import.meta.main) {
 	const handle = await startVersoServer({
 		overrides: { reset: process.argv.includes("--reset") },
 	});
-	console.log(
-		`Verso app on ${handle.port}, ZyncBase on ${handle.databasePort}`,
-	);
+	console.log(`Verso app on ${handle.port}, ZyncBase on ${handle.databaseUrl}`);
 	handle.stopOnSignals();
 }
