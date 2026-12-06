@@ -11,6 +11,7 @@ if (!version || !isSemver(version)) {
 const files = [
 	"sdk/typescript/client/package.json",
 	"sdk/typescript/backend/package.json",
+	"sdk/typescript/testing/package.json",
 	"packages/zyncbase/package.json",
 ];
 
@@ -27,6 +28,16 @@ for (const path of files) {
 		if (path === "sdk/typescript/backend/package.json") {
 			json.peerDependencies = json.peerDependencies ?? {};
 			json.peerDependencies["@zyncbase/client"] = `^${version}`;
+		}
+		if (path === "sdk/typescript/testing/package.json") {
+			json.peerDependencies = json.peerDependencies ?? {};
+			for (const name of [
+				"@zyncbase/backend",
+				"@zyncbase/client",
+				"zyncbase",
+			]) {
+				json.peerDependencies[name] = `^${version}`;
+			}
 		}
 	});
 }

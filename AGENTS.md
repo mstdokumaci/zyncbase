@@ -46,7 +46,7 @@ Important: Project is still in early development stage. Give no consideration to
 ## Building
 - **Debug Build:** `zig build`
 - **Release Build:** `zig build -Doptimize=ReleaseFast`
-- **Build TypeScript SDKs:** `bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build`
+- **Build TypeScript SDKs:** `bun run build:sdk` (the `zyncbase` launcher and every `@zyncbase/*` package, in dependency order)
 - **Build Launcher:** `bun run --filter zyncbase build` (the Node build and `zyncbase/dev` types; Bun runs `packages/zyncbase/src` directly)
 
 ## Testing
@@ -74,7 +74,7 @@ Before submitting a task or notifying the user, ensure the following steps are p
 2. **Run relevant tests:**
    - If core logic was changed, run `zig build test`.
    - If specific modules were touched, run the corresponding unit test (e.g., `zig build test -Doptimize=Debug -Dtest-filter="module_name"`).
-   - **Important:** If SDK code was changed, rebuild them first with `bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build` before running E2E tests.
+   - **Important:** If SDK code was changed, rebuild them first with `bun run build:sdk` before running E2E tests.
    - If protocol-level changes were made, run `bun run test:e2e`.
    - **SDK Tests:** If SDK code was changed, run `bun test sdk`.
 

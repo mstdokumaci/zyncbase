@@ -10,6 +10,7 @@ import {
 	MockWebSocket,
 	makeManager,
 	restoreFetch,
+	restoreWebSocket,
 	TEST_USER_ID,
 } from "./test-helpers";
 
@@ -19,6 +20,8 @@ beforeEach(() => {
 
 afterEach(() => {
 	restoreFetch();
+	// The mocks replace the global; leaving one installed breaks later files.
+	restoreWebSocket();
 });
 
 function sentType(bytes: Uint8Array): number {
