@@ -26,7 +26,7 @@
 		"test:sdk": "bun run build:sdk && bun test sdk",
 		"test:sdk:client": "bun test sdk/typescript/client",
 		"test:sdk:backend": "bun run --filter @zyncbase/client build && bun test sdk/typescript/backend",
-		"test:sdk:testing": "bun run build:sdk && bun test sdk/typescript/testing",
+		"test:sdk:testing": "bun test sdk/typescript/testing",
 		"test:quorum": "bun run generate:check && bun run build:sdk && bun test examples/quorum && bun examples/quorum/smoke.ts",
 		"test:verso": "bun run generate:check && bun run build:sdk && bun test --isolate examples/verso && bun examples/verso/smoke.ts",
 		"test:game": "bun run generate:check && bun run build:sdk && bun test examples/cordon-off && bun examples/cordon-off/smoke.ts && bun examples/cordon-off/smoke.ts --tls",
