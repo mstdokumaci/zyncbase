@@ -52,7 +52,7 @@ explicit resource management.
 | `rt.anonymousAuth()` | Anonymous auth when the config enables it |
 | `rt.uniqueNamespace(prefix)` | `prefix:<uuid>` for isolated namespaces |
 | `rt.stop()` | Run `onStop` callbacks, disconnect clients, then stop the server (idempotent) |
-| `subscribeRows(client, collection, query?)` | Live-query handle with `rows`, `next()`, `unsubscribe()` |
+| `subscribeRows(client, collection, query?, { timeoutMs }?)` | Live-query handle with `rows`, `next()`, `unsubscribe()`; `timeoutMs` is the default for its `next()` calls |
 | `nextPresence(client, predicate?, options?)` | Resolve on the current or next matching presence snapshot from the server |
 | `once(client, event, options?)` | Resolve with a lifecycle event's args |
 | `eventually(label, check, timeout?)` | Poll until truthy |
@@ -61,8 +61,10 @@ explicit resource management.
 | `recordWebSockets()` / `dropSockets(recorder)` | Capture and close a client's transport |
 | `decodeJwt(token)` | Read a token payload (diagnostics only) |
 
-`subscribeRows`, `rows.next`, `nextPresence`, and `once` default to 10 seconds
-and take `{ timeoutMs }`. `eventually` also defaults to 10 seconds but takes
+`rows.next`, `nextPresence`, and `once` default to 10 seconds and take
+`{ timeoutMs }`. `subscribeRows`' fourth argument, `{ timeoutMs }`, changes
+that default for the handle's `next()` calls; subscribing itself has no
+timeout. `eventually` also defaults to 10 seconds but takes
 the timeout as a number, `eventually(label, check, 5_000)`. `waitForHttp`
 defaults to 30 seconds and takes `{ timeoutMs, intervalMs }`.
 

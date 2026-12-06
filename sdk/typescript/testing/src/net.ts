@@ -29,20 +29,28 @@ export async function waitForHttp(
 	url: string,
 	options: WaitForHttpOptions = {},
 ): Promise<void> {
-	const deadline = Date.now() + (options.timeoutMs ?? 30_000);
+	const timeoutMs = options.timeoutMs ?? 30_000;
+	const deadline = Date.now() + timeoutMs;
 	const interval = options.intervalMs ?? 100;
-	while (Date.now() < deadline) {
-		try {
-			// Bounded by the deadline: a server that accepts but never answers
-			// must not hold the wait past timeoutMs.
-			const response = await fetch(url, {
-				signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
-			});
-			if (response.ok) return;
-		} catch {
-			// Not accepting connections yet, or the request hit the deadline.
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	// Settles at the deadline, so a server that accepts but never answers cannot
+	// hold the wait past it. A race, not an AbortSignal: test DOMs such as
+	// happy-dom replace the global AbortSignal, and the native fetch rejects it.
+	const expired = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => resolve(undefined), timeoutMs);
+	});
+	try {
+		while (Date.now() < deadline) {
+			try {
+				const response = await Promise.race([fetch(url), expired]);
+				if (response?.ok) return;
+			} catch {
+				// The server is not accepting connections yet.
+			}
+			await sleep(interval);
 		}
-		await sleep(interval);
+	} finally {
+		clearTimeout(timer);
 	}
 	throw new Error(`Timed out waiting for ${options.label ?? url} at ${url}`);
 }
