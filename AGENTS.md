@@ -47,6 +47,7 @@ Important: Project is still in early development stage. Give no consideration to
 - **Debug Build:** `zig build`
 - **Release Build:** `zig build -Doptimize=ReleaseFast`
 - **Build TypeScript SDKs:** `bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build`
+- **Build Launcher:** `bun run --filter zyncbase build` (the Node build and `zyncbase/dev` types; Bun runs `packages/zyncbase/src` directly)
 
 ## Testing
 - **Run All Tests:** `zig build test -Doptimize=Debug --summary all`
@@ -55,6 +56,7 @@ Important: Project is still in early development stage. Give no consideration to
 - **Thread Safety:** `bun run test:tsan` (Run after every set of zig code changes to ensure thread safety is still ensured)
 - **Safe Mode:** `bun run test:safe` (Run after every set of zig code changes to ensure memory safety is still ensured)
 - **SDK Tests:** `bun test sdk`
+- **Launcher Tests:** `bun test packages/zyncbase`
 
 ## Linting
 - **Run Linter:** `bun run lint`

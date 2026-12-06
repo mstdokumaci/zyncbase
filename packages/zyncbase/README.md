@@ -164,6 +164,10 @@ for the full contract.
 Supported: macOS (arm64, x64) and Linux (arm64, x64). The release archives are
 unpacked with the system `unzip` (macOS) or `tar` (Linux).
 
+Runs on Bun 1.3.13+ or Node 22+. The `zyncbase` command uses Bun when it is on
+`PATH`, otherwise Node. `zyncbase/dev` loads the TypeScript source under Bun and
+the compiled build under Node.
+
 ## License
 
 This launcher and the ZyncBase server binary it downloads are licensed under the

@@ -9,6 +9,7 @@
 		"includes": [
 			"sdk/typescript/**",
 			"packages/**",
+			"!packages/zyncbase/bin/zyncbase.js",
 			"tests/e2e/**",
 			"benchmark/**",
 			"!!benchmark/corpus",
