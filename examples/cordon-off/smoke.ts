@@ -3,7 +3,8 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DocumentRowOf } from "@zyncbase/client";
-import { freePort, isolatedRuntimeEnv } from "../shared/test-helpers";
+import { freePort } from "@zyncbase/testing";
+import { isolatedRuntimeEnv } from "../shared/test-helpers";
 import { buildBrowser } from "./build";
 import { startLocalEdge } from "./dev";
 import {

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { eventually, freePort, recordWebSockets } from "../shared/test-helpers";
+import { eventually, freePort, recordWebSockets } from "@zyncbase/testing";
 import { startQuorumServer } from "./server";
 import { generateRoomCode } from "./shared";
 import { startWorker } from "./worker";

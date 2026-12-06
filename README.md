@@ -74,6 +74,7 @@ version, so update them together and keep their versions equal:
 ```sh
 bun add --exact zyncbase @zyncbase/client
 bun add --exact @zyncbase/backend   # worker/backends only
+bun add -d --exact @zyncbase/testing # tests only
 ```
 
 Start a development server. bunx uses the installed launcher, which downloads

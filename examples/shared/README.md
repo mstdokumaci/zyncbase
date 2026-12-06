@@ -5,7 +5,9 @@ This folder is demo infrastructure, not part of `@zyncbase/client` or
 `examples/tsconfig.json` typechecks it.
 
 ZyncBase process startup lives in `zyncbase/dev`; worker helpers live in
-`@zyncbase/backend`. This folder keeps only app-server and test plumbing.
+`@zyncbase/backend`; test helpers (`freePort`, `waitForHttp`, `eventually`,
+`recordWebSockets`, `decodeJwt`) live in `@zyncbase/testing`. This folder
+keeps only app-server and test plumbing.
 
 ## Modules
 
@@ -13,7 +15,7 @@ ZyncBase process startup lives in `zyncbase/dev`; worker helpers live in
 |---|---|
 | `http.ts` | JSON responses and request bodies, origin checks, request paths, the browser-facing app and ZyncBase URLs, and HTTP/HTTPS app server creation. |
 | `static.ts` | Serves prebuilt browser assets with an optional SPA fallback. |
-| `test-helpers.ts` | Smoke and UI test helpers: `freePort`, `waitForHttp`, `eventually`, `recordWebSockets` (captures the sockets a client opens so a test can drop them), `decodeJwt`, and `isolatedRuntimeEnv` (a child environment with the shell's runtime overrides, such as `ZYNCBASE_URL`, secrets and `TLS_*`, removed). |
+| `test-helpers.ts` | `isolatedRuntimeEnv`: a child environment with the shell's runtime overrides, such as `ZYNCBASE_URL`, secrets and `TLS_*`, removed. |
 
 A typical app boot uses the launcher and backend packages:
 

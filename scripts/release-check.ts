@@ -4,6 +4,7 @@ import { isSemver } from "./version.ts";
 const packages = [
 	["sdk/typescript/client/package.json", "@zyncbase/client"],
 	["sdk/typescript/backend/package.json", "@zyncbase/backend"],
+	["sdk/typescript/testing/package.json", "@zyncbase/testing"],
 	["packages/zyncbase/package.json", "zyncbase"],
 ];
 
@@ -54,6 +55,16 @@ if (peer !== `^${version}`) {
 	fail(
 		`@zyncbase/backend peer @zyncbase/client is ${peer ?? "missing"}; expected ^${version}`,
 	);
+}
+
+const testing = loaded.find((entry) => entry.name === "@zyncbase/testing");
+for (const name of ["@zyncbase/backend", "@zyncbase/client", "zyncbase"]) {
+	const range = testing?.json.peerDependencies?.[name];
+	if (range !== `^${version}`) {
+		fail(
+			`@zyncbase/testing peer ${name} is ${range ?? "missing"}; expected ^${version}`,
+		);
+	}
 }
 
 if (process.exitCode !== 1) {

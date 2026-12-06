@@ -649,4 +649,59 @@ describe("runtime lifecycle", () => {
 		await expect(runtime.stop()).rejects.toThrow("boom");
 		expect(ran).toEqual(["first"]);
 	});
+
+	test("stopped runtimes leave no signal listener behind", async () => {
+		const before = process.listenerCount("SIGTERM");
+		const [a, b] = await Promise.all([
+			startZyncBase(external),
+			startZyncBase(external),
+		]);
+		a.stopOnSignals();
+		b.stopOnSignals();
+		expect(process.listenerCount("SIGTERM")).toBe(before + 1);
+		await a.stop();
+		expect(process.listenerCount("SIGTERM")).toBe(before + 1);
+		await b.stop();
+		expect(process.listenerCount("SIGTERM")).toBe(before);
+		b.stopOnSignals();
+		expect(process.listenerCount("SIGTERM")).toBe(before);
+	});
+
+	/** Runs fixtures/signals.ts, sends SIGTERM once it is ready, and collects its output. */
+	async function signalRuntimes(mode = "") {
+		const child = Bun.spawn(
+			[process.execPath, fixture("signals.ts"), external.config, mode],
+			{ stdout: "pipe", stderr: "ignore" },
+		);
+		const reader = child.stdout.getReader();
+		const decoder = new TextDecoder();
+		let output = "";
+		let signalled = false;
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			output += decoder.decode(value, { stream: true });
+			if (!signalled && output.includes("ready\n")) {
+				signalled = true;
+				child.kill("SIGTERM");
+			}
+		}
+		return {
+			code: await child.exited,
+			lines: output.split("\n").filter(Boolean),
+		};
+	}
+
+	test("a signal stops every running runtime before exiting", async () => {
+		const { code, lines } = await signalRuntimes();
+		expect(code).toBe(0);
+		expect(lines).toEqual(["stopped 0", "ready", "stopped 1", "stopped 2"]);
+	});
+
+	test("a signal exits 1 when any runtime fails to stop", async () => {
+		const { code, lines } = await signalRuntimes("fail");
+		expect(code).toBe(1);
+		expect(lines).toContain("stopped 1");
+		expect(lines).toContain("stopped 2");
+	});
 });

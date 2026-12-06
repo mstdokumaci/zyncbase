@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
+import { decodeJwt, eventually, freePort } from "@zyncbase/testing";
 import * as Y from "yjs";
-import { decodeJwt, eventually, freePort } from "../shared/test-helpers";
 import { cursorFromPresence, cursorToPresence } from "./editor/cursor-presence";
 import { assembleChanges } from "./history-data";
 import { createAppClient } from "./schema-types";
