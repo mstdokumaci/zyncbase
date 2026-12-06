@@ -14,6 +14,8 @@ const PLACEHOLDERS = /\$\{([^}]*)\}/g;
 const HAS_PLACEHOLDER = /\$\{[^}]*\}/;
 /** Server log lines a failed quiet start reports. */
 const LOG_TAIL_LINES = 20;
+/** How long a failed quiet start waits for the rest of the server's log. */
+const LOG_DRAIN_MS = 1_000;
 
 function env(name) {
 	const value = process.env[name]?.trim();
@@ -564,7 +566,15 @@ function readLog(child, quiet) {
 async function startupError(error, log, quiet, spawnError) {
 	// A binary that never started has no log, and its pipe may never close.
 	if (!quiet || !log || spawnError) return error;
-	await log.closed;
+	// A descendant can hold stderr open after the server exits; report what arrived.
+	let timer;
+	await Promise.race([
+		log.closed,
+		new Promise((resolveDeadline) => {
+			timer = setTimeout(resolveDeadline, LOG_DRAIN_MS);
+		}),
+	]);
+	clearTimeout(timer);
 	if (log.recent.length === 0) return error;
 	return new Error(`${error.message}. Server log:\n${log.recent.join("\n")}`, {
 		cause: error,
@@ -576,11 +586,14 @@ async function waitForBoundPort(log, exited, getSpawnError, timeoutMs) {
 	try {
 		return await Promise.race([
 			log.port,
-			// A binary that fails to spawn may never close its pipe.
-			exited.then(() => {
-				const spawnError = getSpawnError();
-				if (spawnError) throw spawnError;
-				return log.port;
+			// Not the pipe: a failed spawn or a descendant can keep it open.
+			exited.then((code) => {
+				throw (
+					getSpawnError() ??
+					new Error(
+						`ZyncBase exited with code ${code} before it reported its port`,
+					)
+				);
 			}),
 			new Promise((_, reject) => {
 				timer = setTimeout(

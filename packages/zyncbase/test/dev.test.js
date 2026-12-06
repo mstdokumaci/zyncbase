@@ -71,6 +71,7 @@ afterEach(() => {
 		"ZYNCBASE_QUIET",
 		"ZYNCBASE_SERVER_BIN",
 		"FAKE_SERVER_FAIL",
+		"FAKE_SERVER_HOLD_STDERR",
 	]) {
 		delete process.env[name];
 	}
@@ -425,6 +426,24 @@ describe("test runtime", () => {
 				}),
 			).rejects.toThrow(`Server log:\n${logged}`);
 		}
+	});
+
+	test("a descendant holding stderr open does not stall a failed start", async () => {
+		const message = "authorization.json: missing namespaces";
+		process.env.FAKE_SERVER_FAIL = message;
+		process.env.FAKE_SERVER_HOLD_STDERR = "5";
+		const { path } = writeConfig(secrets);
+		const started = Date.now();
+		await expect(
+			startZyncBase({
+				...spawned,
+				config: path,
+				overrides: { databasePort: 0 },
+			}),
+		).rejects.toThrow(
+			`Server log:\n${JSON.stringify({ level: "error", msg: message })}`,
+		);
+		expect(Date.now() - started).toBeLessThan(4_000);
 	});
 
 	test("a missing binary fails without waiting for a log", async () => {
