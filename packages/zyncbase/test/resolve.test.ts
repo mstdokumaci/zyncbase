@@ -6,7 +6,7 @@ import {
 	glibcLoaderPaths,
 	muslLoaderPath,
 	resolveAsset,
-} from "../lib/resolve.js";
+} from "../src/resolve";
 
 test("maps supported platforms to release suffixes", () => {
 	expect(resolveAsset("darwin", "arm64")).toBe("macos-aarch64");

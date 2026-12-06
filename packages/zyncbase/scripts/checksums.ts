@@ -1,14 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
+import { assetFileName } from "../src/resolve";
 
 const dir = resolve(process.argv[2] ?? ".");
-const out = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"..",
-	"checksums.json",
-);
+const out = join(import.meta.dir, "..", "checksums.json");
 const suffixes = [
 	"macos-aarch64",
 	"macos-x86_64",
@@ -16,13 +12,10 @@ const suffixes = [
 	"linux-x86_64",
 ];
 
-const checksums = {};
+const checksums: Record<string, string> = {};
 for (const suffix of suffixes) {
-	const name = suffix.startsWith("macos")
-		? `zyncbase-${suffix}.zip`
-		: `zyncbase-${suffix}.tar.gz`;
 	checksums[suffix] = createHash("sha256")
-		.update(readFileSync(join(dir, name)))
+		.update(readFileSync(join(dir, assetFileName(suffix))))
 		.digest("hex");
 }
 

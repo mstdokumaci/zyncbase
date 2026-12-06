@@ -19,13 +19,14 @@ import {
 	muslLoaderPath,
 	RELEASES_URL,
 	resolveAsset,
-} from "./resolve.js";
+} from "./resolve";
 
-function readJson(url) {
+// Read at run time, not imported: the release writes checksums.json after the build.
+function readJson<T>(url: URL): T {
 	return JSON.parse(readFileSync(url, "utf8"));
 }
 
-async function download(url) {
+async function download(url: string): Promise<Buffer> {
 	const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
 	if (!res.ok) {
 		throw new Error(`download failed: HTTP ${res.status} for ${url}`);
@@ -33,7 +34,7 @@ async function download(url) {
 	return Buffer.from(await res.arrayBuffer());
 }
 
-function extract(archivePath, dir) {
+function extract(archivePath: string, dir: string): void {
 	if (archivePath.endsWith(".zip")) {
 		execFileSync("unzip", ["-q", "-o", archivePath, "-d", dir]);
 	} else {
@@ -41,7 +42,11 @@ function extract(archivePath, dir) {
 	}
 }
 
-async function install(suffix, version, base) {
+async function install(
+	suffix: string,
+	version: string,
+	base: string,
+): Promise<string> {
 	const binary = join(
 		cacheRoot(process.platform, process.env),
 		`v${version}`,
@@ -49,9 +54,9 @@ async function install(suffix, version, base) {
 		"zyncbase",
 	);
 	if (existsSync(binary)) return binary;
-	const expected = readJson(new URL("../checksums.json", import.meta.url))[
-		suffix
-	];
+	const expected = readJson<Partial<Record<string, string>>>(
+		new URL("../checksums.json", import.meta.url),
+	)[suffix];
 	if (!expected) {
 		throw new Error(`zyncbase@${version} has no checksum for ${suffix}`);
 	}
@@ -83,8 +88,10 @@ async function install(suffix, version, base) {
  * The release binary for this package's version: from the cache, or
  * downloaded and checked against `checksums.json` on first use.
  */
-export async function releaseBinary() {
-	const version = readJson(new URL("../package.json", import.meta.url)).version;
+export async function releaseBinary(): Promise<string> {
+	const { version } = readJson<{ version: string }>(
+		new URL("../package.json", import.meta.url),
+	);
 	const suffix = resolveAsset(process.platform, process.arch);
 	if (!suffix) {
 		throw new Error(
@@ -108,7 +115,7 @@ export async function releaseBinary() {
 		return await install(suffix, version, base);
 	} catch (error) {
 		throw new Error(
-			`install failed: ${error.message}; download it manually from ${RELEASES_URL}/v${version}`,
+			`install failed: ${(error as Error).message}; download it manually from ${RELEASES_URL}/v${version}`,
 		);
 	}
 }
