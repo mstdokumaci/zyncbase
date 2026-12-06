@@ -15,5 +15,5 @@
 			}
 		}
 	},
-	"authorization": "./authorization.json"
+	"authorization": "./auth-allow-all.json"
 }

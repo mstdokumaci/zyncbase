@@ -7,7 +7,6 @@ import {
 	type ZyncBaseClient,
 } from "@zyncbase/client";
 import { startZyncBase, type ZyncBaseDevOverrides } from "zyncbase/dev";
-import { eventually } from "./wait.js";
 
 export interface TestRuntimeOptions {
 	/** Path to `zyncbase-config.json`. Relative paths inside it resolve against its directory. */
@@ -52,21 +51,13 @@ export interface TestRuntime {
 		options: TestConnectOptions,
 	): Promise<ZyncBaseClient<S, A, P>>;
 
-	/** A namespace unique to this call, such as `room:019...`. */
+	/** A namespace unique to this call: `room:<uuid>` for prefix `room`. */
 	uniqueNamespace(prefix: string): string;
-	waitFor<T>(
-		label: string,
-		check: () => T | Promise<T>,
-		timeoutMs?: number,
-	): Promise<T>;
 	onStop(callback: () => void | Promise<void>): void;
 	/** Disconnects tracked clients, then stops the server. Idempotent. */
 	stop(): Promise<void>;
 	[Symbol.asyncDispose](): Promise<void>;
 }
-
-// One runtime owns signals per process; later runtimes skip the handler.
-let signalsClaimed = false;
 
 export async function createTestRuntime(
 	options: TestRuntimeOptions,
@@ -78,7 +69,7 @@ export async function createTestRuntime(
 		overrides: options.overrides,
 	});
 
-	const clients: ZyncBaseClient<any, any, any>[] = [];
+	const clients = new Set<Pick<ZyncBaseClient, "disconnect">>();
 	let stopping: Promise<void> | undefined;
 
 	const stop = (): Promise<void> => {
@@ -89,10 +80,7 @@ export async function createTestRuntime(
 		return stopping;
 	};
 
-	if (!signalsClaimed) {
-		signalsClaimed = true;
-		inner.stopOnSignals();
-	}
+	inner.stopOnSignals();
 
 	return {
 		get url() {
@@ -125,19 +113,17 @@ export async function createTestRuntime(
 				auth,
 				...rest,
 			});
-			clients.push(client);
+			clients.add(client);
 			try {
 				await client.connect();
 				return client;
 			} catch (error) {
 				client.disconnect();
-				const index = clients.indexOf(client);
-				if (index !== -1) clients.splice(index, 1);
+				clients.delete(client);
 				throw error;
 			}
 		},
 		uniqueNamespace: (prefix) => `${prefix}:${crypto.randomUUID()}`,
-		waitFor: (label, check, timeoutMs) => eventually(label, check, timeoutMs),
 		onStop: (callback) => inner.onStop(callback),
 		stop,
 		[Symbol.asyncDispose]: stop,

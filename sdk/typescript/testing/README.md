@@ -51,7 +51,6 @@ explicit resource management.
 | `rt.serviceAuth({ sub, claims?, ttlSeconds? })` | Mint service auth (`sub` starts with `service:`) |
 | `rt.anonymousAuth()` | Anonymous auth when the config enables it |
 | `rt.uniqueNamespace(prefix)` | `prefix:<uuid>` for isolated namespaces |
-| `rt.waitFor(label, check, timeout?)` | Bound `eventually` |
 | `rt.stop()` | Disconnect clients, then stop the server (idempotent) |
 | `subscribeRows(client, collection, query?)` | Live-query handle with `rows`, `next()`, `unsubscribe()` |
 | `nextPresence(client, predicate?, options?)` | Resolve on the next matching presence snapshot |
@@ -150,8 +149,8 @@ const client = await rt.connect({ auth: rt.anonymousAuth() });
 ## Notes
 
 - Prefer one runtime per test file; each runtime owns its port and data
-  directory. Multiple runtimes in one process are supported, but only the
-  first claims the signal handlers.
+  directory. Any number of runtimes can share a process: on SIGINT or SIGTERM
+  every running one is stopped before the process exits.
 - The server binary is resolved like `zyncbase dev`: `ZYNCBASE_SERVER_BIN`,
   `ZYNCBASE_BINARY`, `zig-out/bin/zyncbase`, then the release download. Set
   `ZYNCBASE_SERVER_BIN` in CI or offline environments.

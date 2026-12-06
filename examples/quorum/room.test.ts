@@ -6,7 +6,7 @@ import {
 	setDefaultTimeout,
 	test,
 } from "bun:test";
-import { freePort } from "../shared/test-helpers";
+import { freePort } from "@zyncbase/testing";
 import { type AppClient, createAppClient } from "./schema-types";
 import { startQuorumServer } from "./server";
 import { generateRoomCode, roomNamespace } from "./shared";

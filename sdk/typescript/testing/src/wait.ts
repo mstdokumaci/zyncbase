@@ -48,8 +48,10 @@ export interface RowsHandle<Row> {
 export async function subscribeRows<
 	S extends object,
 	C extends CollectionsOf<S>,
+	A,
+	P,
 >(
-	client: ZyncBaseClient<S, any, any>,
+	client: ZyncBaseClient<S, A, P>,
 	collection: C,
 	options: QueryOptionsFor<S, C> = {} as QueryOptionsFor<S, C>,
 	wait: WaitOptions = {},
@@ -97,13 +99,12 @@ export async function subscribeRows<
 		get rows() {
 			return rows;
 		},
-		next(predicate = () => true, nextOptions: WaitOptions = {}) {
+		// async: a closed handle or a throwing predicate rejects instead of throwing.
+		async next(predicate = () => true, nextOptions: WaitOptions = {}) {
 			if (closed) {
-				return Promise.reject(
-					new Error(`subscribeRows("${collection}"): unsubscribed`),
-				);
+				throw new Error(`subscribeRows("${collection}"): unsubscribed`);
 			}
-			if (predicate(rows)) return Promise.resolve(rows);
+			if (predicate(rows)) return rows;
 			const timeout = nextOptions.timeoutMs ?? defaultTimeout;
 			return new Promise<readonly Row[]>((resolve, reject) => {
 				const waiter: Waiter = {
@@ -186,7 +187,7 @@ export async function nextPresence<S extends object, A, P>(
 
 /** Resolves with the args of the next lifecycle event. */
 export function once<E extends LifecycleEvent>(
-	client: ZyncBaseClient<any, any, any>,
+	client: Pick<ZyncBaseClient, "on" | "off">,
 	event: E,
 	options: WaitOptions = {},
 ): Promise<Parameters<ClientEvents[E]>> {

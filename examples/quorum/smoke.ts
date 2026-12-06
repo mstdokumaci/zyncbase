@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { freePort } from "../shared/test-helpers";
+import { freePort } from "@zyncbase/testing";
 import { createAppClient } from "./schema-types";
 import { startQuorumServer } from "./server";
 import { generateRoomCode, roomNamespace } from "./shared";
