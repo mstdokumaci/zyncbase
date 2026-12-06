@@ -1,6 +1,6 @@
 {
 	"name": "zyncbase",
-	"version": "0.4.1",
+	"version": "0.4.2",
 	"description": "ZyncBase server launcher: downloads the matching native binary on first run.",
 	"license": "SEE LICENSE IN LICENSE",
 	"type": "module",
