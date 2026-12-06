@@ -14,6 +14,9 @@ const POLL_INTERVAL_MS = 50;
 const sleep = (ms: number): Promise<void> =>
 	new Promise((resolve) => setTimeout(resolve, ms));
 
+const toError = (error: unknown): Error =>
+	error instanceof Error ? error : new Error(String(error));
+
 export interface WaitOptions {
 	timeoutMs?: number;
 }
@@ -25,10 +28,19 @@ export async function eventually<T>(
 	timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<T> {
 	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const value = await check();
-		if (value) return value;
-		await sleep(POLL_INTERVAL_MS);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	// Settles at the deadline, so a check that never settles cannot outlive it.
+	const expired = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => resolve(undefined), timeoutMs);
+	});
+	try {
+		while (Date.now() < deadline) {
+			const value = await Promise.race([check(), expired]);
+			if (value) return value;
+			await sleep(POLL_INTERVAL_MS);
+		}
+	} finally {
+		clearTimeout(timer);
 	}
 	throw new Error(`Timed out: ${label}`);
 }
@@ -77,9 +89,7 @@ export async function subscribeRows<
 			} catch (error) {
 				clearTimeout(waiter.timer);
 				waiters.delete(waiter);
-				waiter.reject(
-					error instanceof Error ? error : new Error(String(error)),
-				);
+				waiter.reject(toError(error));
 				continue;
 			}
 			if (!matches) continue;
@@ -137,15 +147,18 @@ export async function subscribeRows<
 	};
 }
 
-/** Resolves with the next presence snapshot matching `predicate`. */
-export async function nextPresence<S extends object, A, P>(
+/**
+ * Resolves with the next server presence snapshot matching `predicate` (or
+ * the current one). Only subscription snapshots count: the local cache is
+ * empty until the server answers, so it is never checked.
+ */
+export function nextPresence<S extends object, A, P>(
 	client: ZyncBaseClient<S, A, P>,
 	predicate: (users: PresenceEntry<P>[]) => boolean = () => true,
 	options: WaitOptions = {},
 ): Promise<PresenceEntry<P>[]> {
 	const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-	let users = client.presence.getAll();
-	if (predicate(users)) return users;
+	let users: PresenceEntry<P>[] = [];
 
 	return new Promise<PresenceEntry<P>[]>((resolve, reject) => {
 		let unsubscribe: (() => Promise<void>) | undefined;
@@ -171,16 +184,20 @@ export async function nextPresence<S extends object, A, P>(
 
 		void client.presence
 			.subscribe((next) => {
+				if (settled) return;
 				users = next;
-				if (!settled && predicate(users)) finish();
+				try {
+					if (predicate(users)) finish();
+				} catch (error) {
+					finish(toError(error));
+				}
 			})
 			.then(
 				(stop) => {
 					unsubscribe = stop;
 					if (settled) void stop().catch(() => {});
 				},
-				(error: unknown) =>
-					finish(error instanceof Error ? error : new Error(String(error))),
+				(error: unknown) => finish(toError(error)),
 			);
 	});
 }

@@ -102,6 +102,24 @@ test("connect is cleaned up on stop", async () => {
 	expect(existsSync(dataDir)).toBe(false);
 });
 
+test("connect rejects once stop has disconnected the clients", async () => {
+	const rt = await runtime();
+	let late: Promise<unknown> | undefined;
+	// Callbacks run newest first, so this one runs before the client cleanup.
+	rt.onStop(() => {
+		late = rt.connect({ auth: rt.anonymousAuth() }).then(
+			(client) => client.status,
+			(error: Error) => error.message,
+		);
+	});
+	await rt.stop();
+	// Created during shutdown, so stop() ended it before resolving.
+	expect(await late).not.toBe("connected");
+	await expect(rt.connect({ auth: rt.anonymousAuth() })).rejects.toThrow(
+		"connect() after stop()",
+	);
+});
+
 test("stop is idempotent", async () => {
 	const rt = await runtime();
 	let firstDone = false;
@@ -181,6 +199,34 @@ test("nextPresence waits for another user", async () => {
 		{ timeoutMs: 5_000 },
 	);
 	expect(users.some((entry) => entry.data.status === "online")).toBe(true);
+});
+
+test("nextPresence waits for the server, not the empty local cache", async () => {
+	const carol = await shared.connect({
+		auth: shared.userAuth({ sub: "u:carol" }),
+	});
+	const dave = await shared.connect({
+		auth: shared.userAuth({ sub: "u:dave" }),
+	});
+	await carol.presence.set({ status: "here" });
+	// Dave has no presence subscription yet, so his local cache is empty.
+	const users = await nextPresence(dave);
+	expect(users.some((entry) => entry.data.status === "here")).toBe(true);
+});
+
+test("nextPresence rejects when the predicate throws", async () => {
+	const erin = await shared.connect({
+		auth: shared.userAuth({ sub: "u:erin" }),
+	});
+	await expect(
+		nextPresence(
+			erin,
+			() => {
+				throw new Error("bad predicate");
+			},
+			{ timeoutMs: 5_000 },
+		),
+	).rejects.toThrow("bad predicate");
 });
 
 test("dropSockets disconnects and the client reconnects", async () => {

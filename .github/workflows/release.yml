@@ -167,7 +167,7 @@ jobs:
         run: bun run test:sdk
 
       - name: Build SDK and launcher
-        run: bun run build:sdk && bun run --filter zyncbase build
+        run: bun run build:sdk
 
       - name: Download release artifacts
         uses: actions/download-artifact@v4

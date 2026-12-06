@@ -33,10 +33,14 @@ export async function waitForHttp(
 	const interval = options.intervalMs ?? 100;
 	while (Date.now() < deadline) {
 		try {
-			const response = await fetch(url);
+			// Bounded by the deadline: a server that accepts but never answers
+			// must not hold the wait past timeoutMs.
+			const response = await fetch(url, {
+				signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+			});
 			if (response.ok) return;
 		} catch {
-			// The server is not accepting connections yet.
+			// Not accepting connections yet, or the request hit the deadline.
 		}
 		await sleep(interval);
 	}

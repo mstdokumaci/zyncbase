@@ -11,13 +11,7 @@
 		"declarationDir": "dist",
 		"outDir": "dist",
 		"rootDir": "src",
-		"skipLibCheck": true,
-		"baseUrl": "../..",
-		"paths": {
-			"@zyncbase/client": ["sdk/typescript/client/src/index.ts"],
-			"@zyncbase/backend": ["sdk/typescript/backend/src/index.ts"],
-			"zyncbase/dev": ["packages/zyncbase/src/dev.ts"]
-		}
+		"skipLibCheck": true
 	},
 	"include": ["src/**/*"],
 	"exclude": ["dist", "src/**/*.test.ts"]

@@ -11,3 +11,9 @@ test("eventually resolves and times out", async () => {
 		"Timed out: never",
 	);
 });
+
+test("eventually times out a check that never settles", async () => {
+	await expect(
+		eventually("hung", () => new Promise<boolean>(() => {}), 100),
+	).rejects.toThrow("Timed out: hung");
+});

@@ -54,7 +54,10 @@ export interface TestRuntime {
 	/** A namespace unique to this call: `room:<uuid>` for prefix `room`. */
 	uniqueNamespace(prefix: string): string;
 	onStop(callback: () => void | Promise<void>): void;
-	/** Disconnects tracked clients, then stops the server. Idempotent. */
+	/**
+	 * Runs `onStop` callbacks, disconnects tracked clients, then stops the
+	 * server. Idempotent; `connect()` rejects once the clients are disconnected.
+	 */
 	stop(): Promise<void>;
 	[Symbol.asyncDispose](): Promise<void>;
 }
@@ -70,16 +73,13 @@ export async function createTestRuntime(
 	});
 
 	const clients = new Set<Pick<ZyncBaseClient, "disconnect">>();
-	let stopping: Promise<void> | undefined;
-
-	const stop = (): Promise<void> => {
-		stopping ??= (async () => {
-			for (const client of [...clients].reverse()) client.disconnect();
-			await inner.stop();
-		})();
-		return stopping;
-	};
-
+	let closed = false;
+	// Registered first, so it runs after the caller's onStop callbacks and right
+	// before the database stops, on stop() and on a signal alike.
+	inner.onStop(() => {
+		closed = true;
+		for (const client of [...clients].reverse()) client.disconnect();
+	});
 	inner.stopOnSignals();
 
 	return {
@@ -107,6 +107,8 @@ export async function createTestRuntime(
 		async connect<S extends object = SchemaLike, A = never, P = never>(
 			connectOptions: TestConnectOptions,
 		): Promise<ZyncBaseClient<S, A, P>> {
+			// A client created after the disconnect step would outlive stop().
+			if (closed) throw new Error("createTestRuntime: connect() after stop()");
 			const { auth, ...rest } = connectOptions;
 			const client = createClient<S, A, P>({
 				url: inner.databaseUrl,
@@ -125,7 +127,7 @@ export async function createTestRuntime(
 		},
 		uniqueNamespace: (prefix) => `${prefix}:${crypto.randomUUID()}`,
 		onStop: (callback) => inner.onStop(callback),
-		stop,
-		[Symbol.asyncDispose]: stop,
+		stop: () => inner.stop(),
+		[Symbol.asyncDispose]: () => inner.stop(),
 	};
 }

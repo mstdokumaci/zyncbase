@@ -46,7 +46,7 @@ Important: Project is still in early development stage. Give no consideration to
 ## Building
 - **Debug Build:** `zig build`
 - **Release Build:** `zig build -Doptimize=ReleaseFast`
-- **Build TypeScript SDKs:** `bun run build:sdk` (every `@zyncbase/*` package, in dependency order)
+- **Build TypeScript SDKs:** `bun run build:sdk` (the `zyncbase` launcher and every `@zyncbase/*` package, in dependency order)
 - **Build Launcher:** `bun run --filter zyncbase build` (the Node build and `zyncbase/dev` types; Bun runs `packages/zyncbase/src` directly)
 
 ## Testing

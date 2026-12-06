@@ -51,9 +51,9 @@ explicit resource management.
 | `rt.serviceAuth({ sub, claims?, ttlSeconds? })` | Mint service auth (`sub` starts with `service:`) |
 | `rt.anonymousAuth()` | Anonymous auth when the config enables it |
 | `rt.uniqueNamespace(prefix)` | `prefix:<uuid>` for isolated namespaces |
-| `rt.stop()` | Disconnect clients, then stop the server (idempotent) |
+| `rt.stop()` | Run `onStop` callbacks, disconnect clients, then stop the server (idempotent) |
 | `subscribeRows(client, collection, query?)` | Live-query handle with `rows`, `next()`, `unsubscribe()` |
-| `nextPresence(client, predicate?, options?)` | Resolve on the next matching presence snapshot |
+| `nextPresence(client, predicate?, options?)` | Resolve on the current or next matching presence snapshot from the server |
 | `once(client, event, options?)` | Resolve with a lifecycle event's args |
 | `eventually(label, check, timeout?)` | Poll until truthy |
 | `freePort()` | Reserve a free localhost port for an app listener |
@@ -61,8 +61,10 @@ explicit resource management.
 | `recordWebSockets()` / `dropSockets(recorder)` | Capture and close a client's transport |
 | `decodeJwt(token)` | Read a token payload (diagnostics only) |
 
-Waits default to 10 seconds and can be overridden per call with
-`{ timeoutMs }`.
+`subscribeRows`, `rows.next`, `nextPresence`, and `once` default to 10 seconds
+and take `{ timeoutMs }`. `eventually` also defaults to 10 seconds but takes
+the timeout as a number, `eventually(label, check, 5_000)`. `waitForHttp`
+defaults to 30 seconds and takes `{ timeoutMs, intervalMs }`.
 
 ## Recipes
 

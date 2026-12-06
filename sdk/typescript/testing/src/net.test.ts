@@ -4,11 +4,27 @@ import {
 	dropSockets,
 	freePort,
 	recordWebSockets,
+	waitForHttp,
 } from "../src/index.js";
 
 test("freePort returns a usable port", async () => {
 	const port = await freePort();
 	expect(port).toBeGreaterThan(0);
+});
+
+test("waitForHttp gives up on a server that never answers", async () => {
+	const server = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch: () => new Promise<Response>(() => {}),
+	});
+	try {
+		await expect(
+			waitForHttp(server.url.href, { timeoutMs: 200, label: "stalled" }),
+		).rejects.toThrow("Timed out waiting for stalled");
+	} finally {
+		server.stop(true);
+	}
 });
 
 test("recordWebSockets records and restores the constructor", () => {
