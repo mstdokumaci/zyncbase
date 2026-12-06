@@ -4,11 +4,21 @@ The `zyncbase` npm package installs and runs the server binary, and runs a local
 
 | File | Role |
 | --- | --- |
-| `packages/zyncbase/bin/zyncbase.js` | Command entry: runs the binary with signal forwarding, `zyncbase dev` dispatch. |
-| `packages/zyncbase/lib/binary.js` | The release binary: cache lookup, download, and checksum check. |
-| `packages/zyncbase/lib/resolve.js` | Platform to release-asset mapping and the cache directory. |
-| `packages/zyncbase/lib/dev.js` | `zyncbase dev` (`runDevCli`) and `startZyncBase`. |
-| `packages/zyncbase/lib/dev.d.ts` | Public types for `zyncbase/dev`. |
+| `packages/zyncbase/bin/zyncbase.js` | Command shim: picks the runtime (below) and loads `cli`. |
+| `packages/zyncbase/src/cli.ts` | Command entry: runs the binary with signal forwarding, `zyncbase dev` dispatch. |
+| `packages/zyncbase/src/binary.ts` | The release binary: cache lookup, download, and checksum check. |
+| `packages/zyncbase/src/resolve.ts` | Platform to release-asset mapping and the cache directory. |
+| `packages/zyncbase/src/dev.ts` | `zyncbase dev` (`runDevCli`), `startZyncBase`, and the public types of `zyncbase/dev`. |
+
+## Runtimes
+
+Bun is the primary runtime; Node 22+ is supported for apps that prefer it.
+
+- Bun runs the TypeScript in `src/`: `zyncbase/dev` resolves through the `bun` export condition, and the command shim imports `src/cli.ts`.
+- Node runs `dist/`, built by `bun run --filter zyncbase build` (`bun build --target node` plus `tsc` declarations). Node refuses to strip types under `node_modules`, so it never loads `src/`.
+- `bin/zyncbase.js` is a shell and JavaScript file at once. The shell line runs it again with `bun` when that is on `PATH`, otherwise `node`; the JavaScript then imports the matching entry. `bunx` and `npx` both start it through the shell.
+- `src/` uses only Node APIs (the package type-checks against `@types/node`, not Bun's types), so the same source runs on both. The launcher tests run under Bun only.
+- `types` points at the built `dist/dev.d.ts`, so a consumer's compiler never type-checks the source under its own settings.
 
 ## Binary Resolution
 

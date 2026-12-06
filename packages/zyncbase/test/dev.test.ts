@@ -20,7 +20,7 @@ import {
 import { networkInterfaces, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runDevCli, startZyncBase } from "../lib/dev.js";
+import { runDevCli, startZyncBase, type ZyncBaseRuntime } from "../src/dev";
 
 // Each test spawns a fake server and commands; process startup can be slow.
 setDefaultTimeout(30_000);
@@ -31,7 +31,7 @@ const root = mkdtempSync(join(tmpdir(), "zyncbase-dev-test-"));
 const serverBin = join(root, "fake-zyncbase");
 writeFileSync(
 	serverBin,
-	`#!/bin/sh\nexec "${process.execPath}" "${fixture("fake-server.js")}" "$@"\n`,
+	`#!/bin/sh\nexec "${process.execPath}" "${fixture("fake-server.ts")}" "$@"\n`,
 );
 chmodSync(serverBin, 0o755);
 
@@ -264,8 +264,8 @@ describe("dev overrides", () => {
 			logging: { level: "warn", format: "text" },
 		});
 		const printed = spyOn(console, "error").mockImplementation(() => {});
-		let output;
-		let runtime;
+		let output = "";
+		let runtime: ZyncBaseRuntime;
 		try {
 			runtime = await startZyncBase({
 				...spawned,
@@ -524,7 +524,7 @@ describe("zyncbase dev --run", () => {
 		}
 	}
 	const command = (...args) =>
-		[process.execPath, fixture("record-env.js"), ...args]
+		[process.execPath, fixture("record-env.ts"), ...args]
 			.map((arg) => JSON.stringify(arg))
 			.join(" ");
 
@@ -573,7 +573,7 @@ describe("zyncbase dev --run", () => {
 	test("a stop reaches what a command left running after it exited", async () => {
 		const { dir, path } = writeConfig(secrets);
 		const out = join(dir, "orphan.json");
-		const orphan = [process.execPath, fixture("orphan.js"), out]
+		const orphan = [process.execPath, fixture("orphan.ts"), out]
 			.map((arg) => JSON.stringify(arg))
 			.join(" ");
 		const code = await runCli([

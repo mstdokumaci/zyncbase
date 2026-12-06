@@ -9,17 +9,20 @@
 	},
 	"files": [
 		"bin",
-		"lib",
+		"src",
+		"dist",
 		"checksums.json"
 	],
 	"exports": {
 		"./dev": {
-			"types": "./lib/dev.d.ts",
-			"import": "./lib/dev.js"
+			"types": "./dist/dev.d.ts",
+			"bun": "./src/dev.ts",
+			"import": "./dist/dev.js"
 		}
 	},
 	"engines": {
-		"node": ">=20"
+		"bun": ">=1.3.13",
+		"node": ">=22"
 	},
 	"keywords": [
 		"zyncbase",
@@ -37,6 +40,11 @@
 		"access": "public"
 	},
 	"scripts": {
+		"build": "rm -rf dist && bun build --root src src/cli.ts src/dev.ts --outdir dist --format esm --target node && tsc --emitDeclarationOnly --outDir dist",
 		"test": "bun test"
+	},
+	"devDependencies": {
+		"@types/node": "25.5.2",
+		"typescript": "^5.0.0"
 	}
 }

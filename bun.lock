@@ -40,6 +40,10 @@
       "bin": {
         "zyncbase": "bin/zyncbase.js",
       },
+      "devDependencies": {
+        "@types/node": "25.5.2",
+        "typescript": "^5.0.0",
+      },
     },
     "sdk/typescript/backend": {
       "name": "@zyncbase/backend",

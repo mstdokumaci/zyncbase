@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -6,7 +6,138 @@ import { connect } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { releaseBinary } from "./binary.js";
+import type { Readable } from "node:stream";
+import { releaseBinary } from "./binary";
+
+export interface TlsFiles {
+	certFile: string;
+	keyFile: string;
+}
+
+/**
+ * The only changes `startZyncBase` makes to the config file. It also sets
+ * `security.allowLocalhost: true`, appends the app origins to
+ * `security.allowedOrigins`, and generates unset `${ZYNCBASE_*}` secrets.
+ * Every override is printed at startup unless `quiet`.
+ */
+export interface ZyncBaseDevOverrides {
+	/** Data directory, relative to the working directory. Defaults to `ZYNCBASE_DATA_DIR`. */
+	dataDir?: string;
+	/** Use a new temporary data directory and delete it on `stop()`. */
+	ephemeral?: boolean;
+	/** Remove the data directory before starting. */
+	reset?: boolean;
+	/**
+	 * `server.port`; defaults to `ZYNCBASE_PORT`. `0` lets the server pick a
+	 * free port; `runtime.databasePort` reports it. With `0`, a `warn` or
+	 * `error` log level is raised to `info`, whose log line reports the port.
+	 */
+	databasePort?: number;
+	/**
+	 * Bind address for ZyncBase and the app; defaults to `HOST`. A wildcard or
+	 * LAN address adds the matching LAN origins.
+	 */
+	host?: string;
+}
+
+export interface ZyncBaseRuntimeOptions {
+	/**
+	 * Path to `zyncbase-config.json`. Relative paths inside it resolve against
+	 * its directory, as the server resolves them.
+	 */
+	config: string;
+	overrides?: ZyncBaseDevOverrides;
+	/** Application listener. ZyncBase does not start it. */
+	port?: number;
+	/**
+	 * Browser origins of the application listener, also allowed by the
+	 * server; defaults to `ORIGINS`.
+	 */
+	origins?: string[];
+	/** Connect to an already running server instead of spawning one. */
+	databaseUrl?: string;
+	/**
+	 * `false` ignores `PORT`, `HOST`, `ORIGINS` and `ZYNCBASE_*` from the
+	 * shell, so a test does not pick up the developer's environment. Other
+	 * `${NAME}` placeholders in the config still resolve from the shell. The
+	 * binary variables (`ZYNCBASE_SERVER_BIN`, `ZYNCBASE_BINARY`,
+	 * `ZYNCBASE_RELEASE_BASE_URL`, `ZYNCBASE_CACHE_DIR`) still apply.
+	 */
+	env?: boolean;
+	/**
+	 * Server executable. Defaults to `ZYNCBASE_SERVER_BIN` or
+	 * `ZYNCBASE_BINARY`, then `zig-out/bin/zyncbase` in the working directory,
+	 * then the release binary for this package version, downloaded on first use.
+	 */
+	serverBin?: string;
+	/**
+	 * Silences the server log and the override report. A server that fails to
+	 * start still reports its last log lines in the thrown error.
+	 */
+	quiet?: boolean;
+	/**
+	 * A throwaway runtime for tests. Fills in, unless set: `env: false`,
+	 * `quiet: true`, `overrides.databasePort: 0`, and `overrides.ephemeral:
+	 * true` when there is no `overrides.dataDir`. Rejects `databaseUrl`.
+	 */
+	test?: boolean;
+}
+
+export interface ZyncBaseRuntime {
+	readonly host: string;
+	readonly port: number;
+	readonly origins: readonly string[];
+	readonly dataDir: string;
+	readonly databaseHost: string;
+	readonly databasePort: number;
+	readonly databaseUrl: string;
+	/**
+	 * `authentication.jwt.secret` with placeholders resolved; signs tokens for
+	 * `mintToken`. Reading it throws when the config has none or its
+	 * placeholder is unset in this process.
+	 */
+	readonly jwtSecret: string;
+	/**
+	 * `authentication.service.secret`, for `mintServiceToken`/`serviceAuth`.
+	 * Throws on read like `jwtSecret`.
+	 */
+	readonly serviceSecret: string;
+	/** The config's `server.tls`, resolved; an app listener can reuse it. */
+	readonly tls: TlsFiles | undefined;
+	/** Whether the runtime is quiet; an app can follow it for its own logs. */
+	readonly quiet: boolean;
+	/**
+	 * The config ZyncBase started with: the file plus the dev overrides, with
+	 * absolute paths and other placeholders unresolved. External runtimes
+	 * return the file as read.
+	 */
+	readonly config: Readonly<Record<string, unknown>>;
+	readonly external: boolean;
+	/** Resolves when the spawned server exits. Never resolves for external URLs. */
+	readonly exited: Promise<number>;
+	/**
+	 * Runs `callback` during `stop()`, before the database stops. Callbacks run
+	 * newest first, so register resources in the order you create them.
+	 */
+	onStop(callback: () => void | Promise<void>): void;
+	/**
+	 * Runs the `onStop` callbacks, then stops the database. Every call returns
+	 * the same shutdown, so a second call waits for the first.
+	 */
+	stop(): Promise<void>;
+	/**
+	 * On SIGINT or SIGTERM, `stop()` and exit with 0, or 1 if stopping failed.
+	 * Call it on one runtime per process; runtimes do not coordinate their exit.
+	 */
+	stopOnSignals(): void;
+}
+
+type JsonObject = Record<string, unknown>;
+/** Reads a variable; `undefined` when it is unset. */
+type Lookup = (name: string) => string | undefined;
+type ConfigFile = Awaited<ReturnType<typeof readConfigFile>>;
+type RuntimeSettings = ReturnType<typeof resolveRuntimeSettings>;
+type ServerLog = ReturnType<typeof readLog>;
 
 /** `authentication.<section>.secret` fields that get generated values. */
 const SECRET_SECTIONS = ["jwt", "ticket", "service"];
@@ -17,37 +148,47 @@ const LOG_TAIL_LINES = 20;
 /** How long a failed quiet start waits for the rest of the server's log. */
 const LOG_DRAIN_MS = 1_000;
 
-function env(name) {
+function env(name: string): string | undefined {
 	const value = process.env[name]?.trim();
 	return value && value.length > 0 ? value : undefined;
 }
 
-function sleep(ms) {
+function sleep(ms: number): Promise<void> {
 	return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
 
 /** `options.env === false` reads nothing, so tests ignore the developer's shell. */
-function noEnv() {
+function noEnv(): undefined {
 	return undefined;
 }
 
-function isObject(value) {
+function isObject(value: unknown): value is JsonObject {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function unique(values) {
+function unique(values: string[]): string[] {
 	return [...new Set(values)];
 }
 
-function portValue(value, fallback, name, min = 1) {
+function portValue(
+	value: unknown,
+	fallback: number,
+	name: string,
+	min = 1,
+): number {
 	const port = typeof value === "string" ? Number(value) : (value ?? fallback);
-	if (!Number.isSafeInteger(port) || port < min || port > 65535) {
+	if (
+		typeof port !== "number" ||
+		!Number.isSafeInteger(port) ||
+		port < min ||
+		port > 65535
+	) {
 		throw new Error(`${name} must be a port between ${min} and 65535`);
 	}
 	return port;
 }
 
-function parseOrigins(value) {
+function parseOrigins(value: string | undefined): string[] {
 	if (!value) return [];
 	return value
 		.split(",")
@@ -55,7 +196,7 @@ function parseOrigins(value) {
 		.filter((entry) => entry.length > 0);
 }
 
-function validateOrigins(origins) {
+function validateOrigins(origins: string[]): string[] {
 	for (const origin of origins) {
 		const url = new URL(origin);
 		if (url.protocol !== "http:" && url.protocol !== "https:") {
@@ -65,34 +206,38 @@ function validateOrigins(origins) {
 	return [...origins];
 }
 
-function readOrigins(value, port, scheme) {
+function readOrigins(
+	value: string | undefined,
+	port: number,
+	scheme: string,
+): string[] {
 	const origins = parseOrigins(value);
 	if (origins.length === 0) return [`${scheme}://localhost:${port}`];
 	return validateOrigins(origins);
 }
 
-function connectHost(host) {
+function connectHost(host: string): string {
 	if (host === "0.0.0.0") return "127.0.0.1";
 	if (host === "::" || host === "[::]") return "::1";
 	return host;
 }
 
-function urlHost(host) {
+function urlHost(host: string): string {
 	if (host.startsWith("[")) return host;
 	return host.includes(":") ? `[${host}]` : host;
 }
 
-function tlsHost(origins, fallback) {
+function tlsHost(origins: string[], fallback: string): string {
 	const origin = origins[0];
 	if (!origin) return fallback;
 	return new URL(origin).hostname;
 }
 
-function isWildcard(host) {
+function isWildcard(host: string): boolean {
 	return host === "0.0.0.0" || host === "::" || host === "[::]";
 }
 
-function isLoopback(host) {
+function isLoopback(host: string): boolean {
 	return (
 		host === "localhost" ||
 		host === "::1" ||
@@ -102,13 +247,13 @@ function isLoopback(host) {
 }
 
 /** Addresses another device can use to reach a listener bound to `host`. */
-function lanHosts(host) {
+function lanHosts(host: string): string[] {
 	if (isLoopback(host)) return [];
 	if (!isWildcard(host)) return [host];
 	// shortcut: IPv4 only; add global IPv6 addresses if LAN testing needs them.
 	return Object.values(networkInterfaces())
-		.flat()
-		.filter((address) => address?.family === "IPv4" && !address.internal)
+		.flatMap((addresses) => addresses ?? [])
+		.filter((address) => address.family === "IPv4" && !address.internal)
 		.map((address) => address.address);
 }
 
@@ -117,7 +262,7 @@ function lanHosts(host) {
  * build, then the release binary. The variables are read even with
  * `env: false`, which skips the shell's runtime settings, not the binary.
  */
-async function serverBinary(serverBin) {
+async function serverBinary(serverBin: string | undefined): Promise<string> {
 	const configured =
 		serverBin ?? env("ZYNCBASE_SERVER_BIN") ?? env("ZYNCBASE_BINARY");
 	if (configured) return configured;
@@ -127,7 +272,9 @@ async function serverBinary(serverBin) {
 }
 
 /** `test: true` fills in a throwaway runtime; options the caller sets win. */
-function withTestDefaults(options) {
+function withTestDefaults(
+	options: ZyncBaseRuntimeOptions,
+): ZyncBaseRuntimeOptions {
 	if (options?.test !== true) return options;
 	if (options.databaseUrl !== undefined) {
 		throw new Error("test: true starts its own server; remove databaseUrl");
@@ -143,16 +290,18 @@ function withTestDefaults(options) {
 	};
 }
 
-async function readConfigFile(path) {
+async function readConfigFile(path: unknown) {
 	if (typeof path !== "string" || path.length === 0) {
 		throw new Error("config must be the path to zyncbase-config.json");
 	}
 	const configPath = resolve(path);
-	let config;
+	let config: unknown;
 	try {
 		config = JSON.parse(await readFile(configPath, "utf8"));
 	} catch (error) {
-		throw new Error(`Cannot read config ${configPath}: ${error.message}`);
+		throw new Error(
+			`Cannot read config ${configPath}: ${(error as Error).message}`,
+		);
 	}
 	if (!isObject(config)) {
 		throw new Error(`Config ${configPath} must be a JSON object`);
@@ -161,24 +310,34 @@ async function readConfigFile(path) {
 }
 
 /** Mirrors the server: `${NAME}` takes the variable's value, or stays as written when unset. */
-function substitute(value, lookup) {
-	return value.replace(PLACEHOLDERS, (match, name) => lookup(name) ?? match);
+function substitute(value: string, lookup: Lookup): string {
+	return value.replace(
+		PLACEHOLDERS,
+		(match, name: string) => lookup(name) ?? match,
+	);
 }
 
-function configString(value, lookup) {
+function configString(value: unknown, lookup: Lookup): string | undefined {
 	return typeof value === "string" ? substitute(value, lookup) : undefined;
 }
 
-function authSection(config, name) {
-	const auth = isObject(config.authentication) ? config.authentication : {};
-	return isObject(auth[name]) ? auth[name] : {};
+function authSection(config: JsonObject, name: string): JsonObject {
+	const auth: JsonObject = isObject(config.authentication)
+		? config.authentication
+		: {};
+	const section = auth[name];
+	return isObject(section) ? section : {};
 }
 
 /**
  * Reads a secret when it is used, so an app that mints no tokens needs none.
  * A secret that still holds a placeholder is unknown to this process.
  */
-function configSecret(file, name, lookup) {
+function configSecret(
+	file: ConfigFile,
+	name: string,
+	lookup: Lookup,
+): () => string {
 	const raw = authSection(file.config, name).secret;
 	const value = configString(raw, lookup);
 	if (value !== undefined && !HAS_PLACEHOLDER.test(value)) return () => value;
@@ -194,8 +353,11 @@ function configSecret(file, name, lookup) {
 }
 
 /** Unset `${ZYNCBASE_*}` placeholders in secret fields get a random value. */
-function generateSecrets(config, serverEnv) {
-	const generated = {};
+function generateSecrets(
+	config: JsonObject,
+	serverEnv: NodeJS.ProcessEnv,
+): Record<string, string> {
+	const generated: Record<string, string> = {};
 	for (const name of SECRET_SECTIONS) {
 		const secret = authSection(config, name).secret;
 		if (typeof secret !== "string") continue;
@@ -208,8 +370,12 @@ function generateSecrets(config, serverEnv) {
 	return generated;
 }
 
-function configTls(server, configDir, lookup) {
-	const tls = isObject(server.tls) ? server.tls : {};
+function configTls(
+	server: JsonObject,
+	configDir: string,
+	lookup: Lookup,
+): TlsFiles | undefined {
+	const tls: JsonObject = isObject(server.tls) ? server.tls : {};
 	const certFile = configString(tls.certFile, lookup);
 	const keyFile = configString(tls.keyFile, lookup);
 	if (!certFile || !keyFile) return undefined;
@@ -223,7 +389,7 @@ function configTls(server, configDir, lookup) {
  * The environment the server substitutes placeholders from. `env: false`
  * drops the shell's `ZYNCBASE_*` values, so generated secrets replace them.
  */
-function serverEnvironment(options) {
+function serverEnvironment(options: ZyncBaseRuntimeOptions): NodeJS.ProcessEnv {
 	const serverEnv = { ...process.env };
 	if (options.env === false) {
 		for (const name of Object.keys(serverEnv)) {
@@ -234,7 +400,12 @@ function serverEnvironment(options) {
 }
 
 /** Undefined for an ephemeral runtime: its directory is created at start. */
-function dataDirSetting(overrides, read, file, lookup) {
+function dataDirSetting(
+	overrides: ZyncBaseDevOverrides,
+	read: Lookup,
+	file: ConfigFile,
+	lookup: Lookup,
+): { dataDir: string | undefined; dataDirOverridden: boolean } {
 	if (overrides.ephemeral)
 		return { dataDir: undefined, dataDirOverridden: true };
 	const override = overrides.dataDir ?? read("ZYNCBASE_DATA_DIR");
@@ -248,7 +419,12 @@ function dataDirSetting(overrides, read, file, lookup) {
 	};
 }
 
-function appSettings(options, overrides, read, tls) {
+function appSettings(
+	options: ZyncBaseRuntimeOptions,
+	overrides: ZyncBaseDevOverrides,
+	read: Lookup,
+	tls: TlsFiles | undefined,
+) {
 	const port = portValue(options.port ?? read("PORT"), 8080, "PORT");
 	const hostOverride = overrides.host ?? read("HOST");
 	const host = hostOverride ?? "127.0.0.1";
@@ -268,8 +444,11 @@ function appSettings(options, overrides, read, tls) {
 	};
 }
 
-function resolveRuntimeSettings(options, file) {
-	const read = options.env === false ? noEnv : env;
+function resolveRuntimeSettings(
+	options: ZyncBaseRuntimeOptions,
+	file: ConfigFile,
+) {
+	const read: Lookup = options.env === false ? noEnv : env;
 	const overrides = options.overrides ?? {};
 	if (overrides.ephemeral && overrides.dataDir !== undefined) {
 		throw new Error("Pass either ephemeral or dataDir, not both");
@@ -283,8 +462,10 @@ function resolveRuntimeSettings(options, file) {
 	const serverEnv = serverEnvironment(options);
 	const generated = externalUrl ? {} : generateSecrets(file.config, serverEnv);
 	Object.assign(serverEnv, generated);
-	const lookup = (name) => serverEnv[name];
-	const server = isObject(file.config.server) ? file.config.server : {};
+	const lookup: Lookup = (name) => serverEnv[name];
+	const server: JsonObject = isObject(file.config.server)
+		? file.config.server
+		: {};
 	const tls = configTls(server, file.configDir, lookup);
 	const app = appSettings(options, overrides, read, tls);
 	const portOverride = overrides.databasePort ?? read("ZYNCBASE_PORT");
@@ -315,16 +496,20 @@ function resolveRuntimeSettings(options, file) {
 }
 
 /** Copies `config[key]` so the overrides leave the parsed file untouched. */
-function section(config, key) {
+function section(config: JsonObject, key: string): JsonObject {
 	const value = config[key] ?? {};
 	if (!isObject(value)) {
 		throw new Error(`"${key}" in the config must be an object`);
 	}
-	config[key] = { ...value };
-	return config[key];
+	const copy = { ...value };
+	config[key] = copy;
+	return copy;
 }
 
-function dataDirNote(settings, ephemeral) {
+function dataDirNote(
+	settings: RuntimeSettings,
+	ephemeral: boolean,
+): string | undefined {
 	if (ephemeral) return `dataDir: ${settings.dataDir} (ephemeral)`;
 	if (settings.reset) return `dataDir: ${settings.dataDir} (reset)`;
 	if (settings.dataDirOverridden) return `dataDir: ${settings.dataDir}`;
@@ -336,8 +521,12 @@ function dataDirNote(settings, ephemeral) {
  * and the written copy lives elsewhere, so every path, defaults included, is
  * made absolute against the original file. Placeholders in paths resolve here.
  */
-function pinPaths(config, settings, file) {
-	const pin = (value) =>
+function pinPaths(
+	config: JsonObject,
+	settings: RuntimeSettings,
+	file: ConfigFile,
+): void {
+	const pin = (value: unknown) =>
 		typeof value === "string" && value.length > 0
 			? resolve(file.configDir, substitute(value, settings.lookup))
 			: value;
@@ -363,7 +552,12 @@ function pinPaths(config, settings, file) {
  * `allowLocalhost`, app origins. Placeholders outside paths stay for the
  * server to resolve.
  */
-function applyOverrides(source, settings, file, ephemeral) {
+function applyOverrides(
+	source: JsonObject,
+	settings: RuntimeSettings,
+	file: ConfigFile,
+	ephemeral: boolean,
+): { config: JsonObject; notes: string[] } {
 	const config = { ...source };
 	// Before `section` below: it copies `server`, which pinning also writes.
 	pinPaths(config, settings, file);
@@ -382,10 +576,14 @@ function applyOverrides(source, settings, file, ephemeral) {
 	notes.push("security.allowLocalhost: true");
 	// The app's pages open the WebSocket, so the server must allow every origin the app serves.
 	const allowed = security.allowedOrigins ?? [];
-	const added = settings.origins.filter((origin) => !allowed.includes(origin));
-	if (added.length > 0 && Array.isArray(allowed)) {
-		security.allowedOrigins = [...allowed, ...added];
-		notes.push(`security.allowedOrigins: + ${added.join(", ")}`);
+	if (Array.isArray(allowed)) {
+		const added = settings.origins.filter(
+			(origin) => !allowed.includes(origin),
+		);
+		if (added.length > 0) {
+			security.allowedOrigins = [...allowed, ...added];
+			notes.push(`security.allowedOrigins: + ${added.join(", ")}`);
+		}
 	}
 	// An assigned port is read from the server's info-level `Listening on` line.
 	if (settings.databasePort === 0) {
@@ -401,7 +599,13 @@ function applyOverrides(source, settings, file, ephemeral) {
 	return { config, notes: notes.filter((note) => note !== undefined) };
 }
 
-async function waitForPort(host, port, child, getSpawnError, timeoutMs) {
+async function waitForPort(
+	host: string,
+	port: number,
+	child: ChildProcess,
+	getSpawnError: () => Error | undefined,
+	timeoutMs: number,
+): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		const spawnError = getSpawnError();
@@ -409,7 +613,7 @@ async function waitForPort(host, port, child, getSpawnError, timeoutMs) {
 		if (child.exitCode !== null) {
 			throw new Error(`ZyncBase exited with code ${child.exitCode}`);
 		}
-		const open = await new Promise((resolveOpen) => {
+		const open = await new Promise<boolean>((resolveOpen) => {
 			const socket = connect({ host, port });
 			socket.setTimeout(250);
 			socket.once("connect", () => {
@@ -428,15 +632,19 @@ async function waitForPort(host, port, child, getSpawnError, timeoutMs) {
 	throw new Error(`ZyncBase did not accept connections on ${host}:${port}`);
 }
 
-function databaseUrlFor(settings, waitHost, port) {
+function databaseUrlFor(
+	settings: RuntimeSettings,
+	waitHost: string,
+	port: number,
+): string {
 	return settings.tls
 		? `wss://${urlHost(tlsHost(settings.origins, waitHost))}:${port}/ws`
 		: `ws://${urlHost(waitHost)}:${port}/ws`;
 }
 
 /** Runs every step even when one fails, then reports the failures. */
-async function runEach(steps) {
-	const errors = [];
+async function runEach(steps: Array<() => unknown>): Promise<void> {
+	const errors: unknown[] = [];
 	for (const step of steps) {
 		try {
 			await step();
@@ -454,9 +662,12 @@ async function runEach(steps) {
  * Adds the shared shutdown to a runtime: `onStop` callbacks run newest first,
  * then the database stops. Every `stop()` call waits for the same shutdown.
  */
-function withLifecycle(runtime, stopDatabase) {
-	const callbacks = [];
-	let stopping;
+function withLifecycle<T extends object>(
+	runtime: T,
+	stopDatabase: () => Promise<void>,
+): T & Pick<ZyncBaseRuntime, "onStop" | "stop" | "stopOnSignals"> {
+	const callbacks: Array<() => void | Promise<void>> = [];
+	let stopping: Promise<void> | undefined;
 	let signalsHandled = false;
 	const stop = () => {
 		if (stopping) return stopping;
@@ -467,7 +678,7 @@ function withLifecycle(runtime, stopDatabase) {
 	};
 	// Assigned onto the runtime, not spread: spreading would call the secret getters.
 	return Object.assign(runtime, {
-		onStop(callback) {
+		onStop(callback: () => void | Promise<void>) {
 			callbacks.push(callback);
 		},
 		stop,
@@ -493,13 +704,12 @@ function withLifecycle(runtime, stopDatabase) {
 	});
 }
 
-function runtimeFields(settings, fields) {
+function runtimeFields<F extends object>(settings: RuntimeSettings, fields: F) {
 	return Object.assign(
 		{
 			host: settings.host,
 			port: settings.port,
 			origins: settings.origins,
-			dataDir: settings.dataDir,
 			get jwtSecret() {
 				return settings.jwtSecret();
 			},
@@ -513,8 +723,12 @@ function runtimeFields(settings, fields) {
 	);
 }
 
-function externalRuntime(settings, file) {
-	const parsed = new URL(settings.externalUrl);
+function externalRuntime(
+	settings: RuntimeSettings,
+	file: ConfigFile,
+	externalUrl: string,
+): ZyncBaseRuntime {
+	const parsed = new URL(externalUrl);
 	const databasePort =
 		parsed.port.length > 0
 			? Number(parsed.port)
@@ -523,12 +737,14 @@ function externalRuntime(settings, file) {
 				: 80;
 	return withLifecycle(
 		runtimeFields(settings, {
+			// Only an ephemeral runtime leaves it unset, and that rejects an external server.
+			dataDir: settings.dataDir as string,
 			databaseHost: parsed.hostname,
 			databasePort,
-			databaseUrl: settings.externalUrl,
+			databaseUrl: externalUrl,
 			config: file.config,
 			external: true,
-			exited: new Promise(() => {}),
+			exited: new Promise<number>(() => {}),
 		}),
 		async () => {},
 	);
@@ -539,13 +755,13 @@ function externalRuntime(settings, file) {
  * forwards it unless quiet, keeps the last lines for a failed start, and
  * resolves `port` from the `Listening on` line a port-0 server logs.
  */
-function readLog(child, quiet) {
-	const lines = createInterface({ input: child.stderr });
-	const recent = [];
-	const closed = new Promise((resolveClosed) =>
+function readLog(stderr: Readable, quiet: boolean) {
+	const lines = createInterface({ input: stderr });
+	const recent: string[] = [];
+	const closed = new Promise<void>((resolveClosed) =>
 		lines.once("close", resolveClosed),
 	);
-	const port = new Promise((resolvePort, reject) => {
+	const port = new Promise<number>((resolvePort, reject) => {
 		lines.on("line", (line) => {
 			if (!quiet) process.stderr.write(`${line}\n`);
 			recent.push(line);
@@ -563,11 +779,16 @@ function readLog(child, quiet) {
 }
 
 /** Quiet drops the server's log, so a failed start carries its last lines. */
-async function startupError(error, log, quiet, spawnError) {
+async function startupError(
+	error: unknown,
+	log: ServerLog | undefined,
+	quiet: boolean,
+	spawnError: Error | undefined,
+): Promise<unknown> {
 	// A binary that never started has no log, and its pipe may never close.
 	if (!quiet || !log || spawnError) return error;
 	// A descendant can hold stderr open after the server exits; report what arrived.
-	let timer;
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	await Promise.race([
 		log.closed,
 		new Promise((resolveDeadline) => {
@@ -576,18 +797,24 @@ async function startupError(error, log, quiet, spawnError) {
 	]);
 	clearTimeout(timer);
 	if (log.recent.length === 0) return error;
-	return new Error(`${error.message}. Server log:\n${log.recent.join("\n")}`, {
-		cause: error,
-	});
+	return new Error(
+		`${(error as Error).message}. Server log:\n${log.recent.join("\n")}`,
+		{ cause: error },
+	);
 }
 
-async function waitForBoundPort(log, exited, getSpawnError, timeoutMs) {
-	let timer;
+async function waitForBoundPort(
+	port: Promise<number>,
+	exited: Promise<number>,
+	getSpawnError: () => Error | undefined,
+	timeoutMs: number,
+): Promise<number> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([
-			log.port,
+			port,
 			// Not the pipe: a failed spawn or a descendant can keep it open.
-			exited.then((code) => {
+			exited.then((code): never => {
 				throw (
 					getSpawnError() ??
 					new Error(
@@ -595,7 +822,7 @@ async function waitForBoundPort(log, exited, getSpawnError, timeoutMs) {
 					)
 				);
 			}),
-			new Promise((_, reject) => {
+			new Promise<never>((_, reject) => {
 				timer = setTimeout(
 					() => reject(new Error("ZyncBase did not report its port")),
 					timeoutMs,
@@ -609,13 +836,17 @@ async function waitForBoundPort(log, exited, getSpawnError, timeoutMs) {
 	}
 }
 
-function createStop(child, exited, runtimeDir) {
+function createStop(
+	child: ChildProcess,
+	exited: Promise<number>,
+	runtimeDir: string,
+): () => Promise<void> {
 	return async () => {
 		if (child.exitCode === null) child.kill("SIGINT");
-		let killTimer;
+		let killTimer: ReturnType<typeof setTimeout> | undefined;
 		const stopped = await Promise.race([
 			exited.then(() => true),
-			new Promise((resolveStop) => {
+			new Promise<boolean>((resolveStop) => {
 				killTimer = setTimeout(() => resolveStop(false), 5_000);
 			}),
 		]);
@@ -626,20 +857,25 @@ function createStop(child, exited, runtimeDir) {
 	};
 }
 
-function tempDirName(name, kind) {
+function tempDirName(name: string, kind: string): string {
 	return join(
 		tmpdir(),
 		`zyncbase-${name.replace(/[^a-z0-9-]+/gi, "-")}-${kind}`,
 	);
 }
 
-async function spawnServer(settings, config, pipeLog) {
+async function spawnServer(
+	serverBin: string,
+	settings: RuntimeSettings,
+	config: JsonObject,
+	pipeLog: boolean,
+): Promise<{ child: ChildProcess; runtimeDir: string }> {
 	const runtimeDir = await mkdtemp(tempDirName(settings.name, ""));
 	const configPath = join(runtimeDir, "config.json");
 	await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
 	const output = settings.quiet ? "ignore" : "inherit";
 	try {
-		const child = spawn(settings.serverBin, ["--config", configPath], {
+		const child = spawn(serverBin, ["--config", configPath], {
 			env: settings.serverEnv,
 			// The log goes to stderr; the banner goes to stdout.
 			stdio: [output, output, pipeLog ? "pipe" : output],
@@ -652,31 +888,38 @@ async function spawnServer(settings, config, pipeLog) {
 	}
 }
 
-async function prepareDataDir(settings) {
+/** Creates the data directory; an ephemeral runtime gets a new temporary one. */
+async function prepareDataDir(
+	settings: RuntimeSettings,
+): Promise<{ dataDir: string; ephemeral: boolean }> {
 	if (settings.dataDir === undefined) {
-		settings.dataDir = await mkdtemp(tempDirName(settings.name, "data-"));
-		return true;
+		const dataDir = await mkdtemp(tempDirName(settings.name, "data-"));
+		return { dataDir, ephemeral: true };
 	}
 	if (settings.reset) {
 		await rm(settings.dataDir, { recursive: true, force: true });
 	}
 	await mkdir(settings.dataDir, { recursive: true });
-	return false;
+	return { dataDir: settings.dataDir, ephemeral: false };
 }
 
-async function spawnedRuntime(settings, file) {
+async function spawnedRuntime(
+	settings: RuntimeSettings,
+	file: ConfigFile,
+): Promise<ZyncBaseRuntime> {
 	// Before the data dir: a failed download leaves nothing to clean up.
-	settings.serverBin = await serverBinary(settings.serverBin);
-	const ephemeral = await prepareDataDir(settings);
+	const serverBin = await serverBinary(settings.serverBin);
+	const { dataDir, ephemeral } = await prepareDataDir(settings);
+	settings.dataDir = dataDir;
 	const removeEphemeral = async () => {
-		if (ephemeral) await rm(settings.dataDir, { recursive: true, force: true });
+		if (ephemeral) await rm(dataDir, { recursive: true, force: true });
 	};
 	const assignedPort = settings.databasePort === 0;
-	let config;
-	let child;
-	let runtimeDir;
+	let config: JsonObject;
+	let child: ChildProcess;
+	let runtimeDir: string;
 	try {
-		let notes;
+		let notes: string[];
 		({ config, notes } = applyOverrides(
 			file.config,
 			settings,
@@ -690,6 +933,7 @@ async function spawnedRuntime(settings, file) {
 		}
 		// The log is piped to read an assigned port, or kept for a failed quiet start.
 		({ child, runtimeDir } = await spawnServer(
+			serverBin,
 			settings,
 			config,
 			assignedPort || settings.quiet,
@@ -699,12 +943,12 @@ async function spawnedRuntime(settings, file) {
 		throw error;
 	}
 
-	let spawnError;
+	let spawnError: Error | undefined;
 	child.once("error", (error) => {
 		spawnError = error;
 	});
-	const log = child.stderr ? readLog(child, settings.quiet) : undefined;
-	const exited = new Promise((resolveExit) => {
+	const log = child.stderr ? readLog(child.stderr, settings.quiet) : undefined;
+	const exited = new Promise<number>((resolveExit) => {
 		child.once("exit", (code) => resolveExit(code ?? 1));
 		child.once("error", () => resolveExit(1));
 	});
@@ -715,14 +959,15 @@ async function spawnedRuntime(settings, file) {
 	};
 	const waitHost = connectHost(settings.databaseHost);
 	try {
-		if (assignedPort) {
+		// An assigned port always pipes the log, so `log` is set.
+		if (assignedPort && log) {
 			settings.databasePort = await waitForBoundPort(
-				log,
+				log.port,
 				exited,
 				() => spawnError,
 				30_000,
 			);
-			config.server.port = settings.databasePort;
+			section(config, "server").port = settings.databasePort;
 		}
 		await waitForPort(
 			waitHost,
@@ -738,6 +983,7 @@ async function spawnedRuntime(settings, file) {
 
 	return withLifecycle(
 		runtimeFields(settings, {
+			dataDir,
 			databaseHost: settings.databaseHost,
 			databasePort: settings.databasePort,
 			databaseUrl: databaseUrlFor(settings, waitHost, settings.databasePort),
@@ -750,12 +996,12 @@ async function spawnedRuntime(settings, file) {
 }
 
 /** Also returns what `zyncbase dev` passes to its commands. */
-async function startRuntime(input) {
+async function startRuntime(input: ZyncBaseRuntimeOptions) {
 	const options = withTestDefaults(input);
 	const file = await readConfigFile(options?.config);
 	const settings = resolveRuntimeSettings(options, file);
 	const runtime = settings.externalUrl
-		? externalRuntime(settings, file)
+		? externalRuntime(settings, file, settings.externalUrl)
 		: await spawnedRuntime(settings, file);
 	return {
 		runtime,
@@ -764,7 +1010,13 @@ async function startRuntime(input) {
 	};
 }
 
-export async function startZyncBase(options) {
+/**
+ * Starts a local ZyncBase from a config file for development and tests.
+ * Production runs the server binary or container with the same file.
+ */
+export async function startZyncBase(
+	options: ZyncBaseRuntimeOptions,
+): Promise<ZyncBaseRuntime> {
 	return (await startRuntime(options)).runtime;
 }
 
@@ -782,12 +1034,21 @@ Options:
 
 const DEV_VALUE_FLAGS = new Set(["--config", "--db-port", "--host", "--run"]);
 
-function parseDevArgs(args) {
-	const flags = { run: [] };
+interface DevFlags {
+	run: string[];
+	reset?: true;
+	ephemeral?: true;
+	config?: string;
+	"db-port"?: string;
+	host?: string;
+}
+
+function parseDevArgs(args: string[]): DevFlags {
+	const flags: DevFlags = { run: [] };
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index];
 		if (arg === "--reset" || arg === "--ephemeral") {
-			flags[arg.slice(2)] = true;
+			flags[arg === "--reset" ? "reset" : "ephemeral"] = true;
 			continue;
 		}
 		if (!DEV_VALUE_FLAGS.has(arg)) {
@@ -796,15 +1057,15 @@ function parseDevArgs(args) {
 		const value = args[++index];
 		if (value === undefined) throw new Error(`Missing value for ${arg}`);
 		if (arg === "--run") flags.run.push(value);
-		else flags[arg.slice(2)] = value;
+		else flags[arg.slice(2) as "config" | "db-port" | "host"] = value;
 	}
 	return flags;
 }
 
 /** Command groups found gone; their id may be reused, so they are not signalled again. */
-const goneGroups = new WeakSet();
+const goneGroups = new WeakSet<ChildProcess>();
 
-function killProcess(child, signal) {
+function killProcess(child: ChildProcess, signal: NodeJS.Signals): void {
 	if (!child.pid) return;
 	// Signalled even after the shell exits: what it started can outlive it.
 	if (process.platform !== "win32" && !goneGroups.has(child)) {
@@ -820,7 +1081,10 @@ function killProcess(child, signal) {
 	child.kill(signal);
 }
 
-function commandEnv(runtime, generated) {
+function commandEnv(
+	runtime: ZyncBaseRuntime,
+	generated: Record<string, string>,
+): NodeJS.ProcessEnv {
 	return {
 		...process.env,
 		...generated,
@@ -833,7 +1097,7 @@ function commandEnv(runtime, generated) {
 	};
 }
 
-function startCommand(command, commandEnvironment) {
+function startCommand(command: string, commandEnvironment: NodeJS.ProcessEnv) {
 	// Own process group, so a stop reaches the shell and everything it started.
 	const child = spawn(command, {
 		shell: true,
@@ -841,7 +1105,7 @@ function startCommand(command, commandEnvironment) {
 		env: commandEnvironment,
 		detached: process.platform !== "win32",
 	});
-	const exited = new Promise((resolveExit) => {
+	const exited = new Promise<number | null>((resolveExit) => {
 		child.once("exit", (code) => resolveExit(code));
 		child.once("error", (error) => {
 			console.error(
@@ -858,7 +1122,10 @@ function startCommand(command, commandEnvironment) {
  * until `work` finishes, so a repeated signal never falls back to the default
  * handler and skips ZyncBase's shutdown and cleanup.
  */
-async function withSignals(onSignal, work) {
+async function withSignals<T>(
+	onSignal: (signal: NodeJS.Signals) => void,
+	work: () => Promise<T>,
+): Promise<T> {
 	const onSigint = () => onSignal("SIGINT");
 	const onSigterm = () => onSignal("SIGTERM");
 	process.on("SIGINT", onSigint);
@@ -872,20 +1139,20 @@ async function withSignals(onSignal, work) {
 }
 
 /** Resolves with the exit code once ZyncBase stops after a signal or a crash. */
-async function waitForSignal(runtime) {
+async function waitForSignal(runtime: ZyncBaseRuntime): Promise<number> {
 	console.log("Press Ctrl+C to stop.");
-	let onSignal;
-	const signalled = new Promise((resolveSignal) => {
-		onSignal = () => resolveSignal(null);
-	});
-	return withSignals(onSignal, async () => {
-		const crashCode = await Promise.race([signalled, runtime.exited]);
-		if (crashCode !== null) {
-			console.error(`ZyncBase exited with code ${crashCode}`);
-		}
-		await runtime.stop();
-		return crashCode === null ? 0 : 1;
-	});
+	const signalled = Promise.withResolvers<null>();
+	return withSignals(
+		() => signalled.resolve(null),
+		async () => {
+			const crashCode = await Promise.race([signalled.promise, runtime.exited]);
+			if (crashCode !== null) {
+				console.error(`ZyncBase exited with code ${crashCode}`);
+			}
+			await runtime.stop();
+			return crashCode === null ? 0 : 1;
+		},
+	);
 }
 
 /**
@@ -893,18 +1160,22 @@ async function waitForSignal(runtime) {
  * signal, a command that fails its shutdown sets it; after a ZyncBase crash it
  * is 1. A second signal kills commands that ignore the first.
  */
-async function runCommands(commands, commandEnvironment, runtime) {
-	// Why the commands are stopping: "command", "signal", or "database".
-	let reason;
+async function runCommands(
+	commands: string[],
+	commandEnvironment: NodeJS.ProcessEnv,
+	runtime: ZyncBaseRuntime,
+): Promise<number> {
+	// Why the commands are stopping.
+	let reason: "command" | "signal" | "database" | undefined;
 	let code = 0;
 	const children = commands.map((command) =>
 		startCommand(command, commandEnvironment),
 	);
-	const stopAll = (why, signal) => {
+	const stopAll = (why: typeof reason, signal: NodeJS.Signals) => {
 		reason = why;
 		for (const { child } of children) killProcess(child, signal);
 	};
-	const onSignal = (signal) => {
+	const onSignal = (signal: NodeJS.Signals) => {
 		if (reason === undefined) stopAll("signal", signal);
 		else for (const { child } of children) killProcess(child, "SIGKILL");
 	};
@@ -933,19 +1204,24 @@ async function runCommands(commands, commandEnvironment, runtime) {
 }
 
 /** CLI entry for `zyncbase dev`; `serverBin` skips the binary lookup. */
-export async function runDevCli(args, options = {}) {
+export async function runDevCli(
+	args: string[],
+	options: { serverBin?: string } = {},
+): Promise<void> {
 	if (args[0] === "--help" || args[0] === "-h") {
 		console.log(DEV_USAGE);
 		return;
 	}
 	const flags = parseDevArgs(args);
 	if (!flags.config) throw new Error(`--config is required\n\n${DEV_USAGE}`);
+	const dbPort = flags["db-port"];
 	const { runtime, generated, lanOrigins } = await startRuntime({
 		config: flags.config,
 		overrides: {
 			reset: flags.reset === true,
 			ephemeral: flags.ephemeral === true,
-			databasePort: flags["db-port"],
+			// Validated with the other port sources.
+			databasePort: dbPort === undefined ? undefined : Number(dbPort),
 			host: flags.host,
 		},
 		serverBin: options.serverBin,

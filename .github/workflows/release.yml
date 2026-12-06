@@ -166,8 +166,8 @@ jobs:
       - name: Test SDK
         run: bun run test:sdk
 
-      - name: Build SDK
-        run: bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build
+      - name: Build SDK and launcher
+        run: bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build && bun run --filter zyncbase build
 
       - name: Download release artifacts
         uses: actions/download-artifact@v4
@@ -178,7 +178,7 @@ jobs:
       # Hash the same bytes the release job uploaded, so the launcher in this
       # package verifies against exactly what GitHub serves.
       - name: Compute checksums
-        run: bun packages/zyncbase/scripts/checksums.mjs artifacts
+        run: bun packages/zyncbase/scripts/checksums.ts artifacts
 
       - name: Publish and verify npm packages
         shell: bash
