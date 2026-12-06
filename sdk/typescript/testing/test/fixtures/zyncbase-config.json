@@ -1,0 +1,19 @@
+{
+	"authentication": {
+		"anonymous": { "enabled": true },
+		"jwt": { "secret": "${ZYNCBASE_JWT_SECRET}" },
+		"service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" }
+	},
+	"schema": {
+		"version": "0.0.1",
+		"store": {
+			"tasks": {
+				"fields": {
+					"status": { "type": "string" },
+					"owner": { "type": "string" }
+				}
+			}
+		}
+	},
+	"authorization": "./authorization.json"
+}

@@ -1,0 +1,17 @@
+{
+	"namespaces": [
+		{
+			"pattern": "public",
+			"storeFilter": true,
+			"presenceRead": true,
+			"presenceWrite": true
+		}
+	],
+	"store": [
+		{
+			"collection": "tasks",
+			"read": true,
+			"write": true
+		}
+	]
+}
