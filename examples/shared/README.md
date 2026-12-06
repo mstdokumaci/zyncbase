@@ -37,6 +37,11 @@ backend: user tokens use `mintToken({ secret: runtime.jwtSecret, ... })`, and
 workers and compactors connect with `serviceAuth({ secret:
 runtime.serviceSecret, sub: "service:...", ... })`.
 
+App servers pass their runtime options through to `startZyncBase`, so a test
+starts one with `startQuorumServer({ port, test: true })` and connects to the
+returned `databaseUrl`. Quorum's `authorization.test.ts` tests the rules
+without the app server.
+
 None of the examples verify who a user is. Each `/session` endpoint hands out
 a token for an identity the browser claims (an email, a random device id, a
 random player). That is fine for a demo and wrong for production, where the

@@ -8,17 +8,10 @@ setDefaultTimeout(120_000);
 
 let server: Awaited<ReturnType<typeof startQuorumServer>>;
 let appPort: number;
-let databasePort: number;
 
 beforeAll(async () => {
 	appPort = await freePort();
-	server = await startQuorumServer({
-		port: appPort,
-		overrides: { databasePort: 0, ephemeral: true },
-		env: false,
-		quiet: true,
-	});
-	databasePort = server.databasePort;
+	server = await startQuorumServer({ port: appPort, test: true });
 });
 
 afterAll(async () => {
@@ -44,7 +37,7 @@ test("a worker whose handler registration fails closes its connection", async ()
 		await expect(
 			startWorker({
 				code: room,
-				url: `ws://127.0.0.1:${databasePort}/ws`,
+				url: server.databaseUrl,
 				auth: { token },
 			}),
 		).rejects.toThrow();

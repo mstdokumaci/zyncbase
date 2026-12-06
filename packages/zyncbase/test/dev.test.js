@@ -65,7 +65,14 @@ const external = {
 };
 
 afterEach(() => {
-	for (const name of ["PORT", "ZYNCBASE_JWT_SECRET", "ZYNCBASE_QUIET"]) {
+	for (const name of [
+		"PORT",
+		"ZYNCBASE_JWT_SECRET",
+		"ZYNCBASE_QUIET",
+		"ZYNCBASE_SERVER_BIN",
+		"FAKE_SERVER_FAIL",
+		"FAKE_SERVER_HOLD_STDERR",
+	]) {
 		delete process.env[name];
 	}
 });
@@ -353,6 +360,104 @@ describe("dev overrides", () => {
 		} finally {
 			await runtime.stop();
 		}
+	});
+});
+
+describe("test runtime", () => {
+	test("test: true is quiet, ephemeral, on port 0, and ignores the shell", async () => {
+		process.env.PORT = "9999";
+		// The binary variables still apply when the rest of the shell is ignored.
+		process.env.ZYNCBASE_SERVER_BIN = serverBin;
+		const { dir, path } = writeConfig({ ...secrets, server: { port: 4321 } });
+		const runtime = await startZyncBase({ config: path, test: true });
+		try {
+			expect(runtime.quiet).toBe(true);
+			expect(runtime.port).toBe(8080);
+			expect(serverRecord().config.server.port).toBe(0);
+			expect(runtime.databasePort).toBeGreaterThan(0);
+			expect(runtime.databasePort).not.toBe(4321);
+			expect(runtime.dataDir).not.toBe(join(dir, "data"));
+			expect(existsSync(runtime.dataDir)).toBe(true);
+		} finally {
+			await runtime.stop();
+		}
+		expect(existsSync(runtime.dataDir)).toBe(false);
+	});
+
+	test("options the caller sets win over the test defaults", async () => {
+		process.env.PORT = "9999";
+		const { path } = writeConfig(secrets);
+		const dataDir = join(root, `test-data-${apps}`);
+		const runtime = await startZyncBase({
+			config: path,
+			serverBin,
+			test: true,
+			env: true,
+			overrides: { dataDir },
+		});
+		try {
+			expect(runtime.port).toBe(9999);
+			expect(runtime.dataDir).toBe(dataDir);
+		} finally {
+			await runtime.stop();
+		}
+		// Not ephemeral: the caller's data dir survives stop().
+		expect(existsSync(dataDir)).toBe(true);
+	});
+
+	test("test: true rejects an external server", async () => {
+		await expect(startZyncBase({ ...external, test: true })).rejects.toThrow(
+			"test: true starts its own server",
+		);
+	});
+
+	test("a quiet server that fails to start reports its log", async () => {
+		const message = "authorization.json: missing namespaces";
+		process.env.FAKE_SERVER_FAIL = message;
+		const { path } = writeConfig(secrets);
+		const logged = JSON.stringify({ level: "error", msg: message });
+		// Port 0 waits for the port line; a fixed port waits for a connection.
+		for (const databasePort of [0, 1]) {
+			await expect(
+				startZyncBase({
+					...spawned,
+					config: path,
+					overrides: { databasePort },
+				}),
+			).rejects.toThrow(`Server log:\n${logged}`);
+		}
+	});
+
+	test("a descendant holding stderr open does not stall a failed start", async () => {
+		const message = "authorization.json: missing namespaces";
+		process.env.FAKE_SERVER_FAIL = message;
+		process.env.FAKE_SERVER_HOLD_STDERR = "5";
+		const { path } = writeConfig(secrets);
+		const started = Date.now();
+		await expect(
+			startZyncBase({
+				...spawned,
+				config: path,
+				overrides: { databasePort: 0 },
+			}),
+		).rejects.toThrow(
+			`Server log:\n${JSON.stringify({ level: "error", msg: message })}`,
+		);
+		expect(Date.now() - started).toBeLessThan(4_000);
+	});
+
+	test("a missing binary fails without waiting for a log", async () => {
+		const { path } = writeConfig(secrets);
+		const started = Date.now();
+		await expect(
+			startZyncBase({
+				...spawned,
+				serverBin: join(root, "no-such-zyncbase"),
+				config: path,
+				overrides: { databasePort: 0 },
+			}),
+		).rejects.toThrow("ENOENT");
+		expect(Date.now() - started).toBeLessThan(5_000);
 	});
 });
 

@@ -8,8 +8,8 @@ import { type E2ETestContext, writeServerConfig } from "./harness";
 type TasksSchema = { tasks: { title?: string } };
 
 /**
- * `databasePort: 0` gets a port from the OS that every event loop shares, and
- * an ephemeral runtime removes its data when it stops. The JWT secret is a
+ * `test: true` asks for port 0, which the OS assigns and every event loop
+ * shares, and an ephemeral data dir removed on stop. The JWT secret is a
  * placeholder the launcher fills with a generated value.
  */
 export async function run(
@@ -22,13 +22,7 @@ export async function run(
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: a config placeholder the launcher generates.
 		jwtSecret: "${ZYNCBASE_JWT_SECRET}",
 	});
-	const runtime = await startZyncBase({
-		config,
-		serverBin,
-		overrides: { databasePort: 0, ephemeral: true },
-		env: false,
-		quiet: true,
-	});
+	const runtime = await startZyncBase({ config, serverBin, test: true });
 	const clients: ZyncBaseClient<TasksSchema>[] = [];
 	try {
 		expect(runtime.databasePort).toBeGreaterThan(0);

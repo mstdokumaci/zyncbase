@@ -19,9 +19,9 @@ async function session(port: number, room: string) {
 	return body.token;
 }
 
-function clientFor(port: number, room: string, token: string) {
+function clientFor(url: string, room: string, token: string) {
 	return createAppClient({
-		url: `ws://127.0.0.1:${port}/ws`,
+		url,
 		auth: { token },
 		storeNamespace: roomNamespace(room),
 	});
@@ -30,12 +30,9 @@ function clientFor(port: number, room: string, token: string) {
 const appPort = await freePort();
 const server = await startQuorumServer({
 	port: appPort,
-	overrides: { databasePort: 0, ephemeral: true },
-	env: false,
 	origins: [`http://127.0.0.1:${appPort}`],
-	quiet: true,
+	test: true,
 });
-const databasePort = server.databasePort;
 
 let host: ReturnType<typeof clientFor> | undefined;
 let guest: ReturnType<typeof clientFor> | undefined;
@@ -44,8 +41,8 @@ try {
 	const room = generateRoomCode();
 	const hostToken = await session(appPort, room);
 	const guestToken = await session(appPort, room);
-	host = clientFor(databasePort, room, hostToken);
-	guest = clientFor(databasePort, room, guestToken);
+	host = clientFor(server.databaseUrl, room, hostToken);
+	guest = clientFor(server.databaseUrl, room, guestToken);
 
 	await Promise.all([host.connect(), guest.connect()]);
 

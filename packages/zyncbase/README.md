@@ -89,22 +89,38 @@ Every `runtime.stop()` call returns the same shutdown, so a second signal or a
 second caller waits for the first instead of exiting while the database is
 still stopping.
 
-For tests, ask for a throwaway runtime:
+For tests, ask for a throwaway runtime and connect as any user you need:
 
 ```ts
-const runtime = await startZyncBase({
-	config: "./zyncbase-config.json",
-	overrides: {
-		databasePort: 0, // the server picks a free port; read runtime.databasePort
-		ephemeral: true, // temporary data dir, deleted on stop()
-	},
-	env: false, // ignore PORT, HOST, ORIGINS, ZYNCBASE_*; other ${VARS} still resolve
-});
+import { afterAll } from "bun:test";
+import { mintToken } from "@zyncbase/backend";
+import { createClient } from "@zyncbase/client";
+import { startZyncBase } from "zyncbase/dev";
+
+// A free port, a temporary data dir deleted on stop(), no PORT, HOST,
+// ORIGINS or ZYNCBASE_* from your shell, and no log unless startup fails.
+const db = await startZyncBase({ config: "./zyncbase-config.json", test: true });
+afterAll(() => db.stop());
+
+function clientAs(sub: string, claims?: Record<string, unknown>) {
+	const client = createClient({
+		url: db.databaseUrl,
+		auth: { token: mintToken({ secret: db.jwtSecret, sub, claims }) },
+	});
+	db.onStop(() => client.disconnect()); // before the database stops
+	return client;
+}
 ```
 
+`test: true` only fills in options you leave unset. The server binary comes
+from `ZYNCBASE_SERVER_BIN` or `ZYNCBASE_BINARY` when set, otherwise the release
+binary for this package version, so a plain `bun test` needs nothing on
+`PATH`. [Quorum's `authorization.test.ts`](https://github.com/mstdokumaci/zyncbase/blob/main/examples/quorum/authorization.test.ts)
+tests a full set of authorization rules this way.
+
 `startZyncBase` returns `host`, `port`, `origins`, `dataDir`, `databaseHost`,
-`databasePort`, `databaseUrl`, `jwtSecret`, `serviceSecret`, `tls`, `config`,
-`external`, `exited`, `onStop`, `stop`, and `stopOnSignals`. `jwtSecret` and
+`databasePort`, `databaseUrl`, `jwtSecret`, `serviceSecret`, `tls`, `quiet`,
+`config`, `external`, `exited`, `onStop`, `stop`, and `stopOnSignals`. `jwtSecret` and
 `serviceSecret` are strings: the config's secrets with placeholders resolved.
 Reading one throws when the config has no such secret or its placeholder is
 unset in this process, so an app that mints no tokens needs neither.
@@ -122,7 +138,7 @@ unset in this process, so an app that mints no tokens needs neither.
 | `ORIGINS` | `http://localhost:$PORT` | The app's browser origins, comma-separated; added to the config's `allowedOrigins`. |
 | `ZYNCBASE_PORT` | config `server.port` | ZyncBase port override. `0` picks a free port. |
 | `ZYNCBASE_DATA_DIR` | config `dataDir` | Data directory override. |
-| `ZYNCBASE_SERVER_BIN` | `zig-out/bin/zyncbase` or `zyncbase` in `PATH` | ZyncBase executable. |
+| `ZYNCBASE_SERVER_BIN` | `ZYNCBASE_BINARY`, `zig-out/bin/zyncbase`, then the release binary | ZyncBase executable. Read even with `env: false`. |
 | `ZYNCBASE_URL` | unset | Connect to an external ZyncBase instead of spawning one. |
 | `ZYNCBASE_QUIET` | unset | `1` silences the server and the override report. |
 | `ZYNCBASE_*` secrets | random per start | Values for the config's `${ZYNCBASE_*}` secret placeholders; set them for stable secrets. |
