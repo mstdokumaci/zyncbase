@@ -6,10 +6,10 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
 	eventually,
 	freePort,
-	isolatedRuntimeEnv,
 	recordWebSockets,
 	waitForHttp,
-} from "../shared/test-helpers";
+} from "@zyncbase/testing";
+import { isolatedRuntimeEnv } from "../shared/test-helpers";
 
 setDefaultTimeout(120_000);
 

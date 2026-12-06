@@ -126,8 +126,9 @@ export interface ZyncBaseRuntime {
 	 */
 	stop(): Promise<void>;
 	/**
-	 * On SIGINT or SIGTERM, `stop()` and exit with 0, or 1 if stopping failed.
-	 * Call it on one runtime per process; runtimes do not coordinate their exit.
+	 * On SIGINT or SIGTERM, stop every running runtime that called this, then
+	 * exit with 0, or 1 if any stop failed. `stop()` drops the runtime, so
+	 * runtimes started and stopped in one process never leave a handler behind.
 	 */
 	stopOnSignals(): void;
 }
@@ -658,6 +659,43 @@ async function runEach(steps: Array<() => unknown>): Promise<void> {
 	}
 }
 
+// The `stop` of every running runtime that called stopOnSignals. One listener
+// pair serves them all, so a signal stops each of them before the exit.
+const signalStops = new Set<() => Promise<void>>();
+let signalShutdown: Promise<void> | undefined;
+
+function onRuntimeSignal(): void {
+	signalShutdown ??= Promise.allSettled(
+		[...signalStops].map((stop) => stop()),
+	).then((results) => {
+		let failed = false;
+		for (const result of results) {
+			if (result.status === "fulfilled") continue;
+			failed = true;
+			console.error(result.reason);
+		}
+		process.exit(failed ? 1 : 0);
+	});
+}
+
+function watchSignals(stop: () => Promise<void>): void {
+	if (signalStops.size === 0 && !signalShutdown) {
+		// `on`, not `once`: a repeated signal must keep waiting instead of
+		// falling back to the default handler and orphaning the database.
+		process.on("SIGINT", onRuntimeSignal);
+		process.on("SIGTERM", onRuntimeSignal);
+	}
+	signalStops.add(stop);
+}
+
+function unwatchSignals(stop: () => Promise<void>): void {
+	if (!signalStops.delete(stop) || signalStops.size > 0) return;
+	// A signal shutdown keeps the listeners until it exits, for the same reason.
+	if (signalShutdown) return;
+	process.off("SIGINT", onRuntimeSignal);
+	process.off("SIGTERM", onRuntimeSignal);
+}
+
 /**
  * Adds the shared shutdown to a runtime: `onStop` callbacks run newest first,
  * then the database stops. Every `stop()` call waits for the same shutdown.
@@ -668,12 +706,13 @@ function withLifecycle<T extends object>(
 ): T & Pick<ZyncBaseRuntime, "onStop" | "stop" | "stopOnSignals"> {
 	const callbacks: Array<() => void | Promise<void>> = [];
 	let stopping: Promise<void> | undefined;
-	let signalsHandled = false;
 	const stop = () => {
 		if (stopping) return stopping;
 		const steps = [...callbacks].reverse().concat(stopDatabase);
 		// Assign the shared promise before a callback can call stop() again.
-		stopping = Promise.resolve().then(() => runEach(steps));
+		stopping = Promise.resolve()
+			.then(() => runEach(steps))
+			.finally(() => unwatchSignals(stop));
 		return stopping;
 	};
 	// Assigned onto the runtime, not spread: spreading would call the secret getters.
@@ -683,23 +722,8 @@ function withLifecycle<T extends object>(
 		},
 		stop,
 		stopOnSignals() {
-			if (signalsHandled) return;
-			signalsHandled = true;
-			// One runtime owns signals per process: this handler exits as soon as
-			// its own stop() finishes and does not wait for other runtimes.
-			// `on`, not `once`: a repeated signal must keep waiting instead of
-			// falling back to the default handler and orphaning the database.
-			const onSignal = () => {
-				void stop().then(
-					() => process.exit(0),
-					(error) => {
-						console.error(error);
-						process.exit(1);
-					},
-				);
-			};
-			process.on("SIGINT", onSignal);
-			process.on("SIGTERM", onSignal);
+			// A stopping runtime would leave a listener behind for nothing.
+			if (!stopping) watchSignals(stop);
 		},
 	});
 }
