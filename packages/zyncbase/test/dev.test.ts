@@ -788,10 +788,25 @@ describe("zyncbase dev --watch", () => {
 			{ dataDir: "/app/data" },
 		);
 		expect(hint).toContain("--reset");
-		expect(hint).toContain("wipes /app/data");
+		expect(hint).toContain("wipes the config's data directory");
 		expect(hint).toContain(
 			"migrate new <name> --config /app/config.json --data-dir /app/data",
 		);
+	});
+
+	test("quotes paths with spaces", () => {
+		const hint = migrationHint(
+			new Error("MigrationRequired"),
+			"/app/my config.json",
+			{ dataDir: "/tmp/my data" },
+		);
+		expect(hint).toContain("--config '/app/my config.json'");
+		expect(hint).toContain("--data-dir '/tmp/my data'");
+	});
+
+	test("a nullish error is not a migration hint", () => {
+		expect(migrationHint(null, "/app/config.json")).toBeUndefined();
+		expect(migrationHint(undefined, "/app/config.json")).toBeUndefined();
 	});
 
 	test("an ephemeral session suggests --ephemeral instead of --reset", () => {

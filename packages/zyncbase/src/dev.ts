@@ -1367,6 +1367,12 @@ export interface MigrationHintOptions {
 	ephemeral?: boolean;
 }
 
+/** POSIX shell quoting for copy-paste commands. */
+function shellArg(value: string): string {
+	if (/^[A-Za-z0-9_./:@-]+$/.test(value)) return value;
+	return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
 /** Reset/migrate guidance for a schema-shaped startup failure. */
 export function migrationHint(
 	error: unknown,
@@ -1374,27 +1380,28 @@ export function migrationHint(
 	options: MigrationHintOptions = {},
 ): string | undefined {
 	const message = error instanceof Error ? error.message : String(error);
-	const logTail = (error as ServerLogError).serverLog ?? [];
+	const logTail = (error as ServerLogError | undefined)?.serverLog ?? [];
 	const schemaFailure =
 		MIGRATION_ERROR.test(message) ||
 		logTail.some((line) => MIGRATION_ERROR.test(line));
 	if (!schemaFailure) return undefined;
 
+	const config = shellArg(configPath);
 	const migrate = [
 		"zyncbase migrate new <name>",
-		`--config ${configPath}`,
-		...(options.dataDir === undefined ? [] : [`--data-dir ${options.dataDir}`]),
+		`--config ${config}`,
+		...(options.dataDir === undefined
+			? []
+			: [`--data-dir ${shellArg(options.dataDir)}`]),
 	].join(" ");
 	const playground =
 		options.ephemeral === true
-			? `zyncbase dev --ephemeral --config ${configPath}`
-			: `zyncbase dev --reset --config ${configPath}`;
+			? `zyncbase dev --ephemeral --config ${config}`
+			: `zyncbase dev --reset --config ${config}`;
 	const outcome =
 		options.ephemeral === true
 			? "starts a fresh temporary data directory"
-			: options.dataDir === undefined
-				? "wipes the local data directory"
-				: `wipes ${options.dataDir}`;
+			: "wipes the config's data directory";
 	return [
 		"The schema changed since this database was written.",
 		`  Playground: ${playground}  (${outcome})`,
