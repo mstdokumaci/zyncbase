@@ -28,7 +28,11 @@ import { run as runFilters } from "./test-filters";
 import { run as runGlobalSubscription } from "./test-global-subscription";
 import { run as runLauncher } from "./test-launcher";
 import { run as runMigrations } from "./test-migrations";
-import { run as runObservability } from "./test-observability";
+import {
+	run as runObservability,
+	runDisabled as runObservabilityDisabled,
+	STATS_TOKEN,
+} from "./test-observability";
 import { run as runPersistence } from "./test-persistence";
 import { run as runPresence } from "./test-presence";
 import { run as runPresenceStress } from "./test-presence-stress";
@@ -115,7 +119,7 @@ describe("ZyncBase E2E", () => {
 		);
 	});
 
-	test("HTTP observability endpoints (/health, /stats)", async () => {
+	test("HTTP observability endpoints (/health, /stats, /metrics)", async () => {
 		await runE2ETest("Observability endpoints", async (ctx) => {
 			await withServer(
 				ctx,
@@ -124,9 +128,27 @@ describe("ZyncBase E2E", () => {
 					dataDir: ctx.dataPath("observability"),
 					configName: "zyncbase-config-observability.json",
 					authPath: ctx.schemaPath("auth-allow-all.json"),
+					statsToken: STATS_TOKEN,
 				},
 				async ({ port }) => {
 					await runObservability(port);
+				},
+			);
+		});
+	});
+
+	test("HTTP observability endpoints are hidden without a token", async () => {
+		await runE2ETest("Observability endpoints disabled", async (ctx) => {
+			await withServer(
+				ctx,
+				{
+					schemaPath: ctx.schemaPath("schema-sync.json"),
+					dataDir: ctx.dataPath("observability-disabled"),
+					configName: "zyncbase-config-observability-disabled.json",
+					authPath: ctx.schemaPath("auth-allow-all.json"),
+				},
+				async ({ port }) => {
+					await runObservabilityDisabled(port);
 				},
 			);
 		});

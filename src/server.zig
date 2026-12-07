@@ -298,6 +298,7 @@ pub const ZyncBaseServer = struct {
             .checkpoint_worker = &self.checkpoint_manager,
             .storage_engine = &self.storage_engine,
             .active_subscriptions = &self.subscription_engine.active_count,
+            .stats_token = self.config.security.stats_token,
         };
 
         std.log.debug("Setting up ZyncBaseServer state", .{});
@@ -750,6 +751,7 @@ pub const ZyncBaseServer = struct {
         }
         server_ws.get("/health", &self.http_context, http_handlers.handleHealth);
         server_ws.get("/stats", &self.http_context, http_handlers.handleStats);
+        server_ws.get("/metrics", &self.http_context, http_handlers.handleMetrics);
         server_ws.registerWebSocketHandlers(
             "/*",
             .{

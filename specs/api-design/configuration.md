@@ -198,6 +198,7 @@ Anonymous subjects start with `anon:` followed by at least 32 hex digits; the SD
 | `security.maxMessageSize` | integer | `1048576` | Maximum WebSocket message size in bytes. Must be greater than zero. |
 | `security.maxQueryResponseSize` | integer | `8388608` | Maximum store read response size in bytes. Must be greater than zero. |
 | `security.violationThreshold` | integer | `10` | Number of messages exceeding the MessagePack decoding limits (nesting depth, or array, map, string, binary, or extension size) after which the server closes the connection. The server closes when the count reaches this threshold, so the default of 10 closes on the tenth violating message. The count is per connection; a new connection starts at zero. |
+| `security.statsToken` | string | `null` | Bearer token required by `GET /stats` and `GET /metrics`, sent as `Authorization: Bearer <token>`. When unset, both endpoints return `404`. Must not be empty or contain `${`. |
 
 ZyncBase does not use client IPs; per-IP policy lives at the edge. Every limit above applies per connection or per server. Rate-limit `POST /auth/ticket` and WebSocket upgrades per client IP at your proxy, CDN, or load balancer, and expose the backend only to that edge with a firewall or private listener so clients cannot bypass the proxy limits by connecting directly.
 

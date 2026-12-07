@@ -191,7 +191,7 @@ Keep periodic `zyncbase backup` snapshots too. Litestream protects against host 
    zyncbase restore /var/backups/zyncbase/zyncbase-<stamp>.db \
      --config /etc/zyncbase/zyncbase-config.json
    ```
-4. Start the server and check `/health` and `/stats`.
+4. Start the server and check `/health`, then `/stats` or `/metrics` with the configured stats token.
 5. Verify application data (sign in, query a known record).
 6. Keep `zyncbase.db.pre-restore-<timestamp>` until the restored instance is validated.
 
@@ -222,15 +222,35 @@ Start a server against `/tmp/zyncbase-drill` on a non-public port and verify a f
 - `backup` rewrites the database, so it needs free space at the destination roughly equal to the database size. It also compacts the copy.
 - `restore` copies the snapshot into the data directory, so it needs roughly the snapshot size there.
 - Keep the safety copy until you have validated the restore.
-- Monitor free space and `wal_size_bytes` from `/stats`.
+- Monitor free space and `zyncbase_wal_size_bytes` from `/metrics`.
 
 ## Monitoring
 
 - Alert on a non-zero exit from the backup script or systemd unit.
-- `/health` is the liveness probe; it returns `503` once the write engine has degraded (every mutation is rejected in that state, so restart the process). `/stats` exposes WAL size, checkpoint count, checkpoint failures, connections, message counters, queue depths, active subscriptions, and admission rejections.
-- Watch `failed_checkpoint_count` and a growing WAL file.
-- Alert when `queues.write_pending` stays near 16,384 or `queues.read_pending` near 65,536. At those caps new writes and reads are refused with `RATE_LIMITED`, counted in `errors.write_rejections_total` and `errors.read_rejections_total`.
-- Alert on a rising `errors.subscription_rejections_total`. It means a connection hit 4,096 subscriptions or the server hit `security.maxSubscriptions` (compare with `subscriptions.active`).
+- `/health` is the liveness probe; it returns `503` once the write engine has degraded (every mutation is rejected in that state, so restart the process).
+- `/stats` (JSON) and `/metrics` (Prometheus text) expose WAL size, checkpoint count and failures, connections, message counters, queue depths, active subscriptions, and admission rejections. Both require `security.statsToken` and return `404` when it is unset. Send it as a bearer token:
+
+  ```bash
+  curl -H "Authorization: Bearer $STATS_TOKEN" http://127.0.0.1:3000/stats
+  curl -H "Authorization: Bearer $STATS_TOKEN" http://127.0.0.1:3000/metrics
+  ```
+
+- Scrape `/metrics` with Prometheus:
+
+  ```yaml
+  scrape_configs:
+    - job_name: zyncbase
+      metrics_path: /metrics
+      authorization:
+        credentials_file: /etc/prometheus/zyncbase-stats-token
+      static_configs:
+        - targets: ["zyncbase:3000"]
+  ```
+
+- Watch `zyncbase_checkpoint_failures_total` and a growing `zyncbase_wal_size_bytes`.
+- Alert when `zyncbase_write_queue_pending` stays near 16,384 or `zyncbase_read_queue_pending` near 65,536. At those caps new writes and reads are refused with `RATE_LIMITED`, counted in `zyncbase_write_rejections_total` and `zyncbase_read_rejections_total`.
+- Alert on a rising `zyncbase_subscription_rejections_total`. It means a connection hit 4,096 subscriptions or the server hit `security.maxSubscriptions` (compare with `zyncbase_subscriptions_active`).
+- The JSON endpoint keeps the original field names (`queues.write_pending`, `wal_size_bytes`, ...); the table in [Configuration](specs/api-design/configuration.md) covers the config, and the Prometheus names are the ones in the text exposition.
 
 ## Upgrades and schema migrations
 

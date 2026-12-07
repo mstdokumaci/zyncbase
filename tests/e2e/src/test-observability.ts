@@ -1,6 +1,8 @@
 import { expect } from "bun:test";
 import { ZyncBaseClient } from "./client";
 
+export const STATS_TOKEN = "e2e-stats-token-0123456789abcdef";
+
 type Stats = {
 	uptime_seconds: number;
 	connections: { active: number; total: number };
@@ -23,22 +25,73 @@ type Stats = {
 	};
 };
 
+const authHeaders = { authorization: `Bearer ${STATS_TOKEN}` };
+
 async function readStats(port: number): Promise<Stats> {
-	const res = await fetch(`http://127.0.0.1:${port}/stats`);
+	const res = await fetch(`http://127.0.0.1:${port}/stats`, {
+		headers: authHeaders,
+	});
 	expect(res.status).toBe(200);
 	return (await res.json()) as Stats;
 }
 
+async function readMetrics(port: number): Promise<string> {
+	const res = await fetch(`http://127.0.0.1:${port}/metrics`, {
+		headers: authHeaders,
+	});
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-type")).toContain("text/plain");
+	expect(res.headers.get("cache-control")).toBe("no-store");
+	return await res.text();
+}
+
+function metricValue(body: string, name: string): number {
+	const line = body.split("\n").find((entry) => entry.startsWith(`${name} `));
+	if (!line) throw new Error(`metric ${name} not found in:\n${body}`);
+	return Number(line.slice(name.length + 1));
+}
+
+/** Both diagnostics endpoints are disabled (404) when no token is configured. */
+export async function runDisabled(port: number): Promise<void> {
+	const base = `http://127.0.0.1:${port}`;
+	expect((await fetch(`${base}/stats`)).status).toBe(404);
+	expect((await fetch(`${base}/metrics`)).status).toBe(404);
+	expect((await fetch(`${base}/stats`, { headers: authHeaders })).status).toBe(
+		404,
+	);
+	// Liveness stays public.
+	const healthRes = await fetch(`${base}/health`);
+	expect(healthRes.status).toBe(200);
+	expect(await healthRes.json()).toEqual({ status: "ok" });
+}
+
 export async function run(port: number): Promise<void> {
-	// 1. Test /health endpoint
-	const healthRes = await fetch(`http://127.0.0.1:${port}/health`);
+	const base = `http://127.0.0.1:${port}`;
+
+	// 1. /health stays public.
+	const healthRes = await fetch(`${base}/health`);
 	expect(healthRes.status).toBe(200);
 	expect(healthRes.headers.get("content-type")).toContain("application/json");
-	const healthJson = await healthRes.json();
-	expect(healthJson).toEqual({ status: "ok" });
+	expect(await healthRes.json()).toEqual({ status: "ok" });
 
-	// 2. Test /stats endpoint before connecting clients
-	const statsRes1 = await fetch(`http://127.0.0.1:${port}/stats`);
+	// 2. Both diagnostics endpoints reject missing or broken credentials.
+	for (const path of ["/stats", "/metrics"]) {
+		const url = `${base}${path}`;
+		const missing = await fetch(url);
+		expect(missing.status).toBe(401);
+		expect(missing.headers.get("www-authenticate")).toBe("Bearer");
+		expect(
+			(await fetch(url, { headers: { authorization: "Bearer broken" } }))
+				.status,
+		).toBe(401);
+		expect(
+			(await fetch(url, { headers: { authorization: "Basic dXNlcjpwYXNz" } }))
+				.status,
+		).toBe(401);
+	}
+
+	// 3. /stats before connecting clients.
+	const statsRes1 = await fetch(`${base}/stats`, { headers: authHeaders });
 	expect(statsRes1.status).toBe(200);
 	expect(statsRes1.headers.get("content-type")).toContain("application/json");
 	expect(statsRes1.headers.get("cache-control")).toBe("no-store");
@@ -64,10 +117,28 @@ export async function run(port: number): Promise<void> {
 	expect(typeof stats1.storage.failed_checkpoint_count).toBe("number");
 	expect(typeof stats1.storage.last_checkpoint_duration_ms).toBe("number");
 
+	// 4. /metrics has the Prometheus text shape.
+	const metrics1 = await readMetrics(port);
+	for (const line of metrics1.split("\n")) {
+		if (line.length === 0 || line.startsWith("#")) continue;
+		expect(line).toMatch(/^[a-z_]+ -?\d+(\.\d+)?$/);
+	}
+	expect(metrics1).toContain("# TYPE zyncbase_connections_active gauge");
+	expect(metrics1).toContain("# TYPE zyncbase_messages_sent_total counter");
+	expect(metricValue(metrics1, "zyncbase_connections_active")).toBe(0);
+
 	const initialTotal = stats1.connections.total;
 	const initialSent = stats1.messages.sent_total;
+	const initialOpened = metricValue(
+		metrics1,
+		"zyncbase_connections_opened_total",
+	);
+	const initialMetricsSent = metricValue(
+		metrics1,
+		"zyncbase_messages_sent_total",
+	);
 
-	// 3. Connect a client and verify stats reflect activity
+	// 5. Connect a client and verify both reports reflect activity.
 	const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
 	await client.connect();
 
@@ -75,10 +146,20 @@ export async function run(port: number): Promise<void> {
 	await new Promise((r) => setTimeout(r, 100));
 
 	const stats2 = await readStats(port);
-
 	expect(stats2.connections.total).toBeGreaterThanOrEqual(initialTotal + 1);
 	expect(stats2.connections.active).toBeGreaterThanOrEqual(1);
 	expect(stats2.messages.sent_total).toBeGreaterThan(initialSent);
+
+	const metrics2 = await readMetrics(port);
+	expect(
+		metricValue(metrics2, "zyncbase_connections_opened_total"),
+	).toBeGreaterThanOrEqual(initialOpened + 1);
+	expect(
+		metricValue(metrics2, "zyncbase_connections_active"),
+	).toBeGreaterThanOrEqual(1);
+	expect(metricValue(metrics2, "zyncbase_messages_sent_total")).toBeGreaterThan(
+		initialMetricsSent,
+	);
 
 	await client.close();
 
