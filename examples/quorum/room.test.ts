@@ -367,13 +367,12 @@ describe("quorum voting", () => {
 			max_per_card: 3,
 			demo: true,
 		});
-		const roomRow = await host.store.query("rooms", {
+		const roomRow = await host.store.queryOne("rooms", {
 			where: { room_code: room },
-			limit: 1,
 		});
-		expect(roomRow[0]?.members_count).toBe(5);
-		expect(roomRow[0]?.cards_count).toBe(8);
-		expect(roomRow[0]?.votes_cast).toBe(20);
+		expect(roomRow?.members_count).toBe(5);
+		expect(roomRow?.cards_count).toBe(8);
+		expect(roomRow?.votes_cast).toBe(20);
 
 		const cards = await host.store.query("cards", {
 			where: { room_code: room, round: 1 },
