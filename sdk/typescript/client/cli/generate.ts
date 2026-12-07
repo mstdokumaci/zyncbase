@@ -60,6 +60,13 @@ interface Args {
 
 // ─── Argument parsing ─────────────────────────────────────────────────────────
 
+/** Next argument, unless it is another option token. */
+function nextValue(argv: string[], index: number): string | undefined {
+	const value = argv[index + 1];
+	return value === undefined || value.startsWith("--") ? undefined : value;
+}
+
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: flat CLI option parsing.
 function parseArgs(argv: string[]): Args | null {
 	let schema: string | null = null;
 	let out: string | null = null;
@@ -70,17 +77,20 @@ function parseArgs(argv: string[]): Args | null {
 	for (let i = 0; i < argv.length; i++) {
 		switch (argv[i]) {
 			case "--schema":
-				schema = argv[++i] ?? null;
+				schema = nextValue(argv, i) ?? null;
+				if (schema === null) return null;
+				i++;
 				break;
 			case "--out":
-				out = argv[++i] ?? null;
+				out = nextValue(argv, i) ?? null;
+				if (out === null) return null;
+				i++;
 				break;
-			case "--react": {
-				const value = argv[++i];
-				if (value === undefined) return null;
-				react = value;
+			case "--react":
+				react = nextValue(argv, i) ?? null;
+				if (react === null) return null;
+				i++;
 				break;
-			}
 			case "--check":
 				check = true;
 				break;
@@ -91,7 +101,12 @@ function parseArgs(argv: string[]): Args | null {
 	}
 
 	if (!schema || !out) return null;
-	if (react !== null && resolve(react) === resolve(out)) return null;
+	const schemaPath = resolve(schema);
+	const outPath = resolve(out);
+	if (outPath === schemaPath) return null;
+	if (react !== null && [schemaPath, outPath].includes(resolve(react))) {
+		return null;
+	}
 	return { schema, out, react, check, watch };
 }
 
@@ -493,9 +508,19 @@ function emitAppClient(typeArgs: string[]): string {
 	].join("\n");
 }
 
+/** Runtime specifier for a generated module extension. */
+const MODULE_EXTENSIONS: Record<string, string> = {
+	"d.ts": "",
+	mts: ".mjs",
+	cts: ".cjs",
+	tsx: "",
+	ts: "",
+};
+
 /**
  * Relative import from the React bindings file to the generated schema types.
- * Strips the TypeScript extension; `moduleResolution: bundler` resolves it.
+ * Strips TypeScript extensions; `.mts`/`.cts` map to the `.mjs`/`.cjs`
+ * specifiers TypeScript resolves back to them.
  */
 export function resolveSchemaTypesImport(
 	outPath: string,
@@ -503,7 +528,10 @@ export function resolveSchemaTypesImport(
 ): string {
 	const target = relative(dirname(resolve(reactPath)), resolve(outPath))
 		.replace(/\\/g, "/")
-		.replace(/\.(?:d\.ts|mts|cts|tsx|ts)$/, "");
+		.replace(
+			/\.(d\.ts|mts|cts|tsx|ts)$/,
+			(_match, extension: string) => MODULE_EXTENSIONS[extension] ?? "",
+		);
 	return target.startsWith("./") || target.startsWith("../")
 		? target
 		: `./${target}`;
@@ -516,7 +544,7 @@ export function generateReactBindings(
 ): string {
 	const hasActions =
 		schema.actions !== undefined && Object.keys(schema.actions).length > 0;
-	const hasPresence = schema.presence !== undefined;
+	const hasPresence = Boolean(schema.presence);
 	const typeNames = [
 		...(hasActions ? ["ZyncBaseActions"] : []),
 		...(hasPresence ? ["ZyncBasePresence"] : []),
@@ -611,15 +639,22 @@ async function writeOutput(outPath: string, content: string): Promise<void> {
 	await writeFile(outPath, content);
 }
 
+/** Runs submitted tasks one at a time, in submission order. */
+export function serialQueue(run: () => Promise<void>): () => void {
+	let tail: Promise<void> = Promise.resolve();
+	return () => {
+		tail = tail.then(run, run);
+	};
+}
+
 function watchSchema(args: Args): void {
 	const target = basename(args.schema);
 	let timer: ReturnType<typeof setTimeout> | null = null;
 
-	// Watch the directory: editors that save via rename replace the inode.
-	fsWatch(dirname(args.schema), (_event, filename) => {
-		if (filename !== null && filename !== target) return;
-		if (timer) clearTimeout(timer);
-		timer = setTimeout(async () => {
+	// Each run re-reads the schema and writes both outputs; serializing them
+	// keeps the types and bindings from ever coming from different schemas.
+	const regenerate = serialQueue(async () => {
+		try {
 			const result = await loadAndGenerate(args.schema);
 			if (!result.ok) {
 				process.stderr.write(`Error: ${result.error}\n`);
@@ -637,7 +672,18 @@ function watchSchema(args: Args): void {
 				);
 				process.stdout.write(`Regenerated ${args.react}\n`);
 			}
-		}, 50);
+		} catch (err) {
+			process.stderr.write(
+				`Error: ${err instanceof Error ? err.message : String(err)}\n`,
+			);
+		}
+	});
+
+	// Watch the directory: editors that save via rename replace the inode.
+	fsWatch(dirname(args.schema), (_event, filename) => {
+		if (filename !== null && filename !== target) return;
+		if (timer) clearTimeout(timer);
+		timer = setTimeout(regenerate, 50);
 	});
 
 	process.stdout.write(`Watching ${args.schema} for changes...\n`);

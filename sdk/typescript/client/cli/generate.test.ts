@@ -9,6 +9,7 @@ import {
 	generateTypes,
 	resolveSchemaTypesImport,
 	type SchemaFile,
+	serialQueue,
 	validateSchema,
 } from "./generate";
 
@@ -240,6 +241,22 @@ export const {
 		expect(output).not.toContain("useAction");
 		expect(output).not.toContain("usePresence");
 	});
+
+	test("matches the presence truthiness of generateTypes", () => {
+		const empty = generateReactBindings(
+			{ ...sampleSchema, presence: {} },
+			"./schema-types",
+		);
+		expect(empty).toContain("ZyncBasePresence");
+		expect(empty).toContain("usePresence");
+
+		const nullPresence = generateReactBindings(
+			{ ...sampleSchema, presence: null } as unknown as SchemaFile,
+			"./schema-types",
+		);
+		expect(nullPresence).not.toContain("ZyncBasePresence");
+		expect(nullPresence).not.toContain("usePresence");
+	});
 });
 
 describe("resolveSchemaTypesImport", () => {
@@ -261,6 +278,18 @@ describe("resolveSchemaTypesImport", () => {
 				"/app/src/schema-types.d.ts",
 				"/app/src/bindings.tsx",
 			),
+		).toBe("./schema-types");
+	});
+
+	test("maps module extensions to their runtime specifiers", () => {
+		expect(
+			resolveSchemaTypesImport("/app/schema-types.mts", "/app/bindings.ts"),
+		).toBe("./schema-types.mjs");
+		expect(
+			resolveSchemaTypesImport("/app/schema-types.cts", "/app/bindings.ts"),
+		).toBe("./schema-types.cjs");
+		expect(
+			resolveSchemaTypesImport("/app/schema-types.ts", "/app/bindings.ts"),
 		).toBe("./schema-types");
 	});
 });
@@ -725,5 +754,44 @@ describe("generate", () => {
 			runCli(["--schema", "s.json", "--out", "same.ts", "--react", "same.ts"])
 				.code,
 		).toBe(1);
+	});
+
+	test("rejects an option token as a value", () => {
+		expect(
+			runCli(["--schema", "s.json", "--out", "o.ts", "--react", "--watch"])
+				.code,
+		).toBe(1);
+	});
+
+	test("rejects an output path equal to the schema path", () => {
+		expect(runCli(["--schema", "s.json", "--out", "s.json"]).code).toBe(1);
+		expect(
+			runCli(["--schema", "s.json", "--out", "o.ts", "--react", "s.json"]).code,
+		).toBe(1);
+	});
+
+	test("serializes overlapping runs in submission order", async () => {
+		const events: string[] = [];
+		let releaseFirst!: () => void;
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+		let runs = 0;
+		const schedule = serialQueue(async () => {
+			const current = ++runs;
+			events.push(`start ${current}`);
+			if (current === 1) await firstGate;
+			events.push(`end ${current}`);
+		});
+		const macrotask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+		schedule();
+		schedule();
+		await macrotask();
+		expect(events).toEqual(["start 1"]);
+
+		releaseFirst();
+		await macrotask();
+		expect(events).toEqual(["start 1", "end 1", "start 2", "end 2"]);
 	});
 });
