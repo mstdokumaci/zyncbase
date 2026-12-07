@@ -452,6 +452,11 @@ pub const ConfigLoader = struct {
             if (token.len == 0) {
                 return diagnostics.fail(diag, error.InvalidStatsToken, "statsToken must not be empty", .{});
             }
+            // Env substitution leaves `${NAME}` intact when the variable is
+            // missing; a credential must never silently become the placeholder.
+            if (std.mem.indexOf(u8, token, "${") != null) {
+                return diagnostics.fail(diag, error.InvalidStatsToken, "statsToken contains an unresolved environment variable placeholder", .{});
+            }
         }
         // A zero TTL makes every ticket expire on issue, so no upgrade can succeed.
         try requirePositive(diag, config.authentication.ticket_ttl_seconds, error.InvalidTicketTtl, "ttlSeconds");

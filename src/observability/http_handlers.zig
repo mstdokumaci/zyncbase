@@ -16,7 +16,7 @@ pub const HttpContext = struct {
     metrics: *ServerMetrics,
     active_connection_count: *std.atomic.Value(usize),
     checkpoint_worker: *CheckpointWorker,
-    storage_engine: *const StorageEngine,
+    storage_engine: *StorageEngine,
     active_subscriptions: *const std.atomic.Value(usize),
     /// Bearer token for GET /stats and GET /metrics; both return 404 when null.
     stats_token: ?[]const u8,
@@ -63,7 +63,9 @@ fn snapshot(ctx: *HttpContext) StatsSnapshot {
         .read_pending = ctx.storage_engine.read_request_queue.len(),
         .subscriptions_active = ctx.active_subscriptions.load(.monotonic),
         .last_checkpoint_time = ckpt.last_checkpoint_time,
-        .wal_size_bytes = ckpt.wal_size_bytes,
+        // Measured per scrape; the worker's cached value freezes while a
+        // checkpoint is failing, which is exactly when the WAL grows.
+        .wal_size_bytes = ctx.storage_engine.getWalSize() catch ckpt.wal_size_bytes,
         .checkpoint_count = ckpt.checkpoint_count,
         .failed_checkpoint_count = ckpt.failed_checkpoint_count,
         .last_checkpoint_duration_ms = ckpt.last_checkpoint_duration_ms,

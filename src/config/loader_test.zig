@@ -913,6 +913,29 @@ test "config: validation - empty stats token" {
     try std.testing.expectError(error.InvalidStatsToken, loadConfig(allocator, temp_file_path));
 }
 
+test "config: validation - unresolved stats token placeholder" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-unresolved-stats-token");
+    defer context.deinit();
+
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-schema-unresolved-stats-token.json" });
+    defer allocator.free(schema_file_path);
+
+    const config_content = try std.fmt.allocPrint(allocator,
+        \\{{
+        \\  "security": {{ "statsToken": "${{ZYNCBASE_TEST_UNSET_STATS_TOKEN_9F3A}}" }},
+        \\  "schema": "{s}"
+        \\}}
+    , .{schema_file_path});
+    defer allocator.free(config_content);
+
+    const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, "test-config-unresolved-stats-token.json", schema_file_path, config_content);
+    defer allocator.free(temp_file_path);
+
+    try std.testing.expectError(error.InvalidStatsToken, loadConfig(allocator, temp_file_path));
+}
+
 test "config: max query response size defaults to 8 MiB and is overridable" {
     const allocator = std.heap.smp_allocator;
 
