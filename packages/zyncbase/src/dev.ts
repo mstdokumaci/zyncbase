@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, type FSWatcher, watch as fsWatch } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -1054,6 +1054,7 @@ Options:
   --db-port <port>    override server.port (0 picks a free port)
   --host <host>       bind address for ZyncBase and the app; 0.0.0.0 adds LAN origins
   --run <command>     run a shell command once ZyncBase is ready; repeatable
+  --watch             restart ZyncBase when its config, schema, authorization, migrations, or TLS files change
 `;
 
 const DEV_VALUE_FLAGS = new Set(["--config", "--db-port", "--host", "--run"]);
@@ -1062,6 +1063,7 @@ interface DevFlags {
 	run: string[];
 	reset?: true;
 	ephemeral?: true;
+	watch?: true;
 	config?: string;
 	"db-port"?: string;
 	host?: string;
@@ -1071,8 +1073,10 @@ function parseDevArgs(args: string[]): DevFlags {
 	const flags: DevFlags = { run: [] };
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index];
-		if (arg === "--reset" || arg === "--ephemeral") {
-			flags[arg === "--reset" ? "reset" : "ephemeral"] = true;
+		if (arg === "--reset" || arg === "--ephemeral" || arg === "--watch") {
+			if (arg === "--reset") flags.reset = true;
+			else if (arg === "--ephemeral") flags.ephemeral = true;
+			else flags.watch = true;
 			continue;
 		}
 		if (!DEV_VALUE_FLAGS.has(arg)) {
@@ -1227,6 +1231,358 @@ async function runCommands(
 	});
 }
 
+// ─── Watching for config changes ─────────────────────────────────────────────
+
+/** Files and directories whose changes alter what the server does. */
+export interface WatchTargets {
+	files: string[];
+	dirs: string[];
+}
+
+/**
+ * Derives the watch set from the config the server runs with: the config file
+ * itself, schema and authorization files, the migrations directory, and TLS
+ * files. The data directory is deliberately excluded: server writes would
+ * restart it forever.
+ */
+export function watchTargets(
+	configPath: string,
+	config: Readonly<Record<string, unknown>>,
+): WatchTargets {
+	const files = new Set<string>([resolve(configPath)]);
+	const dirs = new Set<string>();
+	const addFile = (value: unknown): void => {
+		if (typeof value === "string" && value.length > 0) {
+			files.add(resolve(value));
+		}
+	};
+	addFile(config.schema);
+	addFile(config.authorization);
+	const migrations = isObject(config.migrations) ? config.migrations : {};
+	if (typeof migrations.dir === "string" && migrations.dir.length > 0) {
+		dirs.add(resolve(migrations.dir));
+	} else if (typeof config.schema === "string") {
+		dirs.add(join(dirname(resolve(config.schema)), "migrations"));
+	}
+	const server = isObject(config.server) ? config.server : {};
+	const tls = isObject(server.tls) ? server.tls : {};
+	addFile(tls.certFile);
+	addFile(tls.keyFile);
+	return { files: [...files], dirs: [...dirs] };
+}
+
+interface WatchedInputs {
+	close(): void;
+}
+
+/** Watches files by directory + basename, so rename-saves are seen. */
+function watchInputs(
+	targets: WatchTargets,
+	onChange: () => void,
+): WatchedInputs {
+	const watchers: FSWatcher[] = [];
+	const keys = new Set<string>();
+	const watchDir = (
+		dir: string,
+		filter?: string,
+		onEvent?: () => void,
+	): void => {
+		const key = `${dir}\u0000${filter ?? ""}`;
+		if (keys.has(key)) return;
+		keys.add(key);
+		try {
+			const watcher = fsWatch(dir, (_event, filename) => {
+				if (filter !== undefined && filename !== null && filename !== filter) {
+					return;
+				}
+				onEvent?.();
+				onChange();
+			});
+			watcher.on("error", () => {});
+			watchers.push(watcher);
+		} catch (error) {
+			console.error(
+				`zyncbase dev: cannot watch ${dir}: ${(error as Error).message}`,
+			);
+		}
+	};
+
+	for (const file of targets.files) watchDir(dirname(file), basename(file));
+	for (const dir of targets.dirs) {
+		if (existsSync(dir)) {
+			watchDir(dir);
+			continue;
+		}
+		// The directory may be created later; switch to its contents then.
+		const parent = dirname(dir);
+		const name = basename(dir);
+		watchDir(parent, name, () => {
+			if (existsSync(dir)) watchDir(dir);
+		});
+	}
+	return {
+		close: () => {
+			for (const watcher of watchers) watcher.close();
+		},
+	};
+}
+
+interface Signal {
+	promise(): Promise<void>;
+	trigger(): void;
+	reset(): void;
+}
+
+/** A re-armable one-shot signal for the watch loop. */
+function createSignal(): Signal {
+	let pending = Promise.withResolvers<void>();
+	return {
+		promise: () => pending.promise,
+		trigger: () => pending.resolve(),
+		reset: () => {
+			pending = Promise.withResolvers();
+		},
+	};
+}
+
+/** Startup failures that mean the stored schema no longer matches. */
+const MIGRATION_ERROR =
+	/MigrationRequired|MajorVersionBumpRequired|SchemaDriftDetected|SchemaVersionDowngrade|AppliedMigrationModified|MigrationOutOfOrder|MigrationBaseMismatch/i;
+
+/** Reset/migrate guidance for a schema-shaped startup failure. */
+export function migrationHint(
+	error: unknown,
+	configPath: string,
+): string | undefined {
+	const message = error instanceof Error ? error.message : String(error);
+	if (!MIGRATION_ERROR.test(message)) return undefined;
+	return [
+		"The schema changed since this database was written.",
+		`  Playground: zyncbase dev --reset --config ${configPath}  (wipes the local data directory)`,
+		"  Keep data:  create a migration with `zyncbase migrate new`, then save again.",
+	].join("\n");
+}
+
+function printMigrationHint(error: unknown, configPath: string): void {
+	const hint = migrationHint(error, configPath);
+	if (hint !== undefined) console.error(hint);
+}
+
+/** One running database plus the environment derived from it. */
+type DevSession = Awaited<ReturnType<typeof startRuntime>>;
+type CommandHandle = ReturnType<typeof startCommand>;
+
+type WatchOutcome =
+	| { kind: "signal" }
+	| { kind: "restart" }
+	| { kind: "database"; exitCode: number }
+	| { kind: "command"; exitCode: number | null };
+
+/** Whichever happens first: a command or database exit, a restart, a signal. */
+function nextWatchOutcome(
+	session: DevSession | null,
+	commands: CommandHandle[],
+	restart: Signal,
+	interrupted: Signal,
+): Promise<WatchOutcome> {
+	return Promise.race([
+		Promise.race(
+			commands.map(({ exited }) =>
+				exited.then((exitCode) => ({ kind: "command" as const, exitCode })),
+			),
+		),
+		session === null
+			? new Promise<never>(() => {})
+			: session.runtime.exited.then((exitCode) => ({
+					kind: "database" as const,
+					exitCode,
+				})),
+		restart.promise().then(() => ({ kind: "restart" as const })),
+		interrupted.promise().then(() => ({ kind: "signal" as const })),
+	]);
+}
+
+/** Replaces `--run` commands after the database URL changed. */
+async function restartCommands(
+	commands: CommandHandle[],
+	flags: DevFlags,
+	session: DevSession,
+): Promise<CommandHandle[]> {
+	for (const { child } of commands) killProcess(child, "SIGINT");
+	await Promise.all(commands.map(({ exited }) => exited));
+	return flags.run.map((command) =>
+		startCommand(command, commandEnv(session.runtime, session.generated)),
+	);
+}
+
+/** Stops the current database, starts a fresh one, and keeps commands in sync. */
+async function handleRestart(
+	session: DevSession | null,
+	commands: CommandHandle[],
+	flags: DevFlags,
+	open: () => Promise<DevSession>,
+	report: (session: DevSession) => void,
+	configPath: string,
+): Promise<{ session: DevSession | null; commands: CommandHandle[] }> {
+	const previousUrl = session?.runtime.databaseUrl;
+	await session?.runtime.stop();
+	let next: DevSession;
+	try {
+		next = await open();
+		report(next);
+	} catch (error) {
+		printMigrationHint(error, configPath);
+		console.error(
+			`ZyncBase failed to restart: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return { session: null, commands };
+	}
+	return {
+		session: next,
+		commands:
+			next.runtime.databaseUrl === previousUrl
+				? commands
+				: await restartCommands(commands, flags, next),
+	};
+}
+
+/**
+ * Keeps one ZyncBase running while its config inputs change, restarting it on
+ * save. `--run` commands stay up across restarts unless the database URL
+ * changes; the database port is pinned so that is rare.
+ */
+async function runWatched(
+	flags: DevFlags,
+	options: { serverBin?: string },
+): Promise<number> {
+	const configPath = flags.config as string;
+	const ephemeralDir =
+		flags.ephemeral === true
+			? await mkdtemp(join(tmpdir(), "zyncbase-watch-"))
+			: undefined;
+	let dataDir: string | undefined = ephemeralDir;
+	let databasePort: number | undefined =
+		flags["db-port"] === undefined ? undefined : Number(flags["db-port"]);
+	let first = true;
+
+	const open = async (): Promise<DevSession> => {
+		const session = await startRuntime({
+			config: configPath,
+			overrides: {
+				reset: first && flags.reset === true,
+				dataDir,
+				databasePort,
+				host: flags.host,
+			},
+			serverBin: options.serverBin,
+		});
+		first = false;
+		if (session.runtime.external) {
+			throw new Error(
+				"--watch needs a server this command starts; unset ZYNCBASE_URL",
+			);
+		}
+		// Stable across restarts: --run children hold the URL, and the
+		// ephemeral data directory must survive.
+		databasePort = session.runtime.databasePort;
+		dataDir = session.runtime.dataDir;
+		// Reuse generated secrets or tokens minted before the restart are invalid.
+		Object.assign(process.env, session.generated);
+		return session;
+	};
+
+	const report = (session: DevSession): void => {
+		console.log(`ZyncBase: ${session.runtime.databaseUrl}`);
+		console.log(`Data: ${session.runtime.dataDir}`);
+		for (const origin of session.lanOrigins) console.log(`LAN: ${origin}`);
+	};
+
+	let session: DevSession | null;
+	try {
+		session = await open();
+	} catch (error) {
+		printMigrationHint(error, configPath);
+		if (ephemeralDir !== undefined) {
+			await rm(ephemeralDir, { recursive: true, force: true });
+		}
+		throw error;
+	}
+	report(session);
+
+	const startCommands = (active: DevSession) =>
+		flags.run.map((command) =>
+			startCommand(command, commandEnv(active.runtime, active.generated)),
+		);
+	let commands = startCommands(session);
+
+	const restart = createSignal();
+	const interrupted = createSignal();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const watcher = watchInputs(
+		watchTargets(configPath, session.runtime.config),
+		() => {
+			if (timer) clearTimeout(timer);
+			timer = setTimeout(() => restart.trigger(), 150);
+		},
+	);
+
+	let reason: "command" | "signal" | "database" | undefined;
+	const onSignal = (received: NodeJS.Signals) => {
+		if (reason === undefined) {
+			reason = "signal";
+			interrupted.trigger();
+			for (const { child } of commands) killProcess(child, received);
+		} else {
+			for (const { child } of commands) killProcess(child, "SIGKILL");
+		}
+	};
+
+	try {
+		return await withSignals(onSignal, async () => {
+			let code = 0;
+			for (;;) {
+				const outcome = await nextWatchOutcome(
+					session,
+					commands,
+					restart,
+					interrupted,
+				);
+				if (outcome.kind === "signal") break;
+				if (outcome.kind === "restart") {
+					restart.reset();
+					({ session, commands } = await handleRestart(
+						session,
+						commands,
+						flags,
+						open,
+						report,
+						configPath,
+					));
+					continue;
+				}
+				if (outcome.kind === "database") {
+					console.error(`ZyncBase exited with code ${outcome.exitCode}`);
+					code = 1;
+					break;
+				}
+				code = outcome.exitCode ?? 1;
+				break;
+			}
+
+			for (const { child } of commands) killProcess(child, "SIGINT");
+			await Promise.all(commands.map(({ exited }) => exited));
+			await session?.runtime.stop();
+			return code;
+		});
+	} finally {
+		if (timer) clearTimeout(timer);
+		watcher.close();
+		if (ephemeralDir !== undefined) {
+			await rm(ephemeralDir, { recursive: true, force: true });
+		}
+	}
+}
+
 /** CLI entry for `zyncbase dev`; `serverBin` skips the binary lookup. */
 export async function runDevCli(
 	args: string[],
@@ -1238,6 +1594,10 @@ export async function runDevCli(
 	}
 	const flags = parseDevArgs(args);
 	if (!flags.config) throw new Error(`--config is required\n\n${DEV_USAGE}`);
+	if (flags.watch) {
+		process.exitCode = await runWatched(flags, options);
+		return;
+	}
 	const dbPort = flags["db-port"];
 	const { runtime, generated, lanOrigins } = await startRuntime({
 		config: flags.config,
