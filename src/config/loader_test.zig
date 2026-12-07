@@ -296,7 +296,7 @@ test "ConfigLoader parses security config" {
     const schema_file = try std.fs.path.join(allocator, &.{ context.test_dir, "security-schema.json" });
     defer allocator.free(schema_file);
 
-    const final_config_content = try std.mem.concat(allocator, u8, &.{ "{\"security\": {\"allowedOrigins\": [\"https://example.com\", \"https://app.example.com\"], \"allowLocalhost\": false, \"maxMessagesPerSecond\": 200, \"maxConnections\": 20, \"maxSubscriptions\": 5000, \"maxMessageSize\": 2097152}, \"schema\": \"", context.test_dir, "/security-schema.json\"}" });
+    const final_config_content = try std.mem.concat(allocator, u8, &.{ "{\"security\": {\"allowedOrigins\": [\"https://example.com\", \"https://app.example.com\"], \"allowLocalhost\": false, \"maxMessagesPerSecond\": 200, \"maxConnections\": 20, \"maxSubscriptions\": 5000, \"maxMessageSize\": 2097152, \"statsToken\": \"s3cret-stats-token\"}, \"schema\": \"", context.test_dir, "/security-schema.json\"}" });
     defer allocator.free(final_config_content);
 
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = temp_file, .data = final_config_content });
@@ -314,6 +314,7 @@ test "ConfigLoader parses security config" {
     try std.testing.expectEqual(@as(u32, 20), config.security.max_connections);
     try std.testing.expectEqual(@as(usize, 5000), config.security.max_subscriptions);
     try std.testing.expectEqual(@as(usize, 2097152), config.security.max_message_size);
+    try std.testing.expectEqualStrings("s3cret-stats-token", config.security.stats_token.?);
 }
 
 test "config: allowedOrigins are lowercased and malformed entries are rejected" {
@@ -887,6 +888,52 @@ test "config: validation - zero max subscriptions" {
     defer allocator.free(temp_file_path);
 
     try std.testing.expectError(error.InvalidMaxSubscriptions, loadConfig(allocator, temp_file_path));
+}
+
+test "config: validation - empty stats token" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-invalid-stats-token");
+    defer context.deinit();
+
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-schema-invalid-stats-token.json" });
+    defer allocator.free(schema_file_path);
+
+    const config_content = try std.fmt.allocPrint(allocator,
+        \\{{
+        \\  "security": {{ "statsToken": "" }},
+        \\  "schema": "{s}"
+        \\}}
+    , .{schema_file_path});
+    defer allocator.free(config_content);
+
+    const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, "test-config-invalid-stats-token.json", schema_file_path, config_content);
+    defer allocator.free(temp_file_path);
+
+    try std.testing.expectError(error.InvalidStatsToken, loadConfig(allocator, temp_file_path));
+}
+
+test "config: validation - unresolved stats token placeholder" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-unresolved-stats-token");
+    defer context.deinit();
+
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-schema-unresolved-stats-token.json" });
+    defer allocator.free(schema_file_path);
+
+    const config_content = try std.fmt.allocPrint(allocator,
+        \\{{
+        \\  "security": {{ "statsToken": "${{ZYNCBASE_TEST_UNSET_STATS_TOKEN_9F3A}}" }},
+        \\  "schema": "{s}"
+        \\}}
+    , .{schema_file_path});
+    defer allocator.free(config_content);
+
+    const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, "test-config-unresolved-stats-token.json", schema_file_path, config_content);
+    defer allocator.free(temp_file_path);
+
+    try std.testing.expectError(error.InvalidStatsToken, loadConfig(allocator, temp_file_path));
 }
 
 test "config: max query response size defaults to 8 MiB and is overridable" {
