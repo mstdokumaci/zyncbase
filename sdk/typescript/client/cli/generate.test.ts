@@ -47,6 +47,18 @@ const sampleSchema: SchemaFile = {
 				},
 			},
 		},
+		notes: {
+			fields: { text: { type: "string" } },
+		},
+		stats: {
+			fields: {
+				total: { type: "integer" },
+				detail: {
+					type: "object",
+					fields: { total: { type: "string" } },
+				},
+			},
+		},
 	},
 	actions: {
 		player_join: {
@@ -305,6 +317,7 @@ describe("generated schema compiles against the typed API", () => {
 
 		const consumer = `import type { Actions, Presence, Store } from "@zyncbase/client";
 import {
+	type AppBatchOperation,
 	type AppClient,
 	createAppClient,
 	schemaVersion,
@@ -352,6 +365,77 @@ await store.get("nope.u1");
 await store.get(["users", "u1", "nope"]);
 // @ts-expect-error missing required field
 await store.create("chunks", { label: "a" });
+
+const batchOps: AppBatchOperation[] = [
+	{ op: "set", path: ["users", "u1"], value: { name: "a" } },
+	{ op: "set", path: "users.u1.name", value: "b" },
+	{ op: "set", path: ["users", "u1", "profile.address.city"], value: "Paris" },
+	{ op: "set", path: "users.u1.tags", value: ["x", "y"] },
+	{ op: "set", path: "users.u1.name", value: "c", if: { or: [{ name: "x" }] } },
+	{ op: "increment", path: "users.u1.score", by: 1 },
+	{ op: "increment", path: ["chunks", "c1", "meta.created"], by: 1 },
+	{ op: "remove", path: "users.u1" },
+];
+await store.batch(batchOps);
+const readonlyOps: readonly AppBatchOperation[] = batchOps;
+await store.batch(readonlyOps);
+await store.batch([]);
+await store.batch([{ op: "remove", path: ["users", "u1"] }]);
+// @ts-expect-error remove is document-only
+await store.batch([{ op: "remove", path: "users.u1.name" }]);
+// @ts-expect-error unknown field on an all-optional collection
+await store.batch([{ op: "set", path: "users.u1.nope", value: 1 }]);
+// @ts-expect-error wrong field value
+await store.batch([{ op: "set", path: "users.u1.score", value: "x" }]);
+// @ts-expect-error increment on a non-numeric field
+await store.batch([{ op: "increment", path: "users.u1.name", by: 1 }]);
+// @ts-expect-error increment on an enum
+await store.batch([{ op: "increment", path: "users.u1.role", by: 1 }]);
+// @ts-expect-error increment needs a field path
+await store.batch([{ op: "increment", path: ["users", "u1"], by: 1 }]);
+// @ts-expect-error if must belong to the same collection
+await store.batch([{ op: "set", path: "users.u1.name", value: "x", if: { label: "a" } }]);
+
+// @ts-expect-error remove requires collection.id
+await store.remove("users.u1.name");
+await store.remove(["users", "u1"]);
+// @ts-expect-error increment requires a numeric leaf field
+await store.increment("users.u1", 1);
+await store.increment("users.u1.score", 1);
+
+// A document-level set is a partial upsert on an existing row.
+await store.set("chunks.c1", { label: "x" });
+
+// A widened annotation checks shapes and values, but not dot-string depth.
+const annotatedOps: AppBatchOperation[] = [
+	{ op: "set", path: "users.u1.name", value: "d" },
+];
+await store.batch(annotatedOps);
+// @ts-expect-error value must match the field at the resolved path
+const badAnnotated: AppBatchOperation[] = [{ op: "set", path: "users.u1.score", value: "x" }];
+void badAnnotated;
+
+await store.increment("stats.s1.total", 1);
+// @ts-expect-error the id cannot absorb a dotted segment
+await store.increment("stats.s1.detail.total", 1);
+// @ts-expect-error same check for batch increments
+await store.batch([{ op: "increment", path: "stats.s1.detail.total", by: 1 }]);
+
+// Nested partial documents merge leaf by leaf.
+interface HandSchema {
+	things: { nested: { a: number; b: string } };
+}
+declare const handStore: Store<HandSchema>;
+await handStore.set("things.t1", { nested: { a: 1 } });
+await handStore.batch([
+	{ op: "set", path: ["things", "t1"], value: { nested: { a: 1 } } },
+]);
+
+// Loose stores keep arbitrary nested dot paths.
+declare const looseStore: Store;
+await looseStore.batch([
+	{ op: "set", path: "users.u1.profile.city", value: "x" },
+]);
 
 await store.query("chunks", {
 	where: { label: { contains: "a" }, "meta.created": { gte: 1 } },

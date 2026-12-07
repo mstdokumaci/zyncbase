@@ -1,5 +1,6 @@
 import type { ZyncBaseClient } from "../client.js";
 import { ZyncBaseError } from "../errors.js";
+import { normalizePath } from "../path.js";
 import { collectQueryPages } from "../query_pages.js";
 import type {
 	BatchOperation,
@@ -33,6 +34,29 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 		!Array.isArray(value) &&
 		!(value instanceof Uint8Array)
 	);
+}
+
+/**
+ * Merge plain records recursively, returning new objects. Arrays and bytes
+ * are not plain records, so they replace whole.
+ */
+function mergeRecords(
+	existing: Record<string, JsonValue> | undefined,
+	value: Record<string, JsonValue>,
+): Record<string, JsonValue> {
+	if (existing === undefined) return { ...value };
+	const merged: Record<string, JsonValue> = { ...existing };
+	for (const [key, next] of Object.entries(value)) {
+		const current = merged[key];
+		merged[key] =
+			isPlainRecord(current) && isPlainRecord(next)
+				? mergeRecords(
+						current as Record<string, JsonValue>,
+						next as Record<string, JsonValue>,
+					)
+				: next;
+	}
+	return merged;
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: test fake mirrors the SDK's comparison operators.
@@ -129,7 +153,7 @@ export class FakeStore {
 	private namespace = "public";
 
 	/** Runs before a batch validates its conditions; used for CAS races. */
-	beforeBatch: ((operations: BatchOperation[]) => void) | null = null;
+	beforeBatch: ((operations: readonly BatchOperation[]) => void) | null = null;
 	/** Runs before a set applies; used for commit-marker races. */
 	beforeSet:
 		| ((path: string[], options?: { if?: Record<string, unknown> }) => void)
@@ -287,7 +311,7 @@ export class FakeStore {
 	}
 
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: test fake mirrors the SDK's atomic batch semantics.
-	async batch(operations: BatchOperation[]): Promise<void> {
+	async batch(operations: readonly BatchOperation[]): Promise<void> {
 		this.beforeBatch?.(operations);
 		const backup = new Map<string, Map<string, FakeRow | undefined>>();
 		const save = (collection: string, id: string): void => {
@@ -300,7 +324,10 @@ export class FakeStore {
 		};
 
 		for (const operation of operations) {
-			const [collection, id] = operation.path as [string, string];
+			const [collection, id] = normalizePath(operation.path) as [
+				string,
+				string,
+			];
 			save(collection, id);
 			if (operation.if === undefined) continue;
 			const row = this.collection(collection).get(id);
@@ -312,15 +339,16 @@ export class FakeStore {
 		const collections = new Set<string>();
 		try {
 			for (const operation of operations) {
-				const [collection, id] = operation.path as [string, string];
+				const segments = normalizePath(operation.path);
+				const [collection, id] = segments as [string, string];
 				collections.add(collection);
 				if (operation.op === "remove") {
-					if (operation.path.length === 2) {
+					if (segments.length === 2) {
 						this.collection(collection).delete(id);
 					} else {
 						const row = this.collection(collection).get(id);
 						if (row !== undefined) {
-							const field = operation.path[2] as string;
+							const field = segments[2] as string;
 							const next = { ...row, updated_at: this.clock++ } as FakeRow;
 							delete next[field];
 							this.collection(collection).set(id, next);
@@ -335,20 +363,20 @@ export class FakeStore {
 						updated_at: this.clock++,
 					};
 					const row = { ...existing, updated_at: this.clock++ } as FakeRow;
-					const field = operation.path[2] as string;
+					const field = segments[2] as string;
 					const current = row[field];
 					row[field] =
 						(typeof current === "number" ? current : 0) + operation.by;
 					this.collection(collection).set(id, row);
 					continue;
 				}
-				if (operation.path.length === 2) {
+				if (segments.length === 2) {
 					if (!isPlainRecord(operation.value)) {
 						throw new Error("Expected an object row");
 					}
 					const existing = this.collection(collection).get(id);
 					const row = {
-						...operation.value,
+						...mergeRecords(existing, operation.value),
 						id,
 						created_at: existing?.created_at ?? this.clock++,
 						updated_at: this.clock++,
@@ -364,7 +392,7 @@ export class FakeStore {
 						...existing,
 						updated_at: this.clock++,
 					} as FakeRow;
-					row[operation.path[2] as string] =
+					row[segments[2] as string] =
 						operation.value === undefined ? null : operation.value;
 					this.collection(collection).set(id, row);
 				}
