@@ -30,7 +30,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/src/react/hooks.test.ts` | React hook lifecycle and behavior tests. |
 | `sdk/typescript/client/src/types.ts` | Public SDK types and interfaces. |
 | `sdk/typescript/client/src/index.ts` | Public export barrel. |
-| `sdk/typescript/client/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop). |
+| `sdk/typescript/client/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop), `--react <path>` (typed `"use client"` hook bindings). |
 
 ## Important Types
 

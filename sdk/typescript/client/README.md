@@ -58,6 +58,13 @@ types match the SDK you ship. In `package.json` scripts, call the
 }
 ```
 
+React apps can pass `--react <path>` to emit a `"use client"` hooks module
+alongside the types:
+
+```bash
+bunx -p @zyncbase/client zyncbase-generate --schema path/to/schema.json --out src/zyncbase-schema.ts --react src/zyncbase-bindings.ts
+```
+
 The file also exports `AppClient`, the client type bound to your schema, and
 `createAppClient`, a `createClient` with the type arguments filled in:
 
