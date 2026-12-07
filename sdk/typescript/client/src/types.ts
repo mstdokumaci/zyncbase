@@ -558,10 +558,13 @@ type ValidateBatchOp<S extends object, Op> = Op extends {
 			: Op
 		: Op;
 
-/** Per-element path validation for a literal batch tuple. */
 /** Marker returned by the batch path check when an operation path cannot resolve. */
 type InvalidBatchError = { readonly __zyncbaseInvalidBatchPath: true };
 
+/**
+ * Validates every element once, at the union level: a single pass over
+ * `Ops[number]` keeps big-schema typechecking cheap.
+ */
 type CheckBatchOps<
 	S extends object,
 	Ops extends readonly BatchOperation<S>[],
