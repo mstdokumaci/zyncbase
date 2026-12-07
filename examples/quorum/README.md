@@ -13,7 +13,11 @@ bun install
 bun run demo:quorum
 ```
 
-Open **http://localhost:8080**. The launcher builds the SDK and a ReleaseFast ZyncBase binary. For later starts without rebuilding:
+Open **http://localhost:5173**. The launcher starts ZyncBase, the app server, the
+type/bindings watcher, and Vite. `zyncbase dev --watch` restarts ZyncBase when
+the schema, authorization, config, migrations, or TLS files change; Vite reloads
+the page when the generated types change. The launcher builds the SDK and a
+ReleaseFast ZyncBase binary. For later starts without rebuilding:
 
 ```sh
 bun run demo:quorum:dev
@@ -32,6 +36,13 @@ Stop with Ctrl+C.
 ZyncBase runs [`zyncbase-config.json`](./zyncbase-config.json); data lives in
 `examples/quorum/data/`. Runtime settings use the shared `PORT`, `HOST`,
 `ORIGINS`, and `ZYNCBASE_*` variables; see [the shared README](../shared/README.md).
+
+The browser talks to one origin: Vite proxies `/session` to the app server and
+`/ws` plus `/auth` to ZyncBase (see [`vite.config.mts`](./vite.config.mts)). For
+production, `bun run demo:quorum:build` writes the browser assets to
+`examples/quorum/dist`; upload that directory to a CDN or static host, run the
+app server separately, and point the UI at the API origin (or reverse-proxy the
+three paths). The proxy config is development-only.
 
 ### The 60-second demo
 
@@ -115,8 +126,8 @@ This is the part a whiteboard sticker vote cannot guarantee: the reveal is a tra
 | `schema.json` | Rooms, members, private budgets/ballots, frozen results, decisions, actions, presence |
 | `authorization.json` | Room-scoped namespace; service-only writes; private budget/ballot reads |
 | `worker.ts` | Action handlers, ballot ledger, close/reveal, demo seed |
-| `server.ts` | ZyncBase runtime, room worker pool, `/session`, `/health`, static assets |
-| `dev.ts` | Builds the browser bundle and starts the app server |
+| `server.ts` | ZyncBase runtime, room worker pool, `/session`, `/health` |
+| `vite.config.mts` | Vite React plugin and the dev/preview proxy |
 | `app.tsx` | Landing, create/join, session gate |
 | `room.tsx` | Phase UI: collect, vote, results, discuss, summary |
 | `session.ts` | Server-issued identity credential, token exchange, client creation |
@@ -125,7 +136,6 @@ This is the part a whiteboard sticker vote cannot guarantee: the reveal is a tra
 | `authorization.test.ts` | `authorization.json` against a real ZyncBase, with tokens minted per test |
 | `room.test.ts` | Concurrency, privacy, close-race, isolation, demo seed |
 | `ui.test.tsx` | Real server + happy-dom walk through the demo UI |
-| `build.ts` | Bun browser bundle |
 
 ## Test
 

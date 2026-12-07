@@ -21,13 +21,10 @@ import {
 	requestPath,
 	sendJson,
 } from "../shared/http";
-import { type StaticAssets, serveStatic } from "../shared/static";
 import { startWorker, type WorkerHandle } from "./worker";
 
 /** Runtime options pass through to `startZyncBase`; the app fixes the config. */
-export type QuorumServerOptions = Omit<ZyncBaseRuntimeOptions, "config"> & {
-	assetsDir?: string;
-};
+export type QuorumServerOptions = Omit<ZyncBaseRuntimeOptions, "config">;
 
 export interface QuorumServerHandle {
 	port: number;
@@ -36,17 +33,6 @@ export interface QuorumServerHandle {
 	url: string;
 	stop: () => Promise<void>;
 	stopOnSignals: () => void;
-}
-
-const ASSETS: StaticAssets = new Map([
-	["/", ["index.html", "text/html"]],
-	["/client.js", ["client.js", "text/javascript"]],
-	["/style.css", ["style.css", "text/css"]],
-	["/favicon.svg", ["favicon.svg", "image/svg+xml"]],
-]);
-
-function isSpaPath(path: string): boolean {
-	return path === "/" || /^\/r\/[a-z0-9]+\/?$/.test(path);
 }
 
 function validRoom(value: unknown): value is string {
@@ -61,10 +47,8 @@ function validRoom(value: unknown): value is string {
 export async function startQuorumServer(
 	options: QuorumServerOptions = {},
 ): Promise<QuorumServerHandle> {
-	const { assetsDir = join(import.meta.dir, "dist"), ...runtimeOptions } =
-		options;
 	const runtime = await startZyncBase({
-		...runtimeOptions,
+		...options,
 		config: join(import.meta.dir, "zyncbase-config.json"),
 	});
 	let ready = true;
@@ -143,13 +127,6 @@ export async function startQuorumServer(
 			res.setHeader("Referrer-Policy", "no-referrer");
 			if (!isAllowedOrigin(req, runtime.origins)) {
 				return sendJson(res, 403, { error: "Origin is not allowed" });
-			}
-			if (
-				await serveStatic(res, path, assetsDir, ASSETS, {
-					spaFallback: isSpaPath,
-				})
-			) {
-				return;
 			}
 			if (path === "/health") {
 				return sendJson(res, ready ? 200 : 503, {
