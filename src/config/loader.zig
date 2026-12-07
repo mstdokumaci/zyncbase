@@ -454,6 +454,8 @@ pub const ConfigLoader = struct {
             }
             // Env substitution leaves `${NAME}` intact when the variable is
             // missing; a credential must never silently become the placeholder.
+            // `${` is rejected outright (documented) so a literal sequence in a
+            // token is an explicit misconfiguration, not an ambiguous case.
             if (std.mem.indexOf(u8, token, "${") != null) {
                 return diagnostics.fail(diag, error.InvalidStatsToken, "statsToken contains an unresolved environment variable placeholder", .{});
             }
