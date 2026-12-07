@@ -456,12 +456,17 @@ fn onCloseCallbackSSL(ws: ?*c.uws_websocket_t, code: c_int, msg: [*c]const u8, l
     onClose(ws, code, msg, len, true);
 }
 
-/// The request's Origin header; null when absent.
-pub fn originHeader(req: ?*c.uws_req_t) ?[]const u8 {
+/// A request header value; null when absent. `name` must be lowercase.
+pub fn requestHeader(req: ?*c.uws_req_t, name: []const u8) ?[]const u8 {
     // SAFETY: written by uws_req_get_header before its length is used
     var ptr: [*c]const u8 = undefined;
-    const len = c.uws_req_get_header(@ptrCast(req), "origin", "origin".len, &ptr);
+    const len = c.uws_req_get_header(@ptrCast(req), name.ptr, name.len, &ptr);
     return if (len == 0) null else ptr[0..len];
+}
+
+/// The request's Origin header; null when absent.
+pub fn originHeader(req: ?*c.uws_req_t) ?[]const u8 {
+    return requestHeader(req, "origin");
 }
 
 fn onUpgradeCallback(upgrade_context: ?*anyopaque, res: ?*c.uws_res_t, req: ?*c.uws_req_t, context: ?*c.uws_socket_context_t, _: usize) callconv(.c) void {

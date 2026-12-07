@@ -16,8 +16,8 @@ ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The ne
 | `src/connection/manager.zig` | Connection registry and targeted send helper. |
 | `src/connection/state.zig` | Per-connection WebSocket handle, session state, and send/close behavior. |
 | `src/message_handler.zig` | Message callback consumer and request router. |
-| `src/observability/http_handlers.zig` | Unauthenticated `GET /health` and `GET /stats` handlers. |
-| `src/observability/metrics.zig` | In-process counters read by `/stats`. |
+| `src/observability/http_handlers.zig` | Unauthenticated `GET /health` and bearer-token-gated `GET /stats` (JSON) and `GET /metrics` (Prometheus text) handlers. |
+| `src/observability/metrics.zig` | In-process counters read by the diagnostics endpoints. |
 | `build.zig` | uWebSockets/usockets/OpenSSL/C++ link configuration. |
 | `vendor/uwebsockets`, `vendor/usockets` | Pinned upstream networking dependencies. |
 
@@ -63,9 +63,10 @@ TLS is provided by OpenSSL through usockets when configured. Config shape is own
 | Route | Response |
 |-------|----------|
 | `/health` | `200` with `{"status":"ok"}` while the owning reactor is responsive and the storage writer is alive; `503` with `{"status":"unhealthy"}` once the write engine has degraded (terminal, restart the process). |
-| `/stats` | `200` with JSON counters and `Cache-Control: no-store`: `uptime_seconds`, `connections`, `messages`, `errors` (including `write_rejections_total`, `read_rejections_total`, `subscription_rejections_total`), `queues` (`write_pending`, `read_pending`), `subscriptions` (`active`), `storage`. Gauges are lock-free snapshots. |
+| `/stats` | Requires `Authorization: Bearer <security.statsToken>`: `401` when missing or wrong, `404` when no token is configured. `200` with JSON counters and `Cache-Control: no-store`: `uptime_seconds`, `connections`, `messages`, `errors` (including `write_rejections_total`, `read_rejections_total`, `subscription_rejections_total`), `queues` (`write_pending`, `read_pending`), `subscriptions` (`active`), `storage`. Gauges are lock-free snapshots. |
+| `/metrics` | Same bearer requirement. `200` with Prometheus text exposition (`text/plain; version=0.0.4`) of the same values under Prometheus names: `zyncbase_` prefix, `_total` counters, `_seconds` durations, `_bytes` sizes. |
 
-Both routes are public by design: they carry no ticket check and expose only aggregate server diagnostics (counters and storage gauges) — never user data or schema. `messages_sent_total` counts each message inside a concatenated frame, not frames. A deployment that must keep load metadata private has to block `/stats` at its proxy.
+The two diagnostics routes are gated by `security.statsToken`; `/health` stays public for liveness probes. The routes expose only aggregate server diagnostics (counters and storage gauges) — never user data or schema. `messages_sent_total` counts each message inside a concatenated frame, not frames. A deployment that does not set `security.statsToken` gets `404` on both diagnostics routes.
 
 ## Backpressure And Sends
 

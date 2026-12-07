@@ -20,7 +20,7 @@ const service_keys = [_][]const u8{"secret"};
 const anonymous_keys = [_][]const u8{"enabled"};
 const session_keys = [_][]const u8{ "tokenGracePeriodSeconds", "claims" };
 const migrations_keys = [_][]const u8{ "dir", "snapshot" };
-const security_keys = [_][]const u8{ "allowedOrigins", "allowLocalhost", "maxMessagesPerSecond", "maxConnections", "maxSubscriptions", "maxMessageSize", "maxQueryResponseSize", "violationThreshold" };
+const security_keys = [_][]const u8{ "allowedOrigins", "allowLocalhost", "maxMessagesPerSecond", "maxConnections", "maxSubscriptions", "maxMessageSize", "maxQueryResponseSize", "violationThreshold", "statsToken" };
 const logging_keys = [_][]const u8{ "level", "format" };
 const performance_keys = [_][]const u8{ "messageBufferSize", "batchWrites", "batchSize", "batchTimeout", "presenceBatchTimeoutMs", "presenceBatchMaxUpdates", "statementCacheSize" };
 const storage_keys = [_][]const u8{"synchronous"};
@@ -348,6 +348,7 @@ pub const ConfigLoader = struct {
         try json_read.setInt(diag, usize, &config.security.max_message_size, security_obj, "maxMessageSize");
         try json_read.setInt(diag, usize, &config.security.max_query_response_size, security_obj, "maxQueryResponseSize");
         try json_read.setInt(diag, u32, &config.security.violation_threshold, security_obj, "violationThreshold");
+        try json_read.setString(diag, allocator, &config.security.stats_token, security_obj, "statsToken");
     }
 
     fn parseLogging(diag: *Diagnostics, config: *Config, obj: std.json.ObjectMap) !void {
@@ -447,6 +448,11 @@ pub const ConfigLoader = struct {
         try requirePositive(diag, config.security.max_message_size, error.InvalidMaxMessageSize, "maxMessageSize");
         try requirePositive(diag, config.security.max_query_response_size, error.InvalidMaxQueryResponseSize, "maxQueryResponseSize");
         try requirePositive(diag, config.security.max_subscriptions, error.InvalidMaxSubscriptions, "maxSubscriptions");
+        if (config.security.stats_token) |token| {
+            if (token.len == 0) {
+                return diagnostics.fail(diag, error.InvalidStatsToken, "statsToken must not be empty", .{});
+            }
+        }
         // A zero TTL makes every ticket expire on issue, so no upgrade can succeed.
         try requirePositive(diag, config.authentication.ticket_ttl_seconds, error.InvalidTicketTtl, "ttlSeconds");
 

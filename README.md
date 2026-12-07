@@ -306,7 +306,7 @@ Each example is a complete app. Running them requires a source build — see
 | **Authorization** | Declarative JSON rules — namespace, collection, and action scoping with `$session`, `$doc`, `$value`, `$namespace` |
 | **Schema** | Strict validation, references with cascade/restrict/set\_null, unique constraints, generated TypeScript types, startup migrations |
 | **Transport** | MessagePack over uWebSockets; binary WebSocket; integer-routed fields for compact payloads |
-| **Ops** | Online backup, verify, restore with safety copy; Litestream WAL replication; `/health` and `/stats` endpoints |
+| **Ops** | Online backup, verify, restore with safety copy; Litestream WAL replication; `/health`, `/stats` and `/metrics` endpoints |
 
 ## Performance
 

@@ -102,6 +102,7 @@ test {
     _ = @import("migration/scaffold_test.zig");
     _ = @import("migration/cli_test.zig");
     _ = @import("contains_array_equivalence_test.zig");
+    _ = @import("observability/http_handlers_test.zig");
     _ = @import("observability/log_test.zig");
     _ = @import("observability/metrics_test.zig");
 

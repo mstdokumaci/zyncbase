@@ -76,6 +76,8 @@ export type ServerOptions = {
 	allowedOrigins?: string[];
 	/** Override `security.allowLocalhost`. */
 	allowLocalhost?: boolean;
+	/** Set `security.statsToken`; without it /stats and /metrics return 404. */
+	statsToken?: string;
 	/** Override `performance.*` values for stress scenarios. */
 	performance?: Record<string, number>;
 };
@@ -570,11 +572,13 @@ export function writeServerConfig(
 	if (options.authPath) {
 		config.authorization = options.authPath;
 	}
-	const security: Record<string, number | boolean | string[]> = {};
+	const security: Record<string, number | boolean | string[] | string> = {};
 	if (options.allowedOrigins !== undefined)
 		security.allowedOrigins = options.allowedOrigins;
 	if (options.allowLocalhost !== undefined)
 		security.allowLocalhost = options.allowLocalhost;
+	if (options.statsToken !== undefined)
+		security.statsToken = options.statsToken;
 	if (options.maxQueryResponseSize !== undefined)
 		security.maxQueryResponseSize = options.maxQueryResponseSize;
 	if (options.maxMessagesPerSecond !== undefined)

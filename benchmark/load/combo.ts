@@ -124,6 +124,7 @@ type WorkerState = {
 
 buildServerIfNeeded();
 const ctx = await createE2ETestContext(`combo-load-${shards}shard`);
+const statsToken = "combo-load-stats-token";
 
 await withServer(
 	ctx,
@@ -136,6 +137,7 @@ await withServer(
 		idleTimeoutSeconds: 239,
 		// Latency probes are extra connections beyond the workload clients.
 		maxConnections: processCount * clientsPerProcess + 1000,
+		statsToken,
 	},
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: linear benchmark orchestration
 	async (server) => {
@@ -958,7 +960,9 @@ function diffThreadCpu(
 }
 
 async function readStats(port: number): Promise<ServerStats> {
-	const response = await fetch(`http://127.0.0.1:${port}/stats`);
+	const response = await fetch(`http://127.0.0.1:${port}/stats`, {
+		headers: { authorization: `Bearer ${statsToken}` },
+	});
 	if (!response.ok) {
 		throw new Error(`stats request failed: ${response.status}`);
 	}

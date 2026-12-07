@@ -76,6 +76,8 @@ pub const Config = struct {
         violation_threshold: u32 = 10,
         max_message_size: usize = 1024 * 1024, // 1MB
         max_query_response_size: usize = 8 * 1024 * 1024, // 8MB
+        /// Bearer token required by GET /stats and GET /metrics; both return 404 when null.
+        stats_token: ?[]const u8 = null,
     };
 
     pub const LoggingConfig = struct {
@@ -148,6 +150,9 @@ pub const Config = struct {
             self.allocator.free(origin);
         }
         self.allocator.free(self.security.allowed_origins);
+        if (self.security.stats_token) |token| {
+            self.allocator.free(token);
+        }
         self.allocator.free(self.server.host);
         if (self.server.tls_cert_file) |file| self.allocator.free(file);
         if (self.server.tls_key_file) |file| self.allocator.free(file);
