@@ -66,11 +66,10 @@ export function normalizeEmail(value: string): string {
 }
 
 async function ensureWelcome(client: AppClient): Promise<void> {
-	const existing = await client.store.query("pages", {
+	const existing = await client.store.queryOne("pages", {
 		where: { slug: WELCOME_SLUG },
-		limit: 1,
 	});
-	if (existing.length > 0) return;
+	if (existing !== null) return;
 	let pageId: string;
 	try {
 		pageId = await client.store.create("pages", {

@@ -1,9 +1,12 @@
 import type { ZyncBaseClient } from "../client.js";
 import { ZyncBaseError } from "../errors.js";
+import { collectQueryPages } from "../query_pages.js";
 import type {
 	BatchOperation,
 	ConnectionStatus,
 	JsonValue,
+	QueryAllControls,
+	QueryOptions,
 	SubscriptionHandle,
 } from "../types.js";
 
@@ -11,13 +14,6 @@ export type FakeRow = Record<string, JsonValue> & {
 	id: string;
 	created_at: number;
 	updated_at: number;
-};
-
-type QueryOptions = {
-	where?: Record<string, unknown>;
-	orderBy?: ReadonlyArray<Record<string, "asc" | "desc">>;
-	limit?: number;
-	after?: string;
 };
 
 interface FakeSubscription {
@@ -407,25 +403,50 @@ export class FakeStore {
 			throw this.errorFactory("RESPONSE_TOO_LARGE");
 		}
 		this.afterQuery?.(collection);
-		let rows = [...this.collection(collection).values()].filter((row) =>
+		const rows = [...this.collection(collection).values()].filter((row) =>
 			matches(row, options.where),
 		);
 		sortRows(rows, options.orderBy);
-		if (options.after !== undefined) {
-			const after = Number(options.after);
-			rows = rows.filter((row) => row.created_at > after);
-		}
+		// shortcut: the cursor replays delivered ids, so it survives deletions and
+		// works for any sort order; switch to value cursors if fake data grows large.
+		const delivered =
+			options.after === undefined
+				? new Set<string>()
+				: new Set<string>(JSON.parse(options.after) as string[]);
+		const remaining = rows.filter((row) => !delivered.has(row.id));
 		const limit = options.limit ?? Number.POSITIVE_INFINITY;
-		const page = rows.slice(0, limit);
+		const page = remaining.slice(0, limit);
 		const nextCursor =
-			rows.length > page.length && page.length > 0
-				? String(page[page.length - 1]?.created_at)
+			page.length > 0 && remaining.length > page.length
+				? JSON.stringify([...delivered, ...page.map((row) => row.id)])
 				: null;
 		const result = page as unknown as JsonValue[] & {
 			nextCursor: string | null;
 		};
 		result.nextCursor = nextCursor;
 		return result;
+	}
+
+	async queryOne(
+		collection: string,
+		options: QueryOptions = {},
+	): Promise<JsonValue | null> {
+		const page = await this.query(collection, {
+			where: options.where,
+			orderBy: options.orderBy,
+			limit: 1,
+		});
+		return page[0] ?? null;
+	}
+
+	async queryAll(
+		collection: string,
+		options: QueryOptions & QueryAllControls = {},
+	): Promise<JsonValue[]> {
+		return collectQueryPages(
+			(pageOptions) => this.query(collection, pageOptions),
+			options,
+		);
 	}
 
 	async subscribe(

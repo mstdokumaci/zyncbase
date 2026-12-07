@@ -168,13 +168,13 @@ type SetValue<S, P> =
 type CreateValue<S, C extends keyof S & string> =
 	IsLooseSchema<S> extends true ? JsonValue : S[C];
 
-/** Row shape returned by `query` and `subscribe`. */
-type RowsOf<S, C extends string> =
+/** Row shape returned by `query`, `queryOne`, `queryAll`, and `subscribe`. */
+export type RowOf<S, C extends string> =
 	IsLooseSchema<S> extends true
-		? JsonValue[]
+		? JsonValue
 		: C extends keyof S
-			? DocumentRowOf<S, C>[]
-			: JsonValue[];
+			? DocumentRowOf<S, C>
+			: JsonValue;
 
 /** Connection lifecycle status as exposed by `client.status` and `statusChange`. */
 export type ConnectionStatus =
@@ -420,6 +420,40 @@ export type TypedQueryOptions<S extends object, C extends keyof S & string> = {
 export type QueryOptionsFor<S extends object, C extends keyof S & string> =
 	IsLooseSchema<S> extends true ? QueryOptions : TypedQueryOptions<S, C>;
 
+/** Query options without pagination controls. */
+export type QueryOneOptions = Omit<QueryOptions, "limit" | "after">;
+
+/** Schema-checked query options without pagination controls. */
+export type QueryOneOptionsFor<
+	S extends object,
+	C extends keyof S & string,
+> = Omit<QueryOptionsFor<S, C>, "limit" | "after">;
+
+/** Pagination and cancellation controls added by `store.queryAll`. */
+export type QueryAllControls = {
+	/**
+	 * Rows requested per page (`1..10_000`; default `1_000`). Halved
+	 * automatically when the server answers `RESPONSE_TOO_LARGE`.
+	 */
+	pageSize?: number;
+	/**
+	 * Maximum total rows allowed before throwing `RESOURCE_EXHAUSTED`
+	 * (default `Infinity`).
+	 */
+	maxRows?: number;
+	/** Cancels pagination; the promise rejects with the signal's reason. */
+	signal?: AbortSignal;
+};
+
+/** Options accepted by `store.queryAll`. */
+export type QueryAllOptions = QueryOneOptions & QueryAllControls;
+
+/** Schema-checked options accepted by `store.queryAll`. */
+export type QueryAllOptionsFor<
+	S extends object,
+	C extends keyof S & string,
+> = QueryOneOptionsFor<S, C> & QueryAllControls;
+
 /**
  * One batch write. The value stays `JsonValue` rather than correlating to the
  * path; use `set` for schema-checked writes.
@@ -438,7 +472,7 @@ export interface SubscriptionHandle<
 	loadMore: () => Promise<void>;
 	hasMore: boolean;
 	/** Current sorted results; empty before the first delivery. */
-	getSnapshot: () => RowsOf<S, C>;
+	getSnapshot: () => RowOf<S, C>[];
 	/** Ids of rows in the current results that show a write not yet committed. */
 	readonly pendingIds: ReadonlySet<string>;
 }
@@ -505,7 +539,7 @@ export interface Store<S extends object = SchemaLike> {
 	subscribe<C extends CollectionsOf<S>>(
 		collection: C,
 		options: QueryOptionsFor<S, C>,
-		callback: (results: RowsOf<S, C>, meta: SubscriptionMeta) => void,
+		callback: (results: RowOf<S, C>[], meta: SubscriptionMeta) => void,
 	): Promise<SubscriptionHandle<S, C>>;
 	/** Apply operations atomically. Resolves when the batch commits. */
 	batch(operations: BatchOperation[], options?: WriteOptions): Promise<void>;
@@ -513,7 +547,20 @@ export interface Store<S extends object = SchemaLike> {
 	query<C extends CollectionsOf<S>>(
 		collection: C,
 		options?: QueryOptionsFor<S, C>,
-	): Promise<RowsOf<S, C> & { nextCursor: string | null }>;
+	): Promise<RowOf<S, C>[] & { nextCursor: string | null }>;
+	/** Query at most one committed row; resolves `null` when nothing matches. */
+	queryOne<C extends CollectionsOf<S>>(
+		collection: C,
+		options?: QueryOneOptionsFor<S, C>,
+	): Promise<RowOf<S, C> | null>;
+	/**
+	 * Fetch all matching committed rows across cursor pages. Not a snapshot:
+	 * each page reads committed state when it runs.
+	 */
+	queryAll<C extends CollectionsOf<S>>(
+		collection: C,
+		options?: QueryAllOptionsFor<S, C>,
+	): Promise<RowOf<S, C>[]>;
 }
 
 // ─── Outbound wire messages: auth ─────────────────────────────────────────────

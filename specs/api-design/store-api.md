@@ -205,6 +205,33 @@ if (users.nextCursor) {
 
 Store `created_at` and `updated_at` values are Unix microseconds; convert to a JavaScript `Date` with `new Date(value / 1_000)`.
 
+### `store.queryOne(collection, options?)`
+Returns the first matching committed row, or `null`. It accepts the same filter and sort options as `query`, without `limit` or `after`; it always requests one row.
+
+```typescript
+const room = await client.store.queryOne('rooms', { where: { code: 'ABC123' } })
+if (room === null) throw new Error('room not found')
+```
+
+### `store.queryAll(collection, options?)`
+Fetches every matching committed row by following cursor pages. It accepts `query`'s filter and sort options (without `limit`/`after`) plus:
+
+- `pageSize` (`1..10_000`, default `1_000`) - rows requested per page. When the server answers `RESPONSE_TOO_LARGE`, the client halves the page size and retries the same cursor.
+- `maxRows` (default `Infinity`) - safety cap. When more rows exist beyond it, the call rejects with `RESOURCE_EXHAUSTED` instead of truncating silently.
+- `signal` (`AbortSignal`) - cancels pagination. The call rejects with the signal's reason and does not emit on `client.on('error')`.
+
+```typescript
+const tasks = await client.store.queryAll('tasks', {
+  where: { done: false },
+  orderBy: [{ created_at: 'asc' }],
+  pageSize: 500,
+  maxRows: 50_000,
+  signal: AbortSignal.timeout(5_000),
+})
+```
+
+Pagination is not snapshot-isolated: each page reads committed state when it runs, so concurrent writes can shift results between pages, exactly as with manual `query` pagination.
+
 ### `store.subscribe(collection, options, callback)`
 Subscribe to filtered query results (real-time).
 
