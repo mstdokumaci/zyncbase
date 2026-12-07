@@ -74,6 +74,11 @@ await client.store.query("countries", {
 	where: { count: { gte: 10 } },
 	orderBy: [{ count: "desc" }],
 });                                              // rows include id: string
+await client.store.queryOne("countries", { where: { count: { gte: 10 } } }); // one row or null
+await client.store.queryAll("countries", {       // every page, all rows
+	where: { count: { gte: 10 } },
+	pageSize: 500,
+});
 
 const joined = await client.actions.call("player_join", {
 	name: "Alice",

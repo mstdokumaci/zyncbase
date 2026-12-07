@@ -168,33 +168,27 @@ export async function startWorker(options: {
 	const client = worker.client;
 
 	async function roomByCode(code: string): Promise<RoomRow | null> {
-		const rows = await client.store.query(ROOM_COLLECTION, {
+		return client.store.queryOne(ROOM_COLLECTION, {
 			where: { room_code: code },
-			limit: 1,
 		});
-		return rows[0] ?? null;
 	}
 
 	async function memberByUser(
 		code: string,
 		userId: string,
 	): Promise<MemberRow | null> {
-		const rows = await client.store.query(MEMBER_COLLECTION, {
+		return client.store.queryOne(MEMBER_COLLECTION, {
 			where: { room_code: code, user_id: userId },
-			limit: 1,
 		});
-		return rows[0] ?? null;
 	}
 
 	async function budgetFor(
 		code: string,
 		userId: string,
 	): Promise<BudgetRow | null> {
-		const rows = await client.store.query(BUDGET_COLLECTION, {
+		return client.store.queryOne(BUDGET_COLLECTION, {
 			where: { room_code: code, user_id: userId },
-			limit: 1,
 		});
-		return rows[0] ?? null;
 	}
 
 	async function cardFor(
@@ -211,48 +205,30 @@ export async function startWorker(options: {
 		userId: string,
 		cardId: string,
 	): Promise<BallotRow | null> {
-		const rows = await client.store.query(BALLOT_COLLECTION, {
+		return client.store.queryOne(BALLOT_COLLECTION, {
 			where: {
 				room_code: code,
 				round,
 				user_id: userId,
 				card_id: cardId,
 			},
-			limit: 1,
 		});
-		return rows[0] ?? null;
 	}
 
 	async function allCards(code: string, round: number): Promise<CardRow[]> {
-		const rows: CardRow[] = [];
-		let after: string | undefined;
-		do {
-			const page = await client.store.query(CARD_COLLECTION, {
-				where: { room_code: code, round },
-				orderBy: [{ created_at: "asc" }],
-				limit: 200,
-				...(after ? { after } : {}),
-			});
-			rows.push(...page);
-			after = page.nextCursor ?? undefined;
-		} while (after);
-		return rows;
+		return client.store.queryAll(CARD_COLLECTION, {
+			where: { room_code: code, round },
+			orderBy: [{ created_at: "asc" }],
+			pageSize: 200,
+		});
 	}
 
 	async function allMembers(code: string): Promise<MemberRow[]> {
-		const rows: MemberRow[] = [];
-		let after: string | undefined;
-		do {
-			const page = await client.store.query(MEMBER_COLLECTION, {
-				where: { room_code: code },
-				orderBy: [{ created_at: "asc" }],
-				limit: 200,
-				...(after ? { after } : {}),
-			});
-			rows.push(...page);
-			after = page.nextCursor ?? undefined;
-		} while (after);
-		return rows;
+		return client.store.queryAll(MEMBER_COLLECTION, {
+			where: { room_code: code },
+			orderBy: [{ created_at: "asc" }],
+			pageSize: 200,
+		});
 	}
 
 	async function ensureBallots(
@@ -294,34 +270,18 @@ export async function startWorker(options: {
 	}
 
 	async function allBallots(code: string, round: number): Promise<BallotRow[]> {
-		const rows: BallotRow[] = [];
-		let after: string | undefined;
-		do {
-			const page = await client.store.query(BALLOT_COLLECTION, {
-				where: { room_code: code, round },
-				limit: 200,
-				...(after ? { after } : {}),
-			});
-			rows.push(...page);
-			after = page.nextCursor ?? undefined;
-		} while (after);
-		return rows;
+		return client.store.queryAll(BALLOT_COLLECTION, {
+			where: { room_code: code, round },
+			pageSize: 200,
+		});
 	}
 
 	async function allResults(code: string, round: number): Promise<ResultRow[]> {
-		const rows: ResultRow[] = [];
-		let after: string | undefined;
-		do {
-			const page = await client.store.query(RESULT_COLLECTION, {
-				where: { room_code: code, round },
-				orderBy: [{ rank: "asc" }],
-				limit: 200,
-				...(after ? { after } : {}),
-			});
-			rows.push(...page);
-			after = page.nextCursor ?? undefined;
-		} while (after);
-		return rows;
+		return client.store.queryAll(RESULT_COLLECTION, {
+			where: { room_code: code, round },
+			orderBy: [{ rank: "asc" }],
+			pageSize: 200,
+		});
 	}
 
 	function demoOperations(
@@ -686,11 +646,10 @@ export async function startWorker(options: {
 			requirePhase(room, "collect");
 			const card = await cardFor(code, String(params.card_id));
 			if (!card) throw new ActionError("CARD_NOT_FOUND", "That idea is gone");
-			const existingBallots = await client.store.query(BALLOT_COLLECTION, {
+			const existingBallot = await client.store.queryOne(BALLOT_COLLECTION, {
 				where: { room_code: code, round: room.round, card_id: card.id },
-				limit: 1,
 			});
-			if ((existingBallots[0]?.count ?? 0) > 0) {
+			if ((existingBallot?.count ?? 0) > 0) {
 				throw new ActionError(
 					"CARD_HAS_VOTES",
 					"This idea already has votes and cannot be removed",
@@ -1111,11 +1070,10 @@ export async function startWorker(options: {
 			requireHost(room, ctx);
 			requirePhase(room, "discuss");
 			const cardId = String(params.card_id);
-			const rows = await client.store.query(RESULT_COLLECTION, {
+			const result = await client.store.queryOne(RESULT_COLLECTION, {
 				where: { room_code: code, round: room.round, card_id: cardId },
-				limit: 1,
 			});
-			if (rows.length === 0) {
+			if (result === null) {
 				throw new ActionError(
 					"RESULT_NOT_FOUND",
 					"That topic is not in the results",

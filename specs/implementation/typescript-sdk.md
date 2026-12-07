@@ -13,6 +13,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/src/connection_wire.ts` | MessagePack wire encoding/decoding, request ids, response demux, and server push handling. |
 | `sdk/typescript/client/src/pending_requests.ts` | Pending request registry, timeout handling, and write-outcome correlation. |
 | `sdk/typescript/client/src/store.ts` | Public store API, subscription registry (keyed sharing, readiness queue, grace teardown), and namespace-aware store connection wrapper. |
+| `sdk/typescript/client/src/query_pages.ts` | Cursor pagination policy shared by `StoreImpl.queryAll` and the in-memory test fake: page-size halving on `RESPONSE_TOO_LARGE`, `maxRows`, and abort handling. |
 | `sdk/typescript/client/src/store_wire.ts` | Store command construction for set/remove/create/get/query/batch/listen/subscribe/loadMore. |
 | `sdk/typescript/client/src/subscriptions.ts` | Local materialized views, listen projections, sorting, pagination, delta application, and overlay delivery. |
 | `sdk/typescript/client/src/optimistic.ts` | Pending local writes (`PendingWrites`): overlay ops built from sent write messages, apply and settle rules. |
@@ -39,7 +40,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `ConnectionManager` | WebSocket, fetch, `PendingRequests`, `ConnectionWireCodec`, `RetryPolicy` | Owns transport state, reconnect, auth ticket exchange, and request dispatch. |
 | `ConnectionWireCodec` | MessagePack, schema dictionary, errors | Converts SDK commands to wire messages and server messages back to SDK events/errors. |
 | `PendingRequests` | timers, request ids | Resolves/rejects request promises, including store writes by request id, and enforces the write timeout. |
-| `StoreImpl` | `StoreCommand`, subscriptions, connection | Implements store reads, writes, batches, listens, load-more behavior, and the keyed subscription registry. The registry shares one server subscription per key across consumers and sits above `SubscriptionTracker` (which remains the subId→entry layer). |
+| `StoreImpl` | `StoreCommand`, subscriptions, connection | Implements store reads (`query`, `queryOne`, cursor-paginated `queryAll`), writes, batches, listens, load-more behavior, and the keyed subscription registry. The registry shares one server subscription per key across consumers and sits above `SubscriptionTracker` (which remains the subId→entry layer). |
 | `PresenceImpl` | connection, schema dictionary | Implements user and shared presence APIs. |
 | `SubscriptionTracker` | materialized view, comparator, cursor state, `PendingWrites` | Tracks local subscription state, applies `StoreDelta` pushes, and delivers committed state with pending writes applied. |
 | `PendingWrites` | overlay ops | Pending writes per document in send order; applies them over committed records and settles them. |

@@ -5,6 +5,7 @@ import { ErrorCodes, toZyncError, ZyncBaseError } from "./errors.js";
 import { compileWhere } from "./filter_eval.js";
 import { overlayOps, type PendingEntry } from "./optimistic.js";
 import { flatten, getDeepProperty, splitFieldPath } from "./path.js";
+import { collectQueryPages, type QueryPage } from "./query_pages.js";
 import type { SchemaDictionary } from "./schema_dictionary.js";
 import {
 	buildBatch,
@@ -37,6 +38,7 @@ import type {
 	ListenHandle,
 	OkResponse,
 	Path,
+	QueryAllControls,
 	QueryOptions,
 	StoreSubscribe,
 	SubscriptionHandle,
@@ -138,6 +140,8 @@ export class StoreImpl {
 	private sessionReady = false;
 	/** Bumped on every drop/switch so in-flight establishment acks go stale. */
 	private scopeGen = 0;
+	/** Bumped only when a namespace switch commits; pagination must not span it. */
+	private namespaceGen = 0;
 	/** >0 while a namespace switch is in flight; gates new establishments. */
 	private switchPending = 0;
 
@@ -218,13 +222,63 @@ export class StoreImpl {
 		collection: string,
 		options?: QueryOptions,
 	): Promise<JsonValue[] & { nextCursor: string | null }> {
-		const command = buildQuery(collection, options);
 		try {
-			const ok = await this.conn.dispatch(command.message);
-			return shapeQueryResult(ok);
+			return await this.execQuery(collection, options);
 		} catch (err) {
 			this.emitAndThrow(err, "Query failed");
 		}
+	}
+
+	async queryOne(
+		collection: string,
+		options?: QueryOptions,
+	): Promise<JsonValue | null> {
+		try {
+			// Rebuild the options so a caller's limit/after never leaks through.
+			const page = await this.execQuery(collection, {
+				where: options?.where,
+				orderBy: options?.orderBy,
+				limit: 1,
+			});
+			return page[0] ?? null;
+		} catch (err) {
+			this.emitAndThrow(err, "Query failed");
+		}
+	}
+
+	async queryAll(
+		collection: string,
+		options?: QueryOptions & QueryAllControls,
+	): Promise<JsonValue[]> {
+		const namespace = this.namespaceGen;
+		const fetchPage = async (pageOptions: QueryOptions): Promise<QueryPage> => {
+			this.assertNamespace(namespace);
+			const page = await this.execQuery(collection, pageOptions);
+			// A switch can commit while the page is in flight: discard it.
+			this.assertNamespace(namespace);
+			return page;
+		};
+		return collectQueryPages(fetchPage, options, (err) =>
+			this.emitAndThrow(err, "Query failed"),
+		);
+	}
+
+	private assertNamespace(expected: number): void {
+		if (this.namespaceGen === expected) return;
+		throw new ZyncBaseError("Store namespace changed during queryAll", {
+			code: ErrorCodes.REQUEST_SUPERSEDED,
+			category: "state",
+			retryable: false,
+		});
+	}
+
+	private async execQuery(
+		collection: string,
+		options?: QueryOptions,
+	): Promise<QueryPage> {
+		const command = buildQuery(collection, options);
+		const ok = await this.conn.dispatch(command.message);
+		return shapeQueryResult(ok);
 	}
 
 	batch(operations: BatchOperation[], options?: WriteOptions): Promise<void> {
@@ -714,6 +768,7 @@ export class StoreImpl {
 	/** Internal: the switch landed — invalidate anything from the old scope. */
 	commitNamespaceSwitch(): void {
 		this.switchPending--;
+		this.namespaceGen++;
 		this.markNotReady();
 	}
 
