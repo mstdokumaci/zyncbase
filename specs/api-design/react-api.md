@@ -117,6 +117,8 @@ const join = z.useAction("player_join");
 
 The factory provides typed versions of the same provider and hooks.
 
+`zyncbase-generate --schema ... --out ... --react <path>` writes that factory call to a `"use client"` module for you. The base schema-types file stays React-free, so workers and non-React apps can import it; only the `--react` output imports `@zyncbase/client/react`. The generated module exports the hooks the schema types: the provider, client, query, listen, and sync-status hooks always, `useAction` when the schema declares actions, and `usePresence` when it declares presence.
+
 ## Loading and Errors
 
 `useQuery` and `useListen` report initial loading and subscription errors in their return values. They do not suspend or throw those errors during rendering. Action calls return promises and reject on failure. See [Error Handling](./error-handling.md) for error types and codes.
