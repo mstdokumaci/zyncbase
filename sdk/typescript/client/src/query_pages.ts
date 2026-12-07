@@ -99,8 +99,11 @@ function readControls(
 /** Keeps only the filter and sort options; caller limit/after never leak. */
 function pickQueryOptions(options: QueryOptions): QueryOptions {
 	const base: QueryOptions = {};
-	if (options.where !== undefined) base.where = options.where;
-	if (options.orderBy !== undefined) base.orderBy = options.orderBy;
+	// Copy once so later caller mutation cannot change pages already planned.
+	if (options.where !== undefined) base.where = { ...options.where };
+	if (options.orderBy !== undefined) {
+		base.orderBy = options.orderBy.map((clause) => ({ ...clause }));
+	}
 	return base;
 }
 

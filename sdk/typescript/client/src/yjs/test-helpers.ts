@@ -403,19 +403,25 @@ export class FakeStore {
 			throw this.errorFactory("RESPONSE_TOO_LARGE");
 		}
 		this.afterQuery?.(collection);
-		let rows = [...this.collection(collection).values()].filter((row) =>
+		const rows = [...this.collection(collection).values()].filter((row) =>
 			matches(row, options.where),
 		);
 		sortRows(rows, options.orderBy);
+		// The cursor is the last row's id: it follows any sort direction and
+		// breaks ties by row identity instead of assuming created_at order.
+		let start = 0;
 		if (options.after !== undefined) {
-			const after = Number(options.after);
-			rows = rows.filter((row) => row.created_at > after);
+			const cursorIndex = rows.findIndex((row) => row.id === options.after);
+			if (cursorIndex === -1) {
+				throw new Error(`FakeStore cursor row not found: ${options.after}`);
+			}
+			start = cursorIndex + 1;
 		}
 		const limit = options.limit ?? Number.POSITIVE_INFINITY;
-		const page = rows.slice(0, limit);
+		const page = rows.slice(start, start + limit);
 		const nextCursor =
-			rows.length > page.length && page.length > 0
-				? String(page[page.length - 1]?.created_at)
+			start + page.length < rows.length && page.length > 0
+				? (page[page.length - 1]?.id ?? null)
 				: null;
 		const result = page as unknown as JsonValue[] & {
 			nextCursor: string | null;

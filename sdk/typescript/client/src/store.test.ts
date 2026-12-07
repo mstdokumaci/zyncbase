@@ -5,7 +5,7 @@ import { SchemaDictionary } from "./schema_dictionary.js";
 import { type StoreConnection, StoreImpl } from "./store.js";
 import { SubscriptionTracker } from "./subscriptions.js";
 import type { JsonValue, ListenHandle, OkResponse } from "./types.js";
-import { FakeStore } from "./yjs/test-helpers.js";
+import { type FakeRow, FakeStore } from "./yjs/test-helpers.js";
 
 function makeStore(
 	responses: Array<OkResponse | Error | Promise<OkResponse | Error>> = [],
@@ -915,6 +915,56 @@ describe("StoreImpl", () => {
 			]);
 		});
 
+		test("queryAll snapshots where and orderBy at invocation", async () => {
+			const where = { name: "Ada" };
+			const orderBy: { created_at: "asc" | "desc" }[] = [{ created_at: "asc" }];
+			const { store, messages } = makeStore([
+				{ type: "ok", id: 1, value: [{ id: "a" }], nextCursor: "c1" },
+				{ type: "ok", id: 2, value: [{ id: "b" }], nextCursor: null },
+			]);
+
+			const pending = store.queryAll("users", { where, orderBy });
+			where.name = "Grace";
+			orderBy[0].created_at = "desc";
+			await pending;
+
+			expect(messages[1]).toEqual({
+				type: "StoreQuery",
+				table_index: "users",
+				conditions: [["name", 0, "Ada"]],
+				orderBy: [["created_at", 0]],
+				limit: 1000,
+				after: "c1",
+			});
+		});
+
+		test("queryAll stops when the namespace changes between pages", async () => {
+			let resolvePage!: (value: OkResponse) => void;
+			const secondPage = new Promise<OkResponse>((resolve) => {
+				resolvePage = resolve;
+			});
+			const { store, errors } = makeStore([
+				{ type: "ok", id: 1, value: [{ id: "a" }], nextCursor: "c1" },
+				secondPage,
+			]);
+
+			const pending = store.queryAll("users");
+			await flushTimers();
+			store.beginNamespaceSwitch();
+			store.commitNamespaceSwitch();
+			resolvePage({
+				type: "ok",
+				id: 2,
+				value: [{ id: "b" }],
+				nextCursor: null,
+			});
+
+			await expect(pending).rejects.toMatchObject({
+				code: "REQUEST_SUPERSEDED",
+			});
+			expect(errors).toHaveLength(1);
+		});
+
 		test("queryAll halves the page size on RESPONSE_TOO_LARGE without emitting", async () => {
 			const { store, messages, errors } = makeStore([
 				tooLarge(),
@@ -1067,6 +1117,25 @@ describe("StoreImpl", () => {
 			).resolves.toHaveLength(3);
 			expect(fake.queries.map((query) => query.options.limit)).toEqual([
 				8, 4, 2, 2,
+			]);
+		});
+		test("FakeStore queryAll follows descending order without duplicates", async () => {
+			const fake = new FakeStore();
+			for (let index = 0; index < 5; index++) {
+				fake.seed("users", `u${index}`, { name: `U${index}` });
+			}
+
+			const rows = await fake.queryAll("users", {
+				orderBy: [{ created_at: "desc" }],
+				pageSize: 2,
+			});
+
+			expect(rows.map((row) => (row as unknown as FakeRow).id)).toEqual([
+				"u4",
+				"u3",
+				"u2",
+				"u1",
+				"u0",
 			]);
 		});
 	});

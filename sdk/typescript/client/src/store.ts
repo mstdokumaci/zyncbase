@@ -140,6 +140,8 @@ export class StoreImpl {
 	private sessionReady = false;
 	/** Bumped on every drop/switch so in-flight establishment acks go stale. */
 	private scopeGen = 0;
+	/** Bumped only when a namespace switch commits; pagination must not span it. */
+	private namespaceGen = 0;
 	/** >0 while a namespace switch is in flight; gates new establishments. */
 	private switchPending = 0;
 
@@ -248,11 +250,26 @@ export class StoreImpl {
 		collection: string,
 		options?: QueryOptions & QueryAllControls,
 	): Promise<JsonValue[]> {
-		return collectQueryPages(
-			(pageOptions) => this.execQuery(collection, pageOptions),
-			options,
-			(err) => this.emitAndThrow(err, "Query failed"),
+		const namespace = this.namespaceGen;
+		const fetchPage = async (pageOptions: QueryOptions): Promise<QueryPage> => {
+			this.assertNamespace(namespace);
+			const page = await this.execQuery(collection, pageOptions);
+			// A switch can commit while the page is in flight: discard it.
+			this.assertNamespace(namespace);
+			return page;
+		};
+		return collectQueryPages(fetchPage, options, (err) =>
+			this.emitAndThrow(err, "Query failed"),
 		);
+	}
+
+	private assertNamespace(expected: number): void {
+		if (this.namespaceGen === expected) return;
+		throw new ZyncBaseError("Store namespace changed during queryAll", {
+			code: ErrorCodes.REQUEST_SUPERSEDED,
+			category: "state",
+			retryable: false,
+		});
 	}
 
 	private async execQuery(
@@ -751,6 +768,7 @@ export class StoreImpl {
 	/** Internal: the switch landed — invalidate anything from the old scope. */
 	commitNamespaceSwitch(): void {
 		this.switchPending--;
+		this.namespaceGen++;
 		this.markNotReady();
 	}
 
