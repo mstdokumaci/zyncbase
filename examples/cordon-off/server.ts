@@ -7,11 +7,7 @@ import {
 	registerActionHandlers,
 	serviceAuth,
 } from "@zyncbase/backend";
-import {
-	ActionError,
-	type BatchOperation,
-	type CollectionsOf,
-} from "@zyncbase/client";
+import { ActionError, type CollectionsOf } from "@zyncbase/client";
 import { startZyncBase } from "zyncbase/dev";
 import {
 	createAppServer,
@@ -37,7 +33,11 @@ import {
 	runPublishBatches,
 	shouldPublishCountryChunks,
 } from "./publish";
-import { createAppClient, type ZyncBaseSchema } from "./schema-types";
+import {
+	type AppBatchOperation,
+	createAppClient,
+	type ZyncBaseSchema,
+} from "./schema-types";
 import {
 	COUNTRY_RESERVATION_MS,
 	type Country,
@@ -457,7 +457,7 @@ function allRows<C extends CollectionsOf<ZyncBaseSchema>>(collection: C) {
 // The allocator mark rides in the first batch with the country removes so
 // a retired id and its tombstone commit atomically: crash before batch 1
 // retries everything, crash after keeps the mark past every retired id.
-function allocatorOp(): BatchOperation[] {
+function allocatorOp(): AppBatchOperation[] {
 	if (world.allocatorMark === lastPublishedMark) return [];
 	return [
 		{
@@ -488,7 +488,7 @@ function recordRosterCommit(snapshot: PublishSnapshot) {
 }
 
 /** Split-tables metrics: one counter pair per chunk grid. */
-function recordChunkWrites(operations: BatchOperation[]) {
+function recordChunkWrites(operations: AppBatchOperation[]) {
 	for (const op of operations) {
 		if (op.op !== "set") continue;
 		if (op.path[0] === "country_chunks") {
@@ -610,20 +610,23 @@ async function wipeWorldRows(
 	playerRows: PlayerRow[],
 	meta: { id: string }[],
 ) {
-	const operations: BatchOperation[] = [
+	const operations: AppBatchOperation[] = [
 		...countryChunks.map((row) => ({
 			op: "remove" as const,
-			path: ["country_chunks", row.id],
+			path: ["country_chunks", row.id] as const,
 		})),
 		...playerRows.map((row) => ({
 			op: "remove" as const,
-			path: ["users", row.id],
+			path: ["users", row.id] as const,
 		})),
 		...countries.map((row) => ({
 			op: "remove" as const,
-			path: ["countries", rowId(row.country_id)],
+			path: ["countries", rowId(row.country_id)] as const,
 		})),
-		...meta.map((row) => ({ op: "remove" as const, path: ["meta", row.id] })),
+		...meta.map((row) => ({
+			op: "remove" as const,
+			path: ["meta", row.id] as const,
+		})),
 	];
 	if (!operations.length) return;
 	await runPublishBatches((batch) => client.store.batch(batch), operations);
@@ -745,10 +748,12 @@ try {
 	if (userChunks.length)
 		await runPublishBatches(
 			(batch) => client.store.batch(batch),
-			userChunks.map((row) => ({
-				op: "remove" as const,
-				path: ["user_chunks", row.id],
-			})),
+			userChunks.map(
+				(row): AppBatchOperation => ({
+					op: "remove" as const,
+					path: ["user_chunks", row.id],
+				}),
+			),
 		);
 	const savedRound = await readRoundCursor(dataDir);
 	const maxHistory = await maxHistoryNumber(historyDir);

@@ -90,6 +90,38 @@ type DocumentPath<S> =
 				[C in CollectionsOf<S>]: `${C}.${string}` | [C, string];
 			}[CollectionsOf<S>];
 
+/** Marker for a dot-string path with more segments than the operation accepts. */
+type InvalidPathError = { readonly __zyncbaseInvalidPath: true };
+
+/**
+ * Rejects dot-string paths with three or more segments. Document ids cannot
+ * contain dots, so a second dot is always a field path, never an id.
+ */
+type CheckDocumentDepth<P> = [
+	Extract<P, `${string}.${string}.${string}`>,
+] extends [never]
+	? unknown
+	: InvalidPathError;
+
+/**
+ * Rejects dot-string increment paths whose id segment is not a single segment
+ * or whose remaining field path does not resolve to a number.
+ */
+type CheckIncrementPath<S extends object, P> =
+	IsLooseSchema<S> extends true
+		? unknown
+		: P extends `${infer C}.${infer Id}.${infer F}`
+			? C extends keyof S
+				? Id extends `${string}.${string}`
+					? InvalidPathError
+					: [DotValue<S[C], F>] extends [never]
+						? InvalidPathError
+						: number extends NonNullable<DotValue<S[C], F>>
+							? unknown
+							: InvalidPathError
+				: InvalidPathError
+			: unknown;
+
 /** Value type at a dot-joined field path. */
 type DotValue<T, P extends string> = P extends `${infer H}.${infer R}`
 	? H extends keyof T
@@ -138,6 +170,18 @@ type GetValue<S, P> =
  */
 type PathError = { readonly __zyncbaseUnknownFieldPath: true };
 
+/** Recursively optional value; whole values (arrays, bytes) stay intact. */
+type DeepPartial<T> = T extends WholeValue
+	? T
+	: T extends object
+		? { [K in keyof T]?: DeepPartial<T[K]> }
+		: T;
+
+/** Value accepted by a document-level `set`: a partial upsert on an existing row. */
+type DocumentSetValue<S, C extends keyof S & string> = DeepPartial<
+	DocumentOf<S, C>
+>;
+
 /** Value accepted by `set` at a path. */
 type SetValue<S, P> =
 	IsLooseSchema<S> extends true
@@ -152,14 +196,14 @@ type SetValue<S, P> =
 				: never
 			: P extends readonly [infer C extends string, string]
 				? C extends keyof S
-					? DocumentOf<S, C>
+					? DocumentSetValue<S, C>
 					: never
 				: P extends string
 					? P extends `${infer C}.${infer R}`
 						? C extends keyof S
 							? R extends `${string}.${infer F}`
 								? DotValue<S[C], F> | null
-								: DocumentOf<S, C>
+								: DocumentSetValue<S, C>
 							: never
 						: never
 					: never;
@@ -326,6 +370,27 @@ type LeafDotFieldPaths<T> = {
 		: K;
 }[keyof T & string];
 
+/** Leaf field paths whose value is a mutable number, eligible for `increment`. */
+export type NumericLeafFieldPaths<T> = {
+	[K in LeafDotFieldPaths<T>]: [NonNullable<DotValue<T, K>>] extends [never]
+		? never
+		: number extends NonNullable<DotValue<T, K>>
+			? K
+			: never;
+}[LeafDotFieldPaths<T>];
+
+/** Paths addressing one numeric field of one document. */
+type NumericPath<S> =
+	IsLooseSchema<S> extends true
+		? Path
+		: {
+				[C in CollectionsOf<S>]: NumericLeafFieldPaths<S[C]> extends never
+					? never
+					:
+							| `${C}.${string}.${NumericLeafFieldPaths<S[C]>}`
+							| [C, string, NumericLeafFieldPaths<S[C]>];
+			}[CollectionsOf<S>];
+
 /** System columns present on every stored document and therefore queryable. */
 type ImplicitQueryFields = {
 	id: string;
@@ -454,14 +519,93 @@ export type QueryAllOptionsFor<
 	C extends keyof S & string,
 > = QueryOneOptionsFor<S, C> & QueryAllControls;
 
-/**
- * One batch write. The value stays `JsonValue` rather than correlating to the
- * path; use `set` for schema-checked writes.
- */
-export type BatchOperation =
+/** Untyped batch operation used by the permissive `SchemaLike` fallback. */
+type LooseBatchOperation =
 	| { op: "set"; path: Path; value?: JsonValue; if?: QueryOptions["where"] }
 	| { op: "remove"; path: Path; if?: QueryOptions["where"] }
 	| { op: "increment"; path: Path; by: number; if?: QueryOptions["where"] };
+
+/** Batch operations for one collection, checked against its document shape. */
+type CollectionBatchOperation<S extends object, C extends CollectionsOf<S>> = (
+	| {
+			op: "set";
+			path: readonly [C, string] | `${C}.${string}`;
+			value: DocumentSetValue<S, C>;
+	  }
+	| (DotFieldPaths<S[C]> extends never
+			? never
+			: {
+					[F in DotFieldPaths<S[C]>]: {
+						op: "set";
+						path: readonly [C, string, F] | `${C}.${string}.${F}`;
+						value: DotValue<S[C], F> | null;
+					};
+				}[DotFieldPaths<S[C]>])
+	| {
+			op: "remove";
+			path: readonly [C, string] | `${C}.${string}`;
+	  }
+	| (NumericLeafFieldPaths<S[C]> extends never
+			? never
+			: {
+					op: "increment";
+					path:
+						| readonly [C, string, NumericLeafFieldPaths<S[C]>]
+						| `${C}.${string}.${NumericLeafFieldPaths<S[C]>}`;
+					by: number;
+				})
+) & { if?: TypedWhere<S, C> };
+
+type StrictBatchOperation<S extends object> = {
+	[C in CollectionsOf<S>]: CollectionBatchOperation<S, C>;
+}[CollectionsOf<S>];
+
+/** One atomic batch write, constrained by `S` when it is a generated schema. */
+export type BatchOperation<S extends object = SchemaLike> =
+	IsLooseSchema<S> extends true ? LooseBatchOperation : StrictBatchOperation<S>;
+
+/** Rewrites an op whose dot-string path cannot address a document or field. */
+type ValidateBatchOp<S extends object, Op> =
+	IsLooseSchema<S> extends true
+		? Op
+		: Op extends {
+					op: "remove";
+					path: infer P;
+				}
+			? P extends `${string}.${string}.${string}`
+				? { op: "remove"; path: InvalidPathError }
+				: Op
+			: Op extends { op: "set"; path: infer P; value: infer V }
+				? P extends `${infer C}.${infer R}`
+					? C extends keyof S
+						? R extends `${string}.${infer F}`
+							? [DotValue<S[C], F>] extends [never]
+								? { op: "set"; path: InvalidPathError }
+								: V extends DotValue<S[C], F> | null
+									? Op
+									: { op: "set"; path: InvalidPathError }
+							: Op
+						: { op: "set"; path: InvalidPathError }
+					: Op
+				: Op extends { op: "increment"; path: infer P }
+					? CheckIncrementPath<S, P> extends InvalidPathError
+						? { op: "increment"; path: InvalidPathError }
+						: Op
+					: Op;
+
+/** Marker returned by the batch path check when an operation path cannot resolve. */
+type InvalidBatchError = { readonly __zyncbaseInvalidBatchPath: true };
+
+/**
+ * Validates every element once, at the union level: a single pass over
+ * `Ops[number]` keeps big-schema typechecking cheap.
+ */
+type CheckBatchOps<
+	S extends object,
+	Ops extends readonly BatchOperation<S>[],
+> = [ValidateBatchOp<S, Ops[number]>] extends [Ops[number]]
+	? Ops
+	: InvalidBatchError;
 
 export interface SubscriptionHandle<
 	S extends object = SchemaLike,
@@ -508,17 +652,17 @@ export interface Store<S extends object = SchemaLike> {
 		value: SetValue<S, P>,
 		options?: ConditionalWriteOptions<S, P>,
 	): Promise<void>;
-	/** Remove a value at a specific path. Resolves when the write commits. */
+	/** Remove a document. Resolves when the write commits. */
 	remove<const P extends DocumentPath<S>>(
-		path: P,
+		path: P & CheckDocumentDepth<P>,
 		options?: ConditionalWriteOptions<S, P>,
 	): Promise<void>;
 	/**
 	 * Atomically add `by` to an integer field. Resolves when the write commits.
 	 * Use `if` to make the update conditional on the current row.
 	 */
-	increment<const P extends WritePath<S>>(
-		path: P,
+	increment<const P extends NumericPath<S>>(
+		path: P & CheckIncrementPath<S, P>,
 		by: number,
 		options?: IncrementOptions<S, P>,
 	): Promise<void>;
@@ -542,7 +686,14 @@ export interface Store<S extends object = SchemaLike> {
 		callback: (results: RowOf<S, C>[], meta: SubscriptionMeta) => void,
 	): Promise<SubscriptionHandle<S, C>>;
 	/** Apply operations atomically. Resolves when the batch commits. */
-	batch(operations: BatchOperation[], options?: WriteOptions): Promise<void>;
+	batch<
+		Ops extends
+			| readonly BatchOperation<S>[]
+			| readonly [BatchOperation<S>, ...BatchOperation<S>[]],
+	>(
+		operations: Ops & CheckBatchOps<S, Ops>,
+		options?: WriteOptions,
+	): Promise<void>;
 	/** Query the committed rows once; local pending writes are not applied. */
 	query<C extends CollectionsOf<S>>(
 		collection: C,

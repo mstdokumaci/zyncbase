@@ -88,9 +88,11 @@ const joined = await client.actions.call("player_join", {
 await client.presence.set({ status: "active" }); // enum checked (when declared)
 ```
 
-What is checked: collection names, dot-path and tuple-path fields, `get`/`set`/`create`/`listen` value types, `query`/`subscribe` rows and `getSnapshot()`, `where` fields and operators, single-field `orderBy` clauses, action names/params/enums/returns, and presence payloads. Reads include the server-issued `id`, `owner_id`, `created_at`, and `updated_at` (timestamps in microseconds); writes use the schema fields only.
+What is checked: collection names, dot-path and tuple-path fields, `get`/`set`/`create`/`listen` value types, `query`/`subscribe` rows and `getSnapshot()`, `where` fields and operators, single-field `orderBy` clauses, `batch` operations (schema-checked paths, values, and `if` clauses), `increment` numeric leaf fields, action names/params/enums/returns, and presence payloads. Reads include the server-issued `id`, `owner_id`, `created_at`, and `updated_at` (timestamps in microseconds); writes use the schema fields only.
 
-Not yet typed: `batch` operation values and the wire-internal message types — they accept their dynamic shapes.
+An `AppBatchOperation[]` annotation checks each operation's shape and value, but widens dot-string paths. Inline the array in `store.batch` (or use tuple paths) when you also want the 3-segment path check.
+
+Not yet typed: the wire-internal message types — they accept their dynamic shapes.
 
 Generic helpers should be parameterized (`Store<S>`, `ZyncBaseClient<S>`) rather than annotated with the bare fallback types: the typed and permissive surfaces are not mutually assignable, so a `ZyncBaseClient<ZyncBaseSchema>` does not flow into a slot typed `ZyncBaseClient`.
 

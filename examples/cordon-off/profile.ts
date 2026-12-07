@@ -5,13 +5,12 @@ import { mkdir } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import type { BatchOperation } from "@zyncbase/client";
 import {
 	buildServerIfNeeded,
 	createE2ETestContext,
 	withServer,
 } from "../../tests/e2e/src/harness";
-import { createAppClient } from "./schema-types";
+import { type AppBatchOperation, createAppClient } from "./schema-types";
 import type { AppClient } from "./shared";
 import {
 	countryChunkIndex,
@@ -173,8 +172,8 @@ function changes(world: World, chunks = true) {
 	const userChunks = [...world.dirtyUserChunks].map((index) =>
 		world.userChunk(index),
 	);
-	const operations: BatchOperation[] = [...world.dirtyCountries].map(
-		(countryId) => {
+	const operations: AppBatchOperation[] = [...world.dirtyCountries].map(
+		(countryId): AppBatchOperation => {
 			const country = world.countries.get(countryId);
 			assert(country);
 			return {
@@ -239,7 +238,7 @@ function checksum(world: World) {
 
 async function commitBatch(
 	client: AppClient,
-	operations: BatchOperation[],
+	operations: AppBatchOperation[],
 	label = "fixture setup",
 ) {
 	let timer: ReturnType<typeof setTimeout> | undefined;

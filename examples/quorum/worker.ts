@@ -9,12 +9,12 @@ import {
 	type ActionContext,
 	ActionError,
 	type AuthConfig,
-	type BatchOperation,
 	ErrorCodes,
 	type ZyncBaseClient,
 	ZyncBaseError,
 } from "@zyncbase/client";
 import type {
+	AppBatchOperation,
 	ZyncBaseActions,
 	ZyncBasePresence,
 	ZyncBaseSchema,
@@ -242,7 +242,7 @@ export async function startWorker(options: {
 		const seen = new Set(
 			existing.map((ballot) => `${ballot.user_id}\u0000${ballot.card_id}`),
 		);
-		const operations: BatchOperation[] = [];
+		const operations: AppBatchOperation[] = [];
 		for (const userId of userIds) {
 			for (const cardId of cardIds) {
 				if (seen.has(`${userId}\u0000${cardId}`)) continue;
@@ -291,12 +291,12 @@ export async function startWorker(options: {
 		maxPerCard: number,
 		laneValues: readonly string[],
 	): {
-		operations: BatchOperation[];
+		operations: AppBatchOperation[];
 		members: number;
 		cards: number;
 		votes: number;
 	} {
-		const operations: BatchOperation[] = [];
+		const operations: AppBatchOperation[] = [];
 		const members = DEMO_NAMES.length;
 		const cards = DEMO_TEXTS.length;
 		const ballots: Array<{ userId: string; cardId: string; count: number }> =
@@ -409,7 +409,7 @@ export async function startWorker(options: {
 				? demoOperations(code, 1, voteBudget, maxPerCard, lanes)
 				: null;
 
-			const operations: BatchOperation[] = [
+			const operations: AppBatchOperation[] = [
 				{
 					op: "set",
 					path: [ROOM_COLLECTION, roomId],
@@ -978,7 +978,7 @@ export async function startWorker(options: {
 				// The phase guard goes first. A concurrent close would otherwise
 				// insert the same result rows and fail the unique constraint before
 				// reaching the CAS that is supposed to make this idempotent.
-				const resultOperations: BatchOperation[] = [
+				const resultOperations: AppBatchOperation[] = [
 					{
 						op: "set",
 						path: [ROOM_COLLECTION, current.id, "vote_closed_at"],
@@ -1005,7 +1005,7 @@ export async function startWorker(options: {
 					},
 					...ranked.map((entry, index) => ({
 						op: "set" as const,
-						path: [RESULT_COLLECTION, client.utils.id()],
+						path: [RESULT_COLLECTION, client.utils.id()] as const,
 						value: {
 							room_code: code,
 							round: current.round,

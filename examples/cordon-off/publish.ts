@@ -1,4 +1,4 @@
-import type { BatchOperation } from "@zyncbase/client";
+import type { AppBatchOperation } from "./schema-types";
 import { rowId } from "./shared";
 import type { World } from "./world";
 
@@ -120,8 +120,8 @@ export function restorePublishState(
 export function buildPublishOperations(
 	world: World,
 	snapshot: PublishSnapshot,
-	extra: BatchOperation[] = [],
-): BatchOperation[] {
+	extra: AppBatchOperation[] = [],
+): AppBatchOperation[] {
 	// Cue rows can also sit in the bulk lists (a forced flush drains both), so
 	// merge by id before building to keep each row in one operation.
 	const countryIds = new Set([...snapshot.countries, ...snapshot.cueCountries]);
@@ -134,38 +134,43 @@ export function buildPublishOperations(
 	const removedPlayerRows = snapshot.removedPlayerRows.filter(
 		(id) => !world.players.has(id),
 	);
-	const playerRows = [...playerIds]
-		.map((id) => ({ id, row: world.playerRow(id) }))
-		.filter((entry) => entry.row !== undefined);
+	const playerRows = [...playerIds].flatMap((id) => {
+		const row = world.playerRow(id);
+		return row === undefined ? [] : [{ id, row }];
+	});
 	return [
 		...extra,
 		...snapshot.removed.map((countryId) => ({
 			op: "remove" as const,
-			path: ["countries", rowId(countryId)],
+			path: ["countries", rowId(countryId)] as const,
 		})),
 		...removedPlayerRows.map((id) => ({
 			op: "remove" as const,
-			path: ["users", id],
+			path: ["users", id] as const,
 		})),
 		...countries.map((country) => ({
 			op: "set" as const,
-			path: ["countries", rowId(country.country_id)],
+			path: ["countries", rowId(country.country_id)] as const,
 			value: country,
 		})),
 		...playerRows.map(({ id, row }) => ({
 			op: "set" as const,
-			path: ["users", id],
+			path: ["users", id] as const,
 			value: row,
 		})),
 		// User chunks carry movement predictions; apply them before the
 		// authoritative country snapshot so reconciliation always wins in a batch.
 		...snapshot.userChunks.map((index) => {
 			const { id, ...value } = world.userChunk(index);
-			return { op: "set" as const, path: ["user_chunks", id], value };
+			return { op: "set" as const, path: ["user_chunks", id] as const, value };
 		}),
 		...snapshot.countryChunks.map((index) => {
 			const { id, ...value } = world.countryChunk(index);
-			return { op: "set" as const, path: ["country_chunks", id], value };
+			return {
+				op: "set" as const,
+				path: ["country_chunks", id] as const,
+				value,
+			};
 		}),
 	];
 }
@@ -174,10 +179,10 @@ export function buildPublishOperations(
  * connection sends synchronously in order and the write worker commits FIFO,
  * so removes still land before sets; all slices are awaited before returning. */
 export async function runPublishBatches(
-	batch: (operations: BatchOperation[]) => Promise<void>,
-	operations: BatchOperation[],
+	batch: (operations: AppBatchOperation[]) => Promise<void>,
+	operations: AppBatchOperation[],
 ): Promise<void> {
-	const slices: BatchOperation[][] = [];
+	const slices: AppBatchOperation[][] = [];
 	for (let i = 0; i < operations.length; i += PUBLISH_BATCH_SIZE)
 		slices.push(operations.slice(i, i + PUBLISH_BATCH_SIZE));
 	const results = await Promise.allSettled(

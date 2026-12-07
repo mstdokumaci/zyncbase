@@ -281,7 +281,10 @@ export class StoreImpl {
 		return shapeQueryResult(ok);
 	}
 
-	batch(operations: BatchOperation[], options?: WriteOptions): Promise<void> {
+	batch(
+		operations: readonly BatchOperation[],
+		options?: WriteOptions,
+	): Promise<void> {
 		return this.write(() => buildBatch(operations), "Batch failed", options);
 	}
 
