@@ -1138,5 +1138,31 @@ describe("StoreImpl", () => {
 				"u0",
 			]);
 		});
+
+		test("FakeStore queryAll continues after the boundary row is deleted", async () => {
+			const fake = new FakeStore();
+			for (let index = 0; index < 5; index++) {
+				fake.seed("users", `u${index}`, { name: `U${index}` });
+			}
+			let calls = 0;
+			fake.afterQuery = () => {
+				calls++;
+				// Page 1 ended on u3; remove it before page 2 is fetched.
+				if (calls === 2) fake.delete("users", "u3");
+			};
+
+			const rows = await fake.queryAll("users", {
+				orderBy: [{ created_at: "desc" }],
+				pageSize: 2,
+			});
+
+			expect(rows.map((row) => (row as unknown as FakeRow).id)).toEqual([
+				"u4",
+				"u3",
+				"u2",
+				"u1",
+				"u0",
+			]);
+		});
 	});
 });

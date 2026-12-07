@@ -407,21 +407,18 @@ export class FakeStore {
 			matches(row, options.where),
 		);
 		sortRows(rows, options.orderBy);
-		// The cursor is the last row's id: it follows any sort direction and
-		// breaks ties by row identity instead of assuming created_at order.
-		let start = 0;
-		if (options.after !== undefined) {
-			const cursorIndex = rows.findIndex((row) => row.id === options.after);
-			if (cursorIndex === -1) {
-				throw new Error(`FakeStore cursor row not found: ${options.after}`);
-			}
-			start = cursorIndex + 1;
-		}
+		// shortcut: the cursor replays delivered ids, so it survives deletions and
+		// works for any sort order; switch to value cursors if fake data grows large.
+		const delivered =
+			options.after === undefined
+				? new Set<string>()
+				: new Set<string>(JSON.parse(options.after) as string[]);
+		const remaining = rows.filter((row) => !delivered.has(row.id));
 		const limit = options.limit ?? Number.POSITIVE_INFINITY;
-		const page = rows.slice(start, start + limit);
+		const page = remaining.slice(0, limit);
 		const nextCursor =
-			start + page.length < rows.length && page.length > 0
-				? (page[page.length - 1]?.id ?? null)
+			page.length > 0 && remaining.length > page.length
+				? JSON.stringify([...delivered, ...page.map((row) => row.id)])
 				: null;
 		const result = page as unknown as JsonValue[] & {
 			nextCursor: string | null;
