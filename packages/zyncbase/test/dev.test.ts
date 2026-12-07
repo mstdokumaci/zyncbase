@@ -718,7 +718,8 @@ describe("zyncbase dev --watch", () => {
 			`echo run >> ${JSON.stringify(runLog)}; sleep 1.6`,
 		]);
 		try {
-			await waitFor(() => starts() >= 1, "the first start");
+			// The run command starts after the watchers are armed.
+			await waitFor(() => existsSync(runLog), "the run command");
 			const first = record();
 			const baseline = starts();
 
@@ -750,6 +751,7 @@ describe("zyncbase dev --watch", () => {
 		const good = JSON.stringify({ ...secrets, schema: "./schema.json" });
 		writeFileSync(path, good);
 		process.env.FAKE_SERVER_STARTS = join(dir, "starts.txt");
+		const runLog = join(dir, "runs.txt");
 		const run = runCli([
 			"--config",
 			path,
@@ -757,10 +759,11 @@ describe("zyncbase dev --watch", () => {
 			"0",
 			"--watch",
 			"--run",
-			"sleep 1.4",
+			`echo run >> ${JSON.stringify(runLog)}; sleep 1.4`,
 		]);
 		try {
-			await waitFor(() => starts() >= 1, "the first start");
+			// The run command starts after the watchers are armed.
+			await waitFor(() => existsSync(runLog), "the run command");
 			const baseline = starts();
 
 			writeFileSync(path, "{ broken");
@@ -769,6 +772,8 @@ describe("zyncbase dev --watch", () => {
 			await waitFor(() => starts() > baseline, "the restart");
 
 			expect(await run).toBe(0);
+			// The failed restart did not make the next one restart the command.
+			expect(readFileSync(runLog, "utf8").trim().split("\n")).toHaveLength(1);
 		} finally {
 			await run.catch(() => {});
 			delete process.env.FAKE_SERVER_STARTS;
@@ -780,10 +785,32 @@ describe("zyncbase dev --watch", () => {
 		const hint = migrationHint(
 			new Error("MigrationRequired"),
 			"/app/config.json",
+			{ dataDir: "/app/data" },
 		);
 		expect(hint).toContain("--reset");
-		expect(hint).toContain("migrate new");
-		expect(hint).toContain("/app/config.json");
+		expect(hint).toContain("wipes /app/data");
+		expect(hint).toContain(
+			"migrate new <name> --config /app/config.json --data-dir /app/data",
+		);
+	});
+
+	test("an ephemeral session suggests --ephemeral instead of --reset", () => {
+		const hint = migrationHint(
+			new Error("MigrationRequired"),
+			"/app/config.json",
+			{ dataDir: "/tmp/data", ephemeral: true },
+		);
+		expect(hint).toContain(
+			"zyncbase dev --ephemeral --config /app/config.json",
+		);
+		expect(hint).not.toContain("--reset");
+	});
+
+	test("detects migration identifiers in the captured log tail", () => {
+		const error = Object.assign(new Error("ZyncBase exited with code 1"), {
+			serverLog: ['{"level":"error","msg":"MigrationRequired"}'],
+		});
+		expect(migrationHint(error, "/app/config.json")).toContain("--reset");
 	});
 
 	test("an unrelated startup failure prints no migration hint", () => {

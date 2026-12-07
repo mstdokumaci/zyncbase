@@ -892,7 +892,6 @@ async function spawnServer(
 	serverBin: string,
 	settings: RuntimeSettings,
 	config: JsonObject,
-	pipeLog: boolean,
 ): Promise<{ child: ChildProcess; runtimeDir: string }> {
 	const runtimeDir = await mkdtemp(tempDirName(settings.name, ""));
 	const configPath = join(runtimeDir, "config.json");
@@ -901,8 +900,9 @@ async function spawnServer(
 	try {
 		const child = spawn(serverBin, ["--config", configPath], {
 			env: settings.serverEnv,
-			// The log goes to stderr; the banner goes to stdout.
-			stdio: [output, output, pipeLog ? "pipe" : output],
+			// The log goes to stderr; the banner goes to stdout. Always pipe the
+			// log so a failed start can carry its tail; readLog echoes it unless quiet.
+			stdio: [output, output, "pipe"],
 			detached: process.platform !== "win32",
 		});
 		return { child, runtimeDir };
@@ -955,13 +955,8 @@ async function spawnedRuntime(
 				`zyncbase dev: ${file.configPath} with dev overrides:\n${notes.map((note) => `  ${note}`).join("\n")}`,
 			);
 		}
-		// The log is piped to read an assigned port, or kept for a failed quiet start.
-		({ child, runtimeDir } = await spawnServer(
-			serverBin,
-			settings,
-			config,
-			assignedPort || settings.quiet,
-		));
+		// The log is piped to read an assigned port and to keep a failed start's tail.
+		({ child, runtimeDir } = await spawnServer(serverBin, settings, config));
 	} catch (error) {
 		await removeEphemeral();
 		throw error;
@@ -1002,7 +997,14 @@ async function spawnedRuntime(
 		);
 	} catch (error) {
 		await stopDatabase().catch(() => {});
-		throw await startupError(error, log, settings.quiet, spawnError);
+		const failed = await startupError(error, log, settings.quiet, spawnError);
+		if (log === undefined || log.recent.length === 0) throw failed;
+		// Keep the tail on the error itself: hint detection must not depend on
+		// whether quiet mode appended it to the message.
+		const carried =
+			failed instanceof Error ? failed : new Error(String(failed));
+		(carried as ServerLogError).serverLog = [...log.recent];
+		throw carried;
 	}
 
 	return withLifecycle(
@@ -1286,12 +1288,12 @@ function watchInputs(
 		dir: string,
 		filter?: string,
 		onEvent?: () => void,
+		recursive = false,
 	): void => {
-		const key = `${dir}\u0000${filter ?? ""}`;
+		const key = `${dir}\u0000${filter ?? ""}\u0000${recursive}`;
 		if (keys.has(key)) return;
-		keys.add(key);
 		try {
-			const watcher = fsWatch(dir, (_event, filename) => {
+			const watcher = fsWatch(dir, { recursive }, (_event, filename) => {
 				if (filter !== undefined && filename !== null && filename !== filter) {
 					return;
 				}
@@ -1300,7 +1302,13 @@ function watchInputs(
 			});
 			watcher.on("error", () => {});
 			watchers.push(watcher);
+			keys.add(key);
 		} catch (error) {
+			// Recursive watching is platform-dependent; the top level still works.
+			if (recursive) {
+				watchDir(dir, filter, onEvent, false);
+				return;
+			}
 			console.error(
 				`zyncbase dev: cannot watch ${dir}: ${(error as Error).message}`,
 			);
@@ -1310,14 +1318,14 @@ function watchInputs(
 	for (const file of targets.files) watchDir(dirname(file), basename(file));
 	for (const dir of targets.dirs) {
 		if (existsSync(dir)) {
-			watchDir(dir);
+			watchDir(dir, undefined, undefined, true);
 			continue;
 		}
 		// The directory may be created later; switch to its contents then.
 		const parent = dirname(dir);
 		const name = basename(dir);
 		watchDir(parent, name, () => {
-			if (existsSync(dir)) watchDir(dir);
+			if (existsSync(dir)) watchDir(dir, undefined, undefined, true);
 		});
 	}
 	return {
@@ -1349,22 +1357,57 @@ function createSignal(): Signal {
 const MIGRATION_ERROR =
 	/MigrationRequired|MajorVersionBumpRequired|SchemaDriftDetected|SchemaVersionDowngrade|AppliedMigrationModified|MigrationOutOfOrder|MigrationBaseMismatch/i;
 
+/** A startup error carrying the server's recent log lines. */
+interface ServerLogError extends Error {
+	serverLog?: string[];
+}
+
+export interface MigrationHintOptions {
+	dataDir?: string;
+	ephemeral?: boolean;
+}
+
 /** Reset/migrate guidance for a schema-shaped startup failure. */
 export function migrationHint(
 	error: unknown,
 	configPath: string,
+	options: MigrationHintOptions = {},
 ): string | undefined {
 	const message = error instanceof Error ? error.message : String(error);
-	if (!MIGRATION_ERROR.test(message)) return undefined;
+	const logTail = (error as ServerLogError).serverLog ?? [];
+	const schemaFailure =
+		MIGRATION_ERROR.test(message) ||
+		logTail.some((line) => MIGRATION_ERROR.test(line));
+	if (!schemaFailure) return undefined;
+
+	const migrate = [
+		"zyncbase migrate new <name>",
+		`--config ${configPath}`,
+		...(options.dataDir === undefined ? [] : [`--data-dir ${options.dataDir}`]),
+	].join(" ");
+	const playground =
+		options.ephemeral === true
+			? `zyncbase dev --ephemeral --config ${configPath}`
+			: `zyncbase dev --reset --config ${configPath}`;
+	const outcome =
+		options.ephemeral === true
+			? "starts a fresh temporary data directory"
+			: options.dataDir === undefined
+				? "wipes the local data directory"
+				: `wipes ${options.dataDir}`;
 	return [
 		"The schema changed since this database was written.",
-		`  Playground: zyncbase dev --reset --config ${configPath}  (wipes the local data directory)`,
-		"  Keep data:  create a migration with `zyncbase migrate new`, then save again.",
+		`  Playground: ${playground}  (${outcome})`,
+		`  Keep data:  ${migrate}, then save again.`,
 	].join("\n");
 }
 
-function printMigrationHint(error: unknown, configPath: string): void {
-	const hint = migrationHint(error, configPath);
+function printMigrationHint(
+	error: unknown,
+	configPath: string,
+	options: MigrationHintOptions = {},
+): void {
+	const hint = migrationHint(error, configPath, options);
 	if (hint !== undefined) console.error(hint);
 }
 
@@ -1422,16 +1465,16 @@ async function handleRestart(
 	flags: DevFlags,
 	open: () => Promise<DevSession>,
 	report: (session: DevSession) => void,
-	configPath: string,
+	lastUrl: string | undefined,
+	onStartError: (error: unknown) => void,
 ): Promise<{ session: DevSession | null; commands: CommandHandle[] }> {
-	const previousUrl = session?.runtime.databaseUrl;
 	await session?.runtime.stop();
 	let next: DevSession;
 	try {
 		next = await open();
 		report(next);
 	} catch (error) {
-		printMigrationHint(error, configPath);
+		onStartError(error);
 		console.error(
 			`ZyncBase failed to restart: ${error instanceof Error ? error.message : String(error)}`,
 		);
@@ -1440,10 +1483,26 @@ async function handleRestart(
 	return {
 		session: next,
 		commands:
-			next.runtime.databaseUrl === previousUrl
+			next.runtime.databaseUrl === lastUrl
 				? commands
 				: await restartCommands(commands, flags, next),
 	};
+}
+
+/** Stops commands and the database; a post-signal command failure sets the code. */
+async function stopWatch(
+	commands: CommandHandle[],
+	session: DevSession | null,
+	reason: "command" | "signal" | "database" | undefined,
+	code: number,
+): Promise<number> {
+	for (const { child } of commands) killProcess(child, "SIGINT");
+	const exits = await Promise.all(commands.map(({ exited }) => exited));
+	if (reason === "signal" && code === 0) {
+		for (const exitCode of exits) if (exitCode) code = exitCode;
+	}
+	await session?.runtime.stop();
+	return code;
 }
 
 /**
@@ -1501,30 +1560,63 @@ async function runWatched(
 	try {
 		session = await open();
 	} catch (error) {
-		printMigrationHint(error, configPath);
+		printMigrationHint(error, configPath, {
+			dataDir: ephemeralDir,
+			ephemeral: flags.ephemeral === true,
+		});
 		if (ephemeralDir !== undefined) {
 			await rm(ephemeralDir, { recursive: true, force: true });
 		}
 		throw error;
 	}
 	report(session);
+	let lastUrl = session.runtime.databaseUrl;
 
 	const startCommands = (active: DevSession) =>
 		flags.run.map((command) =>
 			startCommand(command, commandEnv(active.runtime, active.generated)),
 		);
-	let commands = startCommands(session);
-
 	const restart = createSignal();
 	const interrupted = createSignal();
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const watcher = watchInputs(
+	const scheduleRestart = () => {
+		if (timer) clearTimeout(timer);
+		timer = setTimeout(() => restart.trigger(), 150);
+	};
+	// Arm watchers before commands so a change during startup is never missed.
+	let watcher = watchInputs(
 		watchTargets(configPath, session.runtime.config),
-		() => {
-			if (timer) clearTimeout(timer);
-			timer = setTimeout(() => restart.trigger(), 150);
-		},
+		scheduleRestart,
 	);
+	let commands = startCommands(session);
+
+	const onStartError = (error: unknown): void => {
+		printMigrationHint(error, configPath, {
+			dataDir,
+			ephemeral: ephemeralDir !== undefined,
+		});
+	};
+	const applyRestart = async (): Promise<void> => {
+		const restarted = await handleRestart(
+			session,
+			commands,
+			flags,
+			open,
+			report,
+			lastUrl,
+			onStartError,
+		);
+		session = restarted.session;
+		commands = restarted.commands;
+		if (session === null) return;
+		lastUrl = session.runtime.databaseUrl;
+		// Paths may have changed in the config: watch the new set.
+		watcher.close();
+		watcher = watchInputs(
+			watchTargets(configPath, session.runtime.config),
+			scheduleRestart,
+		);
+	};
 
 	let reason: "command" | "signal" | "database" | undefined;
 	const onSignal = (received: NodeJS.Signals) => {
@@ -1550,29 +1642,21 @@ async function runWatched(
 				if (outcome.kind === "signal") break;
 				if (outcome.kind === "restart") {
 					restart.reset();
-					({ session, commands } = await handleRestart(
-						session,
-						commands,
-						flags,
-						open,
-						report,
-						configPath,
-					));
+					await applyRestart();
 					continue;
 				}
 				if (outcome.kind === "database") {
+					reason = "database";
 					console.error(`ZyncBase exited with code ${outcome.exitCode}`);
 					code = 1;
 					break;
 				}
+				reason = "command";
 				code = outcome.exitCode ?? 1;
 				break;
 			}
 
-			for (const { child } of commands) killProcess(child, "SIGINT");
-			await Promise.all(commands.map(({ exited }) => exited));
-			await session?.runtime.stop();
-			return code;
+			return await stopWatch(commands, session, reason, code);
 		});
 	} finally {
 		if (timer) clearTimeout(timer);
