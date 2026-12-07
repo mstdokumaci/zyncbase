@@ -121,11 +121,11 @@ export async function startQuorumServer(
 		idleMs: 10 * 60_000,
 		sweepIntervalMs: 60_000,
 		canEvict: async (code, handle) => {
-			const rooms = await handle.client.store
-				.query("rooms", { where: { room_code: code }, limit: 1 })
-				.catch(() => null);
-			if (rooms === null) return false;
-			return rooms.length === 0 || rooms[0]?.phase === "closed";
+			const room = await handle.client.store
+				.queryOne("rooms", { where: { room_code: code } })
+				.catch(() => undefined);
+			if (room === undefined) return false;
+			return room === null || room.phase === "closed";
 		},
 		onError: (error, code) => {
 			console.error(`Quorum worker ${code}:`, error);

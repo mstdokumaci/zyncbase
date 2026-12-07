@@ -96,20 +96,15 @@ try {
 		{ op: "set", path: ["users", adaId, "name"], value: "Ada" },
 		{ op: "set", path: ["users", adaId, "color"], value: "#c96a4b" },
 	]);
-	const profile = (await b.store.get(["users", adaId])) as {
-		name?: string;
-	} | null;
+	const profile = await b.store.get(["users", adaId]);
 	assert.equal(profile?.name, "Ada");
 
 	// The directory is live: a later profile write reaches the other client.
 	const names: string[] = [];
-	const profileSub = await b.store.listen(
-		["users", adaId],
-		(value: unknown) => {
-			const name = (value as { name?: string } | null)?.name;
-			if (typeof name === "string") names.push(name);
-		},
-	);
+	const profileSub = await b.store.listen(["users", adaId], (value) => {
+		const name = value?.name;
+		if (typeof name === "string") names.push(name);
+	});
 	await a.store.set(["users", adaId, "name"], "Ada L.");
 	await eventually("profile update reaches the peer", () =>
 		names.includes("Ada L."),
@@ -122,22 +117,19 @@ try {
 		(error: { code?: string }) => error.code,
 	);
 	assert.equal(denied, "PERMISSION_DENIED");
-	const untouched = (await b.store.get(["users", adaId])) as {
-		color?: string;
-	} | null;
+	const untouched = await b.store.get(["users", adaId]);
 	assert.equal(untouched?.color, "#c96a4b");
 
 	// The server seeds the welcome page before anyone connects.
 	await eventually("welcome page seeded", async () => {
-		const rows = await a.store.query("pages", {
+		const welcome = await a.store.queryOne("pages", {
 			where: { slug: "welcome" },
-			limit: 1,
 		});
-		return rows.length === 1;
+		return welcome !== null;
 	});
-	const welcome = (
-		await a.store.query("pages", { where: { slug: "welcome" }, limit: 1 })
-	)[0];
+	const welcome = await a.store.queryOne("pages", {
+		where: { slug: "welcome" },
+	});
 	assert.ok(welcome);
 	const seedDoc = new Y.Doc();
 	const seedProvider = new ZyncBaseYjsProvider(a, welcome.id, seedDoc, {
@@ -150,9 +142,7 @@ try {
 
 	// A page row, and a child page that cascades from its parent.
 	const parent = await createPage(a, "Parent");
-	const parentRow = (await a.store.get(["pages", parent])) as {
-		owner_id?: string;
-	} | null;
+	const parentRow = await a.store.get(["pages", parent]);
 	assert.equal(parentRow?.owner_id, adaId);
 	const child = await createPage(a, "Child", parent);
 	assert.equal(
