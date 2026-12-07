@@ -4,7 +4,7 @@
 // message as an error and exit before binding, like a rejected config;
 // FAKE_SERVER_HOLD_STDERR also leaves a descendant holding its stderr open.
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 
 function serve() {
@@ -17,6 +17,9 @@ function serve() {
 			process.env.FAKE_SERVER_RECORD,
 			JSON.stringify({ config, env: process.env }),
 		);
+		if (process.env.FAKE_SERVER_STARTS) {
+			appendFileSync(process.env.FAKE_SERVER_STARTS, "start\n");
+		}
 		process.stderr.write(`Listening on ${host}:${server.address().port}\n`);
 	});
 }
