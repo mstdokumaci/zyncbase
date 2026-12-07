@@ -11,7 +11,6 @@ import {
 	ActionError,
 	type BatchOperation,
 	type CollectionsOf,
-	type DocumentRowOf,
 } from "@zyncbase/client";
 import { startZyncBase } from "zyncbase/dev";
 import {
@@ -451,19 +450,8 @@ const client = createAppClient({
 	reconnect: false,
 });
 
-async function allRows<C extends CollectionsOf<ZyncBaseSchema>>(collection: C) {
-	const rows: DocumentRowOf<ZyncBaseSchema, C>[] = [];
-	let after: string | undefined;
-	do {
-		const page = await client.store.query(collection, {
-			limit: 200,
-			...(after ? { after } : {}),
-		});
-		// Rows for the queried collection; the generic return cannot be narrowed.
-		rows.push(...(page as unknown as DocumentRowOf<ZyncBaseSchema, C>[]));
-		after = page.nextCursor ?? undefined;
-	} while (after);
-	return rows;
+function allRows<C extends CollectionsOf<ZyncBaseSchema>>(collection: C) {
+	return client.store.queryAll(collection, { pageSize: 200 });
 }
 
 // The allocator mark rides in the first batch with the country removes so

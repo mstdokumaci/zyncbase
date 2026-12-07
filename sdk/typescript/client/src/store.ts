@@ -5,6 +5,7 @@ import { ErrorCodes, toZyncError, ZyncBaseError } from "./errors.js";
 import { compileWhere } from "./filter_eval.js";
 import { overlayOps, type PendingEntry } from "./optimistic.js";
 import { flatten, getDeepProperty, splitFieldPath } from "./path.js";
+import { collectQueryPages, type QueryPage } from "./query_pages.js";
 import type { SchemaDictionary } from "./schema_dictionary.js";
 import {
 	buildBatch,
@@ -37,6 +38,7 @@ import type {
 	ListenHandle,
 	OkResponse,
 	Path,
+	QueryAllControls,
 	QueryOptions,
 	StoreSubscribe,
 	SubscriptionHandle,
@@ -218,13 +220,48 @@ export class StoreImpl {
 		collection: string,
 		options?: QueryOptions,
 	): Promise<JsonValue[] & { nextCursor: string | null }> {
-		const command = buildQuery(collection, options);
 		try {
-			const ok = await this.conn.dispatch(command.message);
-			return shapeQueryResult(ok);
+			return await this.execQuery(collection, options);
 		} catch (err) {
 			this.emitAndThrow(err, "Query failed");
 		}
+	}
+
+	async queryOne(
+		collection: string,
+		options?: QueryOptions,
+	): Promise<JsonValue | null> {
+		try {
+			// Rebuild the options so a caller's limit/after never leaks through.
+			const page = await this.execQuery(collection, {
+				where: options?.where,
+				orderBy: options?.orderBy,
+				limit: 1,
+			});
+			return page[0] ?? null;
+		} catch (err) {
+			this.emitAndThrow(err, "Query failed");
+		}
+	}
+
+	async queryAll(
+		collection: string,
+		options?: QueryOptions & QueryAllControls,
+	): Promise<JsonValue[]> {
+		return collectQueryPages(
+			(pageOptions) => this.execQuery(collection, pageOptions),
+			options,
+			(err) => this.emitAndThrow(err, "Query failed"),
+		);
+	}
+
+	private async execQuery(
+		collection: string,
+		options?: QueryOptions,
+	): Promise<QueryPage> {
+		const command = buildQuery(collection, options);
+		const ok = await this.conn.dispatch(command.message);
+		return shapeQueryResult(ok);
 	}
 
 	batch(operations: BatchOperation[], options?: WriteOptions): Promise<void> {

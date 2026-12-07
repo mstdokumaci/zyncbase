@@ -1,9 +1,12 @@
 import type { ZyncBaseClient } from "../client.js";
 import { ZyncBaseError } from "../errors.js";
+import { collectQueryPages } from "../query_pages.js";
 import type {
 	BatchOperation,
 	ConnectionStatus,
 	JsonValue,
+	QueryAllControls,
+	QueryOptions,
 	SubscriptionHandle,
 } from "../types.js";
 
@@ -11,13 +14,6 @@ export type FakeRow = Record<string, JsonValue> & {
 	id: string;
 	created_at: number;
 	updated_at: number;
-};
-
-type QueryOptions = {
-	where?: Record<string, unknown>;
-	orderBy?: ReadonlyArray<Record<string, "asc" | "desc">>;
-	limit?: number;
-	after?: string;
 };
 
 interface FakeSubscription {
@@ -426,6 +422,28 @@ export class FakeStore {
 		};
 		result.nextCursor = nextCursor;
 		return result;
+	}
+
+	async queryOne(
+		collection: string,
+		options: QueryOptions = {},
+	): Promise<JsonValue | null> {
+		const page = await this.query(collection, {
+			where: options.where,
+			orderBy: options.orderBy,
+			limit: 1,
+		});
+		return page[0] ?? null;
+	}
+
+	async queryAll(
+		collection: string,
+		options: QueryOptions & QueryAllControls = {},
+	): Promise<JsonValue[]> {
+		return collectQueryPages(
+			(pageOptions) => this.query(collection, pageOptions),
+			options,
+		);
 	}
 
 	async subscribe(

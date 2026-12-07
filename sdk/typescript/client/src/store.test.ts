@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { OutboundRequest } from "./connection_wire.js";
+import { ZyncBaseError } from "./errors.js";
 import { SchemaDictionary } from "./schema_dictionary.js";
 import { type StoreConnection, StoreImpl } from "./store.js";
 import { SubscriptionTracker } from "./subscriptions.js";
 import type { JsonValue, ListenHandle, OkResponse } from "./types.js";
+import { FakeStore } from "./yjs/test-helpers.js";
 
 function makeStore(
-	responses: Array<OkResponse | Error> = [],
+	responses: Array<OkResponse | Error | Promise<OkResponse | Error>> = [],
 	schemaDictionary?: SchemaDictionary,
 	options: { ready?: boolean } = {},
 ) {
@@ -24,13 +26,13 @@ function makeStore(
 		): Promise<OkResponse> => {
 			messages.push(msg);
 			responseTableIndexes.push(responseTableIndex);
-			const response = pendingResponses.shift();
+			const response = await pendingResponses.shift();
 			if (response instanceof Error) throw response;
 			return response ?? { type: "ok", id: messages.length };
 		},
 		dispatchWrite: async (msg: OutboundRequest): Promise<void> => {
 			messages.push(msg);
-			const response = pendingResponses.shift();
+			const response = await pendingResponses.shift();
 			if (response instanceof Error) throw response;
 		},
 		on: () => {},
@@ -824,6 +826,231 @@ describe("StoreImpl", () => {
 					nested__blob: bytes,
 				},
 			});
+		});
+	});
+
+	describe("queryOne and queryAll", () => {
+		const tooLarge = () =>
+			ZyncBaseError.fromServerResponse({
+				code: "RESPONSE_TOO_LARGE",
+				message: "too large",
+			});
+
+		test("queryOne sends limit 1 and drops caller limit and after", async () => {
+			const { store, messages } = makeStore([
+				{ type: "ok", id: 1, value: [{ id: "u1", name: "Ada" }] },
+			]);
+
+			await expect(
+				store.queryOne("users", {
+					where: { name: "Ada" },
+					limit: 50,
+					after: "cursor",
+				}),
+			).resolves.toEqual({ id: "u1", name: "Ada" });
+			expect(messages).toEqual([
+				{
+					type: "StoreQuery",
+					table_index: "users",
+					conditions: [["name", 0, "Ada"]],
+					limit: 1,
+				},
+			]);
+		});
+
+		test("queryOne returns null when nothing matches", async () => {
+			const { store } = makeStore([{ type: "ok", id: 1, value: [] }]);
+
+			await expect(store.queryOne("users")).resolves.toBeNull();
+		});
+
+		test("queryOne emits and rethrows a dispatch error", async () => {
+			const { store, errors } = makeStore([new Error("socket failed")]);
+
+			await expect(store.queryOne("users")).rejects.toMatchObject({
+				code: "INTERNAL_ERROR",
+				message: "socket failed",
+			});
+			expect(errors).toHaveLength(1);
+		});
+
+		test("query emits and rethrows a dispatch error", async () => {
+			const { store, errors } = makeStore([new Error("socket failed")]);
+
+			await expect(store.query("users")).rejects.toMatchObject({
+				code: "INTERNAL_ERROR",
+			});
+			expect(errors).toHaveLength(1);
+		});
+
+		test("queryAll pages with the default page size", async () => {
+			const { store, messages } = makeStore([
+				{ type: "ok", id: 1, value: [{ id: "a" }], nextCursor: "c1" },
+				{ type: "ok", id: 2, value: [{ id: "b" }], nextCursor: null },
+			]);
+
+			await expect(store.queryAll("users")).resolves.toEqual([
+				{ id: "a" },
+				{ id: "b" },
+			]);
+			expect(messages).toEqual([
+				{ type: "StoreQuery", table_index: "users", limit: 1000 },
+				{
+					type: "StoreQuery",
+					table_index: "users",
+					limit: 1000,
+					after: "c1",
+				},
+			]);
+		});
+
+		test("queryAll ignores runtime limit and after from callers", async () => {
+			const { store, messages } = makeStore([
+				{ type: "ok", id: 1, value: [], nextCursor: null },
+			]);
+
+			await store.queryAll("users", { limit: 5, after: "bogus" });
+			expect(messages).toEqual([
+				{ type: "StoreQuery", table_index: "users", limit: 1000 },
+			]);
+		});
+
+		test("queryAll halves the page size on RESPONSE_TOO_LARGE without emitting", async () => {
+			const { store, messages, errors } = makeStore([
+				tooLarge(),
+				{ type: "ok", id: 2, value: [{ id: "a" }], nextCursor: null },
+			]);
+
+			await expect(store.queryAll("users", { pageSize: 100 })).resolves.toEqual(
+				[{ id: "a" }],
+			);
+			expect(messages).toEqual([
+				{ type: "StoreQuery", table_index: "users", limit: 100 },
+				{ type: "StoreQuery", table_index: "users", limit: 50 },
+			]);
+			expect(errors).toHaveLength(0);
+		});
+
+		test("queryAll rethrows RESPONSE_TOO_LARGE at limit 1 and emits once", async () => {
+			const { store, errors } = makeStore([tooLarge()]);
+
+			await expect(
+				store.queryAll("users", { pageSize: 1 }),
+			).rejects.toMatchObject({ code: "RESPONSE_TOO_LARGE" });
+			expect(errors).toHaveLength(1);
+		});
+
+		test("queryAll succeeds when the cursor ends exactly at maxRows", async () => {
+			const { store } = makeStore([
+				{ type: "ok", id: 1, value: [{ id: "a" }], nextCursor: "c1" },
+				{ type: "ok", id: 2, value: [{ id: "b" }], nextCursor: null },
+			]);
+
+			await expect(
+				store.queryAll("users", { maxRows: 2 }),
+			).resolves.toHaveLength(2);
+		});
+
+		test("queryAll throws RESOURCE_EXHAUSTED when more rows follow maxRows", async () => {
+			const { store, errors } = makeStore([
+				{
+					type: "ok",
+					id: 1,
+					value: [{ id: "a" }, { id: "b" }],
+					nextCursor: "c1",
+				},
+			]);
+
+			await expect(
+				store.queryAll("users", { maxRows: 2 }),
+			).rejects.toMatchObject({ code: "RESOURCE_EXHAUSTED" });
+			expect(errors).toHaveLength(1);
+		});
+
+		test("queryAll rejects a cursor that does not advance", async () => {
+			const { store, errors } = makeStore([
+				{ type: "ok", id: 1, value: [{ id: "a" }], nextCursor: "c1" },
+				{ type: "ok", id: 2, value: [{ id: "b" }], nextCursor: "c1" },
+			]);
+
+			await expect(store.queryAll("users")).rejects.toMatchObject({
+				code: "INTERNAL_ERROR",
+			});
+			expect(errors).toHaveLength(1);
+		});
+
+		test("queryAll rejects an empty page that still has a cursor", async () => {
+			const { store } = makeStore([
+				{ type: "ok", id: 1, value: [], nextCursor: "c1" },
+			]);
+
+			await expect(store.queryAll("users")).rejects.toMatchObject({
+				code: "INTERNAL_ERROR",
+			});
+		});
+
+		test("queryAll validates pageSize and maxRows before dispatching", async () => {
+			const { store, messages, errors } = makeStore();
+
+			await expect(
+				store.queryAll("users", { pageSize: 0 }),
+			).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+			await expect(
+				store.queryAll("users", { maxRows: 0 }),
+			).rejects.toMatchObject({ code: "INVALID_MESSAGE" });
+			expect(messages).toHaveLength(0);
+			expect(errors).toHaveLength(2);
+		});
+
+		test("queryAll rejects a pre-aborted signal without emitting", async () => {
+			const { store, errors } = makeStore();
+			const controller = new AbortController();
+			const reason = new Error("stop");
+			controller.abort(reason);
+
+			await expect(
+				store.queryAll("users", { signal: controller.signal }),
+			).rejects.toBe(reason);
+			expect(errors).toHaveLength(0);
+		});
+
+		test("queryAll rejects when aborted mid-page without emitting", async () => {
+			let resolvePage!: (value: OkResponse) => void;
+			const page = new Promise<OkResponse>((resolve) => {
+				resolvePage = resolve;
+			});
+			const { store, errors } = makeStore([page]);
+			const controller = new AbortController();
+			const reason = new Error("stop");
+
+			const pending = store.queryAll("users", {
+				signal: controller.signal,
+			});
+			controller.abort(reason);
+			resolvePage({
+				type: "ok",
+				id: 1,
+				value: [{ id: "a" }],
+				nextCursor: null,
+			});
+
+			await expect(pending).rejects.toBe(reason);
+			expect(errors).toHaveLength(0);
+		});
+
+		test("FakeStore queryAll follows the same halving policy", async () => {
+			const fake = new FakeStore();
+			fake.maxQueryLimit = 2;
+			for (let index = 0; index < 3; index++) {
+				fake.seed("users", `u${index}`, { name: `U${index}` });
+			}
+
+			await expect(
+				fake.queryAll("users", { pageSize: 8 }),
+			).resolves.toHaveLength(3);
+			expect(fake.queries.map((query) => query.options.limit)).toEqual([
+				8, 4, 2, 2,
+			]);
 		});
 	});
 });
