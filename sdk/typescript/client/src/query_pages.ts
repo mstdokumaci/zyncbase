@@ -160,7 +160,7 @@ function retryPageSize(
 	signal: AbortSignal | undefined,
 	limit: number,
 ): number | null {
-	if (signal?.aborted) throw err;
+	if (signal?.aborted) throw signal.reason;
 	if (!isResponseTooLarge(err) || limit <= 1) return null;
 	return Math.max(1, Math.floor(limit / 2));
 }

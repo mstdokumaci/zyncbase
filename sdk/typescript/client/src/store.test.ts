@@ -931,6 +931,23 @@ describe("StoreImpl", () => {
 			expect(errors).toHaveLength(0);
 		});
 
+		test("queryAll retries the same cursor after halving", async () => {
+			const { store, messages } = makeStore([
+				{ type: "ok", id: 1, value: [{ id: "a" }], nextCursor: "c1" },
+				tooLarge(),
+				{ type: "ok", id: 2, value: [{ id: "b" }], nextCursor: null },
+			]);
+
+			await expect(store.queryAll("users", { pageSize: 100 })).resolves.toEqual(
+				[{ id: "a" }, { id: "b" }],
+			);
+			expect(messages).toEqual([
+				{ type: "StoreQuery", table_index: "users", limit: 100 },
+				{ type: "StoreQuery", table_index: "users", limit: 100, after: "c1" },
+				{ type: "StoreQuery", table_index: "users", limit: 50, after: "c1" },
+			]);
+		});
+
 		test("queryAll rethrows RESPONSE_TOO_LARGE at limit 1 and emits once", async () => {
 			const { store, errors } = makeStore([tooLarge()]);
 
