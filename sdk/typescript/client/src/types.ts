@@ -103,6 +103,25 @@ type CheckDocumentDepth<P> = [
 	? unknown
 	: InvalidPathError;
 
+/**
+ * Rejects dot-string increment paths whose id segment is not a single segment
+ * or whose remaining field path does not resolve to a number.
+ */
+type CheckIncrementPath<S extends object, P> =
+	IsLooseSchema<S> extends true
+		? unknown
+		: P extends `${infer C}.${infer Id}.${infer F}`
+			? C extends keyof S
+				? Id extends `${string}.${string}`
+					? InvalidPathError
+					: [DotValue<S[C], F>] extends [never]
+						? InvalidPathError
+						: number extends NonNullable<DotValue<S[C], F>>
+							? unknown
+							: InvalidPathError
+				: InvalidPathError
+			: unknown;
+
 /** Value type at a dot-joined field path. */
 type DotValue<T, P extends string> = P extends `${infer H}.${infer R}`
 	? H extends keyof T
@@ -151,8 +170,15 @@ type GetValue<S, P> =
  */
 type PathError = { readonly __zyncbaseUnknownFieldPath: true };
 
+/** Recursively optional value; whole values (arrays, bytes) stay intact. */
+type DeepPartial<T> = T extends WholeValue
+	? T
+	: T extends object
+		? { [K in keyof T]?: DeepPartial<T[K]> }
+		: T;
+
 /** Value accepted by a document-level `set`: a partial upsert on an existing row. */
-type DocumentSetValue<S, C extends keyof S & string> = Partial<
+type DocumentSetValue<S, C extends keyof S & string> = DeepPartial<
 	DocumentOf<S, C>
 >;
 
@@ -539,24 +565,33 @@ export type BatchOperation<S extends object = SchemaLike> =
 	IsLooseSchema<S> extends true ? LooseBatchOperation : StrictBatchOperation<S>;
 
 /** Rewrites an op whose dot-string path cannot address a document or field. */
-type ValidateBatchOp<S extends object, Op> = Op extends {
-	op: "remove";
-	path: infer P;
-}
-	? P extends `${string}.${string}.${string}`
-		? { op: "remove"; path: InvalidPathError }
-		: Op
-	: Op extends { op: "set"; path: infer P }
-		? P extends `${infer C}.${infer R}`
-			? C extends keyof S
-				? R extends `${string}.${infer F}`
-					? [DotValue<S[C], F>] extends [never]
-						? { op: "set"; path: InvalidPathError }
-						: Op
+type ValidateBatchOp<S extends object, Op> =
+	IsLooseSchema<S> extends true
+		? Op
+		: Op extends {
+					op: "remove";
+					path: infer P;
+				}
+			? P extends `${string}.${string}.${string}`
+				? { op: "remove"; path: InvalidPathError }
+				: Op
+			: Op extends { op: "set"; path: infer P; value: infer V }
+				? P extends `${infer C}.${infer R}`
+					? C extends keyof S
+						? R extends `${string}.${infer F}`
+							? [DotValue<S[C], F>] extends [never]
+								? { op: "set"; path: InvalidPathError }
+								: V extends DotValue<S[C], F> | null
+									? Op
+									: { op: "set"; path: InvalidPathError }
+							: Op
+						: { op: "set"; path: InvalidPathError }
 					: Op
-				: { op: "set"; path: InvalidPathError }
-			: Op
-		: Op;
+				: Op extends { op: "increment"; path: infer P }
+					? CheckIncrementPath<S, P> extends InvalidPathError
+						? { op: "increment"; path: InvalidPathError }
+						: Op
+					: Op;
 
 /** Marker returned by the batch path check when an operation path cannot resolve. */
 type InvalidBatchError = { readonly __zyncbaseInvalidBatchPath: true };
@@ -627,7 +662,7 @@ export interface Store<S extends object = SchemaLike> {
 	 * Use `if` to make the update conditional on the current row.
 	 */
 	increment<const P extends NumericPath<S>>(
-		path: P,
+		path: P & CheckIncrementPath<S, P>,
 		by: number,
 		options?: IncrementOptions<S, P>,
 	): Promise<void>;

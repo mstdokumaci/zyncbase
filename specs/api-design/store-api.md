@@ -59,7 +59,7 @@ const element = client.store.get('elements.rect-1')
 ### `store.set(path, value, options?)`
 Write a value or upsert a document.
 
-A document-level `set` is a partial upsert: on an existing row, fields you omit keep their stored values. Creating a row this way still needs the schema's required fields (use `create` for that), and a nested object you do provide replaces that whole field value.
+A document-level `set` is a partial upsert: on an existing row, fields you omit keep their stored values. Creating a row this way still needs the schema's required fields (use `create` for that). A nested object you do provide merges leaf by leaf: each provided leaf replaces its stored value, and omitted nested leaves keep theirs. To clear a leaf, see Clearing Fields.
 
 **Path Constraints**: Must target a **Document** (depth 2) or a **Field** (depth 3). Targeting a collection (depth 1) throws an error.
 **Clearing Fields**: To remove a field, `set` it to `null`. This triggers schema validation to ensure the field is not required. `set` at an object namespace (for example `'users.u1.address'`) clears every leaf beneath it in one row update; `set` at a leaf clears only that field. A required leaf anywhere under the namespace rejects the whole write with `SCHEMA_VALIDATION_FAILED`.

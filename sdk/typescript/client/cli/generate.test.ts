@@ -50,6 +50,15 @@ const sampleSchema: SchemaFile = {
 		notes: {
 			fields: { text: { type: "string" } },
 		},
+		stats: {
+			fields: {
+				total: { type: "integer" },
+				detail: {
+					type: "object",
+					fields: { total: { type: "string" } },
+				},
+			},
+		},
 	},
 	actions: {
 		player_join: {
@@ -396,6 +405,37 @@ await store.increment("users.u1.score", 1);
 
 // A document-level set is a partial upsert on an existing row.
 await store.set("chunks.c1", { label: "x" });
+
+// A widened annotation checks shapes and values, but not dot-string depth.
+const annotatedOps: AppBatchOperation[] = [
+	{ op: "set", path: "users.u1.name", value: "d" },
+];
+await store.batch(annotatedOps);
+// @ts-expect-error value must match the field at the resolved path
+const badAnnotated: AppBatchOperation[] = [{ op: "set", path: "users.u1.score", value: "x" }];
+void badAnnotated;
+
+await store.increment("stats.s1.total", 1);
+// @ts-expect-error the id cannot absorb a dotted segment
+await store.increment("stats.s1.detail.total", 1);
+// @ts-expect-error same check for batch increments
+await store.batch([{ op: "increment", path: "stats.s1.detail.total", by: 1 }]);
+
+// Nested partial documents merge leaf by leaf.
+interface HandSchema {
+	things: { nested: { a: number; b: string } };
+}
+declare const handStore: Store<HandSchema>;
+await handStore.set("things.t1", { nested: { a: 1 } });
+await handStore.batch([
+	{ op: "set", path: ["things", "t1"], value: { nested: { a: 1 } } },
+]);
+
+// Loose stores keep arbitrary nested dot paths.
+declare const looseStore: Store;
+await looseStore.batch([
+	{ op: "set", path: "users.u1.profile.city", value: "x" },
+]);
 
 await store.query("chunks", {
 	where: { label: { contains: "a" }, "meta.created": { gte: 1 } },

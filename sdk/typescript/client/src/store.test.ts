@@ -1164,5 +1164,18 @@ describe("StoreImpl", () => {
 				"u0",
 			]);
 		});
+		test("FakeStore batch merges a partial document set over the existing row", async () => {
+			const fake = new FakeStore();
+			fake.seed("users", "u1", { name: "Ada", score: 1 });
+
+			await fake.batch([
+				{ op: "set", path: ["users", "u1"], value: { score: 2 } },
+			]);
+
+			expect(fake.collection("users").get("u1")).toMatchObject({
+				name: "Ada",
+				score: 2,
+			});
+		});
 	});
 });

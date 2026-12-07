@@ -353,6 +353,7 @@ export class FakeStore {
 					}
 					const existing = this.collection(collection).get(id);
 					const row = {
+						...existing,
 						...operation.value,
 						id,
 						created_at: existing?.created_at ?? this.clock++,
