@@ -746,14 +746,36 @@ describe("generate", () => {
 		}
 	});
 
-	test("rejects a missing --react value or the same path as --out", () => {
+	function withTempSchema(
+		run: (schemaFile: string, original: string) => void,
+	): void {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "zyncbase-generate-"));
+		try {
+			const schemaFile = path.join(tmpDir, "schema.json");
+			const original = JSON.stringify(sampleSchema);
+			fs.writeFileSync(schemaFile, original);
+			run(schemaFile, original);
+		} finally {
+			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
+	}
+
+	test("rejects a missing --react value", () => {
 		expect(
 			runCli(["--schema", "s.json", "--out", "o.ts", "--react"]).code,
 		).toBe(1);
-		expect(
-			runCli(["--schema", "s.json", "--out", "same.ts", "--react", "same.ts"])
-				.code,
-		).toBe(1);
+	});
+
+	test("rejects the same path for --out and --react", () => {
+		withTempSchema((schemaFile, original) => {
+			const same = path.join(path.dirname(schemaFile), "same.ts");
+
+			expect(
+				runCli(["--schema", schemaFile, "--out", same, "--react", same]).code,
+			).toBe(1);
+			expect(fs.existsSync(same)).toBe(false);
+			expect(fs.readFileSync(schemaFile, "utf8")).toBe(original);
+		});
 	});
 
 	test("rejects an option token as a value", () => {
@@ -764,10 +786,24 @@ describe("generate", () => {
 	});
 
 	test("rejects an output path equal to the schema path", () => {
-		expect(runCli(["--schema", "s.json", "--out", "s.json"]).code).toBe(1);
-		expect(
-			runCli(["--schema", "s.json", "--out", "o.ts", "--react", "s.json"]).code,
-		).toBe(1);
+		withTempSchema((schemaFile, original) => {
+			expect(runCli(["--schema", schemaFile, "--out", schemaFile]).code).toBe(
+				1,
+			);
+			expect(fs.readFileSync(schemaFile, "utf8")).toBe(original);
+
+			expect(
+				runCli([
+					"--schema",
+					schemaFile,
+					"--out",
+					path.join(path.dirname(schemaFile), "o.ts"),
+					"--react",
+					schemaFile,
+				]).code,
+			).toBe(1);
+			expect(fs.readFileSync(schemaFile, "utf8")).toBe(original);
+		});
 	});
 
 	test("serializes overlapping runs in submission order", async () => {
