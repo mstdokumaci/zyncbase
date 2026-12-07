@@ -416,6 +416,7 @@ export function generateTypes(schema: SchemaFile): string {
 
 	const hasActions = actions !== undefined && Object.keys(actions).length > 0;
 	const imports = [
+		"\ttype BatchOperation,",
 		"\ttype ClientOptions,",
 		"\tcreateClient,",
 		...(usesJsonValue(store, actions, presence) ? ["\ttype JsonValue,"] : []),
@@ -443,6 +444,9 @@ export function generateTypes(schema: SchemaFile): string {
 			hasActions ? "ZyncBaseActions" : "never",
 			presence ? "ZyncBasePresence" : "never",
 		]),
+		"",
+		"/** A batch operation typed by this schema. */",
+		"export type AppBatchOperation = BatchOperation<ZyncBaseSchema>;",
 		"",
 	);
 

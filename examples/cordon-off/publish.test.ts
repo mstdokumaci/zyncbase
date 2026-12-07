@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import type { BatchOperation } from "@zyncbase/client";
 import {
 	buildPublishOperations,
 	COUNTRY_CHUNK_PUBLISH_EVERY_TICKS,
@@ -10,6 +9,7 @@ import {
 	runPublishBatches,
 	shouldPublishCountryChunks,
 } from "./publish";
+import type { AppBatchOperation } from "./schema-types";
 import {
 	encodeCoordinates,
 	HEIGHT,
@@ -206,20 +206,24 @@ test("a rejected batch restores every drained entry so retry resends all", async
 		op: "remove",
 		path: ["countries", String(removed[0])],
 	});
+	const keeperRow = world.playerRow("keeper");
+	const ghostRow = world.playerRow("ghost");
+	assert(keeperRow);
+	assert(ghostRow);
 	expect(operations).toContainEqual({
 		op: "set",
-		path: ["users", "keeper"],
-		value: world.playerRow("keeper"),
+		path: ["users", "keeper"] as const,
+		value: keeperRow,
 	});
 	expect(operations).toContainEqual({
 		op: "set",
-		path: ["users", "ghost"],
-		value: world.playerRow("ghost"),
+		path: ["users", "ghost"] as const,
+		value: ghostRow,
 	});
 
-	const sent: BatchOperation[][] = [];
+	const sent: AppBatchOperation[][] = [];
 	let calls = 0;
-	const flaky = async (batch: BatchOperation[]) => {
+	const flaky = async (batch: AppBatchOperation[]) => {
 		calls++;
 		sent.push(batch);
 		if (calls === 2) throw new Error("commit failed");
@@ -243,8 +247,8 @@ test("a rejected batch restores every drained entry so retry resends all", async
 		new Set(snapshot.removedPlayerRows),
 	);
 
-	const retried: BatchOperation[][] = [];
-	const retry = async (batch: BatchOperation[]) => {
+	const retried: AppBatchOperation[][] = [];
+	const retry = async (batch: AppBatchOperation[]) => {
 		retried.push(batch);
 	};
 	const retrySnapshot = drainPublishState(world);
@@ -259,7 +263,7 @@ test("a rejected batch restores every drained entry so retry resends all", async
 });
 
 test("every slice is dispatched before the first one settles", async () => {
-	const operations: BatchOperation[] = Array.from(
+	const operations: AppBatchOperation[] = Array.from(
 		{ length: PUBLISH_BATCH_SIZE + 1 },
 		(_, i) => ({
 			op: "set" as const,
@@ -284,7 +288,7 @@ test("every slice is dispatched before the first one settles", async () => {
 });
 
 test("a synchronously throwing batch still settles every slice", async () => {
-	const operations: BatchOperation[] = Array.from(
+	const operations: AppBatchOperation[] = Array.from(
 		{ length: PUBLISH_BATCH_SIZE * 2 + 1 },
 		(_, i) => ({
 			op: "set" as const,

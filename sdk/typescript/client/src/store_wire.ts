@@ -142,7 +142,7 @@ export function buildQuery(
 }
 
 export function buildBatch(
-	operations: BatchOperation[],
+	operations: readonly BatchOperation[],
 ): WithoutId<StoreBatch> {
 	if (operations.length > 500) {
 		throw new ZyncBaseError("Batch exceeds maximum of 500 operations", {

@@ -59,6 +59,8 @@ const element = client.store.get('elements.rect-1')
 ### `store.set(path, value, options?)`
 Write a value or upsert a document.
 
+A document-level `set` is a partial upsert: on an existing row, fields you omit keep their stored values. Creating a row this way still needs the schema's required fields (use `create` for that), and a nested object you do provide replaces that whole field value.
+
 **Path Constraints**: Must target a **Document** (depth 2) or a **Field** (depth 3). Targeting a collection (depth 1) throws an error.
 **Clearing Fields**: To remove a field, `set` it to `null`. This triggers schema validation to ensure the field is not required. `set` at an object namespace (for example `'users.u1.address'`) clears every leaf beneath it in one row update; `set` at a leaf clears only that field. A required leaf anywhere under the namespace rejects the whole write with `SCHEMA_VALIDATION_FAILED`.
 **Typed Arrays**: For schema fields with `type: "array"`, values are normalized to canonical sorted unique form before persistence and returned in canonical form on reads.
@@ -105,7 +107,7 @@ await client.store.set('accounts.a1.balance', 900, {
 ### `store.remove(path, options?)`
 Deletes an entire document.
 
-**Path Constraints**: Must target a **Document** (exactly depth 2). Targeting a collection (depth 1) or a field (depth 3) throws an error. To remove a field, use `store.set(path, null)`.
+**Path Constraints**: Must target a **Document** (exactly depth 2). Targeting a collection (depth 1) or a field (depth 3) throws an error. To remove a field, use `store.set(path, null)`. With a generated schema, a dot-string path with a third segment is also rejected at compile time.
 
 ```typescript
 await client.store.remove('elements.rect-1')
@@ -125,7 +127,7 @@ await client.store.remove('locks.l1', {
 ### `store.increment(path, by, options?)`
 Atomically add `by` to an integer field. Resolves when the increment commits.
 
-**Path Constraints**: Must target a **Field** (depth 3). The field must be an integer, must not be a system field, must not have an `enum` constraint, and must not participate in a unique constraint.
+**Path Constraints**: Must target a **Field** (depth 3). The field must be an integer, must not be a system field, must not have an `enum` constraint, and must not participate in a unique constraint. With a generated schema, only numeric leaf fields are accepted at compile time.
 
 `by` must be a non-zero integer.
 
@@ -302,6 +304,8 @@ If the first operation's precondition fails, the whole batch rolls back and reje
 **Limits**:
 - Max 500 operations per batch.
 - Only `set`, `remove`, and `increment` are allowed.
+
+With a generated schema, `operations` is checked as `BatchOperation<ZyncBaseSchema>` (exported as `AppBatchOperation`): document-level `set` takes a partial document, field-level `set` must resolve to a known field with its value type, `remove` is document-only, `increment` targets numeric leaf fields, and each `if` clause is checked against the operation's collection. Without a schema the operation shape stays permissive.
 
 **Error Details**: Batch failures include `details.batchIndex` when the failing operation can be identified.
 
