@@ -39,6 +39,14 @@ zyncbase dev --config zyncbase-config.json --run "bun run server.ts" --run "bun 
 | `--db-port <port>` | Override `server.port`; `0` picks a free port. |
 | `--host <host>` | Bind address for ZyncBase and the app. `0.0.0.0` adds LAN origins and prints the LAN URL. |
 | `--run <command>` | Shell command started once ZyncBase is ready. Repeat it for an app, a worker, a static server. The first command to exit stops the rest. |
+| `--watch` | Restart ZyncBase when its config, schema, authorization, migrations, or TLS files change. `--run` commands stay up across restarts, and the database port is pinned. |
+
+With `--watch`, the config file, schema file, authorization file, migrations
+directory, and TLS files are watched; the data directory deliberately is not.
+If a restart fails because the stored schema no longer matches, the launcher
+prints both ways out: `zyncbase dev --reset ...` for a playground, or
+`zyncbase migrate new` to keep the data. `--reset` and `--ephemeral` apply once
+per session, not on every restart.
 
 The launcher changes only these things in the config, and prints each one at
 startup: the data directory (`--ephemeral`, `--reset`), the port and host,

@@ -20,7 +20,13 @@ import {
 import { networkInterfaces, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runDevCli, startZyncBase, type ZyncBaseRuntime } from "../src/dev";
+import {
+	migrationHint,
+	runDevCli,
+	startZyncBase,
+	watchTargets,
+	type ZyncBaseRuntime,
+} from "../src/dev";
 
 // Each test spawns a fake server and commands; process startup can be slow.
 setDefaultTimeout(30_000);
@@ -607,6 +613,228 @@ describe("zyncbase dev --run", () => {
 		await expect(
 			runDevCli(["--config", "x.json", "--", "bun"]),
 		).rejects.toThrow("Unexpected argument: --");
+	});
+});
+
+describe("watchTargets", () => {
+	test("covers every file the server reads", () => {
+		const targets = watchTargets("/app/zyncbase-config.json", {
+			schema: "/app/schema.json",
+			authorization: "/app/auth.json",
+			migrations: { dir: "/app/migrations" },
+			server: { tls: { certFile: "/app/cert.pem", keyFile: "/app/key.pem" } },
+		});
+		expect(targets.files).toEqual([
+			"/app/zyncbase-config.json",
+			"/app/schema.json",
+			"/app/auth.json",
+			"/app/cert.pem",
+			"/app/key.pem",
+		]);
+		expect(targets.dirs).toEqual(["/app/migrations"]);
+	});
+
+	test("derives the default migrations dir and skips inline schemas", () => {
+		expect(
+			watchTargets("/app/config.json", { schema: "/app/schema.json" }),
+		).toEqual({
+			files: ["/app/config.json", "/app/schema.json"],
+			dirs: ["/app/migrations"],
+		});
+		expect(watchTargets("/app/config.json", { schema: { store: {} } })).toEqual(
+			{
+				files: ["/app/config.json"],
+				dirs: [],
+			},
+		);
+	});
+});
+
+describe("zyncbase dev --watch", () => {
+	/** Runs the CLI quietly and returns its exit code. */
+	async function runCli(args) {
+		process.env.ZYNCBASE_QUIET = "1";
+		const log = spyOn(console, "log").mockImplementation(() => {});
+		try {
+			await runDevCli(args, { serverBin });
+			return process.exitCode;
+		} finally {
+			log.mockRestore();
+			process.exitCode = 0;
+		}
+	}
+	const recordPath = () => process.env.FAKE_SERVER_RECORD as string;
+	const record = () => JSON.parse(readFileSync(recordPath(), "utf8"));
+	const starts = () => {
+		const file = process.env.FAKE_SERVER_STARTS;
+		if (file === undefined || !existsSync(file)) return 0;
+		return readFileSync(file, "utf8").trim().split("\n").filter(Boolean).length;
+	};
+	async function waitFor(
+		predicate: () => boolean,
+		label: string,
+	): Promise<void> {
+		const deadline = Date.now() + 10_000;
+		while (Date.now() < deadline) {
+			if (predicate()) return;
+			await Bun.sleep(25);
+		}
+		throw new Error(`Timed out waiting for ${label}`);
+	}
+	const clearSecrets = () => {
+		delete process.env.ZYNCBASE_JWT_SECRET;
+		delete process.env.ZYNCBASE_SERVICE_SECRET;
+	};
+
+	test("propagates a run command's exit code", async () => {
+		const { path } = writeConfig(secrets);
+		expect(
+			await runCli([
+				"--config",
+				path,
+				"--db-port",
+				"0",
+				"--watch",
+				"--run",
+				"exit 4",
+			]),
+		).toBe(4);
+	});
+
+	test("restarts on schema changes, keeping commands, secrets, and data", async () => {
+		const { dir, path } = writeConfig({ ...secrets, schema: "./schema.json" });
+		const schemaPath = join(dir, "schema.json");
+		writeFileSync(schemaPath, "{}");
+		process.env.FAKE_SERVER_STARTS = join(dir, "starts.txt");
+		const runLog = join(dir, "runs.txt");
+		const run = runCli([
+			"--config",
+			path,
+			"--db-port",
+			"0",
+			"--watch",
+			"--ephemeral",
+			"--run",
+			`echo run >> ${JSON.stringify(runLog)}; sleep 1.6`,
+		]);
+		try {
+			// The run command starts after the watchers are armed.
+			await waitFor(() => existsSync(runLog), "the run command");
+			const first = record();
+			const baseline = starts();
+
+			writeFileSync(
+				schemaPath,
+				JSON.stringify({ version: "2.0.0", store: {} }),
+			);
+			await waitFor(() => starts() > baseline, "the restart");
+
+			const second = record();
+			expect(second.env.ZYNCBASE_JWT_SECRET).toBe(
+				first.env.ZYNCBASE_JWT_SECRET,
+			);
+			expect(second.config.dataDir).toBe(first.config.dataDir);
+			expect(await run).toBe(0);
+			// The --run command was not restarted by the database restart.
+			expect(readFileSync(runLog, "utf8").trim().split("\n")).toHaveLength(1);
+			// The pinned ephemeral directory is removed at the end.
+			expect(existsSync(first.config.dataDir)).toBe(false);
+		} finally {
+			await run.catch(() => {});
+			delete process.env.FAKE_SERVER_STARTS;
+			clearSecrets();
+		}
+	});
+
+	test("keeps watching after an invalid config", async () => {
+		const { dir, path } = writeConfig({ ...secrets, schema: "./schema.json" });
+		const good = JSON.stringify({ ...secrets, schema: "./schema.json" });
+		writeFileSync(path, good);
+		process.env.FAKE_SERVER_STARTS = join(dir, "starts.txt");
+		const runLog = join(dir, "runs.txt");
+		const run = runCli([
+			"--config",
+			path,
+			"--db-port",
+			"0",
+			"--watch",
+			"--run",
+			`echo run >> ${JSON.stringify(runLog)}; sleep 1.4`,
+		]);
+		try {
+			// The run command starts after the watchers are armed.
+			await waitFor(() => existsSync(runLog), "the run command");
+			const baseline = starts();
+
+			writeFileSync(path, "{ broken");
+			await Bun.sleep(350);
+			writeFileSync(path, good);
+			await waitFor(() => starts() > baseline, "the restart");
+
+			expect(await run).toBe(0);
+			// The failed restart did not make the next one restart the command.
+			expect(readFileSync(runLog, "utf8").trim().split("\n")).toHaveLength(1);
+		} finally {
+			await run.catch(() => {});
+			delete process.env.FAKE_SERVER_STARTS;
+			clearSecrets();
+		}
+	});
+
+	test("a migration failure suggests reset or migrate", () => {
+		const hint = migrationHint(
+			new Error("MigrationRequired"),
+			"/app/config.json",
+			{ dataDir: "/app/data" },
+		);
+		expect(hint).toContain("--reset");
+		expect(hint).toContain("wipes the config's data directory");
+		expect(hint).toContain(
+			"migrate new <name> --config /app/config.json --data-dir /app/data",
+		);
+	});
+
+	test("quotes paths with spaces", () => {
+		const hint = migrationHint(
+			new Error("MigrationRequired"),
+			"/app/my config.json",
+			{ dataDir: "/tmp/my data" },
+		);
+		expect(hint).toContain("--config '/app/my config.json'");
+		expect(hint).toContain("--data-dir '/tmp/my data'");
+	});
+
+	test("a nullish error is not a migration hint", () => {
+		expect(migrationHint(null, "/app/config.json")).toBeUndefined();
+		expect(migrationHint(undefined, "/app/config.json")).toBeUndefined();
+	});
+
+	test("an ephemeral session suggests --ephemeral instead of --reset", () => {
+		const hint = migrationHint(
+			new Error("MigrationRequired"),
+			"/app/config.json",
+			{ dataDir: "/tmp/data", ephemeral: true },
+		);
+		expect(hint).toContain(
+			"zyncbase dev --ephemeral --config /app/config.json",
+		);
+		expect(hint).not.toContain("--reset");
+	});
+
+	test("detects migration identifiers in the captured log tail", () => {
+		const error = Object.assign(new Error("ZyncBase exited with code 1"), {
+			serverLog: ['{"level":"error","msg":"MigrationRequired"}'],
+		});
+		expect(migrationHint(error, "/app/config.json")).toContain("--reset");
+	});
+
+	test("an unrelated startup failure prints no migration hint", () => {
+		expect(
+			migrationHint(
+				new Error("authorization.json: missing namespaces"),
+				"/app/config.json",
+			),
+		).toBeUndefined();
 	});
 });
 
