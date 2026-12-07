@@ -1177,5 +1177,35 @@ describe("StoreImpl", () => {
 				score: 2,
 			});
 		});
+
+		test("FakeStore batch merges nested leaves without mutating or merging arrays", async () => {
+			const fake = new FakeStore();
+			fake.seed("users", "u1", {
+				profile: { handle: "ada", address: { city: "London", zip: "E1" } },
+				tags: ["a", "keep"],
+			});
+			const before = fake.collection("users").get("u1");
+
+			await fake.batch([
+				{
+					op: "set",
+					path: ["users", "u1"],
+					value: {
+						profile: { address: { city: "Paris" } },
+						tags: ["b"],
+					},
+				},
+			]);
+
+			expect(fake.collection("users").get("u1")).toMatchObject({
+				profile: { handle: "ada", address: { city: "Paris", zip: "E1" } },
+				tags: ["b"],
+			});
+			// The pre-batch row and its nested objects are untouched.
+			expect(before).toMatchObject({
+				profile: { address: { city: "London" } },
+				tags: ["a", "keep"],
+			});
+		});
 	});
 });

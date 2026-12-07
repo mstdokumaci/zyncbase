@@ -36,6 +36,29 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	);
 }
 
+/**
+ * Merge plain records recursively, returning new objects. Arrays and bytes
+ * are not plain records, so they replace whole.
+ */
+function mergeRecords(
+	existing: Record<string, JsonValue> | undefined,
+	value: Record<string, JsonValue>,
+): Record<string, JsonValue> {
+	if (existing === undefined) return { ...value };
+	const merged: Record<string, JsonValue> = { ...existing };
+	for (const [key, next] of Object.entries(value)) {
+		const current = merged[key];
+		merged[key] =
+			isPlainRecord(current) && isPlainRecord(next)
+				? mergeRecords(
+						current as Record<string, JsonValue>,
+						next as Record<string, JsonValue>,
+					)
+				: next;
+	}
+	return merged;
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: test fake mirrors the SDK's comparison operators.
 function matches(
 	row: FakeRow,
@@ -353,8 +376,7 @@ export class FakeStore {
 					}
 					const existing = this.collection(collection).get(id);
 					const row = {
-						...existing,
-						...operation.value,
+						...mergeRecords(existing, operation.value),
 						id,
 						created_at: existing?.created_at ?? this.clock++,
 						updated_at: this.clock++,
