@@ -141,12 +141,6 @@ interface PresenceHub {
 	/** What the server should currently hold. */
 	appliedDesired: Record<string, unknown>;
 	flushScheduled: boolean;
-	/** A layer changed while a write was pending. */
-	flushAgain: boolean;
-	/** The in-flight presence write, so flushes never overlap. */
-	writing: Promise<void> | null;
-	/** Re-send every desired key, e.g. after reconnect or a namespace switch. */
-	forceReapply: boolean;
 }
 
 const presenceHubs = new WeakMap<object, PresenceHub>();
@@ -166,9 +160,6 @@ function presenceHub(client: object): PresenceHub {
 			layers: new Map(),
 			appliedDesired: {},
 			flushScheduled: false,
-			flushAgain: false,
-			writing: null,
-			forceReapply: true,
 		};
 		presenceHubs.set(client, hub);
 	}
@@ -547,65 +538,53 @@ export function createZyncBaseReact<
 		hub.flushScheduled = true;
 		queueMicrotask(() => {
 			hub.flushScheduled = false;
-			void flushLayers(client, hub);
+			flushLayers(client, hub);
 		});
+	}
+
+	function sendPresence(
+		client: Client,
+		hub: PresenceHub,
+		patch: Record<string, unknown>,
+	): void {
+		if (Object.keys(patch).length === 0) return;
+		void client.presence.set(patch as PresenceData<P>).then(
+			() => {
+				for (const listener of hub.bumps) listener();
+			},
+			() => {
+				// PresenceImpl already reported it through client.on("error");
+				// the next change or reapply heals it.
+			},
+		);
+	}
+
+	/**
+	 * Sends the difference from the optimistic baseline. `reapply` also resends
+	 * unchanged keys; it is used after a reconnect or namespace switch, where
+	 * the server may have lost presence or kept stale fields.
+	 */
+	function flushLayers(
+		client: Client,
+		hub: PresenceHub,
+		reapply = false,
+	): void {
+		const desired = mergeLayers(hub.layers);
+		// Nobody left and no live connection: nothing can be delivered.
+		if (hub.refs === 0 && client.status !== "connected") return;
+		const patch = presencePatch(desired, hub.appliedDesired, reapply);
+		hub.appliedDesired = desired;
+		sendPresence(client, hub, patch);
 	}
 
 	/** Re-sends everything after a namespace switch or reconnect. */
 	function noteNamespace(client: Client, hub: PresenceHub): void {
 		const namespace = client.presenceNamespace;
 		if (namespace === hub.lastNamespace) return;
+		// The first mount just records the namespace; a real switch reapplies.
+		const changed = hub.lastNamespace !== null;
 		hub.lastNamespace = namespace;
-		if (hub.layers.size === 0) return;
-		hub.forceReapply = true;
-		scheduleFlush(client, hub);
-	}
-
-	async function flushLayers(client: Client, hub: PresenceHub): Promise<void> {
-		// One write at a time: layer changes during it are reconciled after.
-		if (hub.writing !== null) {
-			hub.flushAgain = true;
-			return;
-		}
-		const desired = mergeLayers(hub.layers);
-		// Nobody left and no live connection: there is nothing to clear, but the
-		// baseline belongs to another connection and must not suppress a later
-		// reapply.
-		if (hub.refs === 0 && client.status !== "connected") {
-			hub.appliedDesired = {};
-			return;
-		}
-
-		const forced = hub.forceReapply;
-		// Clear now: a reapply requested during the write must survive its end.
-		hub.forceReapply = false;
-		const patch = presencePatch(desired, hub.appliedDesired, forced);
-		if (Object.keys(patch).length === 0) {
-			hub.appliedDesired = desired;
-			return;
-		}
-		const writing = client.presence
-			.set(patch as PresenceData<P>)
-			.then(
-				() => {
-					hub.appliedDesired = desired;
-					for (const listener of hub.bumps) listener();
-				},
-				() => {
-					// PresenceImpl already reported it through client.on("error").
-					// Restoring is idempotent: at worst one extra reapply.
-					if (forced) hub.forceReapply = true;
-				},
-			)
-			.finally(() => {
-				hub.writing = null;
-				if (hub.flushAgain) {
-					hub.flushAgain = false;
-					scheduleFlush(client, hub);
-				}
-			});
-		hub.writing = writing;
-		await writing;
+		if (changed && hub.layers.size > 0) flushLayers(client, hub, true);
 	}
 
 	function usePresence(state?: PresenceData<P>): {
@@ -672,10 +651,7 @@ export function createZyncBaseReact<
 			const retry = () => {
 				if (active.failed) start(active);
 				// Presence is ephemeral per connection: re-send it after a reconnect.
-				if (active.layers.size > 0) {
-					active.forceReapply = true;
-					scheduleFlush(client, active);
-				}
+				if (active.layers.size > 0) flushLayers(client, active, true);
 			};
 			client.on("synced", retry);
 			return () => {
