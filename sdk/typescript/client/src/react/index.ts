@@ -17,7 +17,7 @@ import {
 } from "react";
 
 import type { ZyncBaseClient } from "../client.js";
-import { ErrorCodes, ZyncBaseError } from "../errors.js";
+import { ErrorCodes, type ZyncBaseError } from "../errors.js";
 import type {
 	ActionCallOptions,
 	ActionName,
@@ -736,7 +736,9 @@ export function createZyncBaseReact<
 					// Scope changes reject without emitting; every other failure is
 					// already reported by PresenceImpl/dispatchAccepted.
 					if (
-						error instanceof ZyncBaseError &&
+						typeof error === "object" &&
+						error !== null &&
+						"code" in error &&
 						error.code === ErrorCodes.REQUEST_SUPERSEDED
 					) {
 						throw error;

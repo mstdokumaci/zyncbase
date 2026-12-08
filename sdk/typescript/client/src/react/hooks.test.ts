@@ -1024,6 +1024,33 @@ describe("usePresence", () => {
 		expect(presenceSets[2]).toEqual({ mode: null, status: "idle" });
 	});
 
+	test("a failed clear survives the last unmount and an idle mount", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		let calls = 0;
+		presence.set = async (data) => {
+			presenceSets.push(data);
+			calls += 1;
+			if (calls === 2) throw new Error("write failed");
+		};
+		const first = renderHook(() => usePresence({ mode: "edit" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		// The unmount clear fails; the baseline still holds the delivered state.
+		first.unmount();
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ mode: null });
+
+		// An idle mount re-emits the failed clear.
+		renderHook(() => usePresence(), { wrapper: wrapperFor(client) });
+		await waitFor(() => expect(presenceSets).toHaveLength(3));
+		expect(presenceSets[2]).toEqual({ mode: null });
+	});
+
 	test("the last unmount while disconnected re-applies on the next mount", async () => {
 		const { client, presenceSets, setStatus } = makeClient({
 			status: "connected",
