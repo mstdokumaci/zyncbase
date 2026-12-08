@@ -16,7 +16,7 @@
 		"demo:game:build": "bun run generate:check && bun run build:sdk && bun run typecheck:examples && bun examples/cordon-off/build.ts",
 		"demo:game:start": "bun examples/cordon-off/server.ts",
 		"demo:quorum": "bun run build:sdk && zig build -Doptimize=ReleaseFast && bun run demo:quorum:dev",
-		"demo:quorum:dev": "ORIGINS=http://localhost:5173 bun packages/zyncbase/src/cli.ts dev --watch --config examples/quorum/zyncbase-config.json --run \"bun --watch examples/quorum/server.ts\" --run \"bun sdk/typescript/client/cli/generate.ts --schema examples/quorum/schema.json --out examples/quorum/schema-types.ts --react examples/quorum/bindings.ts --watch\" --run \"bunx vite examples/quorum\"",
+		"demo:quorum:dev": "ORIGINS=http://localhost:5173,http://localhost:4173 QUORUM_SAME_ORIGIN_WS=1 bun packages/zyncbase/src/cli.ts dev --watch --config examples/quorum/zyncbase-config.json --run \"bun --watch examples/quorum/server.ts\" --run \"bun sdk/typescript/client/cli/generate.ts --schema examples/quorum/schema.json --out examples/quorum/schema-types.ts --react examples/quorum/bindings.ts --watch\" --run \"bunx vite examples/quorum\"",
 		"demo:quorum:build": "bun run generate:check && bun run build:sdk && bun run typecheck:examples && vite build examples/quorum",
 		"demo:verso": "bun run build:sdk && zig build -Doptimize=ReleaseFast && bun run demo:verso:dev",
 		"demo:verso:dev": "bun examples/verso/dev.ts",

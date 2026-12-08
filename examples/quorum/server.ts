@@ -167,6 +167,16 @@ export async function startQuorumServer(
 						error: "That room could not be started",
 					});
 				}
+				const origin = req.headers.origin;
+				// Behind the Vite proxy the browser must keep using that origin,
+				// while workers still use the internal ZYNCBASE_URL.
+				const browserDatabaseUrl =
+					process.env.QUORUM_SAME_ORIGIN_WS === "1" &&
+					typeof origin === "string"
+						? `${origin.replace(/^http/, "ws")}/ws`
+						: runtime.external
+							? runtime.databaseUrl
+							: databaseUrlFor(req, runtime.databasePort);
 				return sendJson(res, 200, {
 					token: mintToken({
 						secret: runtime.jwtSecret,
@@ -174,9 +184,7 @@ export async function startQuorumServer(
 						claims: { role: "member", room: input.room },
 						ttlSeconds: 86_400,
 					}),
-					database_url: runtime.external
-						? runtime.databaseUrl
-						: databaseUrlFor(req, runtime.databasePort),
+					database_url: browserDatabaseUrl,
 					room: input.room,
 					...(credential ? { credential } : {}),
 				});
