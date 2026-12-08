@@ -40,9 +40,11 @@ ZyncBase runs [`zyncbase-config.json`](./zyncbase-config.json); data lives in
 The browser talks to one origin: Vite proxies `/session` to the app server and
 `/ws` plus `/auth` to ZyncBase (see [`vite.config.mts`](./vite.config.mts)). For
 production, `bun run demo:quorum:build` writes the browser assets to
-`examples/quorum/dist`; upload that directory to a CDN or static host and serve
-the API under the same origin with a reverse proxy for `/session`, `/ws`, and
-`/auth`. Run the app server with `QUORUM_SAME_ORIGIN_WS=1` so `/session`
+`examples/quorum/dist`; upload that directory to a CDN or static host. Rewrite
+client routes such as `/r/abc` to `index.html` so direct opens and refreshes
+work (the Vite dev and preview servers do this automatically), and serve the API
+under the same origin with a reverse proxy for `/session`, `/ws`, and `/auth`.
+Run the app server with `QUORUM_SAME_ORIGIN_WS=1` so `/session`
 advertises the public `/ws` route instead of the database port, and make sure
 the proxy forwards the browser's `Origin` header (the origin must be allowed by
 `ORIGINS`). The UI fetches those paths relatively and there is no API-origin

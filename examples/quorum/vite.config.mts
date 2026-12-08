@@ -13,13 +13,18 @@ const database = `ws://127.0.0.1:${process.env.ZYNCBASE_PORT ?? 3001}`;
 const dataDir = process.env.ZYNCBASE_DATA_DIR ?? resolve(root, "data");
 const relativeData = relative(root, resolve(dataDir)).replaceAll("\\", "/");
 
+/** Escapes glob metacharacters so a path matches literally. */
+function globLiteral(value: string): string {
+	return value.replace(/[\\*?[\]{}()!+@|]/g, "\\$&");
+}
+
 /** Vite's defaults, plus this app's data directory. */
 function denyList(): string[] {
 	const deny = ["**/.env", "**/.env.*", "**/*.{crt,pem}", "**/.git/**"];
 	// Matches both root-relative and absolute paths: an outside data dir has
 	// no root-relative form.
 	const tail = relativeData.replace(/^(\.\.\/)+/, "").replace(/^\//, "");
-	if (tail.length > 0) deny.push(`**/${tail}/**`);
+	if (tail.length > 0) deny.push(`**/${globLiteral(tail)}/**`);
 	return deny;
 }
 

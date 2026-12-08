@@ -1209,13 +1209,16 @@ function reportStuckCommand({ child, command }: CommandHandle): void {
 }
 
 /**
- * Awaits `stopped` for at most the grace, then reports and SIGKILLs commands
- * that are still alive. `stopped` is awaited again so no child is abandoned.
+ * Awaits `stopped` for at most the grace after `stopStarted`, then reports and
+ * SIGKILLs commands that are still alive. `stopped` is awaited again so no
+ * child is abandoned.
  */
 async function stopCommands(
 	commands: CommandHandle[],
 	stopped: Promise<unknown>,
+	stopStarted: Promise<unknown> = Promise.resolve(),
 ): Promise<void> {
+	await stopStarted;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const expired = await Promise.race([
 		stopped.then(() => false),
@@ -1251,9 +1254,12 @@ async function runCommands(
 	const children = commands.map((command) =>
 		startCommand(command, commandEnvironment),
 	);
+	// Resolves when the first stop signal is sent, so the grace starts then.
+	const stopRequested = Promise.withResolvers<void>();
 	const stopAll = (why: typeof reason, signal: NodeJS.Signals) => {
 		reason = why;
 		for (const { child } of children) killProcess(child, signal);
+		stopRequested.resolve();
 	};
 	const onSignal = (signal: NodeJS.Signals) => {
 		if (reason === undefined) stopAll("signal", signal);
@@ -1280,6 +1286,7 @@ async function runCommands(
 					}),
 				),
 			),
+			stopRequested.promise,
 		);
 		await runtime.stop();
 		return code;
