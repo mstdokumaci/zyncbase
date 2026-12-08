@@ -892,7 +892,7 @@ describe("usePresence", () => {
 		expect(presenceSets[1]).toEqual({ cursor: { y: null } });
 	});
 
-	test("a change during a pending write sends the latest state", async () => {
+	test("a change during a pending write is sent after it settles", async () => {
 		const { client } = makeClient({ status: "connected" });
 		const writes: unknown[] = [];
 		let release!: () => void;
@@ -917,12 +917,75 @@ describe("usePresence", () => {
 		);
 		await waitFor(() => expect(writes).toHaveLength(1));
 
-		// PresenceImpl serializes the wire writes; the hook does not wait.
+		// One write at a time: the latest state waits for the first to settle.
 		rerender({ value: { mode: "b" } });
-		await waitFor(() => expect(writes).toHaveLength(2));
-		expect(writes[1]).toEqual({ mode: "b" });
+		await Bun.sleep(10);
+		expect(writes).toHaveLength(1);
+
 		await act(async () => {
 			release();
+		});
+		await waitFor(() => expect(writes).toHaveLength(2));
+		expect(writes[1]).toEqual({ mode: "b" });
+	});
+
+	test("a rejected clear stays pending for the next flush", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		let fail = false;
+		presence.set = async (data) => {
+			presenceSets.push(data);
+			if (fail) throw new Error("write failed");
+		};
+		const { rerender } = renderHook(
+			({ value }: { value: Parameters<typeof usePresence>[0] }) =>
+				usePresence(value),
+			{
+				initialProps: { value: { mode: "edit" } },
+				wrapper: wrapperFor(client),
+			},
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		fail = true;
+		rerender({ value: undefined });
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ mode: null });
+
+		// The clear never advanced the baseline, so the next flush sends it again.
+		fail = false;
+		rerender({ value: { status: "idle" } });
+		await waitFor(() => expect(presenceSets).toHaveLength(3));
+		expect(presenceSets[2]).toEqual({ mode: null, status: "idle" });
+	});
+
+	test("the last unmount while disconnected re-applies on the next mount", async () => {
+		const { client, presenceSets, setStatus } = makeClient({
+			status: "connected",
+		});
+		const first = renderHook(() => usePresence({ mode: "edit", label: "a" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		setStatus("disconnected");
+		first.unmount();
+		await Bun.sleep(10);
+		expect(presenceSets).toHaveLength(1);
+
+		// Server presence is per connection: the next mount must resend unchanged
+		// keys and clear the fields removed while disconnected.
+		setStatus("connected");
+		renderHook(() => usePresence({ mode: "edit", status: "idle" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({
+			mode: "edit",
+			status: "idle",
+			label: null,
 		});
 	});
 

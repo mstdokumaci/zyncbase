@@ -124,10 +124,11 @@ export function useOptionalClient(): AnyClient | null {
 
 // ─── Presence hub (one wire subscription per client, refcounted) ────────────
 
-// Invariants: layers merge with later mounts winning; `appliedDesired` is the
-// optimistic last state we sent (not an ack), so a failed write is healed by
-// the next change or by the full reapply on reconnect/namespace switch, never
-// by a retry loop. PresenceImpl already serializes and merges wire writes.
+// Invariants: layers merge with later mounts winning; `appliedDesired` advances
+// only when a write settles, so removed fields stay pending until delivered.
+// Hub writes are single-flight: a change during a write reconciles after it,
+// never as a racing patch. A failed write is healed by the next flush or by a
+// forced reapply on reconnect/namespace switch, never by a retry loop.
 
 interface PresenceHub {
 	listeners: Set<(entries: readonly unknown[]) => void>;
@@ -143,8 +144,14 @@ interface PresenceHub {
 	lastNamespace: string | null;
 	/** Declarative presence state, one layer per mounted hook. */
 	layers: Map<symbol, Record<string, unknown> | undefined>;
-	/** What the server should currently hold. */
+	/** Last desired state delivered; removed keys stay until their clear settles. */
 	appliedDesired: Record<string, unknown>;
+	/** In-flight write; later flushes coalesce behind it. */
+	writing: Promise<void> | null;
+	/** A flush was requested while `writing` was set. */
+	again: boolean;
+	/** The next flush resends unchanged keys (reconnect/namespace switch). */
+	reapply: boolean;
 	flushScheduled: boolean;
 }
 
@@ -164,6 +171,9 @@ function presenceHub(client: object): PresenceHub {
 			lastNamespace: null,
 			layers: new Map(),
 			appliedDesired: {},
+			writing: null,
+			again: false,
+			reapply: false,
 			flushScheduled: false,
 		};
 		presenceHubs.set(client, hub);
@@ -547,25 +557,8 @@ export function createZyncBaseReact<
 		});
 	}
 
-	function sendPresence(
-		client: Client,
-		hub: PresenceHub,
-		patch: Record<string, unknown>,
-	): void {
-		if (Object.keys(patch).length === 0) return;
-		void client.presence.set(patch as PresenceData<P>).then(
-			() => {
-				for (const listener of hub.bumps) listener();
-			},
-			() => {
-				// PresenceImpl already reported it through client.on("error");
-				// the next change or reapply heals it.
-			},
-		);
-	}
-
 	/**
-	 * Sends the difference from the optimistic baseline. `reapply` also resends
+	 * Sends the difference from the delivered baseline. `reapply` also resends
 	 * unchanged keys; it is used after a reconnect or namespace switch, where
 	 * the server may have lost presence or kept stale fields.
 	 */
@@ -574,12 +567,47 @@ export function createZyncBaseReact<
 		hub: PresenceHub,
 		reapply = false,
 	): void {
+		if (reapply) hub.reapply = true;
+		// One write at a time: an older patch's retry must not overwrite a newer
+		// one, so later flushes reconcile after it settles.
+		if (hub.writing !== null) {
+			hub.again = true;
+			return;
+		}
+		// Nobody left and no live connection: nothing can be delivered. Keep the
+		// baseline so the next connected flush clears fields removed meanwhile.
+		if (hub.refs === 0 && client.status !== "connected") {
+			hub.reapply = true;
+			return;
+		}
 		const desired = mergeLayers(hub.layers);
-		// Nobody left and no live connection: nothing can be delivered.
-		if (hub.refs === 0 && client.status !== "connected") return;
-		const patch = presencePatch(desired, hub.appliedDesired, reapply);
-		hub.appliedDesired = desired;
-		sendPresence(client, hub, patch);
+		const force = hub.reapply;
+		hub.reapply = false;
+		const patch = presencePatch(desired, hub.appliedDesired, force);
+		if (Object.keys(patch).length === 0) {
+			hub.appliedDesired = desired;
+			return;
+		}
+		hub.writing = client.presence
+			.set(patch as PresenceData<P>)
+			.then(
+				() => {
+					hub.appliedDesired = desired;
+					for (const listener of hub.bumps) listener();
+				},
+				() => {
+					// PresenceImpl already reported it through client.on("error").
+					// A lost connection also loses server presence: resend next flush.
+					if (force || client.status !== "connected") hub.reapply = true;
+				},
+			)
+			.finally(() => {
+				hub.writing = null;
+				if (hub.again) {
+					hub.again = false;
+					flushLayers(client, hub);
+				}
+			});
 	}
 
 	/** Re-sends everything after a namespace switch or reconnect. */
