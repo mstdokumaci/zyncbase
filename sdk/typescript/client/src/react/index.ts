@@ -124,6 +124,11 @@ export function useOptionalClient(): AnyClient | null {
 
 // ─── Presence hub (one wire subscription per client, refcounted) ────────────
 
+// Invariants: layers merge with later mounts winning; `appliedDesired` is the
+// optimistic last state we sent (not an ack), so a failed write is healed by
+// the next change or by the full reapply on reconnect/namespace switch, never
+// by a retry loop. PresenceImpl already serializes and merges wire writes.
+
 interface PresenceHub {
 	listeners: Set<(entries: readonly unknown[]) => void>;
 	bumps: Set<() => void>;
