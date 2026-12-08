@@ -979,6 +979,63 @@ describe("usePresence", () => {
 		expect(presenceSets[1]).toEqual({ mode: null });
 	});
 
+	test("a failed forced write keeps the reapply request", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const writes: unknown[] = [];
+		let calls = 0;
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = async (data) => {
+			writes.push(data);
+			calls++;
+			if (calls === 2) throw new Error("write failed");
+		};
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		function Layer() {
+			usePresence({ mode: "edit" });
+			return null;
+		}
+		function Extra() {
+			usePresence();
+			return null;
+		}
+		function App({ extra }: { extra: boolean }) {
+			return createElement(
+				"div",
+				null,
+				createElement(Layer),
+				extra ? createElement(Extra) : null,
+			);
+		}
+
+		const { rerender } = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(App, { extra: false }),
+			),
+		);
+		await waitFor(() => expect(writes).toHaveLength(1));
+
+		act(() => emitter.emit("synced"));
+		await waitFor(() => expect(writes).toHaveLength(2));
+
+		// Mounting a stateless consumer schedules a flush with no layer change:
+		// only the retained force flag makes it re-send the applied value.
+		rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(App, { extra: true }),
+			),
+		);
+		await waitFor(() => expect(writes).toHaveLength(3));
+		expect(writes[2]).toEqual({ mode: "edit" });
+	});
+
 	test("updating a layer's value does not change its precedence", async () => {
 		const { client, presenceSets } = makeClient({ status: "connected" });
 		function Layer({ value }: { value: Parameters<typeof usePresence>[0] }) {

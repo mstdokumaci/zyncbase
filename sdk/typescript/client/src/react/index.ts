@@ -568,8 +568,13 @@ export function createZyncBaseReact<
 			return;
 		}
 		const desired = mergeLayers(hub.layers);
-		// Nobody left and no live connection: there is nothing to clear.
-		if (hub.refs === 0 && client.status !== "connected") return;
+		// Nobody left and no live connection: there is nothing to clear, but the
+		// baseline belongs to another connection and must not suppress a later
+		// reapply.
+		if (hub.refs === 0 && client.status !== "connected") {
+			hub.appliedDesired = {};
+			return;
+		}
 
 		const forced = hub.forceReapply;
 		// Clear now: a reapply requested during the write must survive its end.
