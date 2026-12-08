@@ -21,13 +21,10 @@ import {
 	requestPath,
 	sendJson,
 } from "../shared/http";
-import { type StaticAssets, serveStatic } from "../shared/static";
 import { startWorker, type WorkerHandle } from "./worker";
 
 /** Runtime options pass through to `startZyncBase`; the app fixes the config. */
-export type QuorumServerOptions = Omit<ZyncBaseRuntimeOptions, "config"> & {
-	assetsDir?: string;
-};
+export type QuorumServerOptions = Omit<ZyncBaseRuntimeOptions, "config">;
 
 export interface QuorumServerHandle {
 	port: number;
@@ -36,17 +33,6 @@ export interface QuorumServerHandle {
 	url: string;
 	stop: () => Promise<void>;
 	stopOnSignals: () => void;
-}
-
-const ASSETS: StaticAssets = new Map([
-	["/", ["index.html", "text/html"]],
-	["/client.js", ["client.js", "text/javascript"]],
-	["/style.css", ["style.css", "text/css"]],
-	["/favicon.svg", ["favicon.svg", "image/svg+xml"]],
-]);
-
-function isSpaPath(path: string): boolean {
-	return path === "/" || /^\/r\/[a-z0-9]+\/?$/.test(path);
 }
 
 function validRoom(value: unknown): value is string {
@@ -61,10 +47,8 @@ function validRoom(value: unknown): value is string {
 export async function startQuorumServer(
 	options: QuorumServerOptions = {},
 ): Promise<QuorumServerHandle> {
-	const { assetsDir = join(import.meta.dir, "dist"), ...runtimeOptions } =
-		options;
 	const runtime = await startZyncBase({
-		...runtimeOptions,
+		...options,
 		config: join(import.meta.dir, "zyncbase-config.json"),
 	});
 	let ready = true;
@@ -144,13 +128,6 @@ export async function startQuorumServer(
 			if (!isAllowedOrigin(req, runtime.origins)) {
 				return sendJson(res, 403, { error: "Origin is not allowed" });
 			}
-			if (
-				await serveStatic(res, path, assetsDir, ASSETS, {
-					spaFallback: isSpaPath,
-				})
-			) {
-				return;
-			}
 			if (path === "/health") {
 				return sendJson(res, ready ? 200 : 503, {
 					ready,
@@ -190,6 +167,16 @@ export async function startQuorumServer(
 						error: "That room could not be started",
 					});
 				}
+				const origin = req.headers.origin;
+				// Behind the Vite proxy the browser must keep using that origin,
+				// while workers still use the internal ZYNCBASE_URL.
+				const browserDatabaseUrl =
+					process.env.QUORUM_SAME_ORIGIN_WS === "1" &&
+					typeof origin === "string"
+						? `${origin.replace(/^http/, "ws")}/ws`
+						: runtime.external
+							? runtime.databaseUrl
+							: databaseUrlFor(req, runtime.databasePort);
 				return sendJson(res, 200, {
 					token: mintToken({
 						secret: runtime.jwtSecret,
@@ -197,9 +184,7 @@ export async function startQuorumServer(
 						claims: { role: "member", room: input.room },
 						ttlSeconds: 86_400,
 					}),
-					database_url: runtime.external
-						? runtime.databaseUrl
-						: databaseUrlFor(req, runtime.databasePort),
+					database_url: browserDatabaseUrl,
 					room: input.room,
 					...(credential ? { credential } : {}),
 				});

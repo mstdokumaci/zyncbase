@@ -23,6 +23,7 @@
 		"shared/**/*.ts",
 		"cordon-off/**/*.ts",
 		"quorum/**/*.ts",
+		"quorum/**/*.mts",
 		"quorum/**/*.tsx",
 		"verso/**/*.ts",
 		"verso/**/*.tsx"

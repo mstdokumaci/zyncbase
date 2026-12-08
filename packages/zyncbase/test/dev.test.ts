@@ -609,6 +609,35 @@ describe("zyncbase dev --run", () => {
 		}
 	});
 
+	test("a command that ignores SIGINT is reported and killed", async () => {
+		const { path } = writeConfig(secrets);
+		const written: string[] = [];
+		const spy = spyOn(process.stderr, "write").mockImplementation(((
+			chunk: string | Uint8Array,
+		) => {
+			written.push(String(chunk));
+			return true;
+		}) as typeof process.stderr.write);
+		const started = Date.now();
+		try {
+			const code = await runCli([
+				"--config",
+				path,
+				"--db-port",
+				"0",
+				"--run",
+				`trap "" INT; while :; do sleep 1; done`,
+				"--run",
+				"exit 3",
+			]);
+			expect(code).toBe(3);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(Date.now() - started).toBeLessThan(15_000);
+		expect(written.join("")).toContain("did not stop after SIGINT");
+	});
+
 	test("rejects the old -- form", async () => {
 		await expect(
 			runDevCli(["--config", "x.json", "--", "bun"]),
