@@ -1,16 +1,12 @@
-import { ErrorCodes, ZyncBaseError } from "@zyncbase/client";
+import { isConflict } from "@zyncbase/client";
+
+export { isConflict, isUniqueViolation } from "@zyncbase/client";
 
 export interface RetryOnConflictOptions {
 	/** Total runs, including the first. Must be a positive integer. Defaults to 4. */
 	attempts?: number;
-}
-
-/** True when a guarded write lost a race: its `if` condition no longer held. */
-export function isConflict(error: unknown): boolean {
-	return (
-		error instanceof ZyncBaseError &&
-		error.code === ErrorCodes.PRECONDITION_FAILED
-	);
+	/** Predicate matching errors that trigger another attempt. Defaults to `isConflict`. */
+	retryIf?: (error: unknown) => boolean;
 }
 
 /**
@@ -18,6 +14,7 @@ export function isConflict(error: unknown): boolean {
  * `PRECONDITION_FAILED`. Each run must re-read what it decides on. Other
  * errors pass through at once; after the last attempt the conflict is
  * rethrown, so check it with `isConflict` to map it to your own error.
+ * `retryIf` replaces the retry predicate for other optimistic failures.
  */
 export async function retryOnConflict<T>(
 	attempt: () => Promise<T>,
@@ -29,11 +26,12 @@ export async function retryOnConflict<T>(
 			"retryOnConflict: attempts must be a positive integer",
 		);
 	}
+	const shouldRetry = options.retryIf ?? isConflict;
 	for (let run = 1; ; run++) {
 		try {
 			return await attempt();
 		} catch (error) {
-			if (run >= attempts || !isConflict(error)) throw error;
+			if (run >= attempts || !shouldRetry(error)) throw error;
 		}
 	}
 }

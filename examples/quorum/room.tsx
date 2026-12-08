@@ -19,7 +19,6 @@ import {
 	lanesFor,
 	type MemberRow,
 	PHASES,
-	type PresenceUser,
 	possibleVotes,
 	type ResultRow,
 	type RoomRow,
@@ -53,7 +52,7 @@ function RoomView({
 	onLeave: () => void;
 }) {
 	const roomState = useListen(["rooms", session.roomId]);
-	const room = roomState.value as RoomRow | undefined;
+	const room = roomState.value;
 	const round = room?.round ?? 1;
 	const cards = useQuery("cards", {
 		where: { room_code: session.code, round },
@@ -71,7 +70,6 @@ function RoomView({
 		where: { room_code: session.code },
 		orderBy: [{ created_at: "asc" }],
 	});
-	const presence = usePresence();
 	const sync = useSyncStatus();
 	const [toast, setToast] = useState<string | null>(null);
 
@@ -79,17 +77,11 @@ function RoomView({
 	const myName = me?.name ?? session.name;
 	const myColor = me?.color ?? COLORS[0];
 	const myRole = me?.role ?? "member";
-	const publish = presence.publish;
-
-	useEffect(() => {
-		if (!session.presenceId) return;
-		void publish({
-			name: myName,
-			color: myColor,
-			role: myRole,
-			typing: false,
-		}).catch(() => {});
-	}, [publish, session.presenceId, myName, myColor, myRole]);
+	const presence = usePresence(
+		session.presenceId
+			? { name: myName, color: myColor, role: myRole, typing: false }
+			: undefined,
+	);
 
 	useEffect(() => {
 		if (!toast) return;
@@ -188,7 +180,6 @@ function RoomView({
 						room={room}
 						cards={cards.data}
 						host={host}
-						publish={publish}
 						notify={notify}
 					/>
 				) : null}
@@ -202,7 +193,6 @@ function RoomView({
 							session={session}
 							host={host}
 							notify={notify}
-							publish={publish}
 						/>
 					)
 				) : null}
@@ -358,24 +348,24 @@ function CollectPhase({
 	room,
 	cards,
 	host,
-	publish,
 	notify,
 }: {
 	room: RoomRow;
 	cards: CardRow[];
 	host: boolean;
-	publish: (data: PresenceUser) => Promise<void>;
 	notify: (message: string) => void;
 }) {
 	const lanes = lanesFor(room.template);
 	const [lane, setLane] = useState(lanes[0]);
 	const [text, setText] = useState("");
+	const [typing, setTyping] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const addCard = useAction("add_card");
 	const removeCard = useAction("remove_card");
 	const startVote = useAction("start_vote");
 	const [duration, setDuration] = useState(5);
 	const [starting, setStarting] = useState(false);
+	usePresence({ typing });
 
 	async function submit() {
 		const value = text.trim();
@@ -384,7 +374,7 @@ function CollectPhase({
 		try {
 			await addCard({ lane, text: value });
 			setText("");
-			void publish({ typing: false }).catch(() => {});
+			setTyping(false);
 		} catch (error) {
 			notify(error instanceof Error ? error.message : "Could not add the idea");
 		} finally {
@@ -449,11 +439,9 @@ function CollectPhase({
 					value={text}
 					onChange={(event) => {
 						setText(event.target.value);
-						void publish({ typing: event.target.value.length > 0 }).catch(
-							() => {},
-						);
+						setTyping(event.target.value.length > 0);
 					}}
-					onBlur={() => void publish({ typing: false }).catch(() => {})}
+					onBlur={() => setTyping(false)}
 					onKeyDown={(event) => {
 						if (event.key === "Enter" && !event.shiftKey) {
 							event.preventDefault();
@@ -551,14 +539,12 @@ function VotePhase({
 	session,
 	host,
 	notify,
-	publish,
 }: {
 	room: RoomRow;
 	cards: CardRow[];
 	session: RoomSession;
 	host: boolean;
 	notify: (message: string) => void;
-	publish: (data: PresenceUser) => Promise<void>;
 }) {
 	const budgetState = useListen(["budgets", session.memberId, "votes_left"]);
 	const votesLeft =
@@ -582,10 +568,7 @@ function VotePhase({
 	const progress =
 		possible > 0 ? Math.min(100, (room.votes_cast / possible) * 100) : 0;
 	const lanes = lanesFor(room.template);
-
-	useEffect(() => {
-		void publish({ done: votesLeft === 0 }).catch(() => {});
-	}, [publish, votesLeft]);
+	usePresence({ done: votesLeft === 0 });
 
 	async function vote(cardId: string, direction: 1 | -1) {
 		if (busyCard) return;

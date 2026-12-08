@@ -73,6 +73,7 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 	const listenSubs: Array<{ path: string; listener: FakeListener }> = [];
 	const presenceListeners: Array<(entries: unknown[]) => void> = [];
 	const presenceState = new Map<string, { userId: string; data: unknown }>();
+	const presenceSets: unknown[] = [];
 	const actionCalls: Array<{
 		name: string;
 		params?: unknown;
@@ -89,6 +90,7 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 	const client = {
 		status: initial.status ?? "disconnected",
 		synced: initial.synced ?? false,
+		presenceNamespace: "public",
 		store: {
 			subscribe: async (
 				_collection: string,
@@ -109,6 +111,7 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 			localUserId: "me",
 			get: (userId: string) => presenceState.get(userId),
 			set: async (data: unknown) => {
+				presenceSets.push(data);
 				presenceState.set("me", { userId: "me", data });
 			},
 			subscribe: async (callback: (entries: unknown[]) => void) => {
@@ -148,10 +151,14 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 		listenSubs,
 		presenceListeners,
 		presenceState,
+		presenceSets,
 		actionCalls,
 		getPresenceUnsubscribes: () => presenceUnsubscribes,
 		setActionImpl: (impl: typeof actionImpl) => {
 			actionImpl = impl;
+		},
+		setStatus: (status: string) => {
+			client.status = status;
 		},
 	};
 }
@@ -184,6 +191,57 @@ describe("provider", () => {
 		] as const) {
 			expect(typeof bindings[name]).toBe("function");
 		}
+	});
+
+	test("factory provider shares context with the default hooks", () => {
+		const { client } = makeClient();
+		const bindings = createZyncBaseReact();
+		const seen: unknown[] = [];
+		function Reader() {
+			seen.push(useClient());
+			return null;
+		}
+
+		render(
+			createElement(
+				bindings.ZyncBaseProvider,
+				{ client },
+				createElement(Reader),
+			),
+		);
+
+		expect(seen.at(-1)).toBe(client);
+	});
+
+	test("onError forwards client errors while mounted", () => {
+		const { client } = makeClient();
+		const errors: unknown[] = [];
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		const { rerender, unmount } = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client, onError: (error) => errors.push(error) },
+				createElement("div"),
+			),
+		);
+		const error = new Error("boom");
+		act(() => emitter.emit("error", error));
+		expect(errors).toEqual([error]);
+
+		const other = makeClient().client;
+		rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client: other, onError: (caught) => errors.push(caught) },
+				createElement("div"),
+			),
+		);
+		act(() => emitter.emit("error", new Error("detached")));
+		expect(errors).toEqual([error]);
+
+		unmount();
 	});
 });
 
@@ -708,6 +766,91 @@ describe("usePresence", () => {
 
 		unmount();
 		await waitFor(() => expect(getPresenceUnsubscribes()).toBe(1));
+	});
+
+	test("declarative layers merge, with later mounts winning", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		function Layer({ data }: { data: Parameters<typeof usePresence>[0] }) {
+			usePresence(data);
+			return null;
+		}
+
+		render(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(Layer, {
+					key: "a",
+					data: { cursor: { x: 1 }, mode: "edit" },
+				}),
+				createElement(Layer, { key: "b", data: { status: "typing" } }),
+			),
+		);
+
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+		expect(presenceSets[0]).toEqual({
+			cursor: { x: 1 },
+			mode: "edit",
+			status: "typing",
+		});
+	});
+
+	test("unmounting a layer clears its leaves", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		const { unmount } = renderHook(
+			() => usePresence({ cursor: { x: 1, y: 2 }, label: "a" }),
+			{ wrapper: wrapperFor(client) },
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		unmount();
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({
+			cursor: { x: null, y: null },
+			label: null,
+		});
+	});
+
+	test("reapplies the layer after reconnect and namespace switches", async () => {
+		const { client, presenceListeners, presenceSets } = makeClient({
+			status: "connected",
+		});
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+			presenceNamespace: string;
+		};
+		renderHook(() => usePresence({ mode: "edit" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		act(() => emitter.emit("synced"));
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ mode: "edit" });
+
+		emitter.presenceNamespace = "room";
+		act(() => presenceListeners[0]([]));
+		await waitFor(() => expect(presenceSets).toHaveLength(3));
+		expect(presenceSets[2]).toEqual({ mode: "edit" });
+	});
+
+	test("publish does not reject when the write fails", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = async () => {
+			throw new Error("denied");
+		};
+		const { result } = renderHook(() => usePresence(), {
+			wrapper: wrapperFor(client),
+		});
+
+		await act(async () => {
+			await expect(
+				result.current.publish({ mode: "edit" }),
+			).resolves.toBeUndefined();
+		});
 	});
 });
 
