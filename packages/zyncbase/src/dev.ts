@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, type FSWatcher, watch as fsWatch } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -1144,7 +1144,7 @@ function startCommand(command: string, commandEnvironment: NodeJS.ProcessEnv) {
 			resolveExit(1);
 		});
 	});
-	return { child, exited };
+	return { child, exited, command };
 }
 
 /**
@@ -1185,6 +1185,56 @@ async function waitForSignal(runtime: ZyncBaseRuntime): Promise<number> {
 	);
 }
 
+/** How long a --run command may take to exit after SIGINT before SIGKILL. */
+const COMMAND_STOP_GRACE_MS = 5_000;
+
+/** Best-effort process tree for a command that ignored SIGINT. */
+function reportStuckCommand({ child, command }: CommandHandle): void {
+	const lines = [
+		`zyncbase dev: command did not stop after SIGINT; killing pid ${child.pid}: ${command}`,
+	];
+	try {
+		const tree = spawnSync("ps", ["-axo", "pid,ppid,pgid,command"], {
+			encoding: "utf8",
+		});
+		const group = String(child.pid);
+		for (const line of (tree.stdout ?? "").split("\n")) {
+			const columns = line.trim().split(/\s+/);
+			if (columns[2] === group) lines.push(`  ${line.trim()}`);
+		}
+	} catch {
+		// ps is unavailable on some platforms; the pid and command still help.
+	}
+	process.stderr.write(`${lines.join("\n")}\n`);
+}
+
+/**
+ * Awaits `stopped` for at most the grace, then reports and SIGKILLs commands
+ * that are still alive. `stopped` is awaited again so no child is abandoned.
+ */
+async function stopCommands(
+	commands: CommandHandle[],
+	stopped: Promise<unknown>,
+): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expired = await Promise.race([
+		stopped.then(() => false),
+		new Promise<boolean>((resolveExpired) => {
+			timer = setTimeout(() => resolveExpired(true), COMMAND_STOP_GRACE_MS);
+		}),
+	]);
+	clearTimeout(timer);
+	if (!expired) return;
+	for (const handle of commands) {
+		if (handle.child.exitCode !== null || handle.child.signalCode !== null) {
+			continue;
+		}
+		reportStuckCommand(handle);
+		killProcess(handle.child, "SIGKILL");
+	}
+	await stopped;
+}
+
 /**
  * The first command to exit stops the others and sets the exit code. After a
  * signal, a command that fails its shutdown sets it; after a ZyncBase crash it
@@ -1216,16 +1266,19 @@ async function runCommands(
 			code = 1;
 			stopAll("database", "SIGINT");
 		});
-		await Promise.all(
-			children.map(({ exited }) =>
-				exited.then((exitCode) => {
-					if (reason === undefined) {
-						code = exitCode ?? 1;
-						stopAll("command", "SIGINT");
-					} else if (reason === "signal" && code === 0 && exitCode) {
-						code = exitCode;
-					}
-				}),
+		await stopCommands(
+			children,
+			Promise.all(
+				children.map(({ exited }) =>
+					exited.then((exitCode) => {
+						if (reason === undefined) {
+							code = exitCode ?? 1;
+							stopAll("command", "SIGINT");
+						} else if (reason === "signal" && code === 0 && exitCode) {
+							code = exitCode;
+						}
+					}),
+				),
 			),
 		);
 		await runtime.stop();
@@ -1504,9 +1557,10 @@ async function stopWatch(
 	code: number,
 ): Promise<number> {
 	for (const { child } of commands) killProcess(child, "SIGINT");
-	const exits = await Promise.all(commands.map(({ exited }) => exited));
+	const exits = Promise.all(commands.map(({ exited }) => exited));
+	await stopCommands(commands, exits);
 	if (reason === "signal" && code === 0) {
-		for (const exitCode of exits) if (exitCode) code = exitCode;
+		for (const exitCode of await exits) if (exitCode) code = exitCode;
 	}
 	await session?.runtime.stop();
 	return code;
