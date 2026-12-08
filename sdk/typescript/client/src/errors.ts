@@ -227,7 +227,9 @@ export function toConnectionError(
 }
 
 /** True when a conditional write lost a race (`PRECONDITION_FAILED`). */
-export function isConflict(error: unknown): error is ZyncBaseError {
+export function isConflict(
+	error: unknown,
+): error is ZyncBaseError & { code: typeof ErrorCodes.PRECONDITION_FAILED } {
 	return (
 		error instanceof ZyncBaseError &&
 		error.code === ErrorCodes.PRECONDITION_FAILED
@@ -235,7 +237,9 @@ export function isConflict(error: unknown): error is ZyncBaseError {
 }
 
 /** True when a write violated a schema unique constraint. */
-export function isUniqueViolation(error: unknown): error is ZyncBaseError {
+export function isUniqueViolation(error: unknown): error is ZyncBaseError & {
+	code: typeof ErrorCodes.UNIQUE_CONSTRAINT_VIOLATED;
+} {
 	return (
 		error instanceof ZyncBaseError &&
 		error.code === ErrorCodes.UNIQUE_CONSTRAINT_VIOLATED

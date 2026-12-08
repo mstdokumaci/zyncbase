@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { createElement, StrictMode } from "react";
 import type { ZyncBaseClient } from "../client.js";
+import { ErrorCodes, ZyncBaseError } from "../errors.js";
 import {
 	createZyncBaseReact,
 	useAction,
@@ -851,6 +852,115 @@ describe("usePresence", () => {
 				result.current.publish({ mode: "edit" }),
 			).resolves.toBeUndefined();
 		});
+	});
+
+	test("publish rethrows superseded writes", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = async () => {
+			throw new ZyncBaseError("superseded", {
+				code: ErrorCodes.REQUEST_SUPERSEDED,
+				category: "state",
+				retryable: false,
+			});
+		};
+		const { result } = renderHook(() => usePresence(), {
+			wrapper: wrapperFor(client),
+		});
+
+		await expect(
+			result.current.publish({ mode: "edit" }),
+		).rejects.toMatchObject({ code: "REQUEST_SUPERSEDED" });
+	});
+
+	test("clears removed nested leaves instead of dropping the parent", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		const { rerender } = renderHook(
+			({ value }: { value: Parameters<typeof usePresence>[0] }) =>
+				usePresence(value),
+			{
+				initialProps: { value: { cursor: { x: 1, y: 2 } } },
+				wrapper: wrapperFor(client),
+			},
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		rerender({ value: { cursor: { x: 1 } } });
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ cursor: { y: null } });
+	});
+
+	test("serializes writes and reconciles changes made while pending", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const writes: unknown[] = [];
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = (data) => {
+			writes.push(data);
+			return gate;
+		};
+
+		const { rerender } = renderHook(
+			({ value }: { value: Parameters<typeof usePresence>[0] }) =>
+				usePresence(value),
+			{
+				initialProps: { value: { mode: "a" } },
+				wrapper: wrapperFor(client),
+			},
+		);
+		await waitFor(() => expect(writes).toHaveLength(1));
+
+		rerender({ value: { mode: "b" } });
+		await Bun.sleep(10);
+		expect(writes).toHaveLength(1);
+
+		release();
+		await waitFor(() => expect(writes).toHaveLength(2));
+		expect(writes[1]).toEqual({ mode: "b" });
+	});
+
+	test("updating a layer's value does not change its precedence", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		function Layer({ value }: { value: Parameters<typeof usePresence>[0] }) {
+			usePresence(value);
+			return null;
+		}
+		function App({ first }: { first: string }) {
+			return createElement(
+				"div",
+				null,
+				createElement(Layer, { key: "a", value: { mode: first } }),
+				createElement(Layer, { key: "b", value: { mode: "b" } }),
+			);
+		}
+
+		const { rerender } = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(App, { first: "a1" }),
+			),
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+		expect(presenceSets[0]).toEqual({ mode: "b" });
+
+		rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(App, { first: "a2" }),
+			),
+		);
+		await Bun.sleep(10);
+		// The later-mounted layer still wins, so there is nothing to send.
+		expect(presenceSets).toHaveLength(1);
 	});
 });
 

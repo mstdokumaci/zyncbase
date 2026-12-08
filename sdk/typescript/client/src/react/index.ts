@@ -17,7 +17,7 @@ import {
 } from "react";
 
 import type { ZyncBaseClient } from "../client.js";
-import type { ZyncBaseError } from "../errors.js";
+import { ErrorCodes, ZyncBaseError } from "../errors.js";
 import type {
 	ActionCallOptions,
 	ActionName,
@@ -137,10 +137,14 @@ interface PresenceHub {
 	/** Presence namespace seen at the last delivery. */
 	lastNamespace: string | null;
 	/** Declarative presence state, one layer per mounted hook. */
-	layers: Map<symbol, Record<string, unknown>>;
+	layers: Map<symbol, Record<string, unknown> | undefined>;
 	/** What the server should currently hold. */
 	appliedDesired: Record<string, unknown>;
 	flushScheduled: boolean;
+	/** A layer changed while a write was pending. */
+	flushAgain: boolean;
+	/** The in-flight presence write, so flushes never overlap. */
+	writing: Promise<void> | null;
 	/** Re-send every desired key, e.g. after reconnect or a namespace switch. */
 	forceReapply: boolean;
 }
@@ -162,6 +166,8 @@ function presenceHub(client: object): PresenceHub {
 			layers: new Map(),
 			appliedDesired: {},
 			flushScheduled: false,
+			flushAgain: false,
+			writing: null,
 			forceReapply: true,
 		};
 		presenceHubs.set(client, hub);
@@ -171,10 +177,12 @@ function presenceHub(client: object): PresenceHub {
 
 /** Later-mounted layers win; a layer's keys override earlier ones. */
 function mergeLayers(
-	layers: Map<symbol, Record<string, unknown>>,
+	layers: Map<symbol, Record<string, unknown> | undefined>,
 ): Record<string, unknown> {
 	const desired: Record<string, unknown> = {};
-	for (const layer of layers.values()) Object.assign(desired, layer);
+	for (const layer of layers.values()) {
+		if (layer !== undefined) Object.assign(desired, layer);
+	}
 	return desired;
 }
 
@@ -195,6 +203,43 @@ function nullifyLeaves(value: unknown): unknown {
 	return cleared;
 }
 
+/** A mergeable presence object (not an array or bytes). */
+function isPresenceObject(value: unknown): value is Record<string, unknown> {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		!Array.isArray(value) &&
+		!(value instanceof Uint8Array)
+	);
+}
+
+/**
+ * Patch that turns `applied` into `desired`. Nested objects merge on the
+ * server, so a removed leaf is sent as null instead of dropping its parent.
+ */
+function presenceValueDiff(
+	desired: unknown,
+	applied: unknown,
+): { changed: boolean; value?: unknown } {
+	if (isPresenceObject(desired) && isPresenceObject(applied)) {
+		const patch: Record<string, unknown> = {};
+		for (const [key, value] of Object.entries(desired)) {
+			const diff = presenceValueDiff(value, applied[key]);
+			if (diff.changed) patch[key] = diff.value;
+		}
+		for (const key of Object.keys(applied)) {
+			if (!(key in desired)) patch[key] = nullifyLeaves(applied[key]);
+		}
+		return Object.keys(patch).length === 0
+			? { changed: false }
+			: { changed: true, value: patch };
+	}
+	if (stableStringify(desired) === stableStringify(applied)) {
+		return { changed: false };
+	}
+	return { changed: true, value: desired };
+}
+
 /** Difference between the desired presence and what the server holds. */
 function presencePatch(
 	desired: Record<string, unknown>,
@@ -203,9 +248,10 @@ function presencePatch(
 ): Record<string, unknown> {
 	const patch: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(desired)) {
-		if (force || stableStringify(value) !== stableStringify(applied[key])) {
-			patch[key] = value;
-		}
+		const diff = force
+			? { changed: true, value }
+			: presenceValueDiff(value, applied[key]);
+		if (diff.changed) patch[key] = diff.value;
 	}
 	for (const key of Object.keys(applied)) {
 		if (!(key in desired)) patch[key] = nullifyLeaves(applied[key]);
@@ -508,6 +554,11 @@ export function createZyncBaseReact<
 	}
 
 	async function flushLayers(client: Client, hub: PresenceHub): Promise<void> {
+		// One write at a time: layer changes during it are reconciled after.
+		if (hub.writing !== null) {
+			hub.flushAgain = true;
+			return;
+		}
 		const desired = mergeLayers(hub.layers);
 		// Nobody left and no live connection: there is nothing to clear.
 		if (hub.refs === 0 && client.status !== "connected") return;
@@ -518,14 +569,27 @@ export function createZyncBaseReact<
 			hub.forceReapply = false;
 			return;
 		}
-		try {
-			await client.presence.set(patch as PresenceData<P>);
-			hub.appliedDesired = desired;
-			hub.forceReapply = false;
-			for (const listener of hub.bumps) listener();
-		} catch {
-			// PresenceImpl already reported it through client.on("error").
-		}
+		const writing = client.presence
+			.set(patch as PresenceData<P>)
+			.then(
+				() => {
+					hub.appliedDesired = desired;
+					hub.forceReapply = false;
+					for (const listener of hub.bumps) listener();
+				},
+				() => {
+					// PresenceImpl already reported it through client.on("error").
+				},
+			)
+			.finally(() => {
+				hub.writing = null;
+				if (hub.flushAgain) {
+					hub.flushAgain = false;
+					scheduleFlush(client, hub);
+				}
+			});
+		hub.writing = writing;
+		await writing;
 	}
 
 	function usePresence(state?: PresenceData<P>): {
@@ -610,17 +674,31 @@ export function createZyncBaseReact<
 			};
 		}, [client]);
 
-		// Declarative layer: the latest state wins, and unmounting clears it.
+		// Register once: value updates must not reorder layers (later mounts win).
 		useEffect(() => {
-			if (stateKey === null) return;
 			const hub = presenceHub(client);
 			const key = layerKey.current as symbol;
-			hub.layers.set(key, stateRef.current as Record<string, unknown>);
+			hub.layers.set(
+				key,
+				stateRef.current as Record<string, unknown> | undefined,
+			);
 			scheduleFlush(client, hub);
 			return () => {
 				hub.layers.delete(key);
 				scheduleFlush(client, hub);
 			};
+		}, [client]);
+
+		// Value updates keep the layer's original position in the map.
+		useEffect(() => {
+			const hub = presenceHub(client);
+			hub.layers.set(
+				layerKey.current as symbol,
+				stateKey === null
+					? undefined
+					: (stateRef.current as Record<string, unknown>),
+			);
+			scheduleFlush(client, hub);
 		}, [client, stateKey]);
 
 		const publish = useCallback(
@@ -630,8 +708,15 @@ export function createZyncBaseReact<
 					// Self broadcasts do not fire the wire subscription; re-render
 					// so `mine` reflects the publish.
 					bump((count) => count + 1);
-				} catch {
-					// PresenceImpl already reported it through client.on("error").
+				} catch (error) {
+					// Scope changes reject without emitting; every other failure is
+					// already reported by PresenceImpl/dispatchAccepted.
+					if (
+						error instanceof ZyncBaseError &&
+						error.code === ErrorCodes.REQUEST_SUPERSEDED
+					) {
+						throw error;
+					}
 				}
 			},
 			[client],
