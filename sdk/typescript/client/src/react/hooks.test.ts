@@ -926,6 +926,59 @@ describe("usePresence", () => {
 		expect(writes[1]).toEqual({ mode: "b" });
 	});
 
+	test("unmounting the winning layer reverts to the earlier one", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		function Layer({ value }: { value: Parameters<typeof usePresence>[0] }) {
+			usePresence(value);
+			return null;
+		}
+		function App({ showB }: { showB: boolean }) {
+			return createElement(
+				"div",
+				null,
+				createElement(Layer, { key: "a", value: { mode: "a" } }),
+				showB ? createElement(Layer, { key: "b", value: { mode: "b" } }) : null,
+			);
+		}
+
+		const { rerender } = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(App, { showB: true }),
+			),
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+		expect(presenceSets[0]).toEqual({ mode: "b" });
+
+		rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(App, { showB: false }),
+			),
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ mode: "a" });
+	});
+
+	test("a layer removed without unmount clears its leaves", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		const { rerender } = renderHook(
+			({ value }: { value: Parameters<typeof usePresence>[0] }) =>
+				usePresence(value),
+			{
+				initialProps: { value: { mode: "a" } },
+				wrapper: wrapperFor(client),
+			},
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		rerender({ value: undefined });
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ mode: null });
+	});
+
 	test("updating a layer's value does not change its precedence", async () => {
 		const { client, presenceSets } = makeClient({ status: "connected" });
 		function Layer({ value }: { value: Parameters<typeof usePresence>[0] }) {

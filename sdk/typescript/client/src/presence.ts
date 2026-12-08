@@ -584,11 +584,20 @@ export class PresenceImpl implements Presence {
 		if (msg.subId !== this.userSubId) return;
 
 		let changed = false;
+		let selfChanged = false;
 		for (const entry of msg.users) {
 			if (this.applyBroadcastEntry(entry)) changed = true;
+			if (
+				this.conn.schemaDictionary.decodeUserId(entry.userId) ===
+				this.conn.userId
+			) {
+				selfChanged = true;
+			}
 		}
 
-		if (changed && this.userCallbacks.size > 0) {
+		// Self changes never reach the peers payload, but consumers read the
+		// self cache in the same render: notify them too.
+		if ((changed || selfChanged) && this.userCallbacks.size > 0) {
 			this.fireUserCallbacks();
 		}
 	}

@@ -188,19 +188,14 @@ function mergeLayers(
 
 /** Turns a stored value into the leaf-null clear form presence requires. */
 function nullifyLeaves(value: unknown): unknown {
-	if (
-		value === null ||
-		typeof value !== "object" ||
-		Array.isArray(value) ||
-		value instanceof Uint8Array
-	) {
-		return null;
-	}
-	const entries = Object.entries(value);
-	if (entries.length === 0) return null;
+	if (!isPresenceObject(value)) return null;
 	const cleared: Record<string, unknown> = {};
-	for (const [key, leaf] of entries) cleared[key] = nullifyLeaves(leaf);
-	return cleared;
+	for (const [key, leaf] of Object.entries(value)) {
+		const next = nullifyLeaves(leaf);
+		// An empty container has no leaves to clear; a tombstone is invalid.
+		if (next !== undefined) cleared[key] = next;
+	}
+	return Object.keys(cleared).length === 0 ? undefined : cleared;
 }
 
 /** A mergeable presence object (not an array or bytes). */
@@ -213,6 +208,24 @@ function isPresenceObject(value: unknown): value is Record<string, unknown> {
 	);
 }
 
+/** Recursive object patch; removed leaves become nulls, never tombstones. */
+function presenceObjectDiff(
+	desired: Record<string, unknown>,
+	applied: Record<string, unknown>,
+): Record<string, unknown> {
+	const patch: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(desired)) {
+		const diff = presenceValueDiff(value, applied[key]);
+		if (diff.changed) patch[key] = diff.value;
+	}
+	for (const key of Object.keys(applied)) {
+		if (key in desired) continue;
+		const cleared = nullifyLeaves(applied[key]);
+		if (cleared !== undefined) patch[key] = cleared;
+	}
+	return patch;
+}
+
 /**
  * Patch that turns `applied` into `desired`. Nested objects merge on the
  * server, so a removed leaf is sent as null instead of dropping its parent.
@@ -222,14 +235,7 @@ function presenceValueDiff(
 	applied: unknown,
 ): { changed: boolean; value?: unknown } {
 	if (isPresenceObject(desired) && isPresenceObject(applied)) {
-		const patch: Record<string, unknown> = {};
-		for (const [key, value] of Object.entries(desired)) {
-			const diff = presenceValueDiff(value, applied[key]);
-			if (diff.changed) patch[key] = diff.value;
-		}
-		for (const key of Object.keys(applied)) {
-			if (!(key in desired)) patch[key] = nullifyLeaves(applied[key]);
-		}
+		const patch = presenceObjectDiff(desired, applied);
 		return Object.keys(patch).length === 0
 			? { changed: false }
 			: { changed: true, value: patch };
@@ -254,7 +260,9 @@ function presencePatch(
 		if (diff.changed) patch[key] = diff.value;
 	}
 	for (const key of Object.keys(applied)) {
-		if (!(key in desired)) patch[key] = nullifyLeaves(applied[key]);
+		if (key in desired) continue;
+		const cleared = nullifyLeaves(applied[key]);
+		if (cleared !== undefined) patch[key] = cleared;
 	}
 	return patch;
 }
@@ -563,10 +571,12 @@ export function createZyncBaseReact<
 		// Nobody left and no live connection: there is nothing to clear.
 		if (hub.refs === 0 && client.status !== "connected") return;
 
-		const patch = presencePatch(desired, hub.appliedDesired, hub.forceReapply);
+		const forced = hub.forceReapply;
+		// Clear now: a reapply requested during the write must survive its end.
+		hub.forceReapply = false;
+		const patch = presencePatch(desired, hub.appliedDesired, forced);
 		if (Object.keys(patch).length === 0) {
 			hub.appliedDesired = desired;
-			hub.forceReapply = false;
 			return;
 		}
 		const writing = client.presence
@@ -574,11 +584,12 @@ export function createZyncBaseReact<
 			.then(
 				() => {
 					hub.appliedDesired = desired;
-					hub.forceReapply = false;
 					for (const listener of hub.bumps) listener();
 				},
 				() => {
 					// PresenceImpl already reported it through client.on("error").
+					// Restoring is idempotent: at worst one extra reapply.
+					if (forced) hub.forceReapply = true;
 				},
 			)
 			.finally(() => {
@@ -648,7 +659,7 @@ export function createZyncBaseReact<
 			active.refs += 1;
 			active.listeners.add(setSnapshot);
 			active.bumps.add(onBump);
-			active.lastNamespace = client.presenceNamespace;
+			noteNamespace(client, active);
 			setSnapshot(active.snapshot);
 			// A mount before client.connect() fails with SESSION_NOT_READY, and
 			// the client drops the callback. Re-subscribe once the session is
