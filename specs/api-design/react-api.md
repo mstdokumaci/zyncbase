@@ -88,9 +88,10 @@ const { mine, peers, publish } = usePresence({ status: "typing" });
 - `mine` is the current user's `PresenceEntry`, or `undefined` before presence is available.
 - `peers` contains other users' presence entries.
 - `state` is declarative. Each mounted component owns one layer; layers merge with later-mounted components winning. Removed keys are cleared leaf by leaf, and updates are coalesced in a microtask so StrictMode's mount/unmount/remount sends nothing extra. Layers re-apply after a reconnect and after `setPresenceNamespace`.
+- Declarative writes are serialized: a change during an in-flight write is reconciled after it settles, so an older retry cannot overwrite newer state. Removed fields stay pending until their clear is delivered.
 - A self-only presence broadcast also refreshes the hook, so `mine` updates without an unrelated render.
-- A failed presence write is not retried automatically; it heals on reconnect or when an affected value changes next.
-- `publish(data)` updates the current user's presence immediately using the merge behavior of `presence.set`. It resolves even when the write fails; the failure is reported through the client's `error` event, except a `REQUEST_SUPERSEDED` cancellation, which rejects. A published value can be overwritten when a declarative value changes or when a forced reapply occurs (reconnect or namespace switch); an idle flush leaves it alone.
+- A failed presence write is not retried on its own; the next flush (a change, reconnect, or forced reapply) reconciles it.
+- `publish(data)` updates the current user's presence immediately using the merge behavior of `presence.set`. It resolves even when the write fails; the failure is reported through the client's `error` event, except a `REQUEST_SUPERSEDED` cancellation, which rejects. A published value can be overwritten when a declarative value changes or when a forced reapply occurs (reconnect or namespace switch); an idle flush leaves it alone. `publish` and `presence.remove()` bypass the declarative queue.
 
 ### `useSyncStatus()`
 

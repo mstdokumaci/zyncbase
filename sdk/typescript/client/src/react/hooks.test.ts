@@ -919,7 +919,7 @@ describe("usePresence", () => {
 
 		// One write at a time: the latest state waits for the first to settle.
 		rerender({ value: { mode: "b" } });
-		await Bun.sleep(10);
+		await act(async () => {});
 		expect(writes).toHaveLength(1);
 
 		await act(async () => {
@@ -927,6 +927,69 @@ describe("usePresence", () => {
 		});
 		await waitFor(() => expect(writes).toHaveLength(2));
 		expect(writes[1]).toEqual({ mode: "b" });
+	});
+
+	test("a reapply during a pending write survives settlement", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const writes: unknown[] = [];
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = (data) => {
+			writes.push(data);
+			return gate;
+		};
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		renderHook(() => usePresence({ mode: "edit" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(writes).toHaveLength(1));
+
+		// A reapply requested while the first write is pending must survive it.
+		act(() => emitter.emit("synced"));
+		await act(async () => {});
+		expect(writes).toHaveLength(1);
+
+		await act(async () => {
+			release();
+		});
+		await waitFor(() => expect(writes).toHaveLength(2));
+		expect(writes[1]).toEqual({ mode: "edit" });
+	});
+
+	test("a failed forced write is re-sent by the next flush", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const writes: unknown[] = [];
+		let calls = 0;
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = async (data) => {
+			writes.push(data);
+			calls += 1;
+			if (calls === 2) throw new Error("write failed");
+		};
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		renderHook(() => usePresence({ mode: "edit" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(writes).toHaveLength(1));
+
+		// The reconnect reapply fails; a later flush must send it again.
+		act(() => emitter.emit("synced"));
+		await waitFor(() => expect(writes).toHaveLength(2));
+
+		renderHook(() => usePresence(), { wrapper: wrapperFor(client) });
+		await waitFor(() => expect(writes).toHaveLength(3));
+		expect(writes[2]).toEqual({ mode: "edit" });
 	});
 
 	test("a rejected clear stays pending for the next flush", async () => {
@@ -972,7 +1035,7 @@ describe("usePresence", () => {
 
 		setStatus("disconnected");
 		first.unmount();
-		await Bun.sleep(10);
+		await act(async () => {});
 		expect(presenceSets).toHaveLength(1);
 
 		// Server presence is per connection: the next mount must resend unchanged

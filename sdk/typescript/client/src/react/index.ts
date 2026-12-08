@@ -570,6 +570,8 @@ export function createZyncBaseReact<
 		if (reapply) hub.reapply = true;
 		// One write at a time: an older patch's retry must not overwrite a newer
 		// one, so later flushes reconcile after it settles.
+		// shortcut: a rate-limited retry blocks newer state until it settles;
+		// supersede when presence latency matters.
 		if (hub.writing !== null) {
 			hub.again = true;
 			return;
@@ -584,10 +586,7 @@ export function createZyncBaseReact<
 		const force = hub.reapply;
 		hub.reapply = false;
 		const patch = presencePatch(desired, hub.appliedDesired, force);
-		if (Object.keys(patch).length === 0) {
-			hub.appliedDesired = desired;
-			return;
-		}
+		if (Object.keys(patch).length === 0) return;
 		hub.writing = client.presence
 			.set(patch as PresenceData<P>)
 			.then(
