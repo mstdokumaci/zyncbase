@@ -62,7 +62,7 @@ const { generateRoomCode } = await import("./shared");
 let dev: Bun.Subprocess | undefined;
 
 beforeAll(async () => {
-	dev = Bun.spawn(["bun", "examples/quorum/dev.ts"], {
+	dev = Bun.spawn(["bun", "examples/quorum/server.ts"], {
 		cwd: process.cwd(),
 		env: isolatedRuntimeEnv({
 			PORT: String(APP_PORT),
