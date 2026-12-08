@@ -16,9 +16,10 @@ const relativeData = relative(root, resolve(dataDir)).replaceAll("\\", "/");
 /** Vite's defaults, plus this app's data directory. */
 function denyList(): string[] {
 	const deny = ["**/.env", "**/.env.*", "**/*.{crt,pem}", "**/.git/**"];
-	if (relativeData.length > 0 && !relativeData.startsWith("..")) {
-		deny.push(`**/${relativeData}/**`);
-	}
+	// Matches both root-relative and absolute paths: an outside data dir has
+	// no root-relative form.
+	const tail = relativeData.replace(/^(\.\.\/)+/, "").replace(/^\//, "");
+	if (tail.length > 0) deny.push(`**/${tail}/**`);
 	return deny;
 }
 
