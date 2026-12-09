@@ -1,5 +1,6 @@
 import { useYjsDocument } from "@zyncbase/client/yjs/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Doc } from "yjs";
 import { useClient, usePresence, useQuery } from "./bindings";
 import { DocEditor } from "./editor/DocEditor";
 import { HistoryPanel } from "./history";
@@ -83,6 +84,24 @@ export function PageScreen({
 	const onError = useCallback((error: unknown) => {
 		setOpenError(errorMessage(error));
 	}, []);
+
+	// The editor opens after the first successful sync, then stays mounted
+	// through reconnects so offline editing keeps working.
+	const editorDoc = useSyncedDoc(yjs.doc, yjs.isSynced);
+
+	// After the first sync, body-write failures surface through the provider's
+	// error event; load errors stay in the hook's `error`.
+	const provider = yjs.provider;
+	useEffect(() => {
+		if (provider === null) return;
+		const onProviderError = (error: unknown) => {
+			if (provider.synced) onError(error);
+		};
+		provider.on("error", onProviderError);
+		return () => {
+			provider.off("error", onProviderError);
+		};
+	}, [provider, onError]);
 
 	// A page switch resets the local editor chrome, not the document state.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: page switches reset local UI state.
@@ -261,9 +280,9 @@ export function PageScreen({
 					</p>
 				) : null}
 
-				{yjs.doc ? (
+				{editorDoc ? (
 					<DocEditor
-						doc={yjs.doc}
+						doc={editorDoc}
 						provider={yjs.provider}
 						pages={byId}
 						identity={session.identity}
@@ -289,6 +308,15 @@ export function PageScreen({
 			) : null}
 		</div>
 	);
+}
+
+/** The editor opens after the first successful sync per document. */
+function useSyncedDoc(doc: Doc | null, isSynced: boolean): Doc | null {
+	const [syncedDoc, setSyncedDoc] = useState<Doc | null>(null);
+	useEffect(() => {
+		if (isSynced && doc !== null) setSyncedDoc(doc);
+	}, [isSynced, doc]);
+	return doc !== null && doc === syncedDoc ? doc : null;
 }
 
 /** Re-render on a slow clock so relative labels advance while the page is idle. */

@@ -101,27 +101,45 @@ export function useYjsDocument<
 	} = options ?? {};
 
 	// Transforms are called from provider events, so keep them out of the deps.
+	const toPresence = awareness?.toPresence;
+	const fromPresence = awareness?.fromPresence;
 	const toPresenceRef = useRef<
 		ZyncBaseYjsAwarenessOptions<P>["toPresence"] | undefined
-	>(undefined);
-	toPresenceRef.current = awareness?.toPresence;
+	>(toPresence);
 	const fromPresenceRef = useRef<
 		ZyncBaseYjsAwarenessOptions<P>["fromPresence"] | undefined
-	>(undefined);
-	fromPresenceRef.current = awareness?.fromPresence;
+	>(fromPresence);
+	useEffect(() => {
+		toPresenceRef.current = toPresence;
+		fromPresenceRef.current = fromPresence;
+	}, [toPresence, fromPresence]);
 
 	// The provider owns status/synced; this only tracks the lifecycle handles
 	// and the last load failure. Event handlers re-render without copying state.
 	const [state, setState] = useState<{
+		client: ZyncBaseClient<S, A, P> | null;
+		documentId: string | null;
 		doc: Y.Doc | null;
 		provider: ZyncBaseYjsProvider<S, A, P> | null;
 		error: unknown;
-	}>({ doc: null, provider: null, error: null });
+	}>({
+		client: null,
+		documentId: null,
+		doc: null,
+		provider: null,
+		error: null,
+	});
 
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one lifecycle block wires the provider's events.
 	useEffect(() => {
 		if (resolvedClient === null || activeDocId === null) {
-			setState({ doc: null, provider: null, error: null });
+			setState({
+				client: null,
+				documentId: null,
+				doc: null,
+				provider: null,
+				error: null,
+			});
 			return;
 		}
 
@@ -184,7 +202,13 @@ export function useYjsDocument<
 
 		const publish = () => {
 			if (disposed) return;
-			setState({ doc, provider, error: failure });
+			setState({
+				client: resolvedClient,
+				documentId: activeDocId,
+				doc,
+				provider,
+				error: failure,
+			});
 		};
 		const handleStatus = () => publish();
 		const handleSync = () => {
@@ -201,7 +225,13 @@ export function useYjsDocument<
 		};
 		const handleDestroy = () => {
 			if (disposed) return;
-			setState({ doc: null, provider: null, error: null });
+			setState({
+				client: null,
+				documentId: null,
+				doc: null,
+				provider: null,
+				error: null,
+			});
 		};
 
 		provider.on("status", handleStatus);
@@ -239,9 +269,13 @@ export function useYjsDocument<
 		hasCustomFrom,
 	]);
 
+	// Handles are tagged with the client and document that created them: a
+	// changed identity returns null for one commit instead of the old document.
+	const current =
+		state.client === resolvedClient && state.documentId === activeDocId;
 	// `enabled` pauses the existing document instead of tearing it down, so
 	// buffered edits flush after reconnecting.
-	const provider = state.provider;
+	const provider = current ? state.provider : null;
 	useEffect(() => {
 		if (provider === null) return;
 		if (!enabled) {
@@ -256,7 +290,7 @@ export function useYjsDocument<
 	// load failure that cannot retry. A dropped connection stays active and
 	// resyncs on client reconnect, so buffered edits keep the doc visible.
 	const failed = provider !== null && state.error !== null && !provider.active;
-	const visible = enabled && !failed;
+	const visible = enabled && current && !failed;
 
 	return {
 		doc: visible ? state.doc : null,
@@ -268,6 +302,6 @@ export function useYjsDocument<
 			activeDocId !== null &&
 			state.error === null &&
 			(provider === null || !provider.synced),
-		error: enabled ? state.error : null,
+		error: enabled && current ? state.error : null,
 	};
 }

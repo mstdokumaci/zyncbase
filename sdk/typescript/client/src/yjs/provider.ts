@@ -560,19 +560,33 @@ export class ZyncBaseYjsProvider<
 		} catch (error) {
 			if (generation === this.generation) {
 				this.connecting = false;
-				this.running = false;
-				this.setSynced(false);
-				this.setStatus("disconnected");
-				this.detachClientListeners();
-				this.awarenessBridge?.stop();
-				await this.clearSubscription();
-				this.emitError(error);
+				if (isRetryable(error)) {
+					// Stay active so the next retry or client reconnect can finish
+					// the load; only a failure that cannot retry is terminal.
+					this.setStatus("connecting");
+					this.emitError(error);
+					this.scheduleSyncRetry();
+				} else {
+					this.running = false;
+					this.setSynced(false);
+					this.setStatus("disconnected");
+					this.detachClientListeners();
+					this.awarenessBridge?.stop();
+					await this.clearSubscription();
+					this.emitError(error);
+				}
 			}
 			throw error;
 		}
 	}
 
 	private resync(): void {
+		if (!this.running || this.destroyed) return;
+		if (this.subscription === null) {
+			// The initial load never finished; restart it from the top.
+			void this.connect().catch(() => {});
+			return;
+		}
 		const generation = this.generation;
 		void this.syncStore(generation)
 			.then(() => {

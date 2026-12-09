@@ -106,11 +106,11 @@ import {
 	enums,
 	limits,
 	type AppRowOf,
-	type RoomRow,
+	type RoomsRow,
 } from "./zyncbase-schema";
 
 const row: AppRowOf<"rooms"> = /* a stored row */;
-const typed: RoomRow = row;
+const typed: RoomsRow = row;
 const nameMax = limits.store.members.name.maxLength;
 const templates = enums.store.rooms.template; // readonly ["retro", "list"]
 ```
@@ -297,8 +297,10 @@ const { doc, provider, isSynced, isLoading, error } = useYjsDocument(
 
 The client comes from `<ZyncBaseProvider>` unless you pass `client`. Inline
 `collections`/`awareness` objects do not recreate the document; changing the id,
-a collection, a numeric option, or the awareness namespace/preset does. `null`
-or `disabled` keeps the hook idle without a provider.
+a collection, a numeric option, or the awareness namespace/preset does. A `null`
+or empty id keeps the hook idle without a provider. Pass `enabled: false` to
+pause: it disconnects the provider, returns `null` handles, and keeps buffered
+edits so re-enabling reuses the same document.
 
 ### Awareness
 

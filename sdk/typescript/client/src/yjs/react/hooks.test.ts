@@ -19,7 +19,9 @@ const { cleanup, renderHook, waitFor } = await import("@testing-library/react");
 
 /** `renderHook` publishes `result.current` from a passive effect; flush it. */
 async function waitForResult(predicate: () => boolean): Promise<void> {
-	await waitFor(predicate);
+	await waitFor(() => {
+		expect(predicate()).toBe(true);
+	});
 	await act(async () => {});
 }
 
@@ -116,9 +118,11 @@ describe("useYjsDocument", () => {
 		expect(await client.store.query("yjs_updates")).toHaveLength(0);
 
 		rerender({ enabled: true });
-		await waitFor(
-			async () => (await client.store.query("yjs_updates")).length > 0,
-		);
+		await waitFor(async () => {
+			expect((await client.store.query("yjs_updates")).length).toBeGreaterThan(
+				0,
+			);
+		});
 		await waitForResult(() => result.current.isSynced);
 		expect(result.current.doc).toBe(doc);
 	});
@@ -172,6 +176,33 @@ describe("useYjsDocument", () => {
 
 		documentId = "doc-2";
 		rerender({});
+
+		await waitForResult(() => result.current.isSynced);
+		expect(result.current.doc).not.toBe(first);
+		expect(result.current.provider?.documentId).toBe("doc-2");
+	});
+
+	test("a document id change never exposes the previous document", async () => {
+		const client = seededClient([DOC_ID, "doc-2"]);
+		let documentId = DOC_ID;
+		const seen: Array<Y.Doc | null> = [];
+		const { result, rerender } = renderHook(() => {
+			const state = useYjsDocument(documentId, {
+				client: asClient(client),
+				collections: { documents: "yjs_documents" },
+			});
+			seen.push(state.doc);
+			return state;
+		});
+
+		await waitForResult(() => result.current.isSynced);
+		const first = result.current.doc;
+		expect(first).toBeInstanceOf(Y.Doc);
+		seen.length = 0;
+
+		documentId = "doc-2";
+		rerender({});
+		expect(seen).not.toContain(first);
 
 		await waitForResult(() => result.current.isSynced);
 		expect(result.current.doc).not.toBe(first);
