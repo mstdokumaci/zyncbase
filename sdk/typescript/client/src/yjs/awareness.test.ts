@@ -91,7 +91,12 @@ describe("PresenceAwarenessBridge local state", () => {
 		const cursor = lastSet(presence).cursor as {
 			anchor: Record<string, unknown>;
 		};
-		expect(cursor.anchor).toEqual(Y.relativePositionToJSON(at));
+		// Null leaves are preserved on the first write so a stale leaf from
+		// another connection of the same user is cleared.
+		expect(cursor.anchor).toEqual({
+			type: null,
+			...Y.relativePositionToJSON(at),
+		});
 		expect(cursor.anchor.tname).toBe("body");
 
 		// A caret on an empty node has a root type ID and nothing else; dropping
@@ -428,6 +433,39 @@ describe("PresenceAwarenessBridge prosemirror preset", () => {
 		});
 		return { bridge, presence, errors };
 	}
+
+	test("preserves preset null leaves on the first write", () => {
+		const doc = new Y.Doc();
+		const { bridge, presence } = makePresetHarness(doc);
+		bridge.start();
+
+		// Another tab of the same user may already own these leaves; the first
+		// write must clear them instead of relying on a previous shape.
+		bridge.awareness.setLocalStateField("cursor", {
+			anchor,
+			head: emptyNode,
+		});
+		expect(lastSet(presence)).toEqual({
+			cursor: {
+				anchor: {
+					type: { client: 4, clock: 9 },
+					tname: "default",
+					item: { client: 7, clock: 3 },
+					assoc: 0,
+				},
+				head: {
+					type: { client: 4, clock: 9 },
+					tname: null,
+					item: { client: null, clock: null },
+					assoc: 0,
+				},
+			},
+			yjsClientId: doc.clientID,
+		});
+
+		bridge.destroy();
+		doc.destroy();
+	});
 
 	test("nulls the leaves the previous cursor owned", () => {
 		const doc = new Y.Doc();

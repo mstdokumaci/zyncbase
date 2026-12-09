@@ -469,7 +469,7 @@ function normalizeAgainst(
 	previous: unknown,
 ): unknown | typeof OMIT {
 	if (value === null || value === undefined) {
-		return previous === undefined ? OMIT : nullify(previous);
+		return clearValue(value, previous);
 	}
 	if (!isPlainRecord(value)) return value;
 	const prior = isPlainRecord(previous) ? previous : undefined;
@@ -484,6 +484,20 @@ function normalizeAgainst(
 		}
 	}
 	return out;
+}
+
+/**
+ * Resolves a `null`/`undefined` mapped leaf: `undefined` is absent, while
+ * `null` is an explicit clear that must survive the first write.
+ */
+function clearValue(
+	value: null | undefined,
+	previous: unknown,
+): unknown | typeof OMIT {
+	if (value === undefined) {
+		return previous === undefined ? OMIT : nullify(previous);
+	}
+	return isPlainRecord(previous) ? nullify(previous) : null;
 }
 
 function cloneValue(value: unknown): unknown {
