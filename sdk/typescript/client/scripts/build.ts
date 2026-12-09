@@ -90,8 +90,10 @@ const yjsReactEntry = yjsReact.outputs.find((output) =>
 );
 const yjsReactSource = (await yjsReactEntry?.text()) ?? "";
 for (const specifier of ["@zyncbase/client/react", "@zyncbase/client/yjs"]) {
-	// Match the import form: the shared-entry specifier also appears in error text.
-	if (!yjsReactSource.includes(`from "${specifier}"`)) {
+	// The specifier also appears in error text, so match the import form.
+	// Accept either quote style, like the E2E package check.
+	const importPattern = new RegExp(`from\\s+["']${specifier}["']`);
+	if (!importPattern.test(yjsReactSource)) {
 		console.error(`yjs/react bundle did not externalize ${specifier}`);
 		process.exit(1);
 	}
