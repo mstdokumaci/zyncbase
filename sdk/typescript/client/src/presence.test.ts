@@ -139,6 +139,25 @@ describe("PresenceImpl", () => {
 		}
 	});
 
+	test("set() coalescing keeps a queued clear's omitted leaves cleared", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schema);
+		const presence = new PresenceImpl(conn);
+
+		jest.useFakeTimers();
+		try {
+			jest.advanceTimersByTime(16);
+			presence.set({ cursor: { x: 1, y: 2 } });
+			presence.set({ cursor: null });
+			presence.set({ cursor: { x: 3 } });
+			jest.advanceTimersByTime(16);
+
+			expect(conn.dispatched.at(-1)?.data).toEqual([0, 3, 1, null]);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
 	test("queued sets for different targets are not merged", async () => {
 		const conn = createMockConnection();
 		let targetNs = "room-a";

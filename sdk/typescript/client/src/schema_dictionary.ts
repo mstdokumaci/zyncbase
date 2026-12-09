@@ -10,6 +10,7 @@ import { ErrorCodes, SchemaError } from "./errors.js";
 import {
 	fieldPathToFlat,
 	flatten,
+	joinFieldPath,
 	setDeepProperty,
 	splitFieldPath,
 } from "./path.js";
@@ -756,6 +757,55 @@ export class SchemaDictionary {
 	}
 
 	/**
+	 * Expands `null` at an object namespace into leaf tombstones so patches
+	 * coalesce leaf-wise: a queued clear followed by an object patch keeps the
+	 * omitted leaves cleared. Returns the input unchanged when nothing expands.
+	 */
+	expandPresenceUserValue(
+		data: Record<string, JsonValue>,
+	): Record<string, JsonValue> {
+		return this.expandSparse(data, this.presenceUserFieldToIndex, "");
+	}
+
+	private expandSparse(
+		data: Record<string, JsonValue>,
+		toIndex: Map<string, number>,
+		prefix: string,
+	): Record<string, JsonValue> {
+		let out: Record<string, JsonValue> | null = null;
+		for (const [key, value] of Object.entries(data)) {
+			const fullKey = prefix.length > 0 ? joinFieldPath(prefix, key) : key;
+			let next: JsonValue = value;
+			if (isPresenceObject(value)) {
+				next = this.expandSparse(value, toIndex, fullKey);
+			} else if (value === null && !toIndex.has(fullKey)) {
+				const tombstone = this.leafTombstone(toIndex, fullKey);
+				if (tombstone !== null) next = tombstone;
+			}
+			if (next !== value) {
+				out ??= { ...data };
+				out[key] = next;
+			}
+		}
+		return out ?? data;
+	}
+
+	private leafTombstone(
+		toIndex: Map<string, number>,
+		key: string,
+	): Record<string, JsonValue> | null {
+		const prefix = `${key}__`;
+		const depth = splitFieldPath(key).length;
+		let tombstone: Record<string, JsonValue> | null = null;
+		for (const path of toIndex.keys()) {
+			if (!path.startsWith(prefix)) continue;
+			tombstone ??= {};
+			setDeepProperty(tombstone, splitFieldPath(path).slice(depth), null);
+		}
+		return tombstone;
+	}
+
+	/**
 	 * Maps flattened presence keys to field indices. A `null` at an object
 	 * namespace (for example `cursor__anchor__type`) tombstones every declared
 	 * leaf beneath it, because the namespace itself has no field id; a scalar
@@ -1040,4 +1090,16 @@ export class SchemaDictionary {
 		});
 		return hash(canonical);
 	}
+}
+
+/** Presence payloads nest only plain JSON objects; arrays and bytes are leaves. */
+function isPresenceObject(
+	value: JsonValue,
+): value is Record<string, JsonValue> {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		!Array.isArray(value) &&
+		!(value instanceof Uint8Array)
+	);
 }
