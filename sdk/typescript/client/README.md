@@ -99,17 +99,17 @@ What is checked: collection names, dot-path and tuple-path fields, `get`/`set`/`
 
 An `AppBatchOperation[]` annotation checks each operation's shape and value, but widens dot-string paths. Inline the array in `store.batch` (or use tuple paths) when you also want the 3-segment path check.
 
-The generated module also exports `AppRow<C>`, one `<Collection>Row` alias per collection, and the `enums` and `limits` constants, so app code and UI caps stay tied to `schema.json`:
+The generated module also exports `AppRowOf<C>`, one `<Collection>Row` alias per collection, and the `enums` and `limits` constants, so app code and UI caps stay tied to `schema.json`:
 
 ```ts
 import {
 	enums,
 	limits,
-	type AppRow,
+	type AppRowOf,
 	type RoomRow,
 } from "./zyncbase-schema";
 
-const row: AppRow<"rooms"> = /* a stored row */;
+const row: AppRowOf<"rooms"> = /* a stored row */;
 const typed: RoomRow = row;
 const nameMax = limits.store.members.name.maxLength;
 const templates = enums.store.rooms.template; // readonly ["retro", "list"]

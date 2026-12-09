@@ -135,7 +135,7 @@ const { doc, provider, status, isSynced, isLoading, error } = useYjsDocument(
 );
 ```
 
-- Returned state is `{ doc, provider, status, isSynced, isLoading, error }`. `doc` and `provider` are `null` while the hook is idle or disabled; `status`, `isSynced`, and `isLoading` are derived from the live provider, not stored separately.
+- Returned state is `{ doc, provider, status, isSynced, isLoading, error }`. `doc` and `provider` are `null` while the hook is idle, disabled, or in a terminal load failure (`error` set and status disconnected). Recoverable sync failures keep the document usable and buffered. `status`, `isSynced`, and `isLoading` are derived from the live provider, not stored separately.
 - The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`.
 - `enabled` defaults to `true`. A `null`, empty, or missing `documentId` keeps the hook idle and requires no provider. `enabled: false` pauses: it disconnects the provider, keeps buffered edits, and reuses the same document when re-enabled. A hook mounted disabled never connects, and stays idle when no client is available.
 - Passing `enabled: true` with a document id outside a provider throws the same error as the other hooks.

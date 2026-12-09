@@ -93,22 +93,32 @@ describe("useYjsDocument", () => {
 		);
 	});
 
-	test("disabling pauses and re-enabling reuses the document", async () => {
+	test("disabling pauses and flushes buffered edits on re-enable", async () => {
 		const client = seededClient();
 		const { result, rerender } = renderHook(
 			({ enabled }: { enabled: boolean }) =>
-				useYjsDocument(DOC_ID, { client: asClient(client), enabled }),
+				useYjsDocument(DOC_ID, {
+					client: asClient(client),
+					enabled,
+					writeDebounceMs: 10_000,
+				}),
 			{ initialProps: { enabled: true } },
 		);
 
 		await waitForResult(() => result.current.isSynced);
 		const doc = result.current.doc;
+		expect(doc).toBeInstanceOf(Y.Doc);
+		doc?.getText("scratch").insert(0, "buffered");
 
 		rerender({ enabled: false });
 		expect(result.current.doc).toBeNull();
 		expect(result.current.provider).toBeNull();
+		expect(await client.store.query("yjs_updates")).toHaveLength(0);
 
 		rerender({ enabled: true });
+		await waitFor(
+			async () => (await client.store.query("yjs_updates")).length > 0,
+		);
 		await waitForResult(() => result.current.isSynced);
 		expect(result.current.doc).toBe(doc);
 	});
@@ -178,6 +188,8 @@ describe("useYjsDocument", () => {
 		expect(result.current.error).toBeInstanceOf(YjsDocumentNotFoundError);
 		expect(result.current.isSynced).toBe(false);
 		expect(result.current.isLoading).toBe(false);
+		expect(result.current.doc).toBeNull();
+		expect(result.current.provider).toBeNull();
 	});
 
 	test("unmount destroys the document", async () => {

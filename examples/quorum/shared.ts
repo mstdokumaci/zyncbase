@@ -39,13 +39,18 @@ export const TEMPLATES = {
 export type TemplateId = (typeof enums.store.rooms.template)[number];
 export type PhaseId = (typeof enums.store.rooms.phase)[number];
 
-export const PHASES = [
-	{ id: "collect", label: "Collect" },
-	{ id: "vote", label: "Vote" },
-	{ id: "results", label: "Results" },
-	{ id: "discuss", label: "Discuss" },
-	{ id: "closed", label: "Summary" },
-] as const satisfies readonly { id: PhaseId; label: string }[];
+const PHASE_LABELS = {
+	collect: "Collect",
+	vote: "Vote",
+	results: "Results",
+	discuss: "Discuss",
+	closed: "Summary",
+} as const satisfies Record<PhaseId, string>;
+
+export const PHASES = (Object.keys(PHASE_LABELS) as PhaseId[]).map((id) => ({
+	id,
+	label: PHASE_LABELS[id],
+}));
 
 export const COLORS = [
 	"#e05d44",

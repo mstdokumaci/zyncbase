@@ -33,6 +33,10 @@ export interface PageScreenProps {
 	onNavigate: (pageId: string | null) => void;
 }
 
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
 export function PageScreen({
 	session,
 	page,
@@ -77,7 +81,7 @@ export function PageScreen({
 	const editor = userOf(lastChange?.owner_id, people);
 
 	const onError = useCallback((error: unknown) => {
-		setOpenError(error instanceof Error ? error.message : String(error));
+		setOpenError(errorMessage(error));
 	}, []);
 
 	// A page switch resets the local editor chrome, not the document state.
@@ -253,12 +257,11 @@ export function PageScreen({
 
 				{openError || yjs.error ? (
 					<p className="notice notice--error">
-						{openError ??
-							(yjs.error instanceof Error
-								? yjs.error.message
-								: String(yjs.error))}
+						{openError ?? errorMessage(yjs.error)}
 					</p>
-				) : yjs.doc ? (
+				) : null}
+
+				{yjs.doc ? (
 					<DocEditor
 						doc={yjs.doc}
 						provider={yjs.provider}
@@ -268,7 +271,7 @@ export function PageScreen({
 						createSubPage={createSubPage}
 						onError={onError}
 					/>
-				) : (
+				) : yjs.error ? null : (
 					<p className="muted">Opening “{pageTitle(page)}”…</p>
 				)}
 			</div>
