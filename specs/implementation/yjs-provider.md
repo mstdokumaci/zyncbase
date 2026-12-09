@@ -1,6 +1,6 @@
 # Yjs Provider
 
-**Source files**: `sdk/typescript/client/src/yjs/{provider,storage,awareness,index}.ts`
+**Source files**: `sdk/typescript/client/src/yjs/{provider,storage,awareness,prosemirror,index}.ts`
 
 The Yjs provider persists a `Y.Doc` in ZyncBase. Yjs updates are stored as
 append-only rows, and a separate compactor folds them into chunked snapshots.
@@ -154,11 +154,15 @@ const at = Y.createRelativePositionFromTypeIndex(doc.getXmlFragment("default"), 
 provider.awareness?.setLocalStateField("cursor", { anchor: at, head: at });
 ```
 
-`awareness.namespace` is required and must equal `client.presenceNamespace`.
-Presence scope is per connection, so one client bridges one document; another
-document needs another client (with another presence namespace). The provider
-creates the `Awareness` instance unless `instance` is supplied, and destroys
-only the instance it owns.
+`awareness.namespace` is required. `connect()` switches the shared client to it
+(`client.setPresenceNamespace`) before the bridge starts; a rejected switch
+(`NAMESPACE_SWITCH_REJECTED`, `NAMESPACE_UNAUTHORIZED`) fails `connect()`, emits
+`error`, and reports `disconnected`. Presence scope is per connection, so one
+client bridges one document; another document needs another client (with another
+presence namespace). A namespace changed outside the provider pauses the bridge
+once and reports it; the next `connect()` switches it back. The provider creates
+the `Awareness` instance unless `instance` is supplied, and destroys only the
+instance it owns.
 
 **Field mapping.** The provider writes `yjsClientId` (the awareness client id)
 and, by default, copies every other local state key into `presence.user`. The
@@ -169,6 +173,14 @@ mapping; `toPresence` returns the complete desired presence state, not a partial
 patch. Removed keys are sent as leaf `null`s; the client id is cleared when
 the local state becomes `null`. The SDK README carries a complete copy-paste
 schema example.
+
+`preset: "prosemirror"` selects the built-in Tiptap cursor mapping in
+`prosemirror.ts` and cannot be combined with `toPresence`/`fromPresence`. It
+normalizes both cursor ends to `{ type, tname, item, assoc }` with explicit
+`null` leaves, drops a position carrying none of `type`/`tname`/`item`, and
+strips `null` user leaves on the way back. `cursorToPresence` and
+`cursorFromPresence` are exported from `@zyncbase/client/yjs` for bindings that
+need the shape.
 
 **Cursor state belongs to the binding.** The bridge transports awareness values
 as JSON and never interprets them: only the editor binding that produced a
@@ -241,8 +253,8 @@ large chunks risk `MESSAGE_TOO_LARGE` and reduce headroom for row overhead.
   re-read race, reconnect snapshot reload, connection isolation, and the
   opt-in awareness lifecycle.
 - `sdk/typescript/client/src/yjs/awareness.test.ts`: local mapping and leaf clearing,
-  remote state application and removal, timeout refresh, namespace guard, and
-  one-bridge-per-client.
+  remote state application and removal, timeout refresh, namespace pause/resume,
+  ProseMirror preset normalization and round-trip, and one-bridge-per-client.
 - `tests/e2e/src/test-yjs.ts`: real-server cross-client sync, forced chunking,
   seeded snapshot recovery, slug lookup, system fields, and cascade delete.
   It also imports the emitted package and checks shared `ZyncBaseError`

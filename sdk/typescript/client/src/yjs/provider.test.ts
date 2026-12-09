@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import * as Y from "yjs";
 
-import { ZyncBaseError } from "../errors.js";
+import { ErrorCodes, ZyncBaseError } from "../errors.js";
 import {
 	YjsDocumentNotFoundError,
 	ZyncBaseYjsProvider,
@@ -1016,16 +1016,84 @@ describe("ZyncBaseYjsProvider awareness", () => {
 		doc.destroy();
 	});
 
-	test("rejects a presence namespace that does not match", () => {
+	test("switches the presence namespace before starting awareness", async () => {
 		const client = new FakeClient();
+		seedHeader(client);
 		const doc = new Y.Doc();
-		expect(
-			() =>
-				new ZyncBaseYjsProvider(asClient(client), DOC_ID, doc, {
-					connect: false,
-					awareness: { namespace: "doc-1" },
-				}),
-		).toThrow(/does not match/);
+		const provider = new ZyncBaseYjsProvider(asClient(client), DOC_ID, doc, {
+			connect: false,
+			awareness: { namespace: "doc-1" },
+		});
+
+		await provider.connect();
+		expect(client.setPresenceNamespaceCalls).toBe(1);
+		expect(client.presenceNamespace).toBe("doc-1");
+		expect(client.presence.setCalls.at(-1)).toMatchObject({
+			yjsClientId: doc.clientID,
+		});
+
+		provider.destroy();
+		doc.destroy();
+	});
+
+	test("surfaces a namespace switch rejection and disconnects", async () => {
+		const client = new FakeClient();
+		seedHeader(client);
+		const doc = new Y.Doc();
+		const provider = new ZyncBaseYjsProvider(asClient(client), DOC_ID, doc, {
+			connect: false,
+			awareness: { namespace: "doc-1" },
+		});
+		const errors: unknown[] = [];
+		provider.on("error", (error) => errors.push(error));
+		client.setPresenceNamespace = async () => {
+			throw new ZyncBaseError("switch rejected", {
+				code: ErrorCodes.NAMESPACE_SWITCH_REJECTED,
+				category: "state",
+				retryable: false,
+			});
+		};
+
+		await expect(provider.connect()).rejects.toMatchObject({
+			code: "NAMESPACE_SWITCH_REJECTED",
+		});
+		expect(provider.status).toBe("disconnected");
+		expect(provider.synced).toBe(false);
+		expect(errors).toHaveLength(1);
+		expect(client.presence.subscribers).toBe(0);
+
+		provider.destroy();
+		doc.destroy();
+	});
+
+	test("maps awareness cursors with the prosemirror preset", async () => {
+		const client = new FakeClient();
+		client.presenceNamespace = "doc-1";
+		seedHeader(client);
+		const doc = new Y.Doc();
+		doc.getText("body").insert(0, "hello");
+		const provider = new ZyncBaseYjsProvider(asClient(client), DOC_ID, doc, {
+			connect: false,
+			awareness: { namespace: "doc-1", preset: "prosemirror" },
+		});
+		const at = Y.createRelativePositionFromTypeIndex(doc.getText("body"), 2);
+		provider.awareness?.setLocalStateField("cursor", { anchor: at, head: at });
+
+		await provider.connect();
+		const cursor = client.presence.setCalls.at(-1)?.cursor as {
+			anchor: {
+				tname: string | null;
+				type: unknown;
+				item: { client: number; clock: number } | null;
+			};
+		};
+		expect(cursor.anchor.tname).toBe("body");
+		expect(cursor.anchor.item).toMatchObject({
+			client: expect.any(Number),
+			clock: expect.any(Number),
+		});
+
+		provider.destroy();
 		doc.destroy();
 	});
 

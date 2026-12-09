@@ -258,6 +258,7 @@ export class ZyncBaseYjsProvider<
 				namespace: options.awareness.namespace,
 				instance: options.awareness.instance,
 				clientIdField: options.awareness.clientIdField,
+				preset: options.awareness.preset,
 				toPresence: options.awareness.toPresence,
 				fromPresence: options.awareness.fromPresence,
 				onError: (error) => this.emitError(error),
@@ -495,7 +496,13 @@ export class ZyncBaseYjsProvider<
 				await this.client.connect();
 			}
 			if (generation !== this.generation) throw abortedError();
-			this.awarenessBridge?.start();
+			if (this.awarenessBridge !== null) {
+				// Presence is scoped per connection; the bridge publishes only into
+				// its own document namespace.
+				await this.client.setPresenceNamespace(this.awarenessBridge.namespace);
+				if (generation !== this.generation) throw abortedError();
+				this.awarenessBridge.start();
+			}
 
 			if (this.subscription === null) {
 				const subscription = await this.store.subscribe(

@@ -2,6 +2,11 @@ import { Awareness, applyAwarenessUpdate } from "y-protocols/awareness";
 import type { Doc } from "yjs";
 
 import type { Presence, PresenceEntry } from "../types.js";
+import {
+	prosemirrorFromPresence,
+	prosemirrorToPresence,
+	stripNulls,
+} from "./prosemirror.js";
 
 const LOCAL_ORIGIN = "local";
 const REMOTE_ORIGIN = Symbol("zyncbase-presence-awareness");
@@ -13,13 +18,18 @@ export interface AwarenessPresence<P = never> {
 	readonly presenceNamespace: string;
 }
 
+/** Built-in awareness field mapping. */
+export type YjsAwarenessPreset = "prosemirror";
+
 export interface ZyncBaseYjsAwarenessOptions<P = never> {
-	/** Presence namespace for this document. Must match `client.presenceNamespace`. */
+	/** Presence namespace for this document, switched automatically on connect. */
 	namespace: string;
 	/** Existing awareness instance. Default: a new instance attached to the provider's doc. */
 	instance?: Awareness;
 	/** Presence user field carrying `doc.clientID`. Default: `yjsClientId`. */
 	clientIdField?: string;
+	/** Built-in mapping for Tiptap/ProseMirror cursors. Mutually exclusive with `toPresence`/`fromPresence`. */
+	preset?: YjsAwarenessPreset;
 	/** Local awareness state → complete presence user state. Default: identity. */
 	toPresence?: (
 		state: Record<string, unknown>,
@@ -37,6 +47,7 @@ interface BridgeConfig<P> {
 	namespace: string;
 	instance?: Awareness;
 	clientIdField?: string;
+	preset?: YjsAwarenessPreset;
 	toPresence?: (
 		state: Record<string, unknown>,
 	) => Record<string, unknown> | null;
@@ -58,9 +69,10 @@ const claimedClients = new WeakMap<object, object>();
  */
 export class PresenceAwarenessBridge<P = never> {
 	readonly awareness: Awareness;
+	/** Presence namespace this bridge publishes to. */
+	readonly namespace: string;
 
 	private readonly client: AwarenessPresence<P>;
-	private readonly namespace: string;
 	private readonly clientIdField: string;
 	private readonly toPresence: (
 		state: Record<string, unknown>,
@@ -95,17 +107,30 @@ export class PresenceAwarenessBridge<P = never> {
 				"awareness.clientIdField must be a non-empty top-level presence field",
 			);
 		}
-		if (config.client.presenceNamespace !== config.namespace) {
-			throw new Error(
-				`Awareness namespace "${config.namespace}" does not match the client presence namespace "${config.client.presenceNamespace}". Set createClient({ presenceNamespace }) to the document room.`,
+		const preset: unknown = config.preset;
+		if (preset !== undefined && preset !== "prosemirror") {
+			throw new TypeError(`Unknown awareness.preset "${String(preset)}"`);
+		}
+		if (
+			preset !== undefined &&
+			(config.toPresence !== undefined || config.fromPresence !== undefined)
+		) {
+			throw new TypeError(
+				"awareness.preset cannot be combined with custom toPresence or fromPresence",
 			);
 		}
 
 		this.client = config.client;
 		this.namespace = config.namespace;
 		this.clientIdField = clientIdField;
-		this.toPresence = config.toPresence ?? ((state) => state);
-		this.fromPresence = config.fromPresence ?? ((data) => stripNulls(data));
+		this.toPresence =
+			config.toPresence ??
+			(preset === "prosemirror"
+				? prosemirrorToPresence
+				: (state: Record<string, unknown>) => state);
+		this.fromPresence =
+			config.fromPresence ??
+			(preset === "prosemirror" ? prosemirrorFromPresence : stripNulls);
 		this.onError = config.onError;
 		this.ownsAwareness = config.instance === undefined;
 		this.awareness = config.instance ?? new Awareness(config.doc);
@@ -441,20 +466,6 @@ function normalizeAgainst(
 	if (prior !== undefined) {
 		for (const key of Object.keys(prior)) {
 			if (!(key in value)) out[key] = nullify(prior[key]);
-		}
-	}
-	return out;
-}
-
-function stripNulls(value: Record<string, unknown>): Record<string, unknown> {
-	const out: Record<string, unknown> = {};
-	for (const [key, nested] of Object.entries(value)) {
-		if (nested === null || nested === undefined) continue;
-		if (isPlainRecord(nested)) {
-			const child = stripNulls(nested);
-			if (Object.keys(child).length > 0) out[key] = child;
-		} else {
-			out[key] = nested;
 		}
 	}
 	return out;

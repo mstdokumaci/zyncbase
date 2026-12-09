@@ -256,8 +256,9 @@ await provider.connect();
 
 ### Awareness
 
-Awareness is opt-in. Set a per-document presence namespace on the client, declare
-the fields the awareness state uses, then enable the bridge on the provider:
+Awareness is opt-in. Declare the fields the awareness state uses, then enable the
+bridge on the provider; `connect()` switches the client's presence namespace to
+`awareness.namespace` automatically:
 
 ```ts
 const client = createClient({
@@ -319,6 +320,8 @@ provider.awareness?.setLocalStateField("cursor", { anchor: at, head: at });
   state key is copied into `presence.user` unless you supply `toPresence` /
   `fromPresence`. Tiptap's caret extension also writes `lastSelection`; declare
   it or filter it out with `toPresence`.
+- `preset: "prosemirror"` selects the built-in Tiptap cursor mapping and cannot
+  be combined with `toPresence` / `fromPresence`.
 - Presence is per user, so two tabs of the same user share one awareness state
   (last writer wins).
 - Presence scope is per connection: one awareness-enabled document per client.
