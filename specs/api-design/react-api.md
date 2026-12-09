@@ -20,6 +20,16 @@ import { ZyncBaseProvider } from "@zyncbase/client/react";
 
 The provider makes a client available to hooks. It does not connect for you; call `await client.connect()` when your application is ready to start the session.
 
+It also accepts `onError`, which subscribes to the client's `error` event while the provider is mounted:
+
+```tsx
+<ZyncBaseProvider client={client} onError={(error) => report(error)}>
+  <App />
+</ZyncBaseProvider>
+```
+
+Omit it and no listener is attached. All providers and hook factories share one React context, so a provider returned by `createZyncBaseReact` also serves the default hooks from `@zyncbase/client/react`.
+
 ## Hooks
 
 ### `useQuery(collection, options | "skip")`
@@ -67,18 +77,21 @@ await join({ name: "Alice", country_id: 1 });
 
 The function returns the action result and rejects when the call fails. Handle loading and errors in the component that calls it. Its parameter and result types come from the generated `ZyncBaseActions` type.
 
-### `usePresence()`
+### `usePresence(state?)`
 
-Reads peer presence and publishes the current user's presence.
+Reads peer presence, declares the current user's presence, and publishes ad-hoc updates.
 
 ```tsx
-const { mine, peers, publish } = usePresence();
-publish({ status: "typing" });
+const { mine, peers, publish } = usePresence({ status: "typing" });
 ```
 
 - `mine` is the current user's `PresenceEntry`, or `undefined` before presence is available.
 - `peers` contains other users' presence entries.
-- `publish(data)` updates the current user's presence using the merge behavior of `presence.set`.
+- `state` is declarative. Each mounted component owns one layer; layers merge with later-mounted components winning. Removed keys are cleared leaf by leaf, and updates are coalesced in a microtask so StrictMode's mount/unmount/remount sends nothing extra. Layers re-apply after a reconnect and after `setPresenceNamespace`.
+- Declarative writes are serialized: a change during an in-flight write is reconciled after it settles, so an older retry cannot overwrite newer state. Removed fields stay pending until their clear is delivered.
+- A self-only presence broadcast also refreshes the hook, so `mine` updates without an unrelated render.
+- A failed presence write is not retried on its own; the next flush (a change, reconnect, or forced reapply) reconciles it.
+- `publish(data)` updates the current user's presence immediately using the merge behavior of `presence.set`. It resolves even when the write fails; the failure is reported through the client's `error` event, except a `REQUEST_SUPERSEDED` cancellation, which rejects. A published value can be overwritten when a declarative value changes or when a forced reapply occurs (reconnect or namespace switch); an idle flush leaves it alone. `publish` and `presence.remove()` bypass the declarative queue.
 
 ### `useSyncStatus()`
 
@@ -93,6 +106,8 @@ const { status, synced } = useSyncStatus();
 ### `useClient()`
 
 Returns the client supplied to `ZyncBaseProvider`. Use it for typed writes and client features without a dedicated hook.
+
+`useOptionalClient()` returns the nearest client or `null` outside a provider, for hooks that can also accept an explicit `client` option.
 
 ```tsx
 const client = useClient();

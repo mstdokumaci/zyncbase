@@ -383,6 +383,47 @@ describe("PresenceImpl", () => {
 		expect(entry?.data).toEqual({ cursor: { x: 50, y: 75 } });
 	});
 
+	test("a self-only broadcast still notifies subscribers", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schema);
+		conn.userId = "user_1";
+		const presence = new PresenceImpl(conn);
+
+		conn.dispatch = (msg: Record<string, unknown>) => {
+			if (msg.type === "PresenceSubscribe") {
+				return Promise.resolve({
+					type: "ok",
+					id: 0,
+					subId: 100,
+					users: [],
+				} as OkResponse);
+			}
+			return Promise.resolve({ type: "ok", id: 0 } as OkResponse);
+		};
+
+		let callbackCount = 0;
+		presence.subscribe(() => {
+			callbackCount++;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		const before = callbackCount;
+
+		conn.fireBroadcast({
+			type: "PresenceBroadcast",
+			subId: 100,
+			users: [
+				{
+					userId: packDocId("user_1"),
+					event: "update",
+					data: conn.schema.decodePresenceUserValue([0, 50, 1, 75]),
+					joinedAt: 0,
+				},
+			],
+		} as PresenceBroadcast);
+
+		expect(callbackCount).toBe(before + 1);
+	});
+
 	test("PresenceBroadcast merges nested partial updates", async () => {
 		const conn = createMockConnection();
 		await setupSchema(conn.schema);
@@ -1255,7 +1296,7 @@ describe("PresenceImpl", () => {
 		expect(unsubMsgs[0].subId).toBe(200);
 	});
 
-	test("subscribe() fires only for other users' changes and excludes self", async () => {
+	test("subscribe() fires for every change and excludes self from the payload", async () => {
 		const conn = createMockConnection();
 		await setupSchema(conn.schema);
 		const presence = new PresenceImpl(conn);
@@ -1296,7 +1337,7 @@ describe("PresenceImpl", () => {
 			conn.schema.decodeUserId(packDocId("user_other")),
 		]);
 
-		// Self-only broadcast updates the cache but does not fire the callback
+		// Self-only broadcast updates the cache and notifies, without adding self
 		conn.fireBroadcast({
 			type: "PresenceBroadcast",
 			subId: 100,
@@ -1308,7 +1349,7 @@ describe("PresenceImpl", () => {
 				},
 			],
 		} as PresenceBroadcast);
-		expect(snapshots.length).toBe(1);
+		expect(snapshots.length).toBe(2);
 		expect(presence.get(selfId)?.data.status).toBe("idle");
 
 		// Mixed batch fires once with only the other user's entry
@@ -1328,11 +1369,11 @@ describe("PresenceImpl", () => {
 				},
 			],
 		} as PresenceBroadcast);
-		expect(snapshots.length).toBe(2);
-		expect(snapshots[1].map((u) => u.userId)).toEqual([
+		expect(snapshots.length).toBe(3);
+		expect(snapshots[2].map((u) => u.userId)).toEqual([
 			conn.schema.decodeUserId(packDocId("user_other")),
 		]);
-		expect(snapshots[1][0].data.status).toBe("idle");
+		expect(snapshots[2][0].data.status).toBe("idle");
 	});
 
 	test("two subscribe listeners share one server subscription and lifecycle", async () => {

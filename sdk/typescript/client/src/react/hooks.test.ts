@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { createElement, StrictMode } from "react";
 import type { ZyncBaseClient } from "../client.js";
+import { ErrorCodes, ZyncBaseError } from "../errors.js";
 import {
 	createZyncBaseReact,
 	useAction,
@@ -73,6 +74,7 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 	const listenSubs: Array<{ path: string; listener: FakeListener }> = [];
 	const presenceListeners: Array<(entries: unknown[]) => void> = [];
 	const presenceState = new Map<string, { userId: string; data: unknown }>();
+	const presenceSets: unknown[] = [];
 	const actionCalls: Array<{
 		name: string;
 		params?: unknown;
@@ -89,6 +91,7 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 	const client = {
 		status: initial.status ?? "disconnected",
 		synced: initial.synced ?? false,
+		presenceNamespace: "public",
 		store: {
 			subscribe: async (
 				_collection: string,
@@ -109,6 +112,7 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 			localUserId: "me",
 			get: (userId: string) => presenceState.get(userId),
 			set: async (data: unknown) => {
+				presenceSets.push(data);
 				presenceState.set("me", { userId: "me", data });
 			},
 			subscribe: async (callback: (entries: unknown[]) => void) => {
@@ -148,10 +152,14 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 		listenSubs,
 		presenceListeners,
 		presenceState,
+		presenceSets,
 		actionCalls,
 		getPresenceUnsubscribes: () => presenceUnsubscribes,
 		setActionImpl: (impl: typeof actionImpl) => {
 			actionImpl = impl;
+		},
+		setStatus: (status: string) => {
+			client.status = status;
 		},
 	};
 }
@@ -184,6 +192,57 @@ describe("provider", () => {
 		] as const) {
 			expect(typeof bindings[name]).toBe("function");
 		}
+	});
+
+	test("factory provider shares context with the default hooks", () => {
+		const { client } = makeClient();
+		const bindings = createZyncBaseReact();
+		const seen: unknown[] = [];
+		function Reader() {
+			seen.push(useClient());
+			return null;
+		}
+
+		render(
+			createElement(
+				bindings.ZyncBaseProvider,
+				{ client },
+				createElement(Reader),
+			),
+		);
+
+		expect(seen.at(-1)).toBe(client);
+	});
+
+	test("onError forwards client errors while mounted", () => {
+		const { client } = makeClient();
+		const errors: unknown[] = [];
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		const { rerender, unmount } = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client, onError: (error) => errors.push(error) },
+				createElement("div"),
+			),
+		);
+		const error = new Error("boom");
+		act(() => emitter.emit("error", error));
+		expect(errors).toEqual([error]);
+
+		const other = makeClient().client;
+		rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client: other, onError: (caught) => errors.push(caught) },
+				createElement("div"),
+			),
+		);
+		act(() => emitter.emit("error", new Error("detached")));
+		expect(errors).toEqual([error]);
+
+		unmount();
 	});
 });
 
@@ -708,6 +767,435 @@ describe("usePresence", () => {
 
 		unmount();
 		await waitFor(() => expect(getPresenceUnsubscribes()).toBe(1));
+	});
+
+	test("declarative layers merge, with later mounts winning", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		function Layer({ data }: { data: Parameters<typeof usePresence>[0] }) {
+			usePresence(data);
+			return null;
+		}
+
+		render(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(Layer, {
+					key: "a",
+					data: { cursor: { x: 1 }, mode: "edit" },
+				}),
+				createElement(Layer, { key: "b", data: { status: "typing" } }),
+			),
+		);
+
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+		expect(presenceSets[0]).toEqual({
+			cursor: { x: 1 },
+			mode: "edit",
+			status: "typing",
+		});
+	});
+
+	test("unmounting a layer clears its leaves", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		const { unmount } = renderHook(
+			() => usePresence({ cursor: { x: 1, y: 2 }, label: "a" }),
+			{ wrapper: wrapperFor(client) },
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		unmount();
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({
+			cursor: { x: null, y: null },
+			label: null,
+		});
+	});
+
+	test("reapplies the layer after reconnect and namespace switches", async () => {
+		const { client, presenceListeners, presenceSets } = makeClient({
+			status: "connected",
+		});
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+			presenceNamespace: string;
+		};
+		renderHook(() => usePresence({ mode: "edit" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		act(() => emitter.emit("synced"));
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ mode: "edit" });
+
+		emitter.presenceNamespace = "room";
+		act(() => presenceListeners[0]([]));
+		await waitFor(() => expect(presenceSets).toHaveLength(3));
+		expect(presenceSets[2]).toEqual({ mode: "edit" });
+	});
+
+	test("publish does not reject when the write fails", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = async () => {
+			throw new Error("denied");
+		};
+		const { result } = renderHook(() => usePresence(), {
+			wrapper: wrapperFor(client),
+		});
+
+		await act(async () => {
+			await expect(
+				result.current.publish({ mode: "edit" }),
+			).resolves.toBeUndefined();
+		});
+	});
+
+	test("publish rethrows superseded writes", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = async () => {
+			throw new ZyncBaseError("superseded", {
+				code: ErrorCodes.REQUEST_SUPERSEDED,
+				category: "state",
+				retryable: false,
+			});
+		};
+		const { result } = renderHook(() => usePresence(), {
+			wrapper: wrapperFor(client),
+		});
+
+		await expect(
+			result.current.publish({ mode: "edit" }),
+		).rejects.toMatchObject({ code: "REQUEST_SUPERSEDED" });
+	});
+
+	test("clears removed nested leaves instead of dropping the parent", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		const { rerender } = renderHook(
+			({ value }: { value: Parameters<typeof usePresence>[0] }) =>
+				usePresence(value),
+			{
+				initialProps: { value: { cursor: { x: 1, y: 2 } } },
+				wrapper: wrapperFor(client),
+			},
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		rerender({ value: { cursor: { x: 1 } } });
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ cursor: { y: null } });
+	});
+
+	test("a change during a pending write is sent after it settles", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const writes: unknown[] = [];
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = (data) => {
+			writes.push(data);
+			return gate;
+		};
+
+		const { rerender } = renderHook(
+			({ value }: { value: Parameters<typeof usePresence>[0] }) =>
+				usePresence(value),
+			{
+				initialProps: { value: { mode: "a" } },
+				wrapper: wrapperFor(client),
+			},
+		);
+		await waitFor(() => expect(writes).toHaveLength(1));
+
+		// One write at a time: the latest state waits for the first to settle.
+		rerender({ value: { mode: "b" } });
+		await act(async () => {});
+		expect(writes).toHaveLength(1);
+
+		await act(async () => {
+			release();
+		});
+		await waitFor(() => expect(writes).toHaveLength(2));
+		expect(writes[1]).toEqual({ mode: "b" });
+	});
+
+	test("a reapply during a pending write survives settlement", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const writes: unknown[] = [];
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = (data) => {
+			writes.push(data);
+			return gate;
+		};
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		renderHook(() => usePresence({ mode: "edit" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(writes).toHaveLength(1));
+
+		// A reapply requested while the first write is pending must survive it.
+		act(() => emitter.emit("synced"));
+		await act(async () => {});
+		expect(writes).toHaveLength(1);
+
+		await act(async () => {
+			release();
+		});
+		await waitFor(() => expect(writes).toHaveLength(2));
+		expect(writes[1]).toEqual({ mode: "edit" });
+	});
+
+	test("a failed forced write is re-sent by the next flush", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const writes: unknown[] = [];
+		let calls = 0;
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = async (data) => {
+			writes.push(data);
+			calls += 1;
+			if (calls === 2) throw new Error("write failed");
+		};
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		renderHook(() => usePresence({ mode: "edit" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(writes).toHaveLength(1));
+
+		// The reconnect reapply fails; a later flush must send it again.
+		act(() => emitter.emit("synced"));
+		await waitFor(() => expect(writes).toHaveLength(2));
+
+		renderHook(() => usePresence(), { wrapper: wrapperFor(client) });
+		await waitFor(() => expect(writes).toHaveLength(3));
+		expect(writes[2]).toEqual({ mode: "edit" });
+	});
+
+	test("a rejected clear stays pending for the next flush", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		let fail = false;
+		presence.set = async (data) => {
+			presenceSets.push(data);
+			if (fail) throw new Error("write failed");
+		};
+		const { rerender } = renderHook(
+			({ value }: { value: Parameters<typeof usePresence>[0] }) =>
+				usePresence(value),
+			{
+				initialProps: { value: { mode: "edit" } },
+				wrapper: wrapperFor(client),
+			},
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		fail = true;
+		rerender({ value: undefined });
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ mode: null });
+
+		// The clear never advanced the baseline, so the next flush sends it again.
+		fail = false;
+		rerender({ value: { status: "idle" } });
+		await waitFor(() => expect(presenceSets).toHaveLength(3));
+		expect(presenceSets[2]).toEqual({ mode: null, status: "idle" });
+	});
+
+	test("a failed clear survives the last unmount and an idle mount", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		let calls = 0;
+		presence.set = async (data) => {
+			presenceSets.push(data);
+			calls += 1;
+			if (calls === 2) throw new Error("write failed");
+		};
+		const first = renderHook(() => usePresence({ mode: "edit" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		// The unmount clear fails; the baseline still holds the delivered state.
+		first.unmount();
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ mode: null });
+
+		// An idle mount re-emits the failed clear.
+		renderHook(() => usePresence(), { wrapper: wrapperFor(client) });
+		await waitFor(() => expect(presenceSets).toHaveLength(3));
+		expect(presenceSets[2]).toEqual({ mode: null });
+	});
+
+	test("the last unmount while disconnected re-applies on the next mount", async () => {
+		const { client, presenceSets, setStatus } = makeClient({
+			status: "connected",
+		});
+		const first = renderHook(() => usePresence({ mode: "edit", label: "a" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		setStatus("disconnected");
+		first.unmount();
+		await act(async () => {});
+		expect(presenceSets).toHaveLength(1);
+
+		// Server presence is per connection: the next mount must resend unchanged
+		// keys and clear the fields removed while disconnected.
+		setStatus("connected");
+		renderHook(() => usePresence({ mode: "edit", status: "idle" }), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({
+			mode: "edit",
+			status: "idle",
+			label: null,
+		});
+	});
+
+	test("unmounting the winning layer reverts to the earlier one", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		function Layer({ value }: { value: Parameters<typeof usePresence>[0] }) {
+			usePresence(value);
+			return null;
+		}
+		function App({ showB }: { showB: boolean }) {
+			return createElement(
+				"div",
+				null,
+				createElement(Layer, { key: "a", value: { mode: "a" } }),
+				showB ? createElement(Layer, { key: "b", value: { mode: "b" } }) : null,
+			);
+		}
+
+		const { rerender } = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(App, { showB: true }),
+			),
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+		expect(presenceSets[0]).toEqual({ mode: "b" });
+
+		rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(App, { showB: false }),
+			),
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ mode: "a" });
+	});
+
+	test("a layer removed without unmount clears its leaves", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		const { rerender } = renderHook(
+			({ value }: { value: Parameters<typeof usePresence>[0] }) =>
+				usePresence(value),
+			{
+				initialProps: { value: { mode: "a" } },
+				wrapper: wrapperFor(client),
+			},
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+
+		rerender({ value: undefined });
+		await waitFor(() => expect(presenceSets).toHaveLength(2));
+		expect(presenceSets[1]).toEqual({ mode: null });
+	});
+
+	test("a failed write is healed by a reconnect", async () => {
+		const { client } = makeClient({ status: "connected" });
+		const writes: unknown[] = [];
+		let calls = 0;
+		const presence = client.presence as unknown as {
+			set: (data: unknown) => Promise<void>;
+		};
+		presence.set = async (data) => {
+			writes.push(data);
+			calls++;
+			if (calls === 1) throw new Error("write failed");
+		};
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		function Layer() {
+			usePresence({ mode: "edit" });
+			return null;
+		}
+
+		render(createElement(ZyncBaseProvider, { client }, createElement(Layer)));
+		await waitFor(() => expect(writes).toHaveLength(1));
+
+		// A reconnect re-applies even though the baseline is optimistic.
+		act(() => emitter.emit("synced"));
+		await waitFor(() => expect(writes).toHaveLength(2));
+		expect(writes[1]).toEqual({ mode: "edit" });
+	});
+
+	test("updating a layer's value does not change its precedence", async () => {
+		const { client, presenceSets } = makeClient({ status: "connected" });
+		function Layer({ value }: { value: Parameters<typeof usePresence>[0] }) {
+			usePresence(value);
+			return null;
+		}
+		function App({ first }: { first: string }) {
+			return createElement(
+				"div",
+				null,
+				createElement(Layer, { key: "a", value: { mode: first } }),
+				createElement(Layer, { key: "b", value: { mode: "b" } }),
+			);
+		}
+
+		const { rerender } = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(App, { first: "a1" }),
+			),
+		);
+		await waitFor(() => expect(presenceSets).toHaveLength(1));
+		expect(presenceSets[0]).toEqual({ mode: "b" });
+
+		rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(App, { first: "a2" }),
+			),
+		);
+		await Bun.sleep(10);
+		// The later-mounted layer still wins, so there is nothing to send.
+		expect(presenceSets).toHaveLength(1);
 	});
 });
 

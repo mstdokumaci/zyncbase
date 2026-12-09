@@ -59,7 +59,7 @@ Calling `presence.set({})` creates an empty user presence record and broadcasts 
 
 ### `presence.subscribe(callback)`
 
-Subscribe to real-time user presence changes in the namespace. The initial response includes the current snapshot of all users in the namespace. Pushes a fresh snapshot when another user joins, updates, or leaves. A server broadcast containing only your own changes does not fire the callback. Reconnects and namespace switches emit a complete replacement snapshot.
+Subscribe to real-time user presence changes in the namespace. The initial response includes the current snapshot of all users in the namespace. Pushes a fresh snapshot when another user joins, updates, or leaves. A broadcast containing only your own changes also fires the callback, so consumers reading `presence.get(localUserId)` refresh; the payload still excludes self. Reconnects and namespace switches emit a complete replacement snapshot.
 
 ```typescript
 const unsubscribe = await client.presence.subscribe((users) => {
