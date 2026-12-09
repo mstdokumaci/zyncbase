@@ -3,13 +3,13 @@
 import {
 	createActionWorker,
 	isConflict,
+	isUniqueViolation,
 	retryOnConflict,
 } from "@zyncbase/backend";
 import {
 	type ActionContext,
 	ActionError,
 	type AuthConfig,
-	ErrorCodes,
 	type ZyncBaseClient,
 	ZyncBaseError,
 } from "@zyncbase/client";
@@ -75,13 +75,6 @@ const DEMO_TEXTS = [
 
 function sleep(ms: number) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function isUnique(error: unknown): boolean {
-	return (
-		error instanceof ZyncBaseError &&
-		error.code === ErrorCodes.UNIQUE_CONSTRAINT_VIOLATED
-	);
 }
 
 function phaseError(room: RoomRow): ActionError {
@@ -264,7 +257,7 @@ export async function startWorker(options: {
 				await client.store.batch(operations.slice(index, index + 400));
 			} catch (error) {
 				// A concurrent start/join may have created the same rows.
-				if (!isUnique(error)) throw error;
+				if (!isUniqueViolation(error)) throw error;
 			}
 		}
 	}
@@ -464,7 +457,7 @@ export async function startWorker(options: {
 			try {
 				await client.store.batch(operations);
 			} catch (error) {
-				if (isUnique(error)) {
+				if (isUniqueViolation(error)) {
 					throw new ActionError("ROOM_EXISTS", "That room code is taken");
 				}
 				console.error(
@@ -546,7 +539,7 @@ export async function startWorker(options: {
 					},
 				]);
 			} catch (error) {
-				if (isUnique(error)) {
+				if (isUniqueViolation(error)) {
 					const raced = await memberByUser(code, actor);
 					if (raced) {
 						return {
@@ -802,7 +795,7 @@ export async function startWorker(options: {
 					});
 					created = true;
 				} catch (error) {
-					if (!isUnique(error)) {
+					if (!isUniqueViolation(error)) {
 						console.error("ballot bootstrap failed", error);
 						throw error;
 					}

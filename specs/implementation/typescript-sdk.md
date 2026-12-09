@@ -21,12 +21,12 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/src/value_order.ts` | Server value order: UTF-8 text, packed doc ids, sorted-set arrays. |
 | `sdk/typescript/client/src/presence.ts` | Public presence API, user/shared subscriptions, and presence event delivery. |
 | `sdk/typescript/client/src/schema_dictionary.ts` | `SchemaSync` dictionary decoding and integer table/field lookup. |
-| `sdk/typescript/client/src/errors.ts` | SDK `ErrorCodes`, `ZyncBaseError`, category derivation, and retryability. |
+| `sdk/typescript/client/src/errors.ts` | SDK `ErrorCodes`, `ZyncBaseError`, category derivation, retryability, and the `isConflict`/`isUniqueViolation` predicates. |
 | `sdk/typescript/client/src/retry_policy.ts` | Reconnect/request retry policy. |
 | `sdk/typescript/client/src/path.ts` | Path normalization plus flatten/unflatten helpers. |
 | `sdk/typescript/client/src/doc_id.ts`, `sdk/typescript/client/src/uuid.ts` | Document id validation, packing/unpacking, and UUIDv7 generation. |
 | `sdk/typescript/client/src/auth.ts`, `sdk/typescript/client/src/anonymous.ts` | Auth endpoint derivation and anonymous subject helpers. |
-| `sdk/typescript/client/src/react/index.ts` | React provider, hook factory, query/listen subscriptions, action binding, and presence sharing. Public hook behavior is defined in [React API](../api-design/react-api.md). |
+| `sdk/typescript/client/src/react/index.ts` | React provider (one shared context across factories, optional `onError`), hook factory, query/listen subscriptions, action binding, and layered presence sharing. Public hook behavior is defined in [React API](../api-design/react-api.md). |
 | `sdk/typescript/client/src/react/hooks.test.ts` | React hook lifecycle and behavior tests. |
 | `sdk/typescript/client/src/types.ts` | Public SDK types and interfaces. |
 | `sdk/typescript/client/src/index.ts` | Public export barrel. |

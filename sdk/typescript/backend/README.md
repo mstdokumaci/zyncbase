@@ -237,7 +237,10 @@ await worker.register({
 ```
 
 `retryOnConflict` runs the step up to 4 times by default; pass
-`{ attempts }` to change that.
+`{ attempts }` to change that, or `{ retryIf }` to retry a different optimistic
+failure. `isUniqueViolation` recognises `UNIQUE_CONSTRAINT_VIOLATED` for the
+idempotency pattern above; both predicates are re-exported from
+`@zyncbase/client`.
 
 ## Runtime support
 

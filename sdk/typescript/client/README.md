@@ -151,6 +151,11 @@ root.render(
 
 - Hooks: `useQuery`, `useListen`, `useAction`, `usePresence`, `useSyncStatus`,
   and `useClient` — writes go through `useClient()` directly.
+- `usePresence(state?)` merges one declarative layer per mounted component and
+  clears removed keys on unmount; `publish` updates immediately and never
+  rejects (failures arrive on the client's `error` event).
+- Pass `onError` to the provider to subscribe to client errors:
+  `<ZyncBaseProvider client={client} onError={report}>`.
 - The provider never connects; call `await client.connect()` yourself.
 - With a generated schema, bind types once for fully typed hooks:
   `const z = createZyncBaseReact<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>();`

@@ -7,6 +7,8 @@ export {
 	ActionTimeoutError,
 	ActionValidationError,
 	ErrorCodes,
+	isConflict,
+	isUniqueViolation,
 	NoActionWorkerError,
 	SchemaError,
 	WorkerDisconnectedError,

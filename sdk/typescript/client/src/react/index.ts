@@ -5,6 +5,7 @@
 
 import type { ReactNode } from "react";
 import {
+	type Context,
 	createContext,
 	createElement,
 	useCallback,
@@ -16,7 +17,7 @@ import {
 } from "react";
 
 import type { ZyncBaseClient } from "../client.js";
-import type { ZyncBaseError } from "../errors.js";
+import { ErrorCodes, type ZyncBaseError } from "../errors.js";
 import type {
 	ActionCallOptions,
 	ActionName,
@@ -75,9 +76,9 @@ export interface SyncStatus {
 type QueryRows<S extends object, C extends string> = ReturnType<
 	SubscriptionHandle<S, C>["getSnapshot"]
 >;
-type ListenValue<S extends object, P> = ReturnType<
-	ListenHandle<S, P>["getSnapshot"]
->;
+type ListenValue<S extends object, P> =
+	| ReturnType<ListenHandle<S, P>["getSnapshot"]>
+	| undefined;
 type SubscribeOptions<
 	S extends object,
 	C extends CollectionsOf<S>,
@@ -107,18 +108,170 @@ function queryKey(collection: string, options: unknown): string {
 	return `${collection}\u0000${stableStringify(options)}`;
 }
 
+// ─── Shared provider context ────────────────────────────────────────────────
+
+/** The loose client type every factory's provider stores. */
+type AnyClient = ZyncBaseClient<SchemaLike, unknown, unknown>;
+
+// One context for every factory: generated bindings and the default hooks
+// must resolve the same provider.
+const SharedClientContext = createContext<AnyClient | null>(null);
+
+/** Nearest ZyncBase client, or `null` outside `<ZyncBaseProvider>`. */
+export function useOptionalClient(): AnyClient | null {
+	return useContext(SharedClientContext);
+}
+
 // ─── Presence hub (one wire subscription per client, refcounted) ────────────
+
+// Invariants: layers merge with later mounts winning; `appliedDesired` advances
+// only when a write settles, so removed fields stay pending until delivered.
+// Hub writes are single-flight: a change during a write reconciles after it,
+// never as a racing patch. A failed write is healed by the next flush or by a
+// forced reapply on reconnect/namespace switch, never by a retry loop.
 
 interface PresenceHub {
 	listeners: Set<(entries: readonly unknown[]) => void>;
+	bumps: Set<() => void>;
 	snapshot: readonly unknown[];
 	unsubscribe: (() => Promise<void>) | null;
 	refs: number;
 	/** A subscribe attempt failed while consumers were still mounted. */
 	failed: boolean;
+	/** A subscribe attempt is in flight. */
+	subscribing: boolean;
+	/** Presence namespace seen at the last delivery. */
+	lastNamespace: string | null;
+	/** Declarative presence state, one layer per mounted hook. */
+	layers: Map<symbol, Record<string, unknown> | undefined>;
+	/** Last desired state delivered; removed keys stay until their clear settles. */
+	appliedDesired: Record<string, unknown>;
+	/** In-flight write; later flushes coalesce behind it. */
+	writing: Promise<void> | null;
+	/** A flush was requested while `writing` was set. */
+	again: boolean;
+	/** The next flush resends unchanged keys (reconnect/namespace switch). */
+	reapply: boolean;
+	flushScheduled: boolean;
 }
 
 const presenceHubs = new WeakMap<object, PresenceHub>();
+
+function presenceHub(client: object): PresenceHub {
+	let hub = presenceHubs.get(client);
+	if (hub === undefined) {
+		hub = {
+			listeners: new Set(),
+			bumps: new Set(),
+			snapshot: [],
+			unsubscribe: null,
+			refs: 0,
+			failed: false,
+			subscribing: false,
+			lastNamespace: null,
+			layers: new Map(),
+			appliedDesired: {},
+			writing: null,
+			again: false,
+			reapply: false,
+			flushScheduled: false,
+		};
+		presenceHubs.set(client, hub);
+	}
+	return hub;
+}
+
+/** Later-mounted layers win; a layer's keys override earlier ones. */
+function mergeLayers(
+	layers: Map<symbol, Record<string, unknown> | undefined>,
+): Record<string, unknown> {
+	const desired: Record<string, unknown> = {};
+	for (const layer of layers.values()) {
+		if (layer !== undefined) Object.assign(desired, layer);
+	}
+	return desired;
+}
+
+/** Turns a stored value into the leaf-null clear form presence requires. */
+function nullifyLeaves(value: unknown): unknown {
+	if (!isPresenceObject(value)) return null;
+	const cleared: Record<string, unknown> = {};
+	for (const [key, leaf] of Object.entries(value)) {
+		const next = nullifyLeaves(leaf);
+		// An empty container has no leaves to clear; a tombstone is invalid.
+		if (next !== undefined) cleared[key] = next;
+	}
+	return Object.keys(cleared).length === 0 ? undefined : cleared;
+}
+
+/** A mergeable presence object (not an array or bytes). */
+function isPresenceObject(value: unknown): value is Record<string, unknown> {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		!Array.isArray(value) &&
+		!(value instanceof Uint8Array)
+	);
+}
+
+/** Recursive object patch; removed leaves become nulls, never tombstones. */
+function presenceObjectDiff(
+	desired: Record<string, unknown>,
+	applied: Record<string, unknown>,
+): Record<string, unknown> {
+	const patch: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(desired)) {
+		const diff = presenceValueDiff(value, applied[key]);
+		if (diff.changed) patch[key] = diff.value;
+	}
+	for (const key of Object.keys(applied)) {
+		if (key in desired) continue;
+		const cleared = nullifyLeaves(applied[key]);
+		if (cleared !== undefined) patch[key] = cleared;
+	}
+	return patch;
+}
+
+/**
+ * Patch that turns `applied` into `desired`. Nested objects merge on the
+ * server, so a removed leaf is sent as null instead of dropping its parent.
+ */
+function presenceValueDiff(
+	desired: unknown,
+	applied: unknown,
+): { changed: boolean; value?: unknown } {
+	if (isPresenceObject(desired) && isPresenceObject(applied)) {
+		const patch = presenceObjectDiff(desired, applied);
+		return Object.keys(patch).length === 0
+			? { changed: false }
+			: { changed: true, value: patch };
+	}
+	if (stableStringify(desired) === stableStringify(applied)) {
+		return { changed: false };
+	}
+	return { changed: true, value: desired };
+}
+
+/** Difference between the desired presence and what the server holds. */
+function presencePatch(
+	desired: Record<string, unknown>,
+	applied: Record<string, unknown>,
+	force: boolean,
+): Record<string, unknown> {
+	const patch: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(desired)) {
+		const diff = force
+			? { changed: true, value }
+			: presenceValueDiff(value, applied[key]);
+		if (diff.changed) patch[key] = diff.value;
+	}
+	for (const key of Object.keys(applied)) {
+		if (key in desired) continue;
+		const cleared = nullifyLeaves(applied[key]);
+		if (cleared !== undefined) patch[key] = cleared;
+	}
+	return patch;
+}
 
 // ─── Factory ────────────────────────────────────────────────────────────────
 
@@ -133,9 +286,29 @@ export function createZyncBaseReact<
 	P = never,
 >() {
 	type Client = ZyncBaseClient<S, A, P>;
-	const ClientContext = createContext<Client | null>(null);
+	const ClientContext =
+		SharedClientContext as unknown as Context<Client | null>;
 
-	function ZyncBaseProvider(props: { client: Client; children?: ReactNode }) {
+	function ZyncBaseProvider(props: {
+		client: Client;
+		onError?: (error: ZyncBaseError) => void;
+		children?: ReactNode;
+	}) {
+		const onErrorRef = useRef(props.onError);
+		onErrorRef.current = props.onError;
+		const hasOnError = props.onError !== undefined;
+
+		useEffect(() => {
+			if (!hasOnError) return;
+			const listener: ClientEvents["error"] = (error) => {
+				onErrorRef.current?.(error);
+			};
+			props.client.on("error", listener);
+			return () => {
+				props.client.off("error", listener);
+			};
+		}, [props.client, hasOnError]);
+
 		return createElement(
 			ClientContext.Provider,
 			{ value: props.client },
@@ -375,7 +548,78 @@ export function createZyncBaseReact<
 		);
 	}
 
-	function usePresence(): {
+	function scheduleFlush(client: Client, hub: PresenceHub): void {
+		if (hub.flushScheduled) return;
+		hub.flushScheduled = true;
+		queueMicrotask(() => {
+			hub.flushScheduled = false;
+			flushLayers(client, hub);
+		});
+	}
+
+	/**
+	 * Sends the difference from the delivered baseline. `reapply` also resends
+	 * unchanged keys; it is used after a reconnect or namespace switch, where
+	 * the server may have lost presence or kept stale fields.
+	 */
+	function flushLayers(
+		client: Client,
+		hub: PresenceHub,
+		reapply = false,
+	): void {
+		if (reapply) hub.reapply = true;
+		// One write at a time: an older patch's retry must not overwrite a newer
+		// one, so later flushes reconcile after it settles.
+		// shortcut: a rate-limited retry blocks newer state until it settles;
+		// supersede when presence latency matters.
+		if (hub.writing !== null) {
+			hub.again = true;
+			return;
+		}
+		// Nobody left and no live connection: nothing can be delivered. Keep the
+		// baseline so the next connected flush clears fields removed meanwhile.
+		if (hub.refs === 0 && client.status !== "connected") {
+			hub.reapply = true;
+			return;
+		}
+		const desired = mergeLayers(hub.layers);
+		const force = hub.reapply;
+		hub.reapply = false;
+		const patch = presencePatch(desired, hub.appliedDesired, force);
+		if (Object.keys(patch).length === 0) return;
+		hub.writing = client.presence
+			.set(patch as PresenceData<P>)
+			.then(
+				() => {
+					hub.appliedDesired = desired;
+					for (const listener of hub.bumps) listener();
+				},
+				() => {
+					// PresenceImpl already reported it through client.on("error").
+					// A lost connection also loses server presence: resend next flush.
+					if (force || client.status !== "connected") hub.reapply = true;
+				},
+			)
+			.finally(() => {
+				hub.writing = null;
+				if (hub.again) {
+					hub.again = false;
+					flushLayers(client, hub);
+				}
+			});
+	}
+
+	/** Re-sends everything after a namespace switch or reconnect. */
+	function noteNamespace(client: Client, hub: PresenceHub): void {
+		const namespace = client.presenceNamespace;
+		if (namespace === hub.lastNamespace) return;
+		// The first mount just records the namespace; a real switch reapplies.
+		const changed = hub.lastNamespace !== null;
+		hub.lastNamespace = namespace;
+		if (changed && hub.layers.size > 0) flushLayers(client, hub, true);
+	}
+
+	function usePresence(state?: PresenceData<P>): {
 		mine: PresenceEntry<P> | undefined;
 		peers: PresenceEntry<P>[];
 		publish: (data: PresenceData<P>) => Promise<void>;
@@ -383,19 +627,27 @@ export function createZyncBaseReact<
 		const client = useClient();
 		const [snapshot, setSnapshot] = useState<readonly unknown[]>([]);
 		const [, bump] = useState(0);
+		const layerKey = useRef<symbol | null>(null);
+		if (layerKey.current === null) layerKey.current = Symbol();
+		const stateRef = useRef(state);
+		stateRef.current = state;
+		const stateKey = state === undefined ? null : stableStringify(state);
 
 		useEffect(() => {
-			let hub = presenceHubs.get(client);
+			const existing = presenceHubs.get(client);
+			const hub = existing ?? presenceHub(client);
 			const start = (target: PresenceHub) => {
+				if (target.subscribing) return;
+				target.subscribing = true;
 				target.failed = false;
 				client.presence
 					.subscribe((users) => {
 						target.snapshot = users;
-						for (const listener of target.listeners) {
-							listener(users);
-						}
+						noteNamespace(client, target);
+						for (const listener of target.listeners) listener(users);
 					})
 					.then((unsubscribe) => {
+						target.subscribing = false;
 						// Ack arrived after the last consumer unmounted (StrictMode
 						// double-invoke or a fast unmount): release the wire sub now.
 						if (target.refs === 0) {
@@ -405,63 +657,93 @@ export function createZyncBaseReact<
 						target.unsubscribe = unsubscribe;
 					})
 					.catch(() => {
-						if (target.refs === 0) {
-							if (presenceHubs.get(client) === target) {
-								presenceHubs.delete(client);
-							}
-							return;
-						}
-						// Keep the hub and its listeners; the next mount retries so
-						// consumers that were already mounted recover too.
+						target.subscribing = false;
+						// Keep the hub and its listeners; the next mount or "synced"
+						// retries so already-mounted consumers recover too.
 						target.failed = true;
 					});
 			};
-			if (hub === undefined) {
-				const created: PresenceHub = {
-					listeners: new Set(),
-					snapshot: [],
-					unsubscribe: null,
-					refs: 0,
-					failed: false,
-				};
-				hub = created;
-				presenceHubs.set(client, created);
-				start(created);
-			} else if (hub.failed) {
+			if (
+				existing === undefined ||
+				hub.failed ||
+				(hub.unsubscribe === null && !hub.subscribing)
+			) {
 				start(hub);
 			}
 			const active = hub;
+			const onBump = () => bump((count) => count + 1);
 			active.refs += 1;
 			active.listeners.add(setSnapshot);
+			active.bumps.add(onBump);
+			noteNamespace(client, active);
 			setSnapshot(active.snapshot);
 			// A mount before client.connect() fails with SESSION_NOT_READY, and
 			// the client drops the callback. Re-subscribe once the session is
 			// live so the already-mounted consumer recovers without a remount.
 			const retry = () => {
 				if (active.failed) start(active);
+				// Presence is ephemeral per connection: re-send it after a reconnect.
+				if (active.layers.size > 0) flushLayers(client, active, true);
 			};
 			client.on("synced", retry);
 			return () => {
 				client.off("synced", retry);
 				active.listeners.delete(setSnapshot);
+				active.bumps.delete(onBump);
 				active.refs -= 1;
 				if (active.refs === 0) {
-					if (presenceHubs.get(client) === active) {
-						presenceHubs.delete(client);
-					}
 					void active.unsubscribe?.().catch(() => {});
 					active.unsubscribe = null;
 				}
 			};
 		}, [client]);
 
+		// Register once: value updates must not reorder layers (later mounts win).
+		useEffect(() => {
+			const hub = presenceHub(client);
+			const key = layerKey.current as symbol;
+			hub.layers.set(
+				key,
+				stateRef.current as Record<string, unknown> | undefined,
+			);
+			scheduleFlush(client, hub);
+			return () => {
+				hub.layers.delete(key);
+				scheduleFlush(client, hub);
+			};
+		}, [client]);
+
+		// Value updates keep the layer's original position in the map.
+		useEffect(() => {
+			const hub = presenceHub(client);
+			hub.layers.set(
+				layerKey.current as symbol,
+				stateKey === null
+					? undefined
+					: (stateRef.current as Record<string, unknown>),
+			);
+			scheduleFlush(client, hub);
+		}, [client, stateKey]);
+
 		const publish = useCallback(
 			async (data: PresenceData<P>) => {
-				await client.presence.set(data);
-				// Self broadcasts do not fire the wire subscription; re-render so
-				// `mine` (read from the local presence cache) reflects the publish.
-				// A counter keeps `snapshot` identity stable for the peers memo.
-				bump((count) => count + 1);
+				try {
+					await client.presence.set(data);
+					// Self broadcasts do not fire the wire subscription; re-render
+					// so `mine` reflects the publish.
+					bump((count) => count + 1);
+				} catch (error) {
+					// Scope changes reject without emitting; every other failure is
+					// already reported by PresenceImpl/dispatchAccepted.
+					if (
+						typeof error === "object" &&
+						error !== null &&
+						"code" in error &&
+						error.code === ErrorCodes.REQUEST_SUPERSEDED
+					) {
+						throw error;
+					}
+				}
 			},
 			[client],
 		);

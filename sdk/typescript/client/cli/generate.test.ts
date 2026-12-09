@@ -619,15 +619,25 @@ await presence.set({ status: "busy" });
 const provider = ZyncBaseProvider({ client });
 const queried = useQuery("chunks", { where: { label: { contains: "a" } } });
 const listened = useListen(["users", "u1", "name"]);
+const listenedName: string | undefined = listened.value;
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const listenedExact: Equal<typeof listened.value, string | undefined> = true;
 const move = useAction("player_move");
 const presenceState = usePresence();
+const declarativePresence = usePresence({ status: "active" });
+// @ts-expect-error invalid presence enum value
+usePresence({ status: "busy" });
 const syncStatus = useSyncStatus();
 const boundClient = useClient();
+ZyncBaseProvider({ client, onError: (error) => void error.code });
 void provider;
 void queried;
 void listened;
+void listenedName;
+void listenedExact;
 void move;
 void presenceState;
+void declarativePresence;
 void syncStatus;
 void boundClient;
 // @ts-expect-error unknown collection

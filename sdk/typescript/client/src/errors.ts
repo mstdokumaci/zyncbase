@@ -226,6 +226,26 @@ export function toConnectionError(
 	});
 }
 
+/** True when a conditional write lost a race (`PRECONDITION_FAILED`). */
+export function isConflict(
+	error: unknown,
+): error is ZyncBaseError & { code: typeof ErrorCodes.PRECONDITION_FAILED } {
+	return (
+		error instanceof ZyncBaseError &&
+		error.code === ErrorCodes.PRECONDITION_FAILED
+	);
+}
+
+/** True when a write violated a schema unique constraint. */
+export function isUniqueViolation(error: unknown): error is ZyncBaseError & {
+	code: typeof ErrorCodes.UNIQUE_CONSTRAINT_VIOLATED;
+} {
+	return (
+		error instanceof ZyncBaseError &&
+		error.code === ErrorCodes.UNIQUE_CONSTRAINT_VIOLATED
+	);
+}
+
 /** Error thrown by SchemaDictionary when a lookup fails. */
 export class SchemaError extends Error {
 	constructor(

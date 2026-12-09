@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ErrorCodes, ZyncBaseError } from "@zyncbase/client";
-import { isConflict, retryOnConflict } from "./conflict";
+import { isConflict, isUniqueViolation, retryOnConflict } from "./conflict";
 
 function conflict(): ZyncBaseError {
 	return new ZyncBaseError("condition failed", {
@@ -60,5 +60,33 @@ describe("retryOnConflict", () => {
 			}),
 		).rejects.toBe(failure);
 		expect(runs).toBe(1);
+	});
+
+	test("retryIf replaces the default conflict predicate", async () => {
+		let runs = 0;
+		const result = await retryOnConflict(
+			async () => {
+				runs++;
+				if (runs < 3) throw new Error("transient");
+				return "ok";
+			},
+			{
+				retryIf: (error) =>
+					error instanceof Error && error.message === "transient",
+			},
+		);
+		expect(result).toBe("ok");
+		expect(runs).toBe(3);
+	});
+
+	test("isUniqueViolation matches only unique-constraint errors", () => {
+		const unique = new ZyncBaseError("duplicate", {
+			code: ErrorCodes.UNIQUE_CONSTRAINT_VIOLATED,
+			category: "validation",
+			retryable: false,
+		});
+		expect(isUniqueViolation(unique)).toBe(true);
+		expect(isUniqueViolation(conflict())).toBe(false);
+		expect(isUniqueViolation(new Error("duplicate"))).toBe(false);
 	});
 });
