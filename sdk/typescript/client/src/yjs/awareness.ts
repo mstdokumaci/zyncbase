@@ -2,6 +2,11 @@ import { Awareness, applyAwarenessUpdate } from "y-protocols/awareness";
 import type { Doc } from "yjs";
 
 import type { Presence, PresenceEntry } from "../types.js";
+import {
+	prosemirrorFromPresence,
+	prosemirrorToPresence,
+	stripNulls,
+} from "./prosemirror.js";
 
 const LOCAL_ORIGIN = "local";
 const REMOTE_ORIGIN = Symbol("zyncbase-presence-awareness");
@@ -13,13 +18,18 @@ export interface AwarenessPresence<P = never> {
 	readonly presenceNamespace: string;
 }
 
+/** Built-in awareness field mapping. */
+export type YjsAwarenessPreset = "prosemirror";
+
 export interface ZyncBaseYjsAwarenessOptions<P = never> {
-	/** Presence namespace for this document. Must match `client.presenceNamespace`. */
+	/** Presence namespace for this document, switched automatically on connect. */
 	namespace: string;
 	/** Existing awareness instance. Default: a new instance attached to the provider's doc. */
 	instance?: Awareness;
 	/** Presence user field carrying `doc.clientID`. Default: `yjsClientId`. */
 	clientIdField?: string;
+	/** Built-in mapping for Tiptap/ProseMirror cursors. Mutually exclusive with `toPresence`/`fromPresence`. */
+	preset?: YjsAwarenessPreset;
 	/** Local awareness state → complete presence user state. Default: identity. */
 	toPresence?: (
 		state: Record<string, unknown>,
@@ -37,6 +47,7 @@ interface BridgeConfig<P> {
 	namespace: string;
 	instance?: Awareness;
 	clientIdField?: string;
+	preset?: YjsAwarenessPreset;
 	toPresence?: (
 		state: Record<string, unknown>,
 	) => Record<string, unknown> | null;
@@ -58,9 +69,10 @@ const claimedClients = new WeakMap<object, object>();
  */
 export class PresenceAwarenessBridge<P = never> {
 	readonly awareness: Awareness;
+	/** Presence namespace this bridge publishes to. */
+	readonly namespace: string;
 
 	private readonly client: AwarenessPresence<P>;
-	private readonly namespace: string;
 	private readonly clientIdField: string;
 	private readonly toPresence: (
 		state: Record<string, unknown>,
@@ -95,17 +107,30 @@ export class PresenceAwarenessBridge<P = never> {
 				"awareness.clientIdField must be a non-empty top-level presence field",
 			);
 		}
-		if (config.client.presenceNamespace !== config.namespace) {
-			throw new Error(
-				`Awareness namespace "${config.namespace}" does not match the client presence namespace "${config.client.presenceNamespace}". Set createClient({ presenceNamespace }) to the document room.`,
+		const preset: unknown = config.preset;
+		if (preset !== undefined && preset !== "prosemirror") {
+			throw new TypeError(`Unknown awareness.preset "${String(preset)}"`);
+		}
+		if (
+			preset !== undefined &&
+			(config.toPresence !== undefined || config.fromPresence !== undefined)
+		) {
+			throw new TypeError(
+				"awareness.preset cannot be combined with custom toPresence or fromPresence",
 			);
 		}
 
 		this.client = config.client;
 		this.namespace = config.namespace;
 		this.clientIdField = clientIdField;
-		this.toPresence = config.toPresence ?? ((state) => state);
-		this.fromPresence = config.fromPresence ?? ((data) => stripNulls(data));
+		this.toPresence =
+			config.toPresence ??
+			(preset === "prosemirror"
+				? prosemirrorToPresence
+				: (state: Record<string, unknown>) => state);
+		this.fromPresence =
+			config.fromPresence ??
+			(preset === "prosemirror" ? prosemirrorFromPresence : stripNulls);
 		this.onError = config.onError;
 		this.ownsAwareness = config.instance === undefined;
 		this.awareness = config.instance ?? new Awareness(config.doc);
@@ -114,11 +139,18 @@ export class PresenceAwarenessBridge<P = never> {
 		) => Promise<void>;
 	}
 
+	/** Reserves the shared client for this bridge; false when another bridge owns it. */
+	claim(): boolean {
+		const claimed = claimedClients.get(this.client);
+		if (claimed !== undefined && claimed !== this) return false;
+		claimedClients.set(this.client, this);
+		return true;
+	}
+
 	/** Starts syncing local updates and remote presence snapshots. */
 	start(): void {
 		if (this.started) return;
-		const claimed = claimedClients.get(this.client);
-		if (claimed !== undefined && claimed !== this) {
+		if (!this.claim()) {
 			this.onError(
 				new Error(
 					"Another awareness-enabled Yjs provider is active on this client",
@@ -126,7 +158,6 @@ export class PresenceAwarenessBridge<P = never> {
 			);
 			return;
 		}
-		claimedClients.set(this.client, this);
 		this.started = true;
 		this.awareness.on("update", this.handleLocalUpdate);
 		this.awareness.on("destroy", this.handleAwarenessDestroy);
@@ -136,7 +167,10 @@ export class PresenceAwarenessBridge<P = never> {
 
 	/** Stops syncing, clears this bridge's presence fields and remote states. */
 	stop(): void {
-		if (!this.started) return;
+		if (!this.started) {
+			this.release();
+			return;
+		}
 		this.started = false;
 		this.subscribeGeneration += 1;
 		this.awareness.off("update", this.handleLocalUpdate);
@@ -149,9 +183,7 @@ export class PresenceAwarenessBridge<P = never> {
 		const unsubscribe = this.unsubscribe;
 		this.unsubscribe = null;
 		if (unsubscribe !== null) void unsubscribe().catch(() => {});
-		if (claimedClients.get(this.client) === this) {
-			claimedClients.delete(this.client);
-		}
+		this.release();
 	}
 
 	/** Discards remote states after a transport loss without writing presence. */
@@ -351,16 +383,24 @@ export class PresenceAwarenessBridge<P = never> {
 		}
 	}
 
+	private release(): void {
+		if (claimedClients.get(this.client) === this) {
+			claimedClients.delete(this.client);
+		}
+	}
+
 	private namespaceMatches(): boolean {
 		if (this.client.presenceNamespace === this.namespace) {
 			this.namespaceMismatchReported = false;
 			return true;
 		}
-		if (!this.namespaceMismatchReported) {
+		// Teardown (`stop()`) also checks while `started` is false: the mismatch
+		// only suppresses clearing there, it is not a new failure to report.
+		if (this.started && !this.namespaceMismatchReported) {
 			this.namespaceMismatchReported = true;
 			this.onError(
 				new Error(
-					`Presence namespace changed from "${this.namespace}" to "${this.client.presenceNamespace}"; awareness sync is paused`,
+					`Presence namespace changed from "${this.namespace}" to "${this.client.presenceNamespace}"; awareness sync is paused. Disconnect and reconnect the provider to restore it.`,
 				),
 			);
 		}
@@ -429,7 +469,7 @@ function normalizeAgainst(
 	previous: unknown,
 ): unknown | typeof OMIT {
 	if (value === null || value === undefined) {
-		return previous === undefined ? OMIT : nullify(previous);
+		return clearValue(value, previous);
 	}
 	if (!isPlainRecord(value)) return value;
 	const prior = isPlainRecord(previous) ? previous : undefined;
@@ -446,18 +486,18 @@ function normalizeAgainst(
 	return out;
 }
 
-function stripNulls(value: Record<string, unknown>): Record<string, unknown> {
-	const out: Record<string, unknown> = {};
-	for (const [key, nested] of Object.entries(value)) {
-		if (nested === null || nested === undefined) continue;
-		if (isPlainRecord(nested)) {
-			const child = stripNulls(nested);
-			if (Object.keys(child).length > 0) out[key] = child;
-		} else {
-			out[key] = nested;
-		}
+/**
+ * Resolves a `null`/`undefined` mapped leaf: `undefined` is absent, while
+ * `null` is an explicit clear that must survive the first write.
+ */
+function clearValue(
+	value: null | undefined,
+	previous: unknown,
+): unknown | typeof OMIT {
+	if (value === undefined) {
+		return previous === undefined ? OMIT : nullify(previous);
 	}
-	return out;
+	return isPlainRecord(previous) ? nullify(previous) : null;
 }
 
 function cloneValue(value: unknown): unknown {

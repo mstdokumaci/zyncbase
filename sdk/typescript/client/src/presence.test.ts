@@ -139,6 +139,25 @@ describe("PresenceImpl", () => {
 		}
 	});
 
+	test("set() coalescing keeps a queued clear's omitted leaves cleared", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schema);
+		const presence = new PresenceImpl(conn);
+
+		jest.useFakeTimers();
+		try {
+			jest.advanceTimersByTime(16);
+			presence.set({ cursor: { x: 1, y: 2 } });
+			presence.set({ cursor: null });
+			presence.set({ cursor: { x: 3 } });
+			jest.advanceTimersByTime(16);
+
+			expect(conn.dispatched.at(-1)?.data).toEqual([0, 3, 1, null]);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
 	test("queued sets for different targets are not merged", async () => {
 		const conn = createMockConnection();
 		let targetNs = "room-a";
@@ -1494,6 +1513,28 @@ describe("SchemaDictionary presence encode/decode", () => {
 		const uuid = schema.decodeUserId(bin);
 
 		expect(uuid).toBe("019c1e50-7d11-7abc-9def-0123456789ab");
+	});
+
+	test("encodePresenceUserValue expands a null object namespace into leaf tombstones", async () => {
+		const schema = new SchemaDictionary();
+		await setupSchema(schema);
+
+		expect(schema.encodePresenceUserValue({ cursor: null })).toEqual([
+			0,
+			null,
+			1,
+			null,
+		]);
+	});
+
+	test("encodePresenceUserValue keeps scalar nulls and rejects unknown nulls", async () => {
+		const schema = new SchemaDictionary();
+		await setupSchema(schema);
+
+		expect(schema.encodePresenceUserValue({ status: null })).toEqual([2, null]);
+		expect(() => schema.encodePresenceUserValue({ unknown: null })).toThrow(
+			"unknown presence user field",
+		);
 	});
 
 	test("encodePresenceUserValue throws on unknown field", async () => {

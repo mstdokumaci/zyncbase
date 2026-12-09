@@ -430,7 +430,7 @@ export function createZyncBaseReact<
 		return { data: empty, pending: NO_PENDING, isLoading: true, error: null };
 	}
 
-	function useListen<Pth extends Parameters<Store<S>["listen"]>[0]>(
+	function useListen<const Pth extends Parameters<Store<S>["listen"]>[0]>(
 		path: Pth,
 	): ListenState<ListenValue<S, Pth>> {
 		const client = useClient();

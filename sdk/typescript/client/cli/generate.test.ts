@@ -451,7 +451,7 @@ describe("generated schema compiles against the typed API", () => {
 			.resolve(import.meta.dir, "../src/react/index.ts")
 			.replace(/\\/g, "/");
 
-		const consumer = `import type { Actions, Presence, Store } from "@zyncbase/client";
+		const consumer = `import type { Actions, DocumentRowOf, Presence, Store } from "@zyncbase/client";
 import {
 	type AppBatchOperation,
 	type AppClient,
@@ -622,6 +622,8 @@ const listened = useListen(["users", "u1", "name"]);
 const listenedName: string | undefined = listened.value;
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const listenedExact: Equal<typeof listened.value, string | undefined> = true;
+const listenedRow = useListen(["users", "u1"]);
+const listenedRowExact: Equal<typeof listenedRow.value, DocumentRowOf<ZyncBaseSchema, "users"> | null | undefined> = true;
 const move = useAction("player_move");
 const presenceState = usePresence();
 const declarativePresence = usePresence({ status: "active" });
@@ -635,6 +637,8 @@ void queried;
 void listened;
 void listenedName;
 void listenedExact;
+void listenedRow;
+void listenedRowExact;
 void move;
 void presenceState;
 void declarativePresence;
