@@ -258,9 +258,7 @@ export function PageScreen({
 								? yjs.error.message
 								: String(yjs.error))}
 					</p>
-				) : null}
-
-				{yjs.doc ? (
+				) : yjs.doc ? (
 					<DocEditor
 						doc={yjs.doc}
 						provider={yjs.provider}

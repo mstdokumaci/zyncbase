@@ -143,14 +143,25 @@ describe("generateTypes", () => {
 		expect(output).toContain("slide?: number;");
 	});
 
-	test("emits AppRow and one alias per collection", () => {
+	test("emits AppRowOf and one alias per collection", () => {
 		const output = generateSample();
 
 		expect(output).toContain(
-			"export type AppRow<C extends keyof ZyncBaseSchema> = DocumentRowOf<",
+			"export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<",
 		);
 		expect(output).toContain(
 			'export type UsersRow = DocumentRowOf<ZyncBaseSchema, "users">;',
+		);
+		// A collection named `app` must not collide with the generic helper.
+		const app = generateTypes({
+			version: "1.0.0",
+			store: { app: { fields: { x: { type: "string" } } } },
+		});
+		expect(app).toContain(
+			"export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<",
+		);
+		expect(app).toContain(
+			'export type AppRow = DocumentRowOf<ZyncBaseSchema, "app">;',
 		);
 		expect(output).toContain(
 			'export type ChunksRow = DocumentRowOf<ZyncBaseSchema, "chunks">;',
@@ -598,7 +609,7 @@ import {
 	enums,
 	limits,
 	schemaVersion,
-	type AppRow,
+	type AppRowOf,
 	type UsersRow,
 	type ZyncBaseActions,
 	type ZyncBasePresence,
@@ -625,7 +636,7 @@ void createdAt;
 const version: "1.0.0" = schemaVersion;
 
 const usersRow = (await client.store.query("users"))[0];
-const appRow: AppRow<"users"> = usersRow;
+const appRow: AppRowOf<"users"> = usersRow;
 const usersAlias: UsersRow = usersRow;
 const role: "admin" | "player" | undefined = usersRow.role;
 const maxName: 24 = limits.store.users.name.maxLength;
@@ -636,7 +647,7 @@ const roles: readonly ["admin", "player"] = enums.store.users.role;
 const directions: readonly string[] = enums.actions.player_move.params.direction;
 const statuses: readonly ["active", "idle"] = enums.presence.user.status;
 // @ts-expect-error unknown collection
-type MissingRow = AppRow<"nope">;
+type MissingRow = AppRowOf<"nope">;
 void appRow;
 void usersAlias;
 void role;

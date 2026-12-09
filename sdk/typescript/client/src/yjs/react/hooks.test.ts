@@ -6,16 +6,22 @@ if (!GlobalRegistrator.isRegistered) {
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
-import { createElement, StrictMode } from "react";
+import { act, createElement, StrictMode } from "react";
 import * as Y from "yjs";
 
 import { createZyncBaseReact } from "../../react/index.js";
 import { YjsDocumentNotFoundError } from "../provider.js";
-import { asClient, FakeClient, waitFor } from "../test-helpers.js";
+import { asClient, FakeClient } from "../test-helpers.js";
 import { useYjsDocument } from "./index.js";
 
 // Dynamic imports run after happy-dom globals exist.
-const { cleanup, renderHook } = await import("@testing-library/react");
+const { cleanup, renderHook, waitFor } = await import("@testing-library/react");
+
+/** `renderHook` publishes `result.current` from a passive effect; flush it. */
+async function waitForResult(predicate: () => boolean): Promise<void> {
+	await waitFor(predicate);
+	await act(async () => {});
+}
 
 afterEach(() => {
 	cleanup();
@@ -47,8 +53,7 @@ describe("useYjsDocument", () => {
 			wrapper: wrapperFor(client),
 		});
 
-		await waitFor(() => result.current.isSynced);
-
+		await waitForResult(() => result.current.isSynced);
 		expect(result.current.doc).toBeInstanceOf(Y.Doc);
 		expect(result.current.provider?.documentId).toBe(DOC_ID);
 		expect(result.current.status).toBe("connected");
@@ -65,7 +70,7 @@ describe("useYjsDocument", () => {
 			}),
 		);
 
-		await waitFor(() => result.current.isSynced);
+		await waitForResult(() => result.current.isSynced);
 		expect(result.current.provider?.documentId).toBe(DOC_ID);
 	});
 
@@ -86,6 +91,26 @@ describe("useYjsDocument", () => {
 		expect(() => renderHook(() => useYjsDocument(DOC_ID))).toThrow(
 			/ZyncBase React hooks must be used inside <ZyncBaseProvider/,
 		);
+	});
+
+	test("disabling pauses and re-enabling reuses the document", async () => {
+		const client = seededClient();
+		const { result, rerender } = renderHook(
+			({ enabled }: { enabled: boolean }) =>
+				useYjsDocument(DOC_ID, { client: asClient(client), enabled }),
+			{ initialProps: { enabled: true } },
+		);
+
+		await waitForResult(() => result.current.isSynced);
+		const doc = result.current.doc;
+
+		rerender({ enabled: false });
+		expect(result.current.doc).toBeNull();
+		expect(result.current.provider).toBeNull();
+
+		rerender({ enabled: true });
+		await waitForResult(() => result.current.isSynced);
+		expect(result.current.doc).toBe(doc);
 	});
 
 	test("inline options keep the same document across re-renders", async () => {
@@ -110,7 +135,7 @@ describe("useYjsDocument", () => {
 			);
 
 		const { result, rerender } = render();
-		await waitFor(() => result.current.isSynced);
+		await waitForResult(() => result.current.isSynced);
 		const doc = result.current.doc;
 
 		rerender({ userId: "u2" });
@@ -132,13 +157,13 @@ describe("useYjsDocument", () => {
 			{ initialProps: {} },
 		);
 
-		await waitFor(() => result.current.isSynced);
+		await waitForResult(() => result.current.isSynced);
 		const first = result.current.doc;
 
 		documentId = "doc-2";
 		rerender({});
 
-		await waitFor(() => result.current.isSynced);
+		await waitForResult(() => result.current.isSynced);
 		expect(result.current.doc).not.toBe(first);
 		expect(result.current.provider?.documentId).toBe("doc-2");
 	});
@@ -149,9 +174,22 @@ describe("useYjsDocument", () => {
 			useYjsDocument(DOC_ID, { client: asClient(client) }),
 		);
 
-		await waitFor(() => result.current.error !== null);
+		await waitForResult(() => result.current.error !== null);
 		expect(result.current.error).toBeInstanceOf(YjsDocumentNotFoundError);
 		expect(result.current.isSynced).toBe(false);
+		expect(result.current.isLoading).toBe(false);
+	});
+
+	test("unmount destroys the document", async () => {
+		const client = seededClient();
+		const { result, unmount } = renderHook(() =>
+			useYjsDocument(DOC_ID, { client: asClient(client) }),
+		);
+
+		await waitForResult(() => result.current.isSynced);
+		const doc = result.current.doc;
+		unmount();
+		expect(doc?.isDestroyed).toBe(true);
 	});
 
 	test("StrictMode remount leaves one live document", async () => {
@@ -169,8 +207,9 @@ describe("useYjsDocument", () => {
 				),
 		});
 
-		await waitFor(() => result.current.isSynced);
+		await waitForResult(() => result.current.isSynced);
 		expect(result.current.doc).toBeInstanceOf(Y.Doc);
+		expect(result.current.doc?.isDestroyed).toBe(false);
 		expect(result.current.provider?.status).toBe("connected");
 	});
 });

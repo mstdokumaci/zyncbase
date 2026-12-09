@@ -45,6 +45,7 @@ export interface YjsDocumentState<
  * Options are read field by field: passing an inline `collections` or
  * `awareness` object on every render must not recreate the document.
  */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one hook wires the provider lifecycle and derives its public state.
 export function useYjsDocument<
 	S extends object = SchemaLike,
 	A = never,
@@ -73,6 +74,14 @@ export function useYjsDocument<
 	const awareness = options?.awareness === false ? null : options?.awareness;
 	const awarenessOn = awareness !== null && awareness !== undefined;
 	const awarenessNamespace = awareness?.namespace;
+	if (
+		awarenessOn &&
+		(typeof awarenessNamespace !== "string" || awarenessNamespace.length === 0)
+	) {
+		throw new Error(
+			'The Yjs hook "awareness" option requires a non-empty "namespace". See specs/api-design/react-api.md.',
+		);
+	}
 	const awarenessPreset = awareness?.preset;
 	const awarenessClientIdField = awareness?.clientIdField;
 	const awarenessInstance = awareness?.instance;
@@ -101,26 +110,18 @@ export function useYjsDocument<
 	>(undefined);
 	fromPresenceRef.current = awareness?.fromPresence;
 
-	const [state, setState] = useState<YjsDocumentState<S, A, P>>({
-		doc: null,
-		provider: null,
-		status: "disconnected",
-		isSynced: false,
-		isLoading: false,
-		error: null,
-	});
+	// The provider owns status/synced; this only tracks the lifecycle handles
+	// and the last load failure. Event handlers re-render without copying state.
+	const [state, setState] = useState<{
+		doc: Y.Doc | null;
+		provider: ZyncBaseYjsProvider<S, A, P> | null;
+		error: unknown;
+	}>({ doc: null, provider: null, error: null });
 
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one lifecycle block wires the provider's events and async connect.
+	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one lifecycle block wires the provider's events.
 	useEffect(() => {
-		if (resolvedClient === null || activeDocId === null || !enabled) {
-			setState({
-				doc: null,
-				provider: null,
-				status: "disconnected",
-				isSynced: false,
-				isLoading: false,
-				error: null,
-			});
+		if (resolvedClient === null || activeDocId === null) {
+			setState({ doc: null, provider: null, error: null });
 			return;
 		}
 
@@ -183,29 +184,31 @@ export function useYjsDocument<
 
 		const publish = () => {
 			if (disposed) return;
-			setState({
-				doc,
-				provider,
-				status: provider.status,
-				isSynced: provider.synced,
-				isLoading: !provider.synced && failure === null,
-				error: failure,
-			});
+			setState({ doc, provider, error: failure });
 		};
 		const handleStatus = () => publish();
-		const handleSync = () => publish();
+		const handleSync = () => {
+			// A successful sync is the recovery signal: clear an earlier load error.
+			if (provider.synced) failure = null;
+			publish();
+		};
+		// Only load/sync failures are document state. Write and subscription
+		// errors while synced surface through the provider's own events.
 		const handleError = (error: unknown) => {
+			if (provider.synced) return;
 			failure = error;
 			publish();
 		};
-		const handleDestroy = () => publish();
+		const handleDestroy = () => {
+			if (disposed) return;
+			setState({ doc: null, provider: null, error: null });
+		};
 
 		provider.on("status", handleStatus);
 		provider.on("sync", handleSync);
 		provider.on("error", handleError);
 		provider.on("destroy", handleDestroy);
 		publish();
-		provider.connect().catch(handleError);
 
 		return () => {
 			disposed = true;
@@ -219,7 +222,6 @@ export function useYjsDocument<
 	}, [
 		resolvedClient,
 		activeDocId,
-		enabled,
 		documentsCollection,
 		snapshotsCollection,
 		updatesCollection,
@@ -237,5 +239,29 @@ export function useYjsDocument<
 		hasCustomFrom,
 	]);
 
-	return state;
+	// `enabled` pauses the existing document instead of tearing it down, so
+	// buffered edits flush after reconnecting.
+	const provider = state.provider;
+	useEffect(() => {
+		if (provider === null) return;
+		if (!enabled) {
+			provider.disconnect();
+			return;
+		}
+		// The provider emits its own error event; handleError owns the state.
+		void provider.connect().catch(() => {});
+	}, [enabled, provider]);
+
+	return {
+		doc: enabled ? state.doc : null,
+		provider: enabled ? provider : null,
+		status: enabled ? (provider?.status ?? "disconnected") : "disconnected",
+		isSynced: enabled ? (provider?.synced ?? false) : false,
+		isLoading:
+			enabled &&
+			activeDocId !== null &&
+			state.error === null &&
+			(provider === null || !provider.synced),
+		error: enabled ? state.error : null,
+	};
 }

@@ -37,6 +37,7 @@ export const TEMPLATES = {
 } as const;
 
 export type TemplateId = (typeof enums.store.rooms.template)[number];
+export type PhaseId = (typeof enums.store.rooms.phase)[number];
 
 export const PHASES = [
 	{ id: "collect", label: "Collect" },
@@ -44,7 +45,7 @@ export const PHASES = [
 	{ id: "results", label: "Results" },
 	{ id: "discuss", label: "Discuss" },
 	{ id: "closed", label: "Summary" },
-] as const;
+] as const satisfies readonly { id: PhaseId; label: string }[];
 
 export const COLORS = [
 	"#e05d44",

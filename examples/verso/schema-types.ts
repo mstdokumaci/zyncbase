@@ -47,7 +47,7 @@ export type ZyncBaseSchema = {
 };
 
 /** Stored row type for collection `C` (schema fields plus system columns). */
-export type AppRow<C extends keyof ZyncBaseSchema> = DocumentRowOf<
+export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<
 	ZyncBaseSchema,
 	C
 >;

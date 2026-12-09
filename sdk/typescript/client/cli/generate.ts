@@ -457,7 +457,7 @@ function emitPresence(presence: SchemaPresence): string {
 function emitRowAliases(store: Record<string, SchemaCollection>): string {
 	const lines: string[] = [
 		"/** Stored row type for collection `C` (schema fields plus system columns). */",
-		"export type AppRow<C extends keyof ZyncBaseSchema> = DocumentRowOf<",
+		"export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<",
 		"\tZyncBaseSchema,",
 		"\tC",
 		">;",
