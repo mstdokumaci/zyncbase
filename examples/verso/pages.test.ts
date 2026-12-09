@@ -3,7 +3,7 @@ import {
 	cursorFromPresence,
 	cursorToPresence,
 	pickRelativePosition,
-} from "./editor/cursor-presence";
+} from "@zyncbase/client/yjs";
 import { assembleChanges } from "./history-data";
 import {
 	buildTree,

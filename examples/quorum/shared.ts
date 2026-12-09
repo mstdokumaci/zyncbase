@@ -1,37 +1,42 @@
-import type { DocumentRowOf } from "@zyncbase/client";
-import type { ZyncBasePresence, ZyncBaseSchema } from "./schema-types";
+import type { RoomsRow, ZyncBasePresence } from "./schema-types";
+import { enums, limits } from "./schema-types";
 
-export type { AppClient } from "./schema-types";
+export type {
+	AppClient,
+	BallotsRow as BallotRow,
+	BudgetsRow as BudgetRow,
+	CardsRow as CardRow,
+	DecisionsRow as DecisionRow,
+	MembersRow as MemberRow,
+	ResultsRow as ResultRow,
+} from "./schema-types";
 
-export type RoomRow = DocumentRowOf<ZyncBaseSchema, "rooms">;
-export type MemberRow = DocumentRowOf<ZyncBaseSchema, "members">;
-export type BudgetRow = DocumentRowOf<ZyncBaseSchema, "budgets">;
-export type CardRow = DocumentRowOf<ZyncBaseSchema, "cards">;
-export type BallotRow = DocumentRowOf<ZyncBaseSchema, "ballots">;
-export type ResultRow = DocumentRowOf<ZyncBaseSchema, "results">;
-export type DecisionRow = DocumentRowOf<ZyncBaseSchema, "decisions">;
+export type RoomRow = RoomsRow;
+
 export type PresenceUser = ZyncBasePresence["user"];
 
 export const ROOM_NAMESPACE_PREFIX = "room:";
 export const ROOM_CODE_LENGTH = 8;
 export const ROOM_CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
-export const MAX_NAME_LENGTH = 24;
-export const MAX_TITLE_LENGTH = 80;
-export const MAX_CARD_LENGTH = 280;
-export const MAX_CARDS = 100;
-export const MAX_MEMBERS = 50;
+export const MAX_NAME_LENGTH = limits.store.members.name.maxLength;
+export const MAX_TITLE_LENGTH = limits.store.rooms.title.maxLength;
+export const MAX_CARD_LENGTH = limits.store.cards.text.maxLength;
+export const MAX_CARDS = limits.store.rooms.max_cards.maximum;
+export const MAX_MEMBERS = limits.store.rooms.max_members.maximum;
 export const DEFAULT_VOTE_BUDGET = 5;
 export const DEFAULT_MAX_PER_CARD = 3;
 export const DEFAULT_VOTE_DURATION_MS = 5 * 60_000;
-export const MIN_VOTE_DURATION_MS = 60_000;
-export const MAX_VOTE_DURATION_MS = 60 * 60_000;
+export const MIN_VOTE_DURATION_MS =
+	limits.actions.start_vote.params.duration_ms.minimum;
+export const MAX_VOTE_DURATION_MS =
+	limits.actions.start_vote.params.duration_ms.maximum;
 
 export const TEMPLATES = {
 	retro: { label: "Retro", lanes: ["Start", "Stop", "Continue"] },
 	list: { label: "Prioritize", lanes: ["Ideas"] },
 } as const;
 
-export type TemplateId = keyof typeof TEMPLATES;
+export type TemplateId = (typeof enums.store.rooms.template)[number];
 
 export const PHASES = [
 	{ id: "collect", label: "Collect" },
@@ -61,7 +66,7 @@ export function roomNamespace(code: string): string {
 }
 
 export function isTemplate(value: string): value is TemplateId {
-	return Object.hasOwn(TEMPLATES, value);
+	return (enums.store.rooms.template as readonly string[]).includes(value);
 }
 
 export function lanesFor(template: TemplateId): readonly string[] {
@@ -74,8 +79,8 @@ export function normalizeRoomCode(value: string): string {
 
 export function isRoomCode(value: string): boolean {
 	return (
-		value.length >= 6 &&
-		value.length <= 12 &&
+		value.length >= limits.store.rooms.room_code.minLength &&
+		value.length <= limits.store.rooms.room_code.maxLength &&
 		[...value].every((char) => ROOM_CODE_ALPHABET.includes(char))
 	);
 }

@@ -1,6 +1,7 @@
 import type { DocumentOf } from "@zyncbase/client";
 import map from "./land.json";
 import type { ZyncBaseSchema } from "./schema-types";
+import { limits } from "./schema-types";
 
 export type { AppClient } from "./schema-types";
 
@@ -34,7 +35,7 @@ export const NAMESPACE = "world-1";
 export const RULES = { tickMs: 50, own: 1, neutral: 2, enemy: 4, crossing: 6 };
 export const MAX_PLAYERS = 1024;
 export const MAX_COUNTRIES = 64;
-export const MAX_PLAYER_NAME_LENGTH = 16;
+export const MAX_PLAYER_NAME_LENGTH = limits.store.users.name.maxLength;
 export const COUNTRY_RESERVATION_MS = 10_000;
 // A disconnected player can reconnect and resume at the saved cell for this long.
 export const PLAYER_RESUME_GRACE_MS = 15_000;

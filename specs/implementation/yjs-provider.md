@@ -1,6 +1,6 @@
 # Yjs Provider
 
-**Source files**: `sdk/typescript/client/src/yjs/{provider,storage,awareness,prosemirror,index}.ts`
+**Source files**: `sdk/typescript/client/src/yjs/{provider,storage,awareness,prosemirror,index}.ts` and `sdk/typescript/client/src/yjs/react/index.ts`
 
 The Yjs provider persists a `Y.Doc` in ZyncBase. Yjs updates are stored as
 append-only rows, and a separate compactor folds them into chunked snapshots.
@@ -257,9 +257,26 @@ large chunks risk `MESSAGE_TOO_LARGE` and reduce headroom for row overhead.
 - `sdk/typescript/client/src/yjs/awareness.test.ts`: local mapping and leaf clearing,
   remote state application and removal, timeout refresh, namespace pause/resume,
   ProseMirror preset normalization and round-trip, and one-bridge-per-client.
+- `sdk/typescript/client/src/yjs/react/hooks.test.ts`: `useYjsDocument` context and
+  explicit-client resolution, idle/null/disabled documents, option stability across
+  renders, document replacement on id change, error propagation, and StrictMode
+  remount.
 - `tests/e2e/src/test-yjs.ts`: real-server cross-client sync, forced chunking,
   seeded snapshot recovery, slug lookup, system fields, and cascade delete.
   It also imports the emitted package and checks shared `ZyncBaseError`
-  identity, retryable/oversized-error recognition across entry points, and
-  `yjs` remaining external. Awareness sync, update, clear, and rejoin run
-  against the real server.
+  identity, retryable/oversized-error recognition across entry points, `yjs`
+  remaining external, and the `yjs/react` bundle importing the package entries
+  instead of duplicating the shared context or error class. Awareness sync,
+  update, clear, and rejoin run against the real server.
+
+## React binding and package split
+
+`@zyncbase/client/yjs/react` exposes `useYjsDocument(documentId, options?)`; the
+hook contract lives in [React API](../api-design/react-api.md). The bundle is
+built with `react`, `yjs`, `@zyncbase/client`, `@zyncbase/client/react`, and
+`@zyncbase/client/yjs` external, and its relative imports of `../../react` and
+`../index` are rewritten to those package specifiers. A single runtime copy of
+`SharedClientContext`, `ZyncBaseYjsProvider`, and `ZyncBaseError` is what lets a
+generated `<ZyncBaseProvider>` serve the Yjs hook. `scripts/build.ts` enforces
+that layout; the E2E package check fails if a local `createContext(` definition
+or a duplicated `ZyncBaseError` class reappears in the bundle.

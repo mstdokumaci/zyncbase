@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
+import {
+	cursorFromPresence,
+	cursorToPresence,
+	ZyncBaseYjsProvider,
+} from "@zyncbase/client/yjs";
 import { decodeJwt, eventually, freePort } from "@zyncbase/testing";
 import * as Y from "yjs";
-import { cursorFromPresence, cursorToPresence } from "./editor/cursor-presence";
 import { assembleChanges } from "./history-data";
 import { createAppClient } from "./schema-types";
 import { startVersoServer } from "./server";

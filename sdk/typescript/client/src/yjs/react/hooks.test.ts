@@ -1,0 +1,176 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+if (!GlobalRegistrator.isRegistered) {
+	GlobalRegistrator.register();
+}
+
+import { afterEach, describe, expect, test } from "bun:test";
+import type { ReactNode } from "react";
+import { createElement, StrictMode } from "react";
+import * as Y from "yjs";
+
+import { createZyncBaseReact } from "../../react/index.js";
+import { YjsDocumentNotFoundError } from "../provider.js";
+import { asClient, FakeClient, waitFor } from "../test-helpers.js";
+import { useYjsDocument } from "./index.js";
+
+// Dynamic imports run after happy-dom globals exist.
+const { cleanup, renderHook } = await import("@testing-library/react");
+
+afterEach(() => {
+	cleanup();
+});
+
+const DOC_ID = "doc-1";
+
+function seededClient(documentIds: string[] = [DOC_ID]): FakeClient {
+	const client = new FakeClient();
+	for (const documentId of documentIds) {
+		client.store.seed("yjs_documents", documentId, {
+			compaction_version: 0,
+		});
+	}
+	return client;
+}
+
+const { ZyncBaseProvider } = createZyncBaseReact();
+
+function wrapperFor(client: FakeClient) {
+	return ({ children }: { children: ReactNode }) =>
+		createElement(ZyncBaseProvider, { client: asClient(client) }, children);
+}
+
+describe("useYjsDocument", () => {
+	test("connects through <ZyncBaseProvider> and reports the synced document", async () => {
+		const client = seededClient();
+		const { result } = renderHook(() => useYjsDocument(DOC_ID), {
+			wrapper: wrapperFor(client),
+		});
+
+		await waitFor(() => result.current.isSynced);
+
+		expect(result.current.doc).toBeInstanceOf(Y.Doc);
+		expect(result.current.provider?.documentId).toBe(DOC_ID);
+		expect(result.current.status).toBe("connected");
+		expect(result.current.isLoading).toBe(false);
+		expect(result.current.error).toBeNull();
+		expect(client.presenceNamespace).toBe("public");
+	});
+
+	test("accepts an explicit client without a provider", async () => {
+		const client = seededClient();
+		const { result } = renderHook(() =>
+			useYjsDocument(DOC_ID, {
+				client: asClient(client),
+			}),
+		);
+
+		await waitFor(() => result.current.isSynced);
+		expect(result.current.provider?.documentId).toBe(DOC_ID);
+	});
+
+	test("skips a null id or a disabled document without a client", () => {
+		const noClient = renderHook(() => useYjsDocument(null));
+		expect(noClient.result.current.doc).toBeNull();
+		expect(noClient.result.current.isLoading).toBe(false);
+		noClient.unmount();
+
+		const disabled = renderHook(() =>
+			useYjsDocument(DOC_ID, { enabled: false }),
+		);
+		expect(disabled.result.current.doc).toBeNull();
+		expect(disabled.result.current.provider).toBeNull();
+	});
+
+	test("throws the provider error when enabled without a client", () => {
+		expect(() => renderHook(() => useYjsDocument(DOC_ID))).toThrow(
+			/ZyncBase React hooks must be used inside <ZyncBaseProvider/,
+		);
+	});
+
+	test("inline options keep the same document across re-renders", async () => {
+		const client = seededClient();
+		const render = () =>
+			renderHook(
+				({ userId }: { userId: string }) =>
+					useYjsDocument(DOC_ID, {
+						client: asClient(client),
+						collections: {
+							documents: "yjs_documents",
+							snapshots: "yjs_snapshots",
+							updates: "yjs_updates",
+						},
+						awareness: {
+							namespace: "verse:page-1",
+							toPresence: (state) => ({ ...state, userId }),
+							fromPresence: (data) => data,
+						},
+					}),
+				{ initialProps: { userId: "u1" } },
+			);
+
+		const { result, rerender } = render();
+		await waitFor(() => result.current.isSynced);
+		const doc = result.current.doc;
+
+		rerender({ userId: "u2" });
+		rerender({ userId: "u3" });
+
+		expect(result.current.doc).toBe(doc);
+		expect(client.setPresenceNamespaceCalls).toBe(1);
+	});
+
+	test("a new document id replaces the document", async () => {
+		const client = seededClient([DOC_ID, "doc-2"]);
+		let documentId = DOC_ID;
+		const { result, rerender } = renderHook(
+			() =>
+				useYjsDocument(documentId, {
+					client: asClient(client),
+					collections: { documents: "yjs_documents" },
+				}),
+			{ initialProps: {} },
+		);
+
+		await waitFor(() => result.current.isSynced);
+		const first = result.current.doc;
+
+		documentId = "doc-2";
+		rerender({});
+
+		await waitFor(() => result.current.isSynced);
+		expect(result.current.doc).not.toBe(first);
+		expect(result.current.provider?.documentId).toBe("doc-2");
+	});
+
+	test("surfaces provider errors", async () => {
+		const client = new FakeClient();
+		const { result } = renderHook(() =>
+			useYjsDocument(DOC_ID, { client: asClient(client) }),
+		);
+
+		await waitFor(() => result.current.error !== null);
+		expect(result.current.error).toBeInstanceOf(YjsDocumentNotFoundError);
+		expect(result.current.isSynced).toBe(false);
+	});
+
+	test("StrictMode remount leaves one live document", async () => {
+		const client = seededClient();
+		const { result } = renderHook(() => useYjsDocument(DOC_ID), {
+			wrapper: ({ children }) =>
+				createElement(
+					StrictMode,
+					null,
+					createElement(
+						ZyncBaseProvider,
+						{ client: asClient(client) },
+						children,
+					),
+				),
+		});
+
+		await waitFor(() => result.current.isSynced);
+		expect(result.current.doc).toBeInstanceOf(Y.Doc);
+		expect(result.current.provider?.status).toBe("connected");
+	});
+});

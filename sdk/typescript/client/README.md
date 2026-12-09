@@ -99,6 +99,24 @@ What is checked: collection names, dot-path and tuple-path fields, `get`/`set`/`
 
 An `AppBatchOperation[]` annotation checks each operation's shape and value, but widens dot-string paths. Inline the array in `store.batch` (or use tuple paths) when you also want the 3-segment path check.
 
+The generated module also exports `AppRow<C>`, one `<Collection>Row` alias per collection, and the `enums` and `limits` constants, so app code and UI caps stay tied to `schema.json`:
+
+```ts
+import {
+	enums,
+	limits,
+	type AppRow,
+	type RoomRow,
+} from "./zyncbase-schema";
+
+const row: AppRow<"rooms"> = /* a stored row */;
+const typed: RoomRow = row;
+const nameMax = limits.store.members.name.maxLength;
+const templates = enums.store.rooms.template; // readonly ["retro", "list"]
+```
+
+Aliases capitalize each `_`-separated segment and never singularize (`country_chunks` -> `CountryChunksRow`, `countries` -> `CountriesRow`). `enums` and `limits` are `as const`, omit sections with nothing to report, and are omitted entirely when the schema declares none.
+
 Not yet typed: the wire-internal message types — they accept their dynamic shapes.
 
 Generic helpers should be parameterized (`Store<S>`, `ZyncBaseClient<S>`) rather than annotated with the bare fallback types: the typed and permissive surfaces are not mutually assignable, so a `ZyncBaseClient<ZyncBaseSchema>` does not flow into a slot typed `ZyncBaseClient`.
@@ -154,6 +172,9 @@ root.render(
 - `usePresence(state?)` merges one declarative layer per mounted component and
   clears removed keys on unmount; `publish` updates immediately and never
   rejects (failures arrive on the client's `error` event).
+- `@zyncbase/client/yjs/react` adds `useYjsDocument(documentId, options?)`, which
+  owns the `Y.Doc` and provider for one document and reads the client from the
+  same `<ZyncBaseProvider>`.
 - Pass `onError` to the provider to subscribe to client errors:
   `<ZyncBaseProvider client={client} onError={report}>`.
 - The provider never connects; call `await client.connect()` yourself.
@@ -253,6 +274,31 @@ await provider.connect();
 - A non-retryable write failure (for example `PERMISSION_DENIED`) blocks later
   writes and keeps the failed payload queued. Fix the cause and call
   `flush()` to retry; transient failures retry automatically with backoff.
+
+### React hook
+
+In React, `@zyncbase/client/yjs/react` owns the `Y.Doc` and provider for one document:
+
+```tsx
+import { useYjsDocument } from "@zyncbase/client/yjs/react";
+
+const { doc, provider, isSynced, isLoading, error } = useYjsDocument(
+	pageId || null,
+	{
+		collections: {
+			documents: "pages",
+			snapshots: "page_snapshots",
+			updates: "page_changes",
+		},
+		awareness: { namespace: pageNamespace(pageId), preset: "prosemirror" },
+	},
+);
+```
+
+The client comes from `<ZyncBaseProvider>` unless you pass `client`. Inline
+`collections`/`awareness` objects do not recreate the document; changing the id,
+a collection, a numeric option, or the awareness namespace/preset does. `null`
+or `disabled` keeps the hook idle without a provider.
 
 ### Awareness
 

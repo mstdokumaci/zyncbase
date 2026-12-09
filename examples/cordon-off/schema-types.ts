@@ -4,6 +4,7 @@ import {
 	type BatchOperation,
 	type ClientOptions,
 	createClient,
+	type DocumentRowOf,
 	type ZyncBaseClient,
 } from "@zyncbase/client";
 
@@ -39,6 +40,17 @@ export type ZyncBaseSchema = {
 	};
 };
 
+/** Stored row type for collection `C` (schema fields plus system columns). */
+export type AppRow<C extends keyof ZyncBaseSchema> = DocumentRowOf<
+	ZyncBaseSchema,
+	C
+>;
+export type UsersRow = DocumentRowOf<ZyncBaseSchema, "users">;
+export type MetaRow = DocumentRowOf<ZyncBaseSchema, "meta">;
+export type CountryChunksRow = DocumentRowOf<ZyncBaseSchema, "country_chunks">;
+export type UserChunksRow = DocumentRowOf<ZyncBaseSchema, "user_chunks">;
+export type CountriesRow = DocumentRowOf<ZyncBaseSchema, "countries">;
+
 export type ZyncBaseActions = {
 	player_join: {
 		params: {
@@ -61,6 +73,53 @@ export type ZyncBaseActions = {
 		returns: undefined;
 	};
 };
+
+/** Valid enum values declared in `schema.json`. */
+export const enums = {
+	actions: {
+		player_move: {
+			params: { direction: ["idle", "up", "down", "left", "right"] },
+		},
+	},
+} as const;
+
+/** Field validation constraints declared in `schema.json`. */
+export const limits = {
+	store: {
+		users: {
+			country_id: { minimum: 1, maximum: 65535 },
+			name: { minLength: 1, maxLength: 16 },
+			last_x: { minimum: 0 },
+			last_y: { minimum: 0 },
+			slot: { minimum: 1, maximum: 65535 },
+			captured: { minimum: 0 },
+		},
+		meta: { next_country_id: { minimum: 1 } },
+		country_chunks: { color_indexes: { minLength: 1, maxLength: 2560 } },
+		user_chunks: { coordinates: { maxLength: 131072 } },
+		countries: {
+			country_id: { minimum: 1, maximum: 65535 },
+			name: { minLength: 1, maxLength: 24 },
+			count: { minimum: 0 },
+			lost: { minimum: 0 },
+		},
+	},
+	actions: {
+		player_join: {
+			params: {
+				name: { minLength: 1, maxLength: 16 },
+				country_id: { minimum: 1, maximum: 65535 },
+				session_id: { minLength: 36, maxLength: 36 },
+			},
+			returns: {
+				slot: { minimum: 1, maximum: 65535 },
+				x: { minimum: 0, maximum: 1999 },
+				y: { minimum: 0, maximum: 999 },
+			},
+		},
+		player_move: { params: { seq: { minimum: 0 } } },
+	},
+} as const;
 
 /** A client typed by this schema. */
 export type AppClient = ZyncBaseClient<ZyncBaseSchema, ZyncBaseActions>;

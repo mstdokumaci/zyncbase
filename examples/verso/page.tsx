@@ -1,11 +1,14 @@
-import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
+import { useYjsDocument } from "@zyncbase/client/yjs/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import * as Y from "yjs";
 import { useClient, usePresence, useQuery } from "./bindings";
-import { cursorFromPresence, cursorToPresence } from "./editor/cursor-presence";
-import { DocEditor, type PageProvider } from "./editor/DocEditor";
+import { DocEditor } from "./editor/DocEditor";
 import { HistoryPanel } from "./history";
 import { createPage, positionAtEnd, renamePage, siblingsOf } from "./pages";
+import {
+	limits,
+	type ZyncBasePresence,
+	type ZyncBaseSchema,
+} from "./schema-types";
 import type { VersoSession } from "./session";
 import {
 	collections,
@@ -20,11 +23,6 @@ import {
 	type UserRow,
 	userOf,
 } from "./shared";
-
-interface OpenedPage {
-	doc: Y.Doc;
-	provider: PageProvider;
-}
 
 export interface PageScreenProps {
 	session: VersoSession;
@@ -45,7 +43,6 @@ export function PageScreen({
 }: PageScreenProps) {
 	const client = useClient();
 	const pageId = page?.id ?? "";
-	const [opened, setOpened] = useState<OpenedPage | null>(null);
 	const [openError, setOpenError] = useState<string | null>(null);
 	const [title, setTitle] = useState(page?.title ?? "");
 	const [iconOpen, setIconOpen] = useState(false);
@@ -54,6 +51,19 @@ export function PageScreen({
 	const titleFocused = useRef(false);
 	const pagesRef = useRef(pages);
 	pagesRef.current = pages;
+
+	// One provider per open page. Awareness follows the page, so the namespace
+	// is switched on connect.
+	const yjs = useYjsDocument<ZyncBaseSchema, never, ZyncBasePresence>(
+		pageId || null,
+		{
+			collections,
+			awareness: {
+				namespace: pageNamespace(pageId),
+				preset: "prosemirror",
+			},
+		},
+	);
 
 	// The change log records the writer's id, so the newest row names the last
 	// person who touched the body. Title and icon writes do not create rows.
@@ -70,64 +80,12 @@ export function PageScreen({
 		setOpenError(error instanceof Error ? error.message : String(error));
 	}, []);
 
-	// One provider per open page. Presence follows the page, so the awareness
-	// namespace is switched before the provider is built.
+	// A page switch resets the local editor chrome, not the document state.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: page switches reset local UI state.
 	useEffect(() => {
-		if (!pageId) return;
-		let cancelled = false;
-		let provider: PageProvider | null = null;
 		titleFocused.current = false;
-		setOpened(null);
 		setOpenError(null);
-		(async () => {
-			await client.setPresenceNamespace(pageNamespace(pageId));
-			if (cancelled) return;
-			const doc = new Y.Doc();
-			const created: PageProvider = new ZyncBaseYjsProvider(
-				client,
-				pageId,
-				doc,
-				{
-					collections,
-					awareness: {
-						namespace: pageNamespace(pageId),
-						// A dropped cursor key is nulled by the provider against the
-						// last published shape, which clears the peer's caret.
-						toPresence: (state) => {
-							const user = state.user;
-							const cursor = cursorToPresence(state.cursor);
-							return {
-								...(user ? { user } : {}),
-								...(cursor ? { cursor } : {}),
-							};
-						},
-						fromPresence: (data) => {
-							const user = data.user;
-							const cursor = cursorFromPresence(data.cursor);
-							return {
-								...(user ? { user } : {}),
-								...(cursor ? { cursor } : {}),
-							};
-						},
-					},
-				},
-			);
-			provider = created;
-			created.on("error", (error) => {
-				if (!cancelled) onError(error);
-			});
-			await created.connect();
-			if (cancelled) return;
-			setOpened({ doc, provider: created });
-		})().catch((error: unknown) => {
-			if (!cancelled) onError(error);
-		});
-		return () => {
-			cancelled = true;
-			provider?.destroy();
-			setOpened(null);
-		};
-	}, [client, pageId, onError]);
+	}, [pageId]);
 
 	useEffect(() => {
 		// A late echo of an older title must not overwrite what is being typed.
@@ -163,7 +121,7 @@ export function PageScreen({
 	// The provider mirrors awareness into presence; peers excludes this user,
 	// so the explicit "you" chip below is enough.
 	const present = usePresence().peers;
-	const peers = opened
+	const peers = yjs.provider
 		? present.flatMap(({ userId, data }) =>
 				data.user?.name
 					? [
@@ -246,7 +204,7 @@ export function PageScreen({
 						className="page__title"
 						value={title}
 						placeholder="Untitled"
-						maxLength={120}
+						maxLength={limits.store.pages.title.maxLength}
 						onChange={(event) => commitTitle(event.target.value)}
 						onFocus={() => {
 							titleFocused.current = true;
@@ -293,12 +251,19 @@ export function PageScreen({
 					</div>
 				) : null}
 
-				{openError ? <p className="notice notice--error">{openError}</p> : null}
+				{openError || yjs.error ? (
+					<p className="notice notice--error">
+						{openError ??
+							(yjs.error instanceof Error
+								? yjs.error.message
+								: String(yjs.error))}
+					</p>
+				) : null}
 
-				{opened ? (
+				{yjs.doc ? (
 					<DocEditor
-						doc={opened.doc}
-						provider={opened.provider}
+						doc={yjs.doc}
+						provider={yjs.provider}
 						pages={byId}
 						identity={session.identity}
 						onNavigate={onNavigate}

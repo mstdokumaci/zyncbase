@@ -1,6 +1,7 @@
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: the landing composes create, join, and demo entry points.
 import { useEffect, useState } from "react";
 import { Room } from "./room";
+import { limits } from "./schema-types";
 import { connectRoom, type RoomSession, savedName, saveName } from "./session";
 import {
 	clampName,
@@ -238,7 +239,7 @@ function Landing({
 						<input
 							value={name}
 							onChange={(event) => setName(event.target.value)}
-							maxLength={24}
+							maxLength={limits.store.members.name.maxLength}
 							placeholder="Ada"
 						/>
 					</label>
@@ -247,7 +248,7 @@ function Landing({
 						<input
 							value={title}
 							onChange={(event) => setTitle(event.target.value)}
-							maxLength={80}
+							maxLength={limits.store.rooms.title.maxLength}
 							placeholder="Sprint 42 retro"
 						/>
 					</label>
@@ -272,7 +273,7 @@ function Landing({
 							<input
 								type="number"
 								min={1}
-								max={10}
+								max={limits.store.rooms.vote_budget.maximum}
 								value={budget}
 								onChange={(event) => setBudget(Number(event.target.value))}
 							/>
@@ -322,7 +323,7 @@ function Landing({
 							value={joinCode}
 							onChange={(event) => setJoinCode(event.target.value)}
 							placeholder="k3m9x2qp"
-							maxLength={12}
+							maxLength={limits.store.rooms.room_code.maxLength}
 							onKeyDown={(event) => {
 								if (event.key === "Enter") join();
 							}}
@@ -413,7 +414,7 @@ function JoinGate({
 						onKeyDown={(event) => {
 							if (event.key === "Enter") void join();
 						}}
-						maxLength={24}
+						maxLength={limits.store.members.name.maxLength}
 						placeholder="Ada"
 					/>
 				</label>

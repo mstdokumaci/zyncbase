@@ -17,6 +17,7 @@ import {
 	initials,
 	isHost,
 	lanesFor,
+	MAX_CARD_LENGTH,
 	type MemberRow,
 	PHASES,
 	possibleVotes,
@@ -448,7 +449,7 @@ function CollectPhase({
 							void submit();
 						}
 					}}
-					maxLength={280}
+					maxLength={MAX_CARD_LENGTH}
 					placeholder="One idea, in one sentence…"
 					rows={2}
 				/>
@@ -987,7 +988,7 @@ function DiscussPhase({
 											value={text}
 											onChange={(event) => setText(event.target.value)}
 											placeholder="What will we do about this?"
-											maxLength={280}
+											maxLength={MAX_CARD_LENGTH}
 											rows={2}
 										/>
 										<button
