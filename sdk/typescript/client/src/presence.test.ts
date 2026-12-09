@@ -1496,6 +1496,28 @@ describe("SchemaDictionary presence encode/decode", () => {
 		expect(uuid).toBe("019c1e50-7d11-7abc-9def-0123456789ab");
 	});
 
+	test("encodePresenceUserValue expands a null object namespace into leaf tombstones", async () => {
+		const schema = new SchemaDictionary();
+		await setupSchema(schema);
+
+		expect(schema.encodePresenceUserValue({ cursor: null })).toEqual([
+			0,
+			null,
+			1,
+			null,
+		]);
+	});
+
+	test("encodePresenceUserValue keeps scalar nulls and rejects unknown nulls", async () => {
+		const schema = new SchemaDictionary();
+		await setupSchema(schema);
+
+		expect(schema.encodePresenceUserValue({ status: null })).toEqual([2, null]);
+		expect(() => schema.encodePresenceUserValue({ unknown: null })).toThrow(
+			"unknown presence user field",
+		);
+	});
+
 	test("encodePresenceUserValue throws on unknown field", async () => {
 		const schema = new SchemaDictionary();
 		await setupSchema(schema);

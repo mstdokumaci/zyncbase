@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import * as Y from "yjs";
-
-import type { Presence } from "../types.js";
+import { SchemaDictionary } from "../schema_dictionary.js";
+import type { JsonValue, Presence } from "../types.js";
 import {
 	type AwarenessPresence,
 	PresenceAwarenessBridge,
@@ -121,6 +121,47 @@ describe("PresenceAwarenessBridge local state", () => {
 		// cannot survive the merge.
 		expect(id.anchor.tname).toBeNull();
 		expect(id.anchor.item).toEqual({ client: null, clock: null });
+
+		bridge.destroy();
+		doc.destroy();
+	});
+
+	test("the first-write patch encodes against the presence schema", async () => {
+		const doc = new Y.Doc();
+		doc.getText("body").insert(0, "hello");
+		const { bridge, presence } = makeHarness(doc);
+		bridge.start();
+
+		const at = Y.createRelativePositionFromTypeIndex(doc.getText("body"), 3);
+		bridge.awareness.setLocalStateField("cursor", { anchor: at, head: at });
+
+		const ends = ["anchor", "head"];
+		const schema = new SchemaDictionary();
+		await schema.processSchemaSync({
+			version: "1.0.0",
+			tables: ["users"],
+			fields: [["id"]],
+			fieldFlags: [[3]],
+			presenceUserFields: [
+				"yjsClientId",
+				...ends.flatMap((end) => [
+					`cursor__${end}__type__client`,
+					`cursor__${end}__type__clock`,
+					`cursor__${end}__tname`,
+					`cursor__${end}__item__client`,
+					`cursor__${end}__item__clock`,
+					`cursor__${end}__assoc`,
+				]),
+			],
+		});
+
+		// The bridge keeps `type: null`; the encoder expands it to the
+		// declared leaves instead of rejecting the namespace.
+		expect(() =>
+			schema.encodePresenceUserValue(
+				lastSet(presence) as Record<string, JsonValue>,
+			),
+		).not.toThrow();
 
 		bridge.destroy();
 		doc.destroy();

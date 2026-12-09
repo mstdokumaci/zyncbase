@@ -745,36 +745,48 @@ export class SchemaDictionary {
 	 * then maps field names to their integer indices.
 	 */
 	encodePresenceUserValue(data: Record<string, JsonValue>): SparseFieldArray {
-		const flat = flatten(data);
-		const result: SparseFieldArray = [];
-		for (const [key, value] of Object.entries(flat)) {
-			const index = this.presenceUserFieldToIndex.get(key);
-			if (index === undefined) {
-				throw new SchemaError(
-					`SchemaDictionary: unknown presence user field "${key}"`,
-					"FIELD_NOT_FOUND",
-				);
-			}
-			result.push(index, value);
-		}
-		return result;
+		return this.encodeSparse(data, this.presenceUserFieldToIndex, "user");
 	}
 
 	/**
 	 * Encode a nested presence data object into a flat sparse field array for shared state.
 	 */
 	encodePresenceSharedValue(data: Record<string, JsonValue>): SparseFieldArray {
-		const flat = flatten(data);
+		return this.encodeSparse(data, this.presenceSharedFieldToIndex, "shared");
+	}
+
+	/**
+	 * Maps flattened presence keys to field indices. A `null` at an object
+	 * namespace (for example `cursor__anchor__type`) tombstones every declared
+	 * leaf beneath it, because the namespace itself has no field id; a scalar
+	 * null keeps its own id. Unknown keys still fail.
+	 */
+	private encodeSparse(
+		data: Record<string, JsonValue>,
+		toIndex: Map<string, number>,
+		kind: "user" | "shared",
+	): SparseFieldArray {
 		const result: SparseFieldArray = [];
-		for (const [key, value] of Object.entries(flat)) {
-			const index = this.presenceSharedFieldToIndex.get(key);
-			if (index === undefined) {
-				throw new SchemaError(
-					`SchemaDictionary: unknown presence shared field "${key}"`,
-					"FIELD_NOT_FOUND",
-				);
+		for (const [key, value] of Object.entries(flatten(data))) {
+			const index = toIndex.get(key);
+			if (index !== undefined) {
+				result.push(index, value);
+				continue;
 			}
-			result.push(index, value);
+			if (value === null) {
+				const prefix = `${key}__`;
+				let expanded = false;
+				for (const [path, leaf] of toIndex) {
+					if (!path.startsWith(prefix)) continue;
+					result.push(leaf, null);
+					expanded = true;
+				}
+				if (expanded) continue;
+			}
+			throw new SchemaError(
+				`SchemaDictionary: unknown presence ${kind} field "${key}"`,
+				"FIELD_NOT_FOUND",
+			);
 		}
 		return result;
 	}
