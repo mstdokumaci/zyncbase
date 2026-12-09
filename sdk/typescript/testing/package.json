@@ -39,7 +39,7 @@
 		"@types/bun": "^1.3.11",
 		"@zyncbase/backend": "workspace:*",
 		"@zyncbase/client": "workspace:*",
-		"typescript": "^5.0.0",
+		"typescript": "^5.9.0",
 		"zyncbase": "workspace:*"
 	}
 }

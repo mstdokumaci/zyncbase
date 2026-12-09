@@ -1,20 +1,29 @@
 import { describe, expect, test } from "bun:test";
 
 import * as Y from "yjs";
-
-import type { Presence } from "../types.js";
+import { SchemaDictionary } from "../schema_dictionary.js";
+import type { JsonValue, Presence } from "../types.js";
 import {
 	type AwarenessPresence,
 	PresenceAwarenessBridge,
 } from "./awareness.js";
+import {
+	pickRelativePosition,
+	prosemirrorFromPresence,
+	prosemirrorToPresence,
+} from "./prosemirror.js";
 import { FakePresence } from "./test-helpers.js";
 
 const NAMESPACE = "doc-1";
 
+interface TestClient extends AwarenessPresence {
+	presenceNamespace: string;
+}
+
 interface Harness {
 	bridge: PresenceAwarenessBridge;
 	presence: FakePresence;
-	client: AwarenessPresence;
+	client: TestClient;
 	errors: unknown[];
 }
 
@@ -23,7 +32,7 @@ function makeHarness(
 	options: { namespace?: string } = {},
 ): Harness {
 	const presence = new FakePresence();
-	const client: AwarenessPresence = {
+	const client: TestClient = {
 		presence: presence as unknown as Presence,
 		presenceNamespace: NAMESPACE,
 	};
@@ -82,7 +91,12 @@ describe("PresenceAwarenessBridge local state", () => {
 		const cursor = lastSet(presence).cursor as {
 			anchor: Record<string, unknown>;
 		};
-		expect(cursor.anchor).toEqual(Y.relativePositionToJSON(at));
+		// Null leaves are preserved on the first write so a stale leaf from
+		// another connection of the same user is cleared.
+		expect(cursor.anchor).toEqual({
+			type: null,
+			...Y.relativePositionToJSON(at),
+		});
 		expect(cursor.anchor.tname).toBe("body");
 
 		// A caret on an empty node has a root type ID and nothing else; dropping
@@ -107,6 +121,47 @@ describe("PresenceAwarenessBridge local state", () => {
 		// cannot survive the merge.
 		expect(id.anchor.tname).toBeNull();
 		expect(id.anchor.item).toEqual({ client: null, clock: null });
+
+		bridge.destroy();
+		doc.destroy();
+	});
+
+	test("the first-write patch encodes against the presence schema", async () => {
+		const doc = new Y.Doc();
+		doc.getText("body").insert(0, "hello");
+		const { bridge, presence } = makeHarness(doc);
+		bridge.start();
+
+		const at = Y.createRelativePositionFromTypeIndex(doc.getText("body"), 3);
+		bridge.awareness.setLocalStateField("cursor", { anchor: at, head: at });
+
+		const ends = ["anchor", "head"];
+		const schema = new SchemaDictionary();
+		await schema.processSchemaSync({
+			version: "1.0.0",
+			tables: ["users"],
+			fields: [["id"]],
+			fieldFlags: [[3]],
+			presenceUserFields: [
+				"yjsClientId",
+				...ends.flatMap((end) => [
+					`cursor__${end}__type__client`,
+					`cursor__${end}__type__clock`,
+					`cursor__${end}__tname`,
+					`cursor__${end}__item__client`,
+					`cursor__${end}__item__clock`,
+					`cursor__${end}__assoc`,
+				]),
+			],
+		});
+
+		// The bridge keeps `type: null`; the encoder expands it to the
+		// declared leaves instead of rejecting the namespace.
+		expect(() =>
+			schema.encodePresenceUserValue(
+				lastSet(presence) as Record<string, JsonValue>,
+			),
+		).not.toThrow();
 
 		bridge.destroy();
 		doc.destroy();
@@ -330,11 +385,23 @@ describe("PresenceAwarenessBridge remote state", () => {
 });
 
 describe("PresenceAwarenessBridge guards", () => {
-	test("rejects a namespace that does not match the client", () => {
+	test("pauses while the client namespace differs and resumes when it matches", () => {
 		const doc = new Y.Doc();
-		expect(() => makeHarness(doc, { namespace: "other" })).toThrow(
-			/does not match/,
-		);
+		const { bridge, presence, client, errors } = makeHarness(doc, {
+			namespace: "other",
+		});
+		bridge.start();
+		expect(presence.setCalls).toHaveLength(0);
+		expect(errors).toHaveLength(1);
+
+		client.presenceNamespace = "other";
+		bridge.awareness.setLocalStateField("cursor", { x: 1 });
+		expect(lastSet(presence)).toEqual({
+			cursor: { x: 1 },
+			yjsClientId: doc.clientID,
+		});
+
+		bridge.destroy();
 		doc.destroy();
 	});
 
@@ -374,5 +441,221 @@ describe("PresenceAwarenessBridge guards", () => {
 		second.destroy();
 		firstDoc.destroy();
 		secondDoc.destroy();
+	});
+});
+
+describe("PresenceAwarenessBridge prosemirror preset", () => {
+	const anchor = {
+		type: { client: 4, clock: 9 },
+		tname: "default",
+		item: { client: 7, clock: 3 },
+		assoc: 0,
+	};
+	// The form y-tiptap produces for a caret on an empty non-text node: a root
+	// type ID and nothing else. Dropping it used to crash every peer.
+	const emptyNode = { type: { client: 4, clock: 9 }, assoc: 0 };
+
+	function makePresetHarness(doc: Y.Doc): {
+		bridge: PresenceAwarenessBridge;
+		presence: FakePresence;
+		errors: unknown[];
+	} {
+		const presence = new FakePresence();
+		const errors: unknown[] = [];
+		const bridge = new PresenceAwarenessBridge({
+			doc,
+			client: {
+				presence: presence as unknown as Presence,
+				presenceNamespace: NAMESPACE,
+			},
+			namespace: NAMESPACE,
+			preset: "prosemirror",
+			onError: (error) => errors.push(error),
+		});
+		return { bridge, presence, errors };
+	}
+
+	test("preserves preset null leaves on the first write", () => {
+		const doc = new Y.Doc();
+		const { bridge, presence } = makePresetHarness(doc);
+		bridge.start();
+
+		// Another tab of the same user may already own these leaves; the first
+		// write must clear them instead of relying on a previous shape.
+		bridge.awareness.setLocalStateField("cursor", {
+			anchor,
+			head: emptyNode,
+		});
+		expect(lastSet(presence)).toEqual({
+			cursor: {
+				anchor: {
+					type: { client: 4, clock: 9 },
+					tname: "default",
+					item: { client: 7, clock: 3 },
+					assoc: 0,
+				},
+				head: {
+					type: { client: 4, clock: 9 },
+					tname: null,
+					item: { client: null, clock: null },
+					assoc: 0,
+				},
+			},
+			yjsClientId: doc.clientID,
+		});
+
+		bridge.destroy();
+		doc.destroy();
+	});
+
+	test("nulls the leaves the previous cursor owned", () => {
+		const doc = new Y.Doc();
+		const { bridge, presence } = makePresetHarness(doc);
+		bridge.start();
+
+		bridge.awareness.setLocalStateField("cursor", { anchor, head: anchor });
+		bridge.awareness.setLocalStateField("cursor", {
+			anchor,
+			head: emptyNode,
+		});
+		expect(lastSet(presence)).toEqual({
+			cursor: {
+				anchor: {
+					type: { client: 4, clock: 9 },
+					tname: "default",
+					item: { client: 7, clock: 3 },
+					assoc: 0,
+				},
+				head: {
+					type: { client: 4, clock: 9 },
+					tname: null,
+					item: { client: null, clock: null },
+					assoc: 0,
+				},
+			},
+			yjsClientId: doc.clientID,
+		});
+
+		bridge.destroy();
+		doc.destroy();
+	});
+
+	test("keeps other fields while dropping an unusable cursor", () => {
+		expect(
+			prosemirrorToPresence({
+				cursor: { anchor: { assoc: 0 } },
+				user: { name: "a" },
+			}),
+		).toEqual({ user: { name: "a" } });
+		expect(prosemirrorToPresence({ cursor: { anchor: { assoc: 0 } } })).toBe(
+			null,
+		);
+	});
+
+	test("restores a remote cursor and strips null user leaves", () => {
+		expect(
+			prosemirrorFromPresence({
+				cursor: {
+					anchor: {
+						type: { client: 4, clock: 9 },
+						tname: "default",
+						item: { client: 7, clock: 3 },
+						assoc: 0,
+					},
+					head: {
+						type: { client: 4, clock: 9 },
+						tname: null,
+						item: { client: null, clock: null },
+						assoc: 0,
+					},
+				},
+				user: { name: "a", email: null },
+			}),
+		).toEqual({
+			cursor: {
+				anchor: {
+					type: { client: 4, clock: 9 },
+					tname: "default",
+					item: { client: 7, clock: 3 },
+					assoc: 0,
+				},
+				head: { type: { client: 4, clock: 9 }, assoc: 0 },
+			},
+			user: { name: "a" },
+		});
+	});
+
+	test("applies a remote presence cursor to awareness", async () => {
+		const doc = new Y.Doc();
+		const { bridge, presence } = makePresetHarness(doc);
+		bridge.start();
+
+		presence.emit([
+			{
+				userId: "u1",
+				data: { yjsClientId: 99, cursor: { anchor, head: emptyNode } },
+				joinedAt: 1,
+			},
+		]);
+		expect(bridge.awareness.getStates().get(99)).toEqual({
+			cursor: {
+				anchor: {
+					type: { client: 4, clock: 9 },
+					tname: "default",
+					item: { client: 7, clock: 3 },
+					assoc: 0,
+				},
+				head: { type: { client: 4, clock: 9 }, assoc: 0 },
+			},
+		});
+
+		bridge.destroy();
+		await flush();
+		doc.destroy();
+	});
+
+	test("caps the remote type name", () => {
+		expect(pickRelativePosition({ tname: "x".repeat(128) })).toMatchObject({
+			tname: "x".repeat(128),
+		});
+		expect(pickRelativePosition({ tname: "x".repeat(129) })).toBeNull();
+	});
+
+	test("rejects preset combined with custom transforms", () => {
+		const doc = new Y.Doc();
+		expect(
+			() =>
+				new PresenceAwarenessBridge({
+					doc,
+					client: {
+						presence: new FakePresence() as unknown as Presence,
+						presenceNamespace: NAMESPACE,
+					},
+					namespace: NAMESPACE,
+					preset: "prosemirror",
+					toPresence: (state) => state,
+					onError: () => {},
+				}),
+		).toThrow(/cannot be combined/);
+		doc.destroy();
+	});
+
+	test("rejects an unknown preset", () => {
+		const doc = new Y.Doc();
+		expect(
+			() =>
+				new PresenceAwarenessBridge({
+					doc,
+					client: {
+						presence: new FakePresence() as unknown as Presence,
+						presenceNamespace: NAMESPACE,
+					},
+					namespace: NAMESPACE,
+					// A JS caller can pass anything.
+					preset: "tiptap" as unknown as "prosemirror",
+					onError: () => {},
+				}),
+		).toThrow(/Unknown awareness.preset/);
+		doc.destroy();
 	});
 });

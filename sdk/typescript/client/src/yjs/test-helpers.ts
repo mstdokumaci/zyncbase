@@ -589,11 +589,17 @@ export class FakeClient {
 	presenceNamespace = "public";
 	status: ConnectionStatus = "connected";
 	connectCalls = 0;
+	setPresenceNamespaceCalls = 0;
 
 	private readonly listeners = new Map<string, Set<Listener>>();
 
 	async setStoreNamespace(namespace: string): Promise<void> {
 		this.store.setNamespace(namespace);
+	}
+
+	async setPresenceNamespace(namespace: string): Promise<void> {
+		this.presenceNamespace = namespace;
+		this.setPresenceNamespaceCalls += 1;
 	}
 
 	async connect(): Promise<void> {

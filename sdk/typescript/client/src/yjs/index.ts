@@ -1,4 +1,19 @@
-export type { ZyncBaseYjsAwarenessOptions } from "./awareness.js";
+export type {
+	YjsAwarenessPreset,
+	ZyncBaseYjsAwarenessOptions,
+} from "./awareness.js";
+export type {
+	AwarenessCursor,
+	PresenceCursor,
+	PresencePosition,
+	RelativeId,
+	RelativePositionJson,
+} from "./prosemirror.js";
+export {
+	cursorFromPresence,
+	cursorToPresence,
+	pickRelativePosition,
+} from "./prosemirror.js";
 export type {
 	YjsProviderStatus,
 	ZyncBaseYjsProviderEvents,

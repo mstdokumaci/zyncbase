@@ -1,6 +1,7 @@
 import { ErrorCodes, toZyncError, ZyncBaseError } from "./errors.js";
 import type { SchemaDictionary } from "./schema_dictionary.js";
 import type {
+	JsonValue,
 	LifecycleEvent,
 	OkResponse,
 	Presence,
@@ -98,6 +99,11 @@ export class PresenceImpl implements Presence {
 	private pendingSetTargetNs: string | null = null;
 
 	set(data: Record<string, unknown>): Promise<void> {
+		// Normalize namespace nulls before coalescing: merging `{ cursor: null }`
+		// with `{ cursor: { x: 3 } }` would otherwise drop the pending clear.
+		const normalized = this.conn.schemaDictionary.expandPresenceUserValue(
+			data as Record<string, JsonValue>,
+		);
 		const currentNs = this.conn.getPresenceNamespace?.() ?? null;
 		if (
 			this.pendingSetTargetNs !== null &&
@@ -137,11 +143,14 @@ export class PresenceImpl implements Presence {
 			this.pendingSetData = null;
 			this.lastSetTime = now;
 			this.sendSet(
-				pending ? mergePresenceData(pending, data) : data,
+				pending ? mergePresenceData(pending, normalized) : normalized,
 				this.pendingSetWaiters.splice(0),
 			);
 		} else {
-			this.pendingSetData = mergePresenceData(this.pendingSetData ?? {}, data);
+			this.pendingSetData = mergePresenceData(
+				this.pendingSetData ?? {},
+				normalized,
+			);
 			if (this.throttleTimer === null) {
 				this.throttleTimer = setTimeout(() => {
 					this.throttleTimer = null;
