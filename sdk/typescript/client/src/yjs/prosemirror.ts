@@ -56,8 +56,16 @@ function readId(value: unknown): RelativeId | null {
 	return null;
 }
 
+const MAX_TNAME_LENGTH = 128;
+
+// shortcut: a peer-supplied tname can still create a named type in every
+// receiver's doc; validate against doc.share when presence writers are untrusted.
 function readTname(value: unknown): string | null {
-	return typeof value === "string" && value.length > 0 ? value : null;
+	return typeof value === "string" &&
+		value.length > 0 &&
+		value.length <= MAX_TNAME_LENGTH
+		? value
+		: null;
 }
 
 /** Whitelists one awareness position into a presence position. */

@@ -1020,6 +1020,12 @@ describe("ZyncBaseYjsProvider awareness", () => {
 		const client = new FakeClient();
 		seedHeader(client);
 		const doc = new Y.Doc();
+		let publishesAtSwitch = -1;
+		client.setPresenceNamespace = async (namespace: string) => {
+			publishesAtSwitch = client.presence.setCalls.length;
+			client.presenceNamespace = namespace;
+			client.setPresenceNamespaceCalls += 1;
+		};
 		const provider = new ZyncBaseYjsProvider(asClient(client), DOC_ID, doc, {
 			connect: false,
 			awareness: { namespace: "doc-1" },
@@ -1028,12 +1034,52 @@ describe("ZyncBaseYjsProvider awareness", () => {
 		await provider.connect();
 		expect(client.setPresenceNamespaceCalls).toBe(1);
 		expect(client.presenceNamespace).toBe("doc-1");
+		// Nothing published before the switch: start() runs after it.
+		expect(publishesAtSwitch).toBe(0);
 		expect(client.presence.setCalls.at(-1)).toMatchObject({
 			yjsClientId: doc.clientID,
 		});
 
 		provider.destroy();
 		doc.destroy();
+	});
+
+	test("fails a second awareness provider before switching the namespace", async () => {
+		const client = new FakeClient();
+		seedHeader(client, {}, DOC_ID);
+		seedHeader(client, {}, "doc-2");
+		const firstDoc = new Y.Doc();
+		const secondDoc = new Y.Doc();
+		const first = new ZyncBaseYjsProvider(asClient(client), DOC_ID, firstDoc, {
+			connect: false,
+			awareness: { namespace: DOC_ID },
+		});
+		const second = new ZyncBaseYjsProvider(
+			asClient(client),
+			"doc-2",
+			secondDoc,
+			{
+				connect: false,
+				awareness: { namespace: "doc-2" },
+			},
+		);
+
+		await first.connect();
+		expect(client.presenceNamespace).toBe(DOC_ID);
+
+		await expect(second.connect()).rejects.toThrow(/Another awareness-enabled/);
+		// The rejected provider must not steal the live provider's namespace.
+		expect(client.presenceNamespace).toBe(DOC_ID);
+		expect(second.status).toBe("disconnected");
+
+		const publishes = client.presence.setCalls.length;
+		first.awareness?.setLocalStateField("cursor", { x: 1 });
+		expect(client.presence.setCalls.length).toBeGreaterThan(publishes);
+
+		first.destroy();
+		second.destroy();
+		firstDoc.destroy();
+		secondDoc.destroy();
 	});
 
 	test("surfaces a namespace switch rejection and disconnects", async () => {

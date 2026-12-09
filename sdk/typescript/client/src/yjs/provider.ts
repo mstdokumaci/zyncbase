@@ -497,6 +497,13 @@ export class ZyncBaseYjsProvider<
 			}
 			if (generation !== this.generation) throw abortedError();
 			if (this.awarenessBridge !== null) {
+				// Claim before switching: a second awareness provider must fail
+				// here instead of hijacking the shared namespace from a live one.
+				if (!this.awarenessBridge.claim()) {
+					throw new Error(
+						"Another awareness-enabled Yjs provider is active on this client",
+					);
+				}
 				// Presence is scoped per connection; the bridge publishes only into
 				// its own document namespace.
 				await this.client.setPresenceNamespace(this.awarenessBridge.namespace);

@@ -160,9 +160,11 @@ provider.awareness?.setLocalStateField("cursor", { anchor: at, head: at });
 `error`, and reports `disconnected`. Presence scope is per connection, so one
 client bridges one document; another document needs another client (with another
 presence namespace). A namespace changed outside the provider pauses the bridge
-once and reports it; the next `connect()` switches it back. The provider creates
-the `Awareness` instance unless `instance` is supplied, and destroys only the
-instance it owns.
+once and reports it; `disconnect()` followed by `connect()` restores it. After
+`disconnect()` or `destroy()` the client stays in the document namespace, so
+switch it before another presence consumer reuses the client. The provider
+creates the `Awareness` instance unless `instance` is supplied, and destroys
+only the instance it owns.
 
 **Field mapping.** The provider writes `yjsClientId` (the awareness client id)
 and, by default, copies every other local state key into `presence.user`. The

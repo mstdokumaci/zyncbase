@@ -8,6 +8,7 @@ import {
 	PresenceAwarenessBridge,
 } from "./awareness.js";
 import {
+	pickRelativePosition,
 	prosemirrorFromPresence,
 	prosemirrorToPresence,
 } from "./prosemirror.js";
@@ -532,6 +533,13 @@ describe("PresenceAwarenessBridge prosemirror preset", () => {
 		bridge.destroy();
 		await flush();
 		doc.destroy();
+	});
+
+	test("caps the remote type name", () => {
+		expect(pickRelativePosition({ tname: "x".repeat(128) })).toMatchObject({
+			tname: "x".repeat(128),
+		});
+		expect(pickRelativePosition({ tname: "x".repeat(129) })).toBeNull();
 	});
 
 	test("rejects preset combined with custom transforms", () => {

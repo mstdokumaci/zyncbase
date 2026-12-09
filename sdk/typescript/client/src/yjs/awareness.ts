@@ -139,11 +139,18 @@ export class PresenceAwarenessBridge<P = never> {
 		) => Promise<void>;
 	}
 
+	/** Reserves the shared client for this bridge; false when another bridge owns it. */
+	claim(): boolean {
+		const claimed = claimedClients.get(this.client);
+		if (claimed !== undefined && claimed !== this) return false;
+		claimedClients.set(this.client, this);
+		return true;
+	}
+
 	/** Starts syncing local updates and remote presence snapshots. */
 	start(): void {
 		if (this.started) return;
-		const claimed = claimedClients.get(this.client);
-		if (claimed !== undefined && claimed !== this) {
+		if (!this.claim()) {
 			this.onError(
 				new Error(
 					"Another awareness-enabled Yjs provider is active on this client",
@@ -151,7 +158,6 @@ export class PresenceAwarenessBridge<P = never> {
 			);
 			return;
 		}
-		claimedClients.set(this.client, this);
 		this.started = true;
 		this.awareness.on("update", this.handleLocalUpdate);
 		this.awareness.on("destroy", this.handleAwarenessDestroy);
@@ -161,7 +167,10 @@ export class PresenceAwarenessBridge<P = never> {
 
 	/** Stops syncing, clears this bridge's presence fields and remote states. */
 	stop(): void {
-		if (!this.started) return;
+		if (!this.started) {
+			this.release();
+			return;
+		}
 		this.started = false;
 		this.subscribeGeneration += 1;
 		this.awareness.off("update", this.handleLocalUpdate);
@@ -174,9 +183,7 @@ export class PresenceAwarenessBridge<P = never> {
 		const unsubscribe = this.unsubscribe;
 		this.unsubscribe = null;
 		if (unsubscribe !== null) void unsubscribe().catch(() => {});
-		if (claimedClients.get(this.client) === this) {
-			claimedClients.delete(this.client);
-		}
+		this.release();
 	}
 
 	/** Discards remote states after a transport loss without writing presence. */
@@ -376,16 +383,24 @@ export class PresenceAwarenessBridge<P = never> {
 		}
 	}
 
+	private release(): void {
+		if (claimedClients.get(this.client) === this) {
+			claimedClients.delete(this.client);
+		}
+	}
+
 	private namespaceMatches(): boolean {
 		if (this.client.presenceNamespace === this.namespace) {
 			this.namespaceMismatchReported = false;
 			return true;
 		}
-		if (!this.namespaceMismatchReported) {
+		// Teardown (`stop()`) also checks while `started` is false: the mismatch
+		// only suppresses clearing there, it is not a new failure to report.
+		if (this.started && !this.namespaceMismatchReported) {
 			this.namespaceMismatchReported = true;
 			this.onError(
 				new Error(
-					`Presence namespace changed from "${this.namespace}" to "${this.client.presenceNamespace}"; awareness sync is paused`,
+					`Presence namespace changed from "${this.namespace}" to "${this.client.presenceNamespace}"; awareness sync is paused. Disconnect and reconnect the provider to restore it.`,
 				),
 			);
 		}

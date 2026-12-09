@@ -326,6 +326,9 @@ provider.awareness?.setLocalStateField("cursor", { anchor: at, head: at });
   (last writer wins).
 - Presence scope is per connection: one awareness-enabled document per client.
   Use another client for another document.
+- The provider switches the client's presence namespace on `connect()` and
+  leaves it there after `disconnect()` / `destroy()`. Switch it yourself before
+  another presence consumer (room presence, typing state) reuses the client.
 - Awareness state must be JSON-representable and map to declared presence
   fields. For cursors, store the plain object from
   `Y.createRelativePositionFromTypeIndex`, not the `Uint8Array` from
