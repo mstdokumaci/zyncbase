@@ -194,7 +194,7 @@ export class ZyncBaseYjsProvider<
 
 	private connectPromise: Promise<void> | null = null;
 	private clientListenersAttached = false;
-	private active = false;
+	private running = false;
 	private connecting = false;
 	private destroyed = false;
 	private autoConnectCancelled = false;
@@ -274,7 +274,7 @@ export class ZyncBaseYjsProvider<
 
 		if (options.connect !== false) {
 			queueMicrotask(() => {
-				if (this.autoConnectCancelled || this.destroyed || this.active) {
+				if (this.autoConnectCancelled || this.destroyed || this.running) {
 					return;
 				}
 				void this.connect().catch(() => {});
@@ -289,7 +289,15 @@ export class ZyncBaseYjsProvider<
 	}
 
 	get connected(): boolean {
-		return this.active && this.client.status === "connected";
+		return this.running && this.client.status === "connected";
+	}
+
+	/**
+	 * True while the provider is running: connected, reconnecting, or retrying.
+	 * False after `disconnect()`/`destroy()` or a load failure that cannot retry.
+	 */
+	get active(): boolean {
+		return this.running;
 	}
 
 	get status(): YjsProviderStatus {
@@ -326,10 +334,10 @@ export class ZyncBaseYjsProvider<
 			return Promise.reject(new Error("Yjs provider has been destroyed"));
 		}
 		if (this.connectPromise !== null) return this.connectPromise;
-		if (this.active && this.syncedValue) return Promise.resolve();
+		if (this.running && this.syncedValue) return Promise.resolve();
 
 		const generation = ++this.generation;
-		this.active = true;
+		this.running = true;
 		this.connecting = true;
 		this.attachClientListeners();
 		this.setStatus("connecting");
@@ -349,7 +357,7 @@ export class ZyncBaseYjsProvider<
 	disconnect(): void {
 		if (this.destroyed) return;
 		this.autoConnectCancelled = true;
-		this.active = false;
+		this.running = false;
 		this.connecting = false;
 		this.generation += 1;
 		this.connectPromise = null;
@@ -401,7 +409,7 @@ export class ZyncBaseYjsProvider<
 		) {
 			return;
 		}
-		if (!this.active || this.client.status !== "connected") {
+		if (!this.running || this.client.status !== "connected") {
 			throw notConnectedError();
 		}
 		if (this.flushTimer !== null) {
@@ -452,7 +460,7 @@ export class ZyncBaseYjsProvider<
 	}
 
 	private handleClientStatus = (status: ConnectionStatus): void => {
-		if (!this.active || this.destroyed) return;
+		if (!this.running || this.destroyed) return;
 		if (status === "disconnected") {
 			this.awarenessBridge?.pause();
 			this.setSynced(false);
@@ -468,7 +476,7 @@ export class ZyncBaseYjsProvider<
 	};
 
 	private handleClientSynced = (): void => {
-		if (!this.active || this.connecting || this.destroyed) return;
+		if (!this.running || this.connecting || this.destroyed) return;
 		this.awarenessBridge?.resume();
 		if (this.syncRetryTimer !== null) {
 			clearTimeout(this.syncRetryTimer);
@@ -478,7 +486,7 @@ export class ZyncBaseYjsProvider<
 	};
 
 	private handleClientDisconnected = (detail: DisconnectDetail): void => {
-		if (!this.active || this.destroyed) return;
+		if (!this.running || this.destroyed) return;
 		this.awarenessBridge?.pause();
 		this.setSynced(false);
 		this.setStatus("disconnected");
@@ -544,7 +552,7 @@ export class ZyncBaseYjsProvider<
 			this.syncRetryAttempt = 0;
 			this.retryAttempt = 0;
 			this.setSynced(true);
-			if (generation !== this.generation || !this.active || this.destroyed) {
+			if (generation !== this.generation || !this.running || this.destroyed) {
 				return;
 			}
 			this.setStatus("connected");
@@ -552,7 +560,7 @@ export class ZyncBaseYjsProvider<
 		} catch (error) {
 			if (generation === this.generation) {
 				this.connecting = false;
-				this.active = false;
+				this.running = false;
 				this.setSynced(false);
 				this.setStatus("disconnected");
 				this.detachClientListeners();
@@ -568,22 +576,22 @@ export class ZyncBaseYjsProvider<
 		const generation = this.generation;
 		void this.syncStore(generation)
 			.then(() => {
-				if (generation !== this.generation || !this.active) return;
+				if (generation !== this.generation || !this.running) return;
 				this.syncRetryAttempt = 0;
 				this.retryAttempt = 0;
 				this.setSynced(true);
-				if (generation !== this.generation || !this.active || this.destroyed) {
+				if (generation !== this.generation || !this.running || this.destroyed) {
 					return;
 				}
 				this.setStatus("connected");
 				void this.drain().catch((error: unknown) => this.emitError(error));
 			})
 			.catch((error: unknown) => {
-				if (generation !== this.generation || !this.active) return;
+				if (generation !== this.generation || !this.running) return;
 				this.setSynced(false);
 				this.emitError(error);
 				if (error instanceof YjsDocumentNotFoundError) {
-					this.active = false;
+					this.running = false;
 					this.setStatus("disconnected");
 					this.detachClientListeners();
 					this.awarenessBridge?.stop();
@@ -604,7 +612,7 @@ export class ZyncBaseYjsProvider<
 			if (this.syncPromise === promise) this.syncPromise = null;
 			if (this.syncQueued) {
 				this.syncQueued = false;
-				if (this.active && !this.destroyed) this.resync();
+				if (this.running && !this.destroyed) this.resync();
 			}
 		});
 		this.syncPromise = promise;
@@ -773,7 +781,7 @@ export class ZyncBaseYjsProvider<
 	}
 
 	private handleSubscriptionRows = (rows: JsonValue[]): void => {
-		if (!this.active || this.destroyed) return;
+		if (!this.running || this.destroyed) return;
 		for (const row of rows) this.ingestUpdateRow(row);
 	};
 
@@ -826,7 +834,7 @@ export class ZyncBaseYjsProvider<
 	private handleDocUpdate = (update: Uint8Array, origin: unknown): void => {
 		if (origin instanceof ZyncBaseYjsProvider) return;
 		this.pending.push(update.slice());
-		if (this.active) this.scheduleFlush(this.writeDebounceMs);
+		if (this.running) this.scheduleFlush(this.writeDebounceMs);
 	};
 
 	private handleDocDestroy = (): void => {
@@ -834,7 +842,7 @@ export class ZyncBaseYjsProvider<
 	};
 
 	private scheduleFlush(delay: number): void {
-		if (this.flushTimer !== null || !this.active || this.destroyed) return;
+		if (this.flushTimer !== null || !this.running || this.destroyed) return;
 		this.flushTimer = setTimeout(() => {
 			this.flushTimer = null;
 			void this.drain().catch(() => {});
@@ -842,7 +850,7 @@ export class ZyncBaseYjsProvider<
 	}
 
 	private scheduleRetry(): void {
-		if (this.retryTimer !== null || !this.active || this.destroyed) return;
+		if (this.retryTimer !== null || !this.running || this.destroyed) return;
 		const delay = Math.min(
 			this.maxRetryDelayMs,
 			this.retryDelayMs * 2 ** this.retryAttempt,
@@ -857,7 +865,7 @@ export class ZyncBaseYjsProvider<
 	private scheduleSyncRetry(): void {
 		if (
 			this.syncRetryTimer !== null ||
-			!this.active ||
+			!this.running ||
 			this.destroyed ||
 			this.connecting
 		) {
@@ -870,7 +878,7 @@ export class ZyncBaseYjsProvider<
 		this.syncRetryAttempt += 1;
 		this.syncRetryTimer = setTimeout(() => {
 			this.syncRetryTimer = null;
-			if (this.active && !this.destroyed) this.resync();
+			if (this.running && !this.destroyed) this.resync();
 		}, delay);
 	}
 
@@ -895,7 +903,7 @@ export class ZyncBaseYjsProvider<
 		promise = this.runDrain().finally(() => {
 			if (this.draining === promise) this.draining = null;
 			if (
-				this.active &&
+				this.running &&
 				!this.destroyed &&
 				this.client.status === "connected" &&
 				!this.writeBlocked &&
@@ -911,7 +919,7 @@ export class ZyncBaseYjsProvider<
 
 	private async runDrain(): Promise<void> {
 		if (this.writeBlocked) return;
-		if (!this.active || this.destroyed) {
+		if (!this.running || this.destroyed) {
 			if (this.plan !== null || this.pending.length > 0) {
 				throw notConnectedError();
 			}
@@ -929,7 +937,7 @@ export class ZyncBaseYjsProvider<
 		}
 
 		while (this.plan !== null || this.pending.length > 0) {
-			if (!this.active || this.destroyed) {
+			if (!this.running || this.destroyed) {
 				throw notConnectedError();
 			}
 			if (this.client.status !== "connected") {

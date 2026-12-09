@@ -252,12 +252,10 @@ export function useYjsDocument<
 		void provider.connect().catch(() => {});
 	}, [enabled, provider]);
 
-	// A disconnected provider cannot retry on its own, so keep its dead doc
-	// hidden. Recoverable sync errors leave the status connected and the doc usable.
-	const failed =
-		provider !== null &&
-		state.error !== null &&
-		provider.status === "disconnected";
+	// A provider that stopped is terminal: `disconnect()`, `destroy()`, or a
+	// load failure that cannot retry. A dropped connection stays active and
+	// resyncs on client reconnect, so buffered edits keep the doc visible.
+	const failed = provider !== null && state.error !== null && !provider.active;
 	const visible = enabled && !failed;
 
 	return {

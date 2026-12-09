@@ -311,6 +311,47 @@ function validateActions(
 	return null;
 }
 
+function constraintApplicabilityError(
+	context: string,
+	fieldName: string,
+	field: SchemaField,
+): string | null {
+	const used: string[] = field.enum === undefined ? [] : ["enum"];
+	for (const key of CONSTRAINT_KEYS) {
+		if (field[key] !== undefined) used.push(key);
+	}
+	if (used.length === 0) return null;
+
+	let incompatible: string[];
+	switch (field.type) {
+		case "string":
+			incompatible = used.filter(
+				(key) => key === "minimum" || key === "maximum",
+			);
+			break;
+		case "integer":
+		case "number":
+			incompatible = used.filter(
+				(key) =>
+					key === "pattern" ||
+					key === "format" ||
+					key === "minLength" ||
+					key === "maxLength",
+			);
+			break;
+		case "bytes":
+			incompatible = used.filter(
+				(key) => key !== "minLength" && key !== "maxLength",
+			);
+			break;
+		default:
+			incompatible = used;
+	}
+	if (incompatible.length === 0) return null;
+	return `Field "${context}.${fieldName}" cannot use "${incompatible[0]}" on type "${field.type}".`;
+}
+
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: mirrors the schema grammar constraint rules.
 function validateConstraints(
 	context: string,
 	fieldName: string,
@@ -330,6 +371,43 @@ function validateConstraints(
 		if (value !== undefined && typeof value !== "string") {
 			return `Field "${context}.${fieldName}" has a non-string "${key}".`;
 		}
+	}
+
+	const applicabilityError = constraintApplicabilityError(
+		context,
+		fieldName,
+		field,
+	);
+	if (applicabilityError) return applicabilityError;
+
+	// shortcut: pattern and format are not compiled here because the server's
+	// regex engine is not JS RegExp. The server remains authoritative for both.
+	for (const key of ["minLength", "maxLength"] as const) {
+		const value = field[key];
+		if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
+			return `Field "${context}.${fieldName}" has a negative or non-integer "${key}".`;
+		}
+	}
+	if (
+		field.minLength !== undefined &&
+		field.maxLength !== undefined &&
+		field.minLength > field.maxLength
+	) {
+		return `Field "${context}.${fieldName}" has "minLength" greater than "maxLength".`;
+	}
+	if (
+		field.type === "integer" &&
+		((field.minimum !== undefined && !Number.isInteger(field.minimum)) ||
+			(field.maximum !== undefined && !Number.isInteger(field.maximum)))
+	) {
+		return `Field "${context}.${fieldName}" has a non-integer bound on type "integer".`;
+	}
+	if (
+		field.minimum !== undefined &&
+		field.maximum !== undefined &&
+		field.minimum > field.maximum
+	) {
+		return `Field "${context}.${fieldName}" has "minimum" greater than "maximum".`;
 	}
 	return null;
 }

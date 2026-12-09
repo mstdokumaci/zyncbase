@@ -192,6 +192,42 @@ describe("useYjsDocument", () => {
 		expect(result.current.provider).toBeNull();
 	});
 
+	test("keeps the document when a retryable error lands while disconnected", async () => {
+		const client = seededClient();
+		const { result } = renderHook(() =>
+			useYjsDocument(DOC_ID, { client: asClient(client) }),
+		);
+
+		await waitForResult(() => result.current.isSynced);
+		const doc = result.current.doc;
+
+		// Hold a write in flight, drop the client, then fail that write. The
+		// provider retries it, so the local doc must stay usable.
+		client.store.pauseNextSet = true;
+		client.store.failPausedSet = "CONNECTION_FAILED";
+		doc?.getText("offline").insert(0, "buffered");
+		await waitForResult(() => client.store.pausedSetCount === 1);
+
+		await act(async () => {
+			client.disconnect();
+		});
+		await waitForResult(() => result.current.status === "disconnected");
+		await act(async () => {
+			client.store.releaseSets();
+		});
+
+		await waitForResult(() => result.current.error !== null);
+		expect(result.current.doc).toBe(doc);
+
+		await act(async () => {
+			await client.connect();
+		});
+		await waitForResult(
+			() => result.current.isSynced && result.current.error === null,
+		);
+		expect(result.current.doc).toBe(doc);
+	});
+
 	test("unmount destroys the document", async () => {
 		const client = seededClient();
 		const { result, unmount } = renderHook(() =>

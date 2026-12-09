@@ -106,6 +106,8 @@ Yjs updates are idempotent.
 On client reconnect, the SDK replays subscriptions with a fresh snapshot.
 The provider then reruns the sync loop and re-reads the document snapshot,
 because updates written while offline may already have been compacted away.
+`active` is true for that whole span (including retries) and becomes false only
+after `disconnect()`, `destroy()`, or a load failure that cannot retry.
 
 ## Local writes
 

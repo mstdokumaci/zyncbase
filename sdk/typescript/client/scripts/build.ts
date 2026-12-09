@@ -82,6 +82,21 @@ if (!yjsReact.success) {
 	process.exit(1);
 }
 
+// The plugin above matches exact relative paths; a renamed import would
+// silently bundle the shared entries and split the React context or provider
+// class. Pin the invariant by checking the emitted imports.
+const yjsReactEntry = yjsReact.outputs.find((output) =>
+	output.path.endsWith("yjs/react/index.js"),
+);
+const yjsReactSource = (await yjsReactEntry?.text()) ?? "";
+for (const specifier of ["@zyncbase/client/react", "@zyncbase/client/yjs"]) {
+	// Match the import form: the shared-entry specifier also appears in error text.
+	if (!yjsReactSource.includes(`from "${specifier}"`)) {
+		console.error(`yjs/react bundle did not externalize ${specifier}`);
+		process.exit(1);
+	}
+}
+
 const cli = await Bun.build({
 	entrypoints: ["cli/generate.ts"],
 	outdir: "dist/cli",

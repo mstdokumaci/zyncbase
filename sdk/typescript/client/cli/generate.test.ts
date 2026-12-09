@@ -548,6 +548,39 @@ describe("validateSchema", () => {
 		expect(validateSchema(badPattern)).toContain('has a non-string "pattern"');
 	});
 
+	test("rejects inverted and type-incompatible constraints", () => {
+		const withField = (field: Record<string, unknown>): SchemaFile =>
+			({
+				version: "1.0.0",
+				store: { a: { fields: { f: field } } },
+			}) as unknown as SchemaFile;
+
+		expect(
+			validateSchema(withField({ type: "string", minLength: 3, maxLength: 1 })),
+		).toContain('"minLength" greater than "maxLength"');
+		expect(
+			validateSchema(withField({ type: "integer", minimum: 5, maximum: 1 })),
+		).toContain('"minimum" greater than "maximum"');
+		expect(
+			validateSchema(withField({ type: "string", minLength: -1 })),
+		).toContain('negative or non-integer "minLength"');
+		expect(
+			validateSchema(withField({ type: "string", maxLength: 1.5 })),
+		).toContain('negative or non-integer "maxLength"');
+		expect(
+			validateSchema(withField({ type: "integer", minimum: 0.5 })),
+		).toContain('non-integer bound on type "integer"');
+		expect(validateSchema(withField({ type: "string", minimum: 0 }))).toContain(
+			'cannot use "minimum" on type "string"',
+		);
+		expect(
+			validateSchema(withField({ type: "integer", pattern: "^a$" })),
+		).toContain('cannot use "pattern" on type "integer"');
+		expect(
+			validateSchema(withField({ type: "boolean", enum: [true] })),
+		).toContain('cannot use "enum" on type "boolean"');
+	});
+
 	test("rejects a missing version", () => {
 		const schema = { store: {} } as SchemaFile;
 		expect(validateSchema(schema)).toContain('non-empty "version"');
