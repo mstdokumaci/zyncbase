@@ -4,68 +4,83 @@ export const YJS_DOCUMENTS_COLLECTION = "yjs_documents";
 export const YJS_SNAPSHOTS_COLLECTION = "yjs_snapshots";
 export const YJS_UPDATES_COLLECTION = "yjs_updates";
 
+/** Collection names for the Yjs store schema; each defaults to the SDK's. */
+export interface YjsStoreCollections {
+	/** Default: `yjs_documents`. */
+	documents?: string;
+	/** Default: `yjs_snapshots`. */
+	snapshots?: string;
+	/** Default: `yjs_updates`. */
+	updates?: string;
+}
+
 /**
  * Store definitions for a first-class Yjs document:
- * - `yjs_documents`: one header row per document; app metadata lives here.
- * - `yjs_snapshots`: chunked compacted state, owned by the compactor.
- * - `yjs_updates`: chunked append-only updates, written by providers.
+ * - `documents`: one header row per document; app metadata lives here.
+ * - `snapshots`: chunked compacted state, owned by the compactor.
+ * - `updates`: chunked append-only updates, written by providers.
  *
- * Merge into the `store` object of a ZyncBase schema. If collections are
- * renamed, update the keys and the provider's `collections` option together.
+ * Merge into the `store` object of a ZyncBase schema. Pass the same names to
+ * the provider's and compactor's `collections` option.
  */
-export const yjsStoreSchema = {
-	yjs_documents: {
-		required: ["compaction_version"],
-		unique: [["slug"]],
-		fields: {
-			slug: { type: "string", minLength: 1, maxLength: 120 },
-			current_snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
-			compacted_through: { type: "integer", minimum: 0 },
-			compaction_version: { type: "integer", minimum: 0 },
-		},
-	},
-	yjs_snapshots: {
-		required: [
-			"document_id",
-			"snapshot_id",
-			"compaction_version",
-			"part",
-			"parts",
-		],
-		unique: [["snapshot_id", "part"]],
-		fields: {
-			document_id: {
-				type: "string",
-				references: "yjs_documents",
-				onDelete: "cascade",
-				indexed: true,
+export function yjsStoreSchema(collections: YjsStoreCollections = {}) {
+	const documents = collections.documents ?? YJS_DOCUMENTS_COLLECTION;
+	const snapshots = collections.snapshots ?? YJS_SNAPSHOTS_COLLECTION;
+	const updates = collections.updates ?? YJS_UPDATES_COLLECTION;
+	return {
+		[documents]: {
+			required: ["compaction_version"],
+			unique: [["slug"]],
+			fields: {
+				slug: { type: "string", minLength: 1, maxLength: 120 },
+				current_snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
+				compacted_through: { type: "integer", minimum: 0 },
+				compaction_version: { type: "integer", minimum: 0 },
 			},
-			snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
-			compaction_version: { type: "integer", minimum: 0 },
-			part: { type: "integer", minimum: 0 },
-			parts: { type: "integer", minimum: 1 },
-			committed: { type: "boolean" },
-			data: { type: "bytes" },
 		},
-	},
-	yjs_updates: {
-		required: ["document_id", "update_id", "part", "parts"],
-		unique: [["update_id", "part"]],
-		fields: {
-			document_id: {
-				type: "string",
-				references: "yjs_documents",
-				onDelete: "cascade",
-				indexed: true,
+		[snapshots]: {
+			required: [
+				"document_id",
+				"snapshot_id",
+				"compaction_version",
+				"part",
+				"parts",
+			],
+			unique: [["snapshot_id", "part"]],
+			fields: {
+				document_id: {
+					type: "string",
+					references: documents,
+					onDelete: "cascade",
+					indexed: true,
+				},
+				snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
+				compaction_version: { type: "integer", minimum: 0 },
+				part: { type: "integer", minimum: 0 },
+				parts: { type: "integer", minimum: 1 },
+				committed: { type: "boolean" },
+				data: { type: "bytes" },
 			},
-			update_id: { type: "string", minLength: 1, maxLength: 64 },
-			part: { type: "integer", minimum: 0 },
-			parts: { type: "integer", minimum: 1 },
-			committed: { type: "boolean" },
-			data: { type: "bytes" },
 		},
-	},
-} as const;
+		[updates]: {
+			required: ["document_id", "update_id", "part", "parts"],
+			unique: [["update_id", "part"]],
+			fields: {
+				document_id: {
+					type: "string",
+					references: documents,
+					onDelete: "cascade",
+					indexed: true,
+				},
+				update_id: { type: "string", minLength: 1, maxLength: 64 },
+				part: { type: "integer", minimum: 0 },
+				parts: { type: "integer", minimum: 1 },
+				committed: { type: "boolean" },
+				data: { type: "bytes" },
+			},
+		},
+	};
+}
 
 /** A `yjs_documents` row as read by the provider. */
 export interface YjsDocumentRow {

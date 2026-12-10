@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { ChunkAssembler, chunkPayload } from "./storage.js";
+import { ChunkAssembler, chunkPayload, yjsStoreSchema } from "./storage.js";
 
 describe("chunkPayload", () => {
 	test("splits at the boundary and pads the final part", () => {
@@ -178,5 +178,47 @@ describe("ChunkAssembler", () => {
 		});
 		assembler.reset();
 		expect(assembler.size).toBe(0);
+	});
+});
+
+describe("yjsStoreSchema", () => {
+	test("defaults to the SDK collection names", () => {
+		const schema = yjsStoreSchema();
+		expect(Object.keys(schema)).toEqual([
+			"yjs_documents",
+			"yjs_snapshots",
+			"yjs_updates",
+		]);
+		expect(schema.yjs_snapshots.fields.document_id.references).toBe(
+			"yjs_documents",
+		);
+		expect(schema.yjs_updates.fields.document_id.references).toBe(
+			"yjs_documents",
+		);
+	});
+
+	test("renames collections and retargets references", () => {
+		const schema = yjsStoreSchema({
+			documents: "pages",
+			snapshots: "page_snapshots",
+			updates: "page_changes",
+		});
+		expect(Object.keys(schema)).toEqual([
+			"pages",
+			"page_snapshots",
+			"page_changes",
+		]);
+		expect(schema.page_snapshots.fields.document_id.references).toBe("pages");
+		expect(schema.page_changes.fields.document_id.references).toBe("pages");
+	});
+
+	test("fills unnamed collections from the defaults", () => {
+		const schema = yjsStoreSchema({ documents: "pages" });
+		expect(Object.keys(schema)).toEqual([
+			"pages",
+			"yjs_snapshots",
+			"yjs_updates",
+		]);
+		expect(schema.yjs_updates.fields.document_id.references).toBe("pages");
 	});
 });

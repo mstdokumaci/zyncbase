@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { prosemirrorPresenceSchema } from "../src/yjs/prosemirror";
 import {
 	generate,
 	generateReactBindings,
@@ -616,6 +617,208 @@ describe("validateSchema", () => {
 		]) {
 			expect(validateSchema({ version, store: {} })).toContain("must be <=");
 		}
+	});
+});
+
+const yjsSchema = (): SchemaFile => ({
+	version: "1.0.0",
+	store: {
+		pages: {
+			metadata: { zyncbase: { yjs: "documents" } },
+			required: ["compaction_version", "title"],
+			unique: [["slug"]],
+			fields: {
+				slug: { type: "string", minLength: 1, maxLength: 120 },
+				current_snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
+				compacted_through: { type: "integer", minimum: 0 },
+				compaction_version: { type: "integer", minimum: 0 },
+				title: { type: "string" },
+			},
+		},
+		page_snapshots: {
+			metadata: { zyncbase: { yjs: "snapshots" } },
+			required: [
+				"document_id",
+				"snapshot_id",
+				"compaction_version",
+				"part",
+				"parts",
+			],
+			unique: [["snapshot_id", "part"]],
+			fields: {
+				document_id: {
+					type: "string",
+					references: "pages",
+					onDelete: "cascade",
+					indexed: true,
+				},
+				snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
+				compaction_version: { type: "integer", minimum: 0 },
+				part: { type: "integer", minimum: 0 },
+				parts: { type: "integer", minimum: 1 },
+				committed: { type: "boolean" },
+				data: { type: "bytes" },
+			},
+		},
+		page_changes: {
+			metadata: { zyncbase: { yjs: "updates" } },
+			required: ["document_id", "update_id", "part", "parts"],
+			unique: [["update_id", "part"]],
+			fields: {
+				document_id: {
+					type: "string",
+					references: "pages",
+					onDelete: "cascade",
+					indexed: true,
+				},
+				update_id: { type: "string", minLength: 1, maxLength: 64 },
+				part: { type: "integer", minimum: 0 },
+				parts: { type: "integer", minimum: 1 },
+				committed: { type: "boolean" },
+				data: { type: "bytes" },
+			},
+		},
+	},
+});
+
+describe("Yjs schema markers", () => {
+	test("emits yjsCollections for marked tables", () => {
+		const output = generateTypes(yjsSchema());
+		expect(output).toContain("export const yjsCollections =");
+		expect(output).toContain('documents: "pages"');
+		expect(output).toContain('snapshots: "page_snapshots"');
+		expect(output).toContain('updates: "page_changes"');
+	});
+
+	test("emits nothing without markers", () => {
+		expect(generateTypes(sampleSchema)).not.toContain("yjsCollections");
+	});
+
+	test("accepts app-only fields and required entries", () => {
+		expect(validateSchema(yjsSchema())).toBeNull();
+	});
+
+	test("allows a documents-only marker", () => {
+		const schema = yjsSchema();
+		delete schema.store.page_snapshots.metadata;
+		delete schema.store.page_changes.metadata;
+		const output = generateTypes(schema);
+		expect(output).toContain('documents: "pages"');
+		expect(output).not.toContain('snapshots: "page_snapshots"');
+		expect(output).not.toContain('updates: "page_changes"');
+	});
+
+	test("rejects an unknown role", () => {
+		const schema = yjsSchema();
+		schema.store.pages.metadata = { zyncbase: { yjs: "document" } };
+		expect(validateSchema(schema)).toContain("metadata.zyncbase.yjs");
+	});
+
+	test("rejects a duplicate role", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.metadata = { zyncbase: { yjs: "documents" } };
+		expect(validateSchema(schema)).toContain("both marked as Yjs documents");
+	});
+
+	test("rejects updates without documents", () => {
+		const schema = yjsSchema();
+		delete schema.store.pages.metadata;
+		expect(validateSchema(schema)).toContain(
+			'requires a collection marked as Yjs "documents"',
+		);
+	});
+
+	test("rejects a missing SDK field", () => {
+		const schema = yjsSchema();
+		delete schema.store.page_changes.fields.committed;
+		expect(validateSchema(schema)).toContain('is missing field "committed"');
+	});
+
+	test("rejects a changed SDK field", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.fields.data = { type: "string" };
+		expect(validateSchema(schema)).toContain('field "data" is');
+	});
+
+	test("rejects a missing required SDK field", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.required = ["document_id", "update_id", "part"];
+		expect(validateSchema(schema)).toContain('does not require "parts"');
+	});
+
+	test("rejects a missing unique constraint", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.unique = [];
+		expect(validateSchema(schema)).toContain("is missing unique constraint");
+	});
+
+	test("rejects a reference to the wrong collection", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.fields.document_id = {
+			type: "string",
+			references: "other",
+			onDelete: "cascade",
+			indexed: true,
+		};
+		expect(validateSchema(schema)).toContain('field "document_id" is');
+	});
+});
+
+const awarenessSchema = (): SchemaFile => ({
+	version: "1.0.0",
+	metadata: { zyncbase: { yjsAwarenessPreset: "prosemirror" } },
+	store: {},
+	presence: {
+		user: {
+			...structuredClone(prosemirrorPresenceSchema),
+			user: {
+				type: "object",
+				fields: { name: { type: "string" }, color: { type: "string" } },
+			},
+		},
+	},
+});
+
+describe("Yjs awareness preset marker", () => {
+	test("emits yjsAwarenessPreset", () => {
+		expect(generateTypes(awarenessSchema())).toContain(
+			'export const yjsAwarenessPreset = "prosemirror" as const;',
+		);
+	});
+
+	test("emits nothing without the marker", () => {
+		expect(generateTypes(sampleSchema)).not.toContain("yjsAwarenessPreset");
+	});
+
+	test("accepts app-only presence fields", () => {
+		expect(validateSchema(awarenessSchema())).toBeNull();
+	});
+
+	test("rejects an unknown preset", () => {
+		const schema = awarenessSchema();
+		schema.metadata = { zyncbase: { yjsAwarenessPreset: "tiptap" } };
+		expect(validateSchema(schema)).toContain('expected "prosemirror"');
+	});
+
+	test("rejects a marker without presence.user", () => {
+		const schema = awarenessSchema();
+		delete schema.presence;
+		expect(validateSchema(schema)).toContain("no presence.user definition");
+	});
+
+	test("rejects a missing preset field", () => {
+		const schema = awarenessSchema();
+		delete schema.presence?.user?.cursor;
+		expect(validateSchema(schema)).toContain('"user.cursor"');
+	});
+
+	test("rejects a changed preset field", () => {
+		const schema = awarenessSchema();
+		const cursor = schema.presence?.user?.cursor;
+		if (cursor?.fields?.anchor?.fields) {
+			cursor.fields.anchor.fields.assoc = { type: "string" };
+		}
+		expect(validateSchema(schema)).toContain('"user.cursor"');
 	});
 });
 

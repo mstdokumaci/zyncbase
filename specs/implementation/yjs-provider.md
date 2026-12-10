@@ -172,11 +172,15 @@ only the instance it owns.
 and, by default, copies every other local state key into `presence.user`. The
 presence schema must therefore declare an integer `yjsClientId` field plus every
 awareness key the app publishes (for example `cursor` and `user` object fields
-with their own sub-fields). `toPresence` and `fromPresence` override the
-mapping; `toPresence` returns the complete desired presence state, not a partial
-patch. Removed keys are sent as leaf `null`s; the client id is cleared when
-the local state becomes `null`. The SDK README carries a complete copy-paste
-schema example.
+with their own sub-fields). `prosemirrorPresenceSchema` from
+`@zyncbase/client/yjs` is the `cursor` half of that declaration: mark the schema
+root with `metadata.zyncbase.yjsAwarenessPreset: "prosemirror"` and
+`zyncbase-generate` validates the copy and emits `yjsAwarenessPreset`.
+
+`toPresence` and `fromPresence` override the mapping; `toPresence` returns the
+complete desired presence state, not a partial patch. Removed keys are sent as
+leaf `null`s; the client id is cleared when the local state becomes `null`. The
+SDK README carries a complete copy-paste schema example.
 
 `preset: "prosemirror"` selects the built-in Tiptap cursor mapping in
 `prosemirror.ts` and cannot be combined with `toPresence`/`fromPresence`. It

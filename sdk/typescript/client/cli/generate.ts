@@ -10,6 +10,8 @@
 import { watch as fsWatch } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, relative, resolve } from "node:path";
+import { prosemirrorPresenceSchema } from "../src/yjs/prosemirror.js";
+import { yjsStoreSchema } from "../src/yjs/storage.js";
 
 type EnumValue = string | number | boolean;
 
@@ -30,12 +32,16 @@ interface SchemaField {
 	maximum?: number;
 	pattern?: string;
 	format?: string;
+	references?: string;
+	onDelete?: string;
+	indexed?: boolean;
 }
 
 interface SchemaCollection {
 	fields: Record<string, SchemaField>;
 	required?: string[];
 	unique?: string[][];
+	metadata?: Record<string, unknown>;
 }
 
 interface SchemaAction {
@@ -54,6 +60,7 @@ interface SchemaFile {
 	store: Record<string, SchemaCollection>;
 	actions?: Record<string, SchemaAction>;
 	presence?: SchemaPresence;
+	metadata?: Record<string, unknown>;
 }
 
 interface Args {
@@ -178,13 +185,19 @@ export function validateSchema(schemaData: SchemaFile): string | null {
 		if (error) return error;
 	}
 
+	const yjsError = validateYjsSchema(schemaData.store);
+	if (yjsError) return yjsError;
+
 	const aliasError = validateRowAliases(schemaData.store);
 	if (aliasError) return aliasError;
 
 	const actionError = validateActions(schemaData.actions);
 	if (actionError) return actionError;
 
-	return validatePresence(schemaData.presence);
+	const presenceError = validatePresence(schemaData.presence);
+	if (presenceError) return presenceError;
+
+	return validateYjsPresence(schemaData);
 }
 
 function validateCollection(
@@ -452,6 +465,199 @@ function resolveFieldPath(
 		current = field.fields;
 	}
 	return false;
+}
+
+// ─── Yjs schema markers ──────────────────────────────────────────────────────
+
+const YJS_ROLES = ["documents", "snapshots", "updates"] as const;
+type YjsRole = (typeof YJS_ROLES)[number];
+type YjsCollections = Partial<Record<YjsRole, string>>;
+
+function isYjsRole(value: unknown): value is YjsRole {
+	return (
+		typeof value === "string" &&
+		(YJS_ROLES as readonly string[]).includes(value)
+	);
+}
+
+/** `metadata.zyncbase.yjs` from a table definition, if present. */
+function yjsMarker(collection: SchemaCollection): unknown {
+	const metadata = collection.metadata;
+	if (!metadata || typeof metadata !== "object") return undefined;
+	const zyncbase = metadata.zyncbase;
+	if (!zyncbase || typeof zyncbase !== "object") return undefined;
+	return (zyncbase as Record<string, unknown>).yjs;
+}
+
+function readYjsMarkers(
+	store: Record<string, SchemaCollection>,
+): { collections: YjsCollections } | { error: string } {
+	const found: YjsCollections = {};
+	for (const [collectionName, collection] of Object.entries(store)) {
+		const marker = yjsMarker(collection);
+		if (marker === undefined) continue;
+		if (!isYjsRole(marker)) {
+			return {
+				error: `Collection "${collectionName}" has metadata.zyncbase.yjs ${JSON.stringify(marker)}; expected "documents", "snapshots", or "updates".`,
+			};
+		}
+		const existing = found[marker];
+		if (existing !== undefined) {
+			return {
+				error: `Collections "${existing}" and "${collectionName}" are both marked as Yjs ${marker}.`,
+			};
+		}
+		found[marker] = collectionName;
+	}
+	if (found.documents === undefined && found.snapshots !== undefined) {
+		return {
+			error:
+				'A Yjs "snapshots" marker requires a collection marked as Yjs "documents".',
+		};
+	}
+	if (found.documents === undefined && found.updates !== undefined) {
+		return {
+			error:
+				'A Yjs "updates" marker requires a collection marked as Yjs "documents".',
+		};
+	}
+	// Fixed order keeps generated output stable.
+	const collections: YjsCollections = {};
+	for (const role of YJS_ROLES) {
+		const name = found[role];
+		if (name !== undefined) collections[role] = name;
+	}
+	return { collections };
+}
+
+/** Order-insensitive JSON text, for structural field comparison. */
+function canonicalJson(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+	if (value !== null && typeof value === "object") {
+		const record = value as Record<string, unknown>;
+		const entries = Object.keys(record)
+			.sort()
+			.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`);
+		return `{${entries.join(",")}}`;
+	}
+	return JSON.stringify(value) ?? "null";
+}
+
+interface YjsTableSchema {
+	required?: string[];
+	unique?: string[][];
+	fields: Record<string, SchemaField>;
+}
+
+/** One marked table must contain the SDK table; app-only entries are allowed. */
+function validateYjsTable(
+	role: YjsRole,
+	collectionName: string,
+	actual: SchemaCollection,
+	expected: YjsTableSchema,
+): string | null {
+	const prefix = `Collection "${collectionName}" is marked as Yjs ${role} but`;
+	for (const [fieldName, expectedField] of Object.entries(expected.fields)) {
+		const actualField = actual.fields[fieldName];
+		if (actualField === undefined) {
+			return `${prefix} is missing field "${fieldName}".`;
+		}
+		if (canonicalJson(actualField) !== canonicalJson(expectedField)) {
+			return `${prefix} field "${fieldName}" is ${JSON.stringify(actualField)} instead of ${JSON.stringify(expectedField)}.`;
+		}
+	}
+	for (const required of expected.required ?? []) {
+		if (!(actual.required ?? []).includes(required)) {
+			return `${prefix} does not require "${required}".`;
+		}
+	}
+	for (const constraint of expected.unique ?? []) {
+		const key = [...constraint].sort().join("|");
+		const present = (actual.unique ?? []).some(
+			(candidate) => [...candidate].sort().join("|") === key,
+		);
+		if (!present) {
+			return `${prefix} is missing unique constraint [${constraint
+				.map((field) => JSON.stringify(field))
+				.join(", ")}].`;
+		}
+	}
+	return null;
+}
+
+/**
+ * The tables marked in `metadata.zyncbase.yjs` must contain the SDK's Yjs
+ * fragment: every SDK field, required entry and unique constraint, with the
+ * document reference retargeted to the app's documents collection. App-only
+ * fields and constraints are allowed.
+ */
+function validateYjsSchema(
+	store: Record<string, SchemaCollection>,
+): string | null {
+	const markers = readYjsMarkers(store);
+	if ("error" in markers) return markers.error;
+	const entries = Object.entries(markers.collections) as [YjsRole, string][];
+	if (entries.length === 0) return null;
+	const expected = yjsStoreSchema(markers.collections) as Record<
+		string,
+		YjsTableSchema
+	>;
+	for (const [role, collectionName] of entries) {
+		const actual = store[collectionName];
+		const table = expected[collectionName];
+		if (!actual || !table) {
+			return `Collection "${collectionName}" is marked as Yjs ${role} but has no table definition.`;
+		}
+		const error = validateYjsTable(role, collectionName, actual, table);
+		if (error) return error;
+	}
+	return null;
+}
+
+const YJS_AWARENESS_PRESETS = ["prosemirror"] as const;
+type YjsAwarenessPreset = (typeof YJS_AWARENESS_PRESETS)[number];
+
+function isYjsAwarenessPreset(value: unknown): value is YjsAwarenessPreset {
+	return (
+		typeof value === "string" &&
+		(YJS_AWARENESS_PRESETS as readonly string[]).includes(value)
+	);
+}
+
+/** `metadata.zyncbase.yjsAwarenessPreset` from the schema root, if present. */
+function yjsAwarenessPreset(schema: SchemaFile): unknown {
+	const metadata = schema.metadata;
+	if (!metadata || typeof metadata !== "object") return undefined;
+	const zyncbase = metadata.zyncbase;
+	if (!zyncbase || typeof zyncbase !== "object") return undefined;
+	return (zyncbase as Record<string, unknown>).yjsAwarenessPreset;
+}
+
+/**
+ * The presence fields read by `metadata.zyncbase.yjsAwarenessPreset` must
+ * contain the preset fragment; app-only presence fields are allowed.
+ */
+function validateYjsPresence(schema: SchemaFile): string | null {
+	const preset = yjsAwarenessPreset(schema);
+	if (preset === undefined) return null;
+	if (!isYjsAwarenessPreset(preset)) {
+		return `metadata.zyncbase.yjsAwarenessPreset is ${JSON.stringify(preset)}; expected "prosemirror".`;
+	}
+	const user = schema.presence?.user;
+	if (!user) {
+		return `metadata.zyncbase.yjsAwarenessPreset is "${preset}" but the schema has no presence.user definition.`;
+	}
+	const expected: Record<string, SchemaField> = prosemirrorPresenceSchema;
+	for (const [fieldName, expectedField] of Object.entries(expected)) {
+		const actualField = user[fieldName];
+		if (actualField === undefined) {
+			return `Presence field "user.${fieldName}" is required by yjsAwarenessPreset "${preset}" but missing.`;
+		}
+		if (canonicalJson(actualField) !== canonicalJson(expectedField)) {
+			return `Presence field "user.${fieldName}" is ${JSON.stringify(actualField)} instead of ${JSON.stringify(expectedField)}.`;
+		}
+	}
+	return null;
 }
 
 // ─── Type emitter ─────────────────────────────────────────────────────────────
@@ -832,6 +1038,28 @@ export function generateTypes(schema: SchemaFile): string {
 				"Field validation constraints declared in `schema.json`.",
 				limits,
 			),
+			"",
+		);
+	}
+	const yjsMarkers = readYjsMarkers(store);
+	if (
+		!("error" in yjsMarkers) &&
+		Object.keys(yjsMarkers.collections).length > 0
+	) {
+		parts.push(
+			emitConst(
+				"yjsCollections",
+				"Yjs collection names declared by `metadata.zyncbase.yjs` in `schema.json`.",
+				yjsMarkers.collections,
+			),
+			"",
+		);
+	}
+	const awarenessPreset = yjsAwarenessPreset(schema);
+	if (isYjsAwarenessPreset(awarenessPreset)) {
+		parts.push(
+			"/** Awareness preset declared by `metadata.zyncbase.yjsAwarenessPreset` in `schema.json`. */",
+			`export const yjsAwarenessPreset = ${JSON.stringify(awarenessPreset)} as const;`,
 			"",
 		);
 	}

@@ -97,13 +97,15 @@ Three consequences worth looking at:
 
 ### Renamed collections
 
-The SDK ships the Yjs collections as `yjs_documents`, `yjs_updates`, and
-`yjs_snapshots`. This example names them `pages`, `page_changes`, and
-`page_snapshots` through the `collections` option on both the provider and the
-compactor, and copies the matching schema fragment into `schema.json`. The
-defaults still work exactly as documented in `sdk/typescript/client/README.md`; this is
-the same provider with better domain names. If the SDK's Yjs schema ever gains a
-field, this copy has to gain it too.
+The SDK names its Yjs tables after the mechanism: `yjs_documents`,
+`yjs_updates`, `yjs_snapshots`. Verso names them after its domain: `pages`,
+`page_changes`, `page_snapshots`. The three tables carry
+`metadata.zyncbase.yjs` markers in `schema.json`, so the generated
+`collections` constant and the schema validation are SDK behavior, not Verso
+code; see [the client README](../../sdk/typescript/client/README.md) for the
+marker format and what the generator checks. The root
+`metadata.zyncbase.yjsAwarenessPreset` marker does the same for the presence
+cursor schema and feeds `yjsAwarenessPreset`.
 
 ### History
 
