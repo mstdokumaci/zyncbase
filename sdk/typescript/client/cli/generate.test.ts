@@ -22,17 +22,17 @@ const sampleSchema: SchemaFile = {
 		users: {
 			unique: [["profile.handle"]],
 			fields: {
-				name: { type: "string" },
-				score: { type: "integer" },
+				name: { type: "string", minLength: 1, maxLength: 24 },
+				score: { type: "integer", minimum: 0, maximum: 100 },
 				role: { type: "string", enum: ["admin", "player"] },
 				tags: { type: "array" },
 				profile: {
 					type: "object",
 					fields: {
-						handle: { type: "string" },
+						handle: { type: "string", maxLength: 32 },
 						address: {
 							type: "object",
-							fields: { city: { type: "string" } },
+							fields: { city: { type: "string", minLength: 1 } },
 						},
 					},
 				},
@@ -141,6 +141,129 @@ describe("generateTypes", () => {
 		expect(output).toContain("export type ZyncBasePresence = {");
 		expect(output).toContain('status?: "active" | "idle";');
 		expect(output).toContain("slide?: number;");
+	});
+
+	test("emits AppRowOf and one alias per collection", () => {
+		const output = generateSample();
+
+		expect(output).toContain(
+			"export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<",
+		);
+		expect(output).toContain(
+			'export type UsersRow = DocumentRowOf<ZyncBaseSchema, "users">;',
+		);
+		// A collection named `app` must not collide with the generic helper.
+		const app = generateTypes({
+			version: "1.0.0",
+			store: { app: { fields: { x: { type: "string" } } } },
+		});
+		expect(app).toContain(
+			"export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<",
+		);
+		expect(app).toContain(
+			'export type AppRow = DocumentRowOf<ZyncBaseSchema, "app">;',
+		);
+		expect(output).toContain(
+			'export type ChunksRow = DocumentRowOf<ZyncBaseSchema, "chunks">;',
+		);
+		// No lossy singularization.
+		const plural = generateTypes({
+			version: "1.0.0",
+			store: {
+				countries: { fields: { name: { type: "string" } } },
+				country_chunks: { fields: { id: { type: "string" } } },
+			},
+		});
+		expect(plural).toContain(
+			'export type CountriesRow = DocumentRowOf<ZyncBaseSchema, "countries">;',
+		);
+		expect(plural).toContain(
+			'export type CountryChunksRow = DocumentRowOf<ZyncBaseSchema, "country_chunks">;',
+		);
+	});
+
+	test("emits enums from store, actions, and presence", () => {
+		const output = generateSample();
+
+		expect(output).toContain(
+			"/** Valid enum values declared in `schema.json`. */",
+		);
+		expect(output).toContain("export const enums = {");
+		expect(output).toContain(
+			'store: { users: { role: ["admin", "player"] } },',
+		);
+		expect(output).toContain(
+			'params: { direction: ["idle", "up", "down", "left", "right"] },',
+		);
+		expect(output).toContain(
+			'presence: { user: { status: ["active", "idle"] } },',
+		);
+	});
+
+	test("omits enums when no field declares one", () => {
+		const output = generateTypes({
+			version: "1.0.0",
+			store: { notes: { fields: { text: { type: "string" } } } },
+		});
+
+		expect(output).not.toContain("export const enums");
+	});
+
+	test("emits limits from every schema section", () => {
+		const output = generateSample();
+
+		expect(output).toContain(
+			"/** Field validation constraints declared in `schema.json`. */",
+		);
+		expect(output).toContain("export const limits = {");
+		expect(output).toContain("name: { minLength: 1, maxLength: 24 },");
+		expect(output).toContain("score: { minimum: 0, maximum: 100 },");
+		expect(output).toContain("address: { city: { minLength: 1 } },");
+		// Fields without constraints are pruned.
+		expect(output).not.toContain("tags:");
+	});
+
+	test("omits limits when no field declares one", () => {
+		const output = generateTypes({
+			version: "1.0.0",
+			store: { notes: { fields: { text: { type: "string" } } } },
+		});
+
+		expect(output).not.toContain("export const limits");
+	});
+
+	test("keeps narrow constant literals inline and widens with indentation", () => {
+		const output = generateTypes({
+			version: "1.0.0",
+			store: {
+				a: {
+					fields: { w: { type: "integer", minimum: 0, maximum: 10 } },
+				},
+			},
+		});
+		expect(output).toContain(
+			"export const limits = { store: { a: { w: { minimum: 0, maximum: 10 } } } } as const;",
+		);
+
+		const wide = generateTypes({
+			version: "1.0.0",
+			store: {
+				very_long_collection_name: {
+					fields: {
+						very_long_field_name: { type: "string", minLength: 1 },
+					},
+				},
+			},
+		});
+		expect(wide).toContain(
+			[
+				"export const limits = {",
+				"\tstore: {",
+				"\t\tvery_long_collection_name: { very_long_field_name: { minLength: 1 } },",
+				"\t},",
+				"} as const;",
+			].join("\n"),
+		);
 	});
 
 	test("emits a typed client alias and factory", () => {
@@ -398,6 +521,66 @@ describe("validateSchema", () => {
 		expect(validateSchema(badEnum)).toContain("invalid enum");
 	});
 
+	test("rejects collections that collapse onto one row alias", () => {
+		const schema: SchemaFile = {
+			version: "1.0.0",
+			store: {
+				foo_bar: { fields: { x: { type: "string" } } },
+				fooBar: { fields: { x: { type: "string" } } },
+			},
+		};
+		expect(validateSchema(schema)).toContain(
+			'both map to row alias "FooBarRow"',
+		);
+	});
+
+	test("rejects non-numeric and non-string constraints", () => {
+		const badMinimum = {
+			version: "1.0.0",
+			store: { a: { fields: { n: { type: "integer", minimum: "0" } } } },
+		} as unknown as SchemaFile;
+		expect(validateSchema(badMinimum)).toContain('has a non-numeric "minimum"');
+
+		const badPattern = {
+			version: "1.0.0",
+			store: { a: { fields: { s: { type: "string", pattern: 5 } } } },
+		} as unknown as SchemaFile;
+		expect(validateSchema(badPattern)).toContain('has a non-string "pattern"');
+	});
+
+	test("rejects inverted and type-incompatible constraints", () => {
+		const withField = (field: Record<string, unknown>): SchemaFile =>
+			({
+				version: "1.0.0",
+				store: { a: { fields: { f: field } } },
+			}) as unknown as SchemaFile;
+
+		expect(
+			validateSchema(withField({ type: "string", minLength: 3, maxLength: 1 })),
+		).toContain('"minLength" greater than "maxLength"');
+		expect(
+			validateSchema(withField({ type: "integer", minimum: 5, maximum: 1 })),
+		).toContain('"minimum" greater than "maximum"');
+		expect(
+			validateSchema(withField({ type: "string", minLength: -1 })),
+		).toContain('negative or non-integer "minLength"');
+		expect(
+			validateSchema(withField({ type: "string", maxLength: 1.5 })),
+		).toContain('negative or non-integer "maxLength"');
+		expect(
+			validateSchema(withField({ type: "integer", minimum: 0.5 })),
+		).toContain('non-integer bound on type "integer"');
+		expect(validateSchema(withField({ type: "string", minimum: 0 }))).toContain(
+			'cannot use "minimum" on type "string"',
+		);
+		expect(
+			validateSchema(withField({ type: "integer", pattern: "^a$" })),
+		).toContain('cannot use "pattern" on type "integer"');
+		expect(
+			validateSchema(withField({ type: "boolean", enum: [true] })),
+		).toContain('cannot use "enum" on type "boolean"');
+	});
+
 	test("rejects a missing version", () => {
 		const schema = { store: {} } as SchemaFile;
 		expect(validateSchema(schema)).toContain('non-empty "version"');
@@ -456,7 +639,11 @@ import {
 	type AppBatchOperation,
 	type AppClient,
 	createAppClient,
+	enums,
+	limits,
 	schemaVersion,
+	type AppRowOf,
+	type UsersRow,
 	type ZyncBaseActions,
 	type ZyncBasePresence,
 	type ZyncBaseSchema,
@@ -480,6 +667,30 @@ void owner;
 void createdAt;
 
 const version: "1.0.0" = schemaVersion;
+
+const usersRow = (await client.store.query("users"))[0];
+const appRow: AppRowOf<"users"> = usersRow;
+const usersAlias: UsersRow = usersRow;
+const role: "admin" | "player" | undefined = usersRow.role;
+const maxName: 24 = limits.store.users.name.maxLength;
+const minScore: 0 = limits.store.users.score.minimum;
+const handleLimit: 32 = limits.store.users.profile.handle.maxLength;
+const cityLimit: 1 = limits.store.users.profile.address.city.minLength;
+const roles: readonly ["admin", "player"] = enums.store.users.role;
+const directions: readonly string[] = enums.actions.player_move.params.direction;
+const statuses: readonly ["active", "idle"] = enums.presence.user.status;
+// @ts-expect-error unknown collection
+type MissingRow = AppRowOf<"nope">;
+void appRow;
+void usersAlias;
+void role;
+void maxName;
+void minScore;
+void handleLimit;
+void cityLimit;
+void roles;
+void directions;
+void statuses;
 declare const store: Store<ZyncBaseSchema>;
 declare const actions: Actions<ZyncBaseActions>;
 declare const presence: Presence<ZyncBasePresence>;

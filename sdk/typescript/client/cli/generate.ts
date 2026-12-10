@@ -24,6 +24,12 @@ interface SchemaField {
 		| "object";
 	fields?: Record<string, SchemaField>;
 	enum?: EnumValue[];
+	minLength?: number;
+	maxLength?: number;
+	minimum?: number;
+	maximum?: number;
+	pattern?: string;
+	format?: string;
 }
 
 interface SchemaCollection {
@@ -121,6 +127,32 @@ const TS_TYPE_MAP: Record<Exclude<SchemaField["type"], "object">, string> = {
 	bytes: "Uint8Array",
 };
 
+/** `country_chunks` -> `CountryChunksRow`. No singularization: `countries` stays plural. */
+function rowAlias(collectionName: string): string {
+	const pascal = collectionName
+		.split("_")
+		.filter((part) => part.length > 0)
+		.map((part) => part[0]?.toUpperCase() + part.slice(1))
+		.join("");
+	return `${pascal}Row`;
+}
+
+/** Two snake_case names can collapse onto one alias (`foo_bar` / `foobar`). */
+function validateRowAliases(
+	store: Record<string, SchemaCollection>,
+): string | null {
+	const byAlias = new Map<string, string>();
+	for (const collectionName of Object.keys(store)) {
+		const alias = rowAlias(collectionName);
+		const existing = byAlias.get(alias);
+		if (existing !== undefined) {
+			return `Collections "${existing}" and "${collectionName}" both map to row alias "${alias}".`;
+		}
+		byAlias.set(alias, collectionName);
+	}
+	return null;
+}
+
 // schema-grammar.md: identifiers must match [A-Za-z][A-Za-z0-9_]*
 const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 /** Strict semantic version: matches the server's schema `version` rule. */
@@ -145,6 +177,9 @@ export function validateSchema(schemaData: SchemaFile): string | null {
 		const error = validateCollection(collectionName, collection);
 		if (error) return error;
 	}
+
+	const aliasError = validateRowAliases(schemaData.store);
+	if (aliasError) return aliasError;
 
 	const actionError = validateActions(schemaData.actions);
 	if (actionError) return actionError;
@@ -229,6 +264,9 @@ function validateFields(
 			}
 		}
 
+		const constraintError = validateConstraints(context, fieldName, field);
+		if (constraintError) return constraintError;
+
 		if (field.type === "object") {
 			if (field.fields) {
 				const error = validateFields(field.fields, `${context}.${fieldName}`);
@@ -270,6 +308,107 @@ function validateActions(
 		}
 	}
 
+	return null;
+}
+
+function constraintApplicabilityError(
+	context: string,
+	fieldName: string,
+	field: SchemaField,
+): string | null {
+	const used: string[] = field.enum === undefined ? [] : ["enum"];
+	for (const key of CONSTRAINT_KEYS) {
+		if (field[key] !== undefined) used.push(key);
+	}
+	if (used.length === 0) return null;
+
+	let incompatible: string[];
+	switch (field.type) {
+		case "string":
+			incompatible = used.filter(
+				(key) => key === "minimum" || key === "maximum",
+			);
+			break;
+		case "integer":
+		case "number":
+			incompatible = used.filter(
+				(key) =>
+					key === "pattern" ||
+					key === "format" ||
+					key === "minLength" ||
+					key === "maxLength",
+			);
+			break;
+		case "bytes":
+			incompatible = used.filter(
+				(key) => key !== "minLength" && key !== "maxLength",
+			);
+			break;
+		default:
+			incompatible = used;
+	}
+	if (incompatible.length === 0) return null;
+	return `Field "${context}.${fieldName}" cannot use "${incompatible[0]}" on type "${field.type}".`;
+}
+
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: mirrors the schema grammar constraint rules.
+function validateConstraints(
+	context: string,
+	fieldName: string,
+	field: SchemaField,
+): string | null {
+	for (const key of ["minLength", "maxLength", "minimum", "maximum"] as const) {
+		const value = field[key];
+		if (
+			value !== undefined &&
+			(typeof value !== "number" || !Number.isFinite(value))
+		) {
+			return `Field "${context}.${fieldName}" has a non-numeric "${key}".`;
+		}
+	}
+	for (const key of ["pattern", "format"] as const) {
+		const value = field[key];
+		if (value !== undefined && typeof value !== "string") {
+			return `Field "${context}.${fieldName}" has a non-string "${key}".`;
+		}
+	}
+
+	const applicabilityError = constraintApplicabilityError(
+		context,
+		fieldName,
+		field,
+	);
+	if (applicabilityError) return applicabilityError;
+
+	// shortcut: pattern and format are not compiled here because the server's
+	// regex engine is not JS RegExp. The server remains authoritative for both.
+	for (const key of ["minLength", "maxLength"] as const) {
+		const value = field[key];
+		if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
+			return `Field "${context}.${fieldName}" has a negative or non-integer "${key}".`;
+		}
+	}
+	if (
+		field.minLength !== undefined &&
+		field.maxLength !== undefined &&
+		field.minLength > field.maxLength
+	) {
+		return `Field "${context}.${fieldName}" has "minLength" greater than "maxLength".`;
+	}
+	if (
+		field.type === "integer" &&
+		((field.minimum !== undefined && !Number.isInteger(field.minimum)) ||
+			(field.maximum !== undefined && !Number.isInteger(field.maximum)))
+	) {
+		return `Field "${context}.${fieldName}" has a non-integer bound on type "integer".`;
+	}
+	if (
+		field.minimum !== undefined &&
+		field.maximum !== undefined &&
+		field.minimum > field.maximum
+	) {
+		return `Field "${context}.${fieldName}" has "minimum" greater than "maximum".`;
+	}
 	return null;
 }
 
@@ -393,6 +532,215 @@ function emitPresence(presence: SchemaPresence): string {
 	return lines.join("\n");
 }
 
+function emitRowAliases(store: Record<string, SchemaCollection>): string {
+	const lines: string[] = [
+		"/** Stored row type for collection `C` (schema fields plus system columns). */",
+		"export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<",
+		"\tZyncBaseSchema,",
+		"\tC",
+		">;",
+	];
+	for (const collectionName of Object.keys(store)) {
+		lines.push(
+			`export type ${rowAlias(collectionName)} = DocumentRowOf<ZyncBaseSchema, ${JSON.stringify(collectionName)}>;`,
+		);
+	}
+	return lines.join("\n");
+}
+
+const CONSTRAINT_KEYS = [
+	"minLength",
+	"maxLength",
+	"minimum",
+	"maximum",
+	"pattern",
+	"format",
+] as const;
+type ConstraintKey = (typeof CONSTRAINT_KEYS)[number];
+type ConstraintValue = number | string;
+
+/** Constraint object for one field, or null when it declares none. */
+function fieldConstraints(
+	field: SchemaField,
+): Partial<Record<ConstraintKey, ConstraintValue>> | null {
+	let out: Partial<Record<ConstraintKey, ConstraintValue>> | null = null;
+	for (const key of CONSTRAINT_KEYS) {
+		const value = field[key];
+		if (value === undefined) continue;
+		out ??= {};
+		out[key] = value;
+	}
+	return out;
+}
+
+/**
+ * Walks a field map, keeping `pick` values for leaves and recursing into object
+ * fields. Branches with nothing to keep are pruned.
+ */
+function collectTree(
+	fields: Record<string, SchemaField>,
+	pick: (field: SchemaField) => unknown,
+): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [fieldName, field] of Object.entries(fields)) {
+		if (field.type === "object" && field.fields) {
+			const nested = collectTree(field.fields, pick);
+			if (Object.keys(nested).length > 0) out[fieldName] = nested;
+			continue;
+		}
+		const value = pick(field);
+		if (value !== undefined) out[fieldName] = value;
+	}
+	return out;
+}
+
+function hasEntries(value: Record<string, unknown>): boolean {
+	return Object.keys(value).length > 0;
+}
+
+function collectSections(
+	schema: SchemaFile,
+	pick: (field: SchemaField) => unknown,
+): Record<string, unknown> | null {
+	const store = collectStoreSections(schema.store, pick);
+	const actions = collectActionSections(schema.actions, pick);
+	const presence = collectPresenceSections(schema.presence, pick);
+	const out: Record<string, unknown> = {};
+	if (hasEntries(store)) out.store = store;
+	if (hasEntries(actions)) out.actions = actions;
+	if (hasEntries(presence)) out.presence = presence;
+	return hasEntries(out) ? out : null;
+}
+
+function collectStoreSections(
+	store: Record<string, SchemaCollection>,
+	pick: (field: SchemaField) => unknown,
+): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [name, collection] of Object.entries(store)) {
+		const tree = collectTree(collection.fields, pick);
+		if (hasEntries(tree)) out[name] = tree;
+	}
+	return out;
+}
+
+function collectActionSections(
+	actions: Record<string, SchemaAction> | undefined,
+	pick: (field: SchemaField) => unknown,
+): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [name, action] of Object.entries(actions ?? {})) {
+		const params = action.params ? collectTree(action.params, pick) : {};
+		const returns = action.returns ? collectTree(action.returns, pick) : {};
+		const entry: Record<string, unknown> = {};
+		if (hasEntries(params)) entry.params = params;
+		if (hasEntries(returns)) entry.returns = returns;
+		if (hasEntries(entry)) out[name] = entry;
+	}
+	return out;
+}
+
+function collectPresenceSections(
+	presence: SchemaPresence | undefined,
+	pick: (field: SchemaField) => unknown,
+): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const scope of ["user", "shared"] as const) {
+		const fields = presence?.[scope];
+		if (!fields) continue;
+		const tree = collectTree(fields, pick);
+		if (hasEntries(tree)) out[scope] = tree;
+	}
+	return out;
+}
+
+function collectEnums(schema: SchemaFile): Record<string, unknown> | null {
+	return collectSections(schema, (field) =>
+		field.enum && field.enum.length > 0 ? field.enum : undefined,
+	);
+}
+
+function collectLimits(schema: SchemaFile): Record<string, unknown> | null {
+	return collectSections(
+		schema,
+		(field) => fieldConstraints(field) ?? undefined,
+	);
+}
+
+/** Visual width, counting one tab as two columns like Biome's formatter. */
+function visualWidth(text: string): number {
+	let width = 0;
+	for (const char of text) width += char === "\t" ? 2 : 1;
+	return width;
+}
+
+function formatKey(key: string): string {
+	return IDENTIFIER.test(key) ? key : JSON.stringify(key);
+}
+
+function inlineConst(value: unknown): string {
+	if (Array.isArray(value)) {
+		return `[${value.map(inlineConst).join(", ")}]`;
+	}
+	if (value !== null && typeof value === "object") {
+		const entries = Object.entries(value).map(
+			([key, entry]) => `${formatKey(key)}: ${inlineConst(entry)}`,
+		);
+		return `{ ${entries.join(", ")} }`;
+	}
+	if (typeof value === "string") return JSON.stringify(value);
+	return String(value);
+}
+
+/**
+ * Formats a const literal like Biome: one line when it fits `LINE_WIDTH`,
+ * otherwise one member per line with tab indentation and trailing commas.
+ */
+function formatConst(value: unknown, indent: string, column: number): string {
+	const inline = inlineConst(value);
+	if (column + inline.length <= LINE_WIDTH) return inline;
+	if (Array.isArray(value)) return formatConstArray(value, indent);
+	if (value !== null && typeof value === "object") {
+		return formatConstObject(value, indent);
+	}
+	return inline;
+}
+
+function formatConstArray(value: readonly unknown[], indent: string): string {
+	const inner = `${indent}\t`;
+	const items = value.map(
+		(item) => `${inner}${formatConst(item, inner, visualWidth(inner))},`,
+	);
+	return `[\n${items.join("\n")}\n${indent}]`;
+}
+
+function formatConstObject(
+	value: Record<string, unknown>,
+	indent: string,
+): string {
+	const inner = `${indent}\t`;
+	const entries = Object.entries(value).map(([key, entry]) => {
+		const prefix = `${inner}${formatKey(key)}: `;
+		return `${prefix}${formatConst(entry, inner, visualWidth(prefix))},`;
+	});
+	return `{\n${entries.join("\n")}\n${indent}}`;
+}
+
+function emitConst(
+	name: string,
+	description: string,
+	value: Record<string, unknown>,
+): string {
+	const header = `export const ${name} = `;
+	const suffix = " as const;";
+	const inline = inlineConst(value);
+	const literal =
+		visualWidth(header) + inline.length + suffix.length <= LINE_WIDTH
+			? inline
+			: formatConst(value, "", visualWidth(header));
+	return [`/** ${description} */`, `${header}${literal}${suffix}`].join("\n");
+}
+
 function fieldsUseJsonValue(
 	fields: Record<string, SchemaField> | undefined,
 ): boolean {
@@ -448,6 +796,7 @@ export function generateTypes(schema: SchemaFile): string {
 		"\ttype BatchOperation,",
 		"\ttype ClientOptions,",
 		"\tcreateClient,",
+		"\ttype DocumentRowOf,",
 		...(usesJsonValue(store, actions, presence) ? ["\ttype JsonValue,"] : []),
 		"\ttype ZyncBaseClient,",
 	];
@@ -459,12 +808,32 @@ export function generateTypes(schema: SchemaFile): string {
 		"",
 	);
 	parts.push(emitZyncBaseSchema(store), "");
+	parts.push(emitRowAliases(store), "");
 
 	if (hasActions) {
 		parts.push(emitActions(actions), "");
 	}
 	if (presence) {
 		parts.push(emitPresence(presence), "");
+	}
+
+	const enums = collectEnums(schema);
+	if (enums) {
+		parts.push(
+			emitConst("enums", "Valid enum values declared in `schema.json`.", enums),
+			"",
+		);
+	}
+	const limits = collectLimits(schema);
+	if (limits) {
+		parts.push(
+			emitConst(
+				"limits",
+				"Field validation constraints declared in `schema.json`.",
+				limits,
+			),
+			"",
+		);
 	}
 
 	parts.push(

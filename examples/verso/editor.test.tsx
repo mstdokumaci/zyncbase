@@ -15,7 +15,7 @@ const { MarkButtons } = await import("./editor/BubbleToolbar");
 const { render, fireEvent, cleanup } = await import("@testing-library/react");
 const { createElement } = await import("react");
 const { cursorFromPresence, cursorToPresence } = await import(
-	"./editor/cursor-presence"
+	"@zyncbase/client/yjs"
 );
 const { default: CollaborationCaret } = await import(
 	"@tiptap/extension-collaboration-caret"

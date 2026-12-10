@@ -4,6 +4,7 @@ import {
 	type BatchOperation,
 	type ClientOptions,
 	createClient,
+	type DocumentRowOf,
 	type ZyncBaseClient,
 } from "@zyncbase/client";
 
@@ -45,6 +46,16 @@ export type ZyncBaseSchema = {
 	};
 };
 
+/** Stored row type for collection `C` (schema fields plus system columns). */
+export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<
+	ZyncBaseSchema,
+	C
+>;
+export type UsersRow = DocumentRowOf<ZyncBaseSchema, "users">;
+export type PagesRow = DocumentRowOf<ZyncBaseSchema, "pages">;
+export type PageSnapshotsRow = DocumentRowOf<ZyncBaseSchema, "page_snapshots">;
+export type PageChangesRow = DocumentRowOf<ZyncBaseSchema, "page_changes">;
+
 export type ZyncBasePresence = {
 	user: {
 		yjsClientId?: number;
@@ -80,6 +91,38 @@ export type ZyncBasePresence = {
 		};
 	};
 };
+
+/** Field validation constraints declared in `schema.json`. */
+export const limits = {
+	store: {
+		users: { name: { maxLength: 64 }, color: { maxLength: 32 } },
+		pages: {
+			slug: { minLength: 1, maxLength: 120 },
+			compaction_version: { minimum: 0 },
+			current_snapshot_id: { minLength: 1, maxLength: 64 },
+			compacted_through: { minimum: 0 },
+			title: { maxLength: 120 },
+			icon: { maxLength: 8 },
+		},
+		page_snapshots: {
+			snapshot_id: { minLength: 1, maxLength: 64 },
+			compaction_version: { minimum: 0 },
+			part: { minimum: 0 },
+			parts: { minimum: 1 },
+		},
+		page_changes: {
+			update_id: { minLength: 1, maxLength: 64 },
+			part: { minimum: 0 },
+			parts: { minimum: 1 },
+		},
+	},
+	presence: {
+		user: {
+			yjsClientId: { minimum: 0, maximum: 4294967295 },
+			user: { name: { maxLength: 64 }, color: { maxLength: 32 } },
+		},
+	},
+} as const;
 
 /** A client typed by this schema. */
 export type AppClient = ZyncBaseClient<ZyncBaseSchema, never, ZyncBasePresence>;

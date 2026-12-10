@@ -115,6 +115,37 @@ await client.store.set("users.u1.name", "Alice");
 await client.store.create("tasks", { title: "New" });
 ```
 
+## Yjs Hook (`@zyncbase/client/yjs/react`)
+
+`useYjsDocument(documentId, options?)` owns the `Y.Doc` and `ZyncBaseYjsProvider` for one document:
+
+```tsx
+import { useYjsDocument } from "@zyncbase/client/yjs/react";
+
+const { phase, doc, provider, error } = useYjsDocument(
+  pageId || null,
+  {
+    collections: {
+      documents: "pages",
+      snapshots: "page_snapshots",
+      updates: "page_changes",
+    },
+    awareness: { namespace: pageNamespace(pageId), preset: "prosemirror" },
+  },
+);
+```
+
+- Returned state is `{ phase, doc, provider, error }`. `phase` is the request lifecycle: `idle` (no id, paused, or not started), `loading` (the first load of this document is pending), `ready` (synced), `reconnecting` (synced before; the connection dropped or is resyncing), or `failed` (a load failure that cannot retry; `error` is set). `doc` and `provider` are `null` while idle or failed and in the pending commit before handles exist; they stay non-null through reconnects. `phase === "ready"` means synced; `phase === "loading"` is initial loading only: a reconnect is `reconnecting`, not loading. The raw connection status is `provider?.status`. A dropped connection leaves the provider active, so the document stays usable and resyncs on reconnect.
+- The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`.
+- `enabled` defaults to `true`. A `null`, empty, or missing `documentId` keeps the hook idle and requires no provider. `enabled: false` pauses: it disconnects the provider, keeps buffered edits, and reuses the same document when re-enabled. A hook mounted disabled never connects, and stays idle when no client is available.
+- Passing `enabled: true` with a document id outside a provider throws the same error as the other hooks.
+- `error` reports document load and sync failures. A later successful sync clears it. Write and subscription failures while synced surface through the provider's `error` event and `flush()` instead.
+- Options are compared field by field. Inline `collections` and `awareness` objects do not recreate the document; changing the document id, a collection name, a numeric option, the awareness namespace or preset, or the awareness instance does.
+- `toPresence` and `fromPresence` are held in refs, so changing the callback identity does not recreate the document. `preset` and custom transforms remain mutually exclusive.
+- The hook connects the provider, forwards `status`, `sync`, and `error` events, and destroys the provider and the document on unmount or when the options change. Apps must not destroy the returned provider or document themselves; the hook owns their lifetime.
+
+Awareness requires the document namespace to be the connection's presence namespace. `awareness.namespace` must be a non-empty string. `connect()` calls `client.setPresenceNamespace(awareness.namespace)` before the bridge starts.
+
 ## Generated Types
 
 The hooks can use generated schema, action, and presence types through `createZyncBaseReact`:
@@ -140,4 +171,4 @@ The factory provides typed versions of the same provider and hooks.
 
 ## Current Scope
 
-The React entry point includes the provider and hooks listed above. It does not include Suspense hooks, a pagination hook, a TanStack Query adapter, React Native bindings, or devtools.
+The React entry point includes the provider and hooks listed above, plus the Yjs document hook in `@zyncbase/client/yjs/react`. It does not include Suspense hooks, a pagination hook, a TanStack Query adapter, React Native bindings, or devtools.

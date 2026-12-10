@@ -1,5 +1,9 @@
-import type { DocumentRowOf } from "@zyncbase/client";
-import type { ZyncBaseSchema } from "./schema-types";
+import type {
+	PageChangesRow,
+	PageSnapshotsRow,
+	PagesRow,
+	UsersRow,
+} from "./schema-types";
 
 export type { AppClient } from "./schema-types";
 
@@ -13,11 +17,11 @@ export const collections = {
 	updates: "page_changes",
 } as const;
 
-export type PageRow = DocumentRowOf<ZyncBaseSchema, "pages">;
+export type PageRow = PagesRow;
 /** `owner_id` is the connection that wrote the change, so the person who typed it. */
-export type ChangeRow = DocumentRowOf<ZyncBaseSchema, "page_changes">;
+export type ChangeRow = PageChangesRow;
 
-export type UserRow = DocumentRowOf<ZyncBaseSchema, "users">;
+export type UserRow = UsersRow;
 
 export type People = Map<string, UserRow>;
 
@@ -50,7 +54,7 @@ export function relativeTime(at: number): string {
 	return "just now";
 }
 
-export type SnapshotRow = DocumentRowOf<ZyncBaseSchema, "page_snapshots"> & {
+export type SnapshotRow = PageSnapshotsRow & {
 	created_at?: number;
 };
 
