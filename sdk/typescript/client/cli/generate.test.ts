@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { prosemirrorPresenceSchema } from "../src/yjs/prosemirror";
+import { yjsStoreSchema } from "../src/yjs/storage";
 import {
 	generate,
 	generateReactBindings,
@@ -620,74 +621,30 @@ describe("validateSchema", () => {
 	});
 });
 
-const yjsSchema = (): SchemaFile => ({
-	version: "1.0.0",
-	metadata: {
-		zyncbase: {
-			yjs: {
-				collections: {
-					documents: "pages",
-					snapshots: "page_snapshots",
-					updates: "page_changes",
+const yjsSchema = (): SchemaFile => {
+	const store = yjsStoreSchema({
+		documents: "pages",
+		snapshots: "page_snapshots",
+		updates: "page_changes",
+	});
+	store.pages.required = [...store.pages.required, "title"];
+	store.pages.fields.title = { type: "string" };
+	return {
+		version: "1.0.0",
+		metadata: {
+			zyncbase: {
+				yjs: {
+					collections: {
+						documents: "pages",
+						snapshots: "page_snapshots",
+						updates: "page_changes",
+					},
 				},
 			},
 		},
-	},
-	store: {
-		pages: {
-			required: ["compaction_version", "title"],
-			unique: [["slug"]],
-			fields: {
-				slug: { type: "string", minLength: 1, maxLength: 120 },
-				current_snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
-				compacted_through: { type: "integer", minimum: 0 },
-				compaction_version: { type: "integer", minimum: 0 },
-				title: { type: "string" },
-			},
-		},
-		page_snapshots: {
-			required: [
-				"document_id",
-				"snapshot_id",
-				"compaction_version",
-				"part",
-				"parts",
-			],
-			unique: [["snapshot_id", "part"]],
-			fields: {
-				document_id: {
-					type: "string",
-					references: "pages",
-					onDelete: "cascade",
-					indexed: true,
-				},
-				snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
-				compaction_version: { type: "integer", minimum: 0 },
-				part: { type: "integer", minimum: 0 },
-				parts: { type: "integer", minimum: 1 },
-				committed: { type: "boolean" },
-				data: { type: "bytes" },
-			},
-		},
-		page_changes: {
-			required: ["document_id", "update_id", "part", "parts"],
-			unique: [["update_id", "part"]],
-			fields: {
-				document_id: {
-					type: "string",
-					references: "pages",
-					onDelete: "cascade",
-					indexed: true,
-				},
-				update_id: { type: "string", minLength: 1, maxLength: 64 },
-				part: { type: "integer", minimum: 0 },
-				parts: { type: "integer", minimum: 1 },
-				committed: { type: "boolean" },
-				data: { type: "bytes" },
-			},
-		},
-	},
-});
+		store,
+	};
+};
 
 interface YjsTestConfig {
 	collections?: Record<string, string>;
@@ -715,6 +672,15 @@ describe("Yjs schema config", () => {
 		expect(validateSchema(yjsSchema())).toBeNull();
 	});
 
+	test("accepts app-owned field metadata", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.fields.data = {
+			type: "bytes",
+			metadata: { ui: { hidden: true } },
+		};
+		expect(validateSchema(schema)).toBeNull();
+	});
+
 	test("fills omitted roles with the SDK defaults", () => {
 		const schema = yjsSchema();
 		schema.store.yjs_snapshots = schema.store.page_snapshots;
@@ -732,6 +698,18 @@ describe("Yjs schema config", () => {
 		const schema = yjsSchema();
 		setYjsConfig(schema, { collections: { documents: "pages" } });
 		expect(validateSchema(schema)).toContain('"yjs_snapshots"');
+	});
+
+	test("rejects a role named after a prototype property", () => {
+		const schema = yjsSchema();
+		setYjsConfig(schema, { collections: { documents: "constructor" } });
+		expect(validateSchema(schema)).toContain("no such collection");
+	});
+
+	test("rejects a global Yjs collection", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.namespaced = false;
+		expect(validateSchema(schema)).toContain("must be namespaced");
 	});
 
 	test("rejects duplicate resolved names", () => {
@@ -760,11 +738,25 @@ describe("Yjs schema config", () => {
 		expect(validateSchema(schema)).toContain("must be an object");
 	});
 
+	test("rejects non-object root metadata", () => {
+		const schema = yjsSchema();
+		schema.metadata = "documents" as unknown as Record<string, unknown>;
+		expect(validateSchema(schema)).toContain('"metadata" must be an object');
+	});
+
 	test("an empty config emits nothing", () => {
 		const schema = yjsSchema();
 		setYjsConfig(schema, {});
 		expect(validateSchema(schema)).toBeNull();
 		expect(generateTypes(schema)).not.toContain("yjsCollections");
+	});
+
+	test("an empty collections object resolves to the SDK names", () => {
+		const schema = yjsSchema();
+		schema.store = yjsStoreSchema();
+		setYjsConfig(schema, { collections: {} });
+		expect(validateSchema(schema)).toBeNull();
+		expect(generateTypes(schema)).toContain('documents: "yjs_documents"');
 	});
 
 	test("rejects a missing SDK field", () => {
@@ -806,7 +798,7 @@ describe("Yjs schema config", () => {
 const awarenessSchema = (): SchemaFile => ({
 	version: "1.0.0",
 	metadata: { zyncbase: { yjs: { awarenessPreset: "prosemirror" } } },
-	store: {},
+	store: yjsStoreSchema(),
 	presence: {
 		user: {
 			...structuredClone(prosemirrorPresenceSchema),
@@ -835,6 +827,12 @@ describe("Yjs awareness preset config", () => {
 
 	test("accepts app-only presence fields", () => {
 		expect(validateSchema(awarenessSchema())).toBeNull();
+	});
+
+	test("validates the default collections when only the preset is configured", () => {
+		const schema = awarenessSchema();
+		schema.store = {};
+		expect(validateSchema(schema)).toContain('"yjs_documents"');
 	});
 
 	test("rejects an unknown preset", () => {

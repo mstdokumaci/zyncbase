@@ -255,13 +255,15 @@ snapshots, updates })` returns the matching fragment. `zyncbase-generate` emits
 a `yjsCollections` constant with all three resolved names and validates every
 resolved table against the SDK fragment, so a schema that drifts from the SDK
 fails generation instead of breaking at runtime. Pass the generated names to
-the provider and the compactor as `collections`.
+the provider and the compactor as `collections`. The examples below use the SDK
+default names; configured names replace them everywhere.
 
 The awareness cursor is configured the same way: add
 `"awarenessPreset": "prosemirror"` under `metadata.zyncbase.yjs`, and the
 generator validates `presence.user` against `prosemirrorPresenceSchema` and
-emits `yjsAwarenessPreset`. The fragment covers the default client id field
-(`yjsClientId`); a custom `clientIdField` is app-owned.
+emits `yjsAwarenessPreset`. The preset config validates the default client id
+field (`yjsClientId`); a custom `clientIdField` is app-owned and must be
+declared in addition when using it.
 
 The document header is a normal store row. Create it first, then pass its id to
 the provider:
@@ -333,9 +335,9 @@ failure; `error` is set). `phase === "ready"` means synced;
 so an editor gated on `"loading"` stays mounted through a network blip. The raw
 connection status is `provider?.status`. `editorDocOf(phase, doc)` applies that
 rule: it returns the document for `"ready"` and `"reconnecting"` and `null`
-otherwise. Pass `onError` to receive provider errors after the first sync
-(writes, subscriptions, awareness) instead of wiring the provider's `error`
-event yourself; load failures stay in `error`.
+otherwise. Pass `onError` to receive provider errors while the document is
+synced (writes, subscriptions, awareness) instead of wiring the provider's
+`error` event yourself; errors during reconnect stay in `error`.
 
 The client comes from `<ZyncBaseProvider>` unless you pass `client`. Inline
 `collections`/`awareness` objects do not recreate the document; changing the id,

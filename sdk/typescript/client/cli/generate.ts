@@ -16,10 +16,8 @@ import {
 	prosemirrorPresenceSchema,
 } from "../src/yjs/prosemirror.js";
 import {
+	resolveYjsCollections,
 	YJS_COLLECTION_ROLES,
-	YJS_DOCUMENTS_COLLECTION,
-	YJS_SNAPSHOTS_COLLECTION,
-	YJS_UPDATES_COLLECTION,
 	type YjsCollectionRole,
 	type YjsStoreCollections,
 	type YjsTableSchema,
@@ -48,12 +46,14 @@ interface SchemaField {
 	references?: string;
 	onDelete?: string;
 	indexed?: boolean;
+	metadata?: Record<string, unknown>;
 }
 
 interface SchemaCollection {
 	fields: Record<string, SchemaField>;
 	required?: string[];
 	unique?: string[][];
+	namespaced?: boolean;
 }
 
 interface SchemaAction {
@@ -507,7 +507,10 @@ function readYjsConfig(
 	schema: SchemaFile,
 ): { config: YjsConfig } | { error: string } {
 	const metadata = schema.metadata;
-	if (!isRecord(metadata)) return { config: {} };
+	if (metadata === undefined) return { config: {} };
+	if (!isRecord(metadata)) {
+		return { error: '"metadata" must be an object.' };
+	}
 	const zyncbase = metadata.zyncbase;
 	if (!isRecord(zyncbase)) return { config: {} };
 	const raw = zyncbase.yjs;
@@ -573,28 +576,28 @@ function readYjsAwarenessPreset(
 	return { awarenessPreset: value as YjsAwarenessPreset };
 }
 
-/** App names by role, with the SDK defaults for omitted roles. */
-function resolveYjsCollections(
-	collections: YjsStoreCollections,
-): Required<YjsStoreCollections> {
-	return {
-		documents: collections.documents ?? YJS_DOCUMENTS_COLLECTION,
-		snapshots: collections.snapshots ?? YJS_SNAPSHOTS_COLLECTION,
-		updates: collections.updates ?? YJS_UPDATES_COLLECTION,
-	};
-}
-
-/** Order-insensitive JSON text, for structural field comparison. */
-function canonicalJson(value: unknown): string {
-	if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-	if (value !== null && typeof value === "object") {
-		const record = value as Record<string, unknown>;
-		const entries = Object.keys(record)
-			.sort()
-			.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`);
-		return `{${entries.join(",")}}`;
+/** `actual` contains every key and value of `expected`; extra keys are app-owned. */
+function containsJson(actual: unknown, expected: unknown): boolean {
+	if (Array.isArray(expected)) {
+		return (
+			Array.isArray(actual) &&
+			expected.every((value, index) => containsJson(actual[index], value))
+		);
 	}
-	return JSON.stringify(value) ?? "null";
+	if (expected !== null && typeof expected === "object") {
+		if (
+			actual === null ||
+			typeof actual !== "object" ||
+			Array.isArray(actual)
+		) {
+			return false;
+		}
+		const record = actual as Record<string, unknown>;
+		return Object.entries(expected).every(([key, value]) =>
+			containsJson(record[key], value),
+		);
+	}
+	return actual === expected;
 }
 
 /** One resolved table must contain the SDK table; app-only entries are allowed. */
@@ -610,7 +613,7 @@ function validateYjsTable(
 		if (actualField === undefined) {
 			return `${prefix} is missing field "${fieldName}".`;
 		}
-		if (canonicalJson(actualField) !== canonicalJson(expectedField)) {
+		if (!containsJson(actualField, expectedField)) {
 			return `${prefix} field "${fieldName}" is ${JSON.stringify(actualField)} instead of ${JSON.stringify(expectedField)}.`;
 		}
 	}
@@ -642,14 +645,15 @@ function validateYjsConfig(schema: SchemaFile): string | null {
 	const read = readYjsConfig(schema);
 	if ("error" in read) return read.error;
 	const { collections, awarenessPreset } = read.config;
-	if (collections !== undefined) {
-		const error = validateYjsCollections(schema.store, collections);
-		if (error) return error;
-	}
-	if (awarenessPreset !== undefined) {
-		return validateYjsPresence(schema.presence, awarenessPreset);
-	}
-	return null;
+	if (collections === undefined && awarenessPreset === undefined) return null;
+	const collectionsError = validateYjsCollections(
+		schema.store,
+		collections ?? {},
+	);
+	if (collectionsError) return collectionsError;
+	return awarenessPreset === undefined
+		? null
+		: validateYjsPresence(schema.presence, awarenessPreset);
 }
 
 /** Each resolved collection must exist and contain its SDK table. */
@@ -658,24 +662,31 @@ function validateYjsCollections(
 	collections: YjsStoreCollections,
 ): string | null {
 	const resolved = resolveYjsCollections(collections);
-	const names = Object.values(resolved);
-	if (new Set(names).size !== names.length) {
-		return `metadata.zyncbase.yjs.collections must name distinct collections; got ${names
-			.map((name) => JSON.stringify(name))
-			.join(", ")}.`;
+	let tables: Record<string, YjsTableSchema>;
+	try {
+		tables = yjsStoreSchema(collections);
+	} catch (error) {
+		return `metadata.zyncbase.yjs.collections is invalid: ${
+			error instanceof Error ? error.message : String(error)
+		}`;
 	}
-	const tables = yjsStoreSchema(resolved);
 	for (const role of YJS_COLLECTION_ROLES) {
 		const collectionName = resolved[role];
-		const actual = store[collectionName];
+		const actual = Object.hasOwn(store, collectionName)
+			? store[collectionName]
+			: undefined;
 		if (!actual) {
 			return `metadata.zyncbase.yjs names "${collectionName}" as the Yjs ${role} collection, but the schema has no such collection.`;
 		}
-		const table = tables[collectionName];
-		if (!table) {
-			return `metadata.zyncbase.yjs names "${collectionName}" as the Yjs ${role} collection, but no SDK table is defined for it.`;
+		if (actual.namespaced === false) {
+			return `Collection "${collectionName}" is the Yjs ${role} collection and must be namespaced.`;
 		}
-		const error = validateYjsTable(role, collectionName, actual, table);
+		const error = validateYjsTable(
+			role,
+			collectionName,
+			actual,
+			tables[collectionName],
+		);
 		if (error) return error;
 	}
 	return null;
@@ -697,7 +708,7 @@ function validateYjsPresence(
 		if (actualField === undefined) {
 			return `Presence field "user.${fieldName}" is required by awarenessPreset "${preset}" but missing.`;
 		}
-		if (canonicalJson(actualField) !== canonicalJson(expectedField)) {
+		if (!containsJson(actualField, expectedField)) {
 			return `Presence field "user.${fieldName}" is ${JSON.stringify(actualField)} instead of ${JSON.stringify(expectedField)}.`;
 		}
 	}

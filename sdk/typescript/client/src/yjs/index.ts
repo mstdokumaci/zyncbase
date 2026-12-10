@@ -12,6 +12,7 @@ export type {
 export {
 	cursorFromPresence,
 	cursorToPresence,
+	PROSEMIRROR_AWARENESS_PRESET,
 	pickRelativePosition,
 	prosemirrorPresenceSchema,
 } from "./prosemirror.js";

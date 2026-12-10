@@ -34,6 +34,17 @@ export interface YjsTableSchema {
 	fields: Record<string, YjsStoreField>;
 }
 
+/** App names by role, with the SDK defaults for omitted roles. */
+export function resolveYjsCollections(
+	collections: YjsStoreCollections = {},
+): Required<YjsStoreCollections> {
+	return {
+		documents: collections.documents ?? YJS_DOCUMENTS_COLLECTION,
+		snapshots: collections.snapshots ?? YJS_SNAPSHOTS_COLLECTION,
+		updates: collections.updates ?? YJS_UPDATES_COLLECTION,
+	};
+}
+
 /**
  * Store definitions for a first-class Yjs document:
  * - `documents`: one header row per document; app metadata lives here.
@@ -46,9 +57,7 @@ export interface YjsTableSchema {
 export function yjsStoreSchema(
 	collections: YjsStoreCollections = {},
 ): Record<string, YjsTableSchema> {
-	const documents = collections.documents ?? YJS_DOCUMENTS_COLLECTION;
-	const snapshots = collections.snapshots ?? YJS_SNAPSHOTS_COLLECTION;
-	const updates = collections.updates ?? YJS_UPDATES_COLLECTION;
+	const { documents, snapshots, updates } = resolveYjsCollections(collections);
 	const names = [documents, snapshots, updates];
 	if (new Set(names).size !== names.length) {
 		throw new Error(

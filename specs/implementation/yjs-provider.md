@@ -16,7 +16,7 @@ Documents are first-class store rows. Other collections can reference
 | `yjs_snapshots` | compactor | Chunked compacted `Y.Doc` state |
 | `yjs_updates` | providers | Chunked append-only incremental updates |
 
-These are the SDK default names. An app can map each role to another collection with `metadata.zyncbase.yjs.collections` in its schema (see `sdk/typescript/client/README.md`).
+These are the SDK default names. An app can map each role to another collection with `metadata.zyncbase.yjs.collections` in its schema (see [Schema](../api-design/schema.md)). The rest of this document uses the SDK default names; substitute the app's names when collections are configured.
 
 `yjs_documents` fields:
 
@@ -170,15 +170,13 @@ switch it before another presence consumer reuses the client. The provider
 creates the `Awareness` instance unless `instance` is supplied, and destroys
 only the instance it owns.
 
-**Field mapping.** The provider writes `yjsClientId` (the awareness client id)
-and, by default, copies every other local state key into `presence.user`. The
-presence schema must therefore declare an integer `yjsClientId` field plus every
-awareness key the app publishes (for example `cursor` and `user` object fields
-with their own sub-fields). `prosemirrorPresenceSchema` from
-`@zyncbase/client/yjs` declares the cursor fields for the default client id
-field: set `metadata.zyncbase.yjs.awarenessPreset: "prosemirror"` at the schema
-root and `zyncbase-generate` validates the copy and emits
-`yjsAwarenessPreset`. A custom `clientIdField` is app-owned.
+**Field mapping.** The provider writes the client id field (`yjsClientId` by
+default) and, by default, copies every other local state key into
+`presence.user`. The presence schema must therefore declare an integer client
+id field plus every awareness key the app publishes (for example `cursor` and
+`user` object fields with their own sub-fields). `prosemirrorPresenceSchema`
+from `@zyncbase/client/yjs` declares the fields the cursor preset reads and
+writes; the schema-side configuration is in [Schema](../api-design/schema.md).
 
 `toPresence` and `fromPresence` override the mapping; `toPresence` returns the
 complete desired presence state, not a partial patch. Removed keys are sent as

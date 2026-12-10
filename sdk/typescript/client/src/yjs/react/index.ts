@@ -24,8 +24,9 @@ export interface UseYjsDocumentOptions<
 	/** Connect only when `true` (and `documentId` is non-empty). Default `true`. */
 	enabled?: boolean;
 	/**
-	 * Called for provider errors after the first sync (writes, subscriptions,
-	 * awareness). Load failures stay in the returned `error`.
+	 * Called for provider errors while the document is synced (writes,
+	 * subscriptions, awareness). Errors during reconnect stay in the returned
+	 * `error`.
 	 */
 	onError?: (error: unknown) => void;
 }
