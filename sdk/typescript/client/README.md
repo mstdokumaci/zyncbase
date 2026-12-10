@@ -253,9 +253,11 @@ The roles are `documents`, `snapshots`, and `updates`; omitted roles keep the
 SDK names, and those tables must exist too. `yjsStoreSchema({ documents,
 snapshots, updates })` returns the matching fragment. `zyncbase-generate` emits
 a `yjsCollections` constant with all three resolved names and validates every
-resolved table against the SDK fragment, so a schema that drifts from the SDK
-fails generation instead of breaking at runtime. Pass the generated names to
-the provider and the compactor as `collections`. The examples below use the SDK
+resolved table against the SDK fragment: SDK-owned fields must match exactly
+(app `metadata` excepted), and the snapshot and update collections cannot add
+required fields the SDK does not write. A schema that drifts from the SDK fails
+generation instead of breaking at runtime. Pass the generated names to the
+provider and the compactor as `collections`. The examples below use the SDK
 default names; configured names replace them everywhere.
 
 The awareness cursor is configured the same way: add

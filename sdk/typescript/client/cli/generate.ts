@@ -20,6 +20,7 @@ import {
 	YJS_COLLECTION_ROLES,
 	type YjsCollectionRole,
 	type YjsStoreCollections,
+	type YjsStoreField,
 	type YjsTableSchema,
 	yjsStoreSchema,
 } from "../src/yjs/storage.js";
@@ -600,6 +601,40 @@ function containsJson(actual: unknown, expected: unknown): boolean {
 	return actual === expected;
 }
 
+/** The SDK field matches exactly; app-owned metadata is ignored. */
+function sdkFieldMatches(
+	actual: SchemaField,
+	expected: YjsStoreField,
+): boolean {
+	const field: Record<string, unknown> = { ...actual };
+	delete field.metadata;
+	return containsJson(field, expected) && containsJson(expected, field);
+}
+
+/** Required fields must match the SDK; SDK-written tables cannot add any. */
+function validateYjsRequired(
+	prefix: string,
+	role: YjsCollectionRole,
+	actual: SchemaCollection,
+	expected: YjsTableSchema,
+): string | null {
+	const required = actual.required ?? [];
+	for (const field of expected.required) {
+		if (!required.includes(field)) {
+			return `${prefix} does not require "${field}".`;
+		}
+	}
+	// Documents are created by the app; snapshot and update rows by the SDK,
+	// which cannot supply app-required fields.
+	if (role === "documents") return null;
+	for (const field of required) {
+		if (!expected.required.includes(field)) {
+			return `${prefix} requires "${field}", which the SDK does not write.`;
+		}
+	}
+	return null;
+}
+
 /** One resolved table must contain the SDK table; app-only entries are allowed. */
 function validateYjsTable(
 	role: YjsCollectionRole,
@@ -613,15 +648,12 @@ function validateYjsTable(
 		if (actualField === undefined) {
 			return `${prefix} is missing field "${fieldName}".`;
 		}
-		if (!containsJson(actualField, expectedField)) {
+		if (!sdkFieldMatches(actualField, expectedField)) {
 			return `${prefix} field "${fieldName}" is ${JSON.stringify(actualField)} instead of ${JSON.stringify(expectedField)}.`;
 		}
 	}
-	for (const required of expected.required) {
-		if (!(actual.required ?? []).includes(required)) {
-			return `${prefix} does not require "${required}".`;
-		}
-	}
+	const requiredError = validateYjsRequired(prefix, role, actual, expected);
+	if (requiredError) return requiredError;
 	for (const constraint of expected.unique) {
 		const key = [...constraint].sort().join("|");
 		const present = (actual.unique ?? []).some(

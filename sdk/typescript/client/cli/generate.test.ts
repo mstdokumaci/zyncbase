@@ -771,6 +771,47 @@ describe("Yjs schema config", () => {
 		expect(validateSchema(schema)).toContain('field "data" is');
 	});
 
+	test("rejects a narrowed SDK field", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.fields.part.maximum = 1;
+		expect(validateSchema(schema)).toContain('field "part" is');
+	});
+
+	test("rejects an enumerated SDK field", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.fields.update_id.maxLength = 10;
+		expect(validateSchema(schema)).toContain('field "update_id" is');
+	});
+
+	test("rejects required app fields the SDK does not write", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.fields.tenant = { type: "string" };
+		schema.store.page_changes.required = [
+			...schema.store.page_changes.required,
+			"tenant",
+		];
+		expect(validateSchema(schema)).toContain('requires "tenant"');
+	});
+
+	test("rejects required app fields on snapshots too", () => {
+		const schema = yjsSchema();
+		schema.store.page_snapshots.fields.tenant = { type: "string" };
+		schema.store.page_snapshots.required = [
+			...schema.store.page_snapshots.required,
+			"tenant",
+		];
+		expect(validateSchema(schema)).toContain('requires "tenant"');
+	});
+
+	test("allows optional app fields and their constraints", () => {
+		const schema = yjsSchema();
+		schema.store.page_changes.fields.tenant = {
+			type: "string",
+			maxLength: 10,
+		};
+		expect(validateSchema(schema)).toBeNull();
+	});
+
 	test("rejects a missing required SDK field", () => {
 		const schema = yjsSchema();
 		schema.store.page_changes.required = ["document_id", "update_id", "part"];
