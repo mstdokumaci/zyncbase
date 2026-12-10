@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
+	dropSockets,
 	eventually,
 	freePort,
 	recordWebSockets,
@@ -158,7 +159,7 @@ test("a refused credential on reconnect keeps the joined identity", async () => 
 	const seen = sessionCredentials.length;
 	refuseCredentials = true;
 	try {
-		for (const socket of recorder.sockets) socket.close();
+		dropSockets(recorder);
 		// Settled: either the client gave up, or it reconnected as someone else.
 		await eventually(
 			"reconnect settled",

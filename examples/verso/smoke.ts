@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import {
-	cursorFromPresence,
-	cursorToPresence,
-	ZyncBaseYjsProvider,
-} from "@zyncbase/client/yjs";
+import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import { decodeJwt, eventually, freePort } from "@zyncbase/testing";
 import * as Y from "yjs";
 import { assembleChanges } from "./history-data";
@@ -190,22 +186,7 @@ try {
 	const docB = new Y.Doc();
 	const awarenessOptions = (pageId: string) => ({
 		namespace: pageNamespace(pageId),
-		toPresence: (state: Record<string, unknown>) => {
-			const user = state.user;
-			const cursor = cursorToPresence(state.cursor);
-			return {
-				...(user ? { user } : {}),
-				...(cursor ? { cursor } : {}),
-			};
-		},
-		fromPresence: (data: Record<string, unknown>) => {
-			const user = data.user;
-			const cursor = cursorFromPresence(data.cursor);
-			return {
-				...(user ? { user } : {}),
-				...(cursor ? { cursor } : {}),
-			};
-		},
+		preset: "prosemirror" as const,
 	});
 	const providerA = new ZyncBaseYjsProvider(a, parent, docA, {
 		collections,
