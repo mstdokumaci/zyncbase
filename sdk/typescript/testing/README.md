@@ -60,7 +60,7 @@ explicit resource management.
 | `waitForHttp(url)` | Poll a URL until it answers 2xx |
 | `recordWebSockets()` / `dropSockets(recorder)` | Capture and close a client's transport |
 | `decodeJwt(token)` | Read a token payload (diagnostics only) |
-| `isolatedRuntimeEnv(overrides)` | Child environment without inherited `ZYNCBASE_*`, `TLS_*`, `ORIGINS`, and `HOST` |
+| `isolatedRuntimeEnv(overrides)` | Child env without selected runtime overrides (URL, secrets, quiet flag, binary, TLS, `ORIGINS`, `HOST`); explicit overrides win |
 
 `rows.next`, `nextPresence`, and `once` default to 10 seconds and take
 `{ timeoutMs }`. `subscribeRows`' fourth argument, `{ timeoutMs }`, changes

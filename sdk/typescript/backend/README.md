@@ -246,8 +246,9 @@ idempotency pattern above; both predicates are re-exported from
 
 `appUrl`, `databaseUrlFor`, and `isAllowedOrigin` cover the deployment-side
 plumbing of an app server in front of ZyncBase. They take plain runtime values
-or the incoming `Request`, so they work with any server (`Bun.serve`,
-`node:http`, ...):
+or a Fetch API `Request`, so they fit Fetch-style handlers such as `Bun.serve`.
+A native `node:http` handler receives an `IncomingMessage` and must convert it
+to a `Request` before calling them:
 
 ```ts
 import { appUrl, databaseUrlFor, isAllowedOrigin } from "@zyncbase/backend";
