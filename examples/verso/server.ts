@@ -8,14 +8,14 @@ import * as Y from "yjs";
 import { startZyncBase, type ZyncBaseRuntimeOptions } from "zyncbase/dev";
 import {
 	appUrl,
-	createAppServer,
 	databaseUrlFor,
 	isAllowedOrigin,
+	json,
 	readJsonObject,
 	requestPath,
-	sendJson,
+	SECURITY_HEADERS,
+	serveTls,
 } from "../shared/http";
-import { type StaticAssets, serveStatic } from "../shared/static";
 import { createAppClient } from "./schema-types";
 import { writeWelcome } from "./seed";
 import { type AppClient, collections, STORE_NAMESPACE } from "./shared";
@@ -42,11 +42,12 @@ export interface VersoServerHandle {
 	stopOnSignals: () => void;
 }
 
-const ASSETS: StaticAssets = new Map([
-	["/", ["index.html", "text/html"]],
-	["/client.js", ["client.js", "text/javascript"]],
-	["/style.css", ["style.css", "text/css"]],
-	["/favicon.svg", ["favicon.svg", "image/svg+xml"]],
+// Bun.file infers each content type from the extension.
+const ASSETS = new Map([
+	["/", "index.html"],
+	["/client.js", "client.js"],
+	["/style.css", "style.css"],
+	["/favicon.svg", "favicon.svg"],
 ]);
 
 /**
@@ -152,66 +153,67 @@ export async function startVersoServer(
 
 	let logins = 0;
 	let loginWindow = Date.now();
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: request routing and session minting stay in one place.
-	const server = await createAppServer(runtime.tls, async (req, res) => {
-		try {
-			const path = requestPath(req);
-			res.setHeader("X-Content-Type-Options", "nosniff");
-			res.setHeader("Referrer-Policy", "no-referrer");
-			if (!isAllowedOrigin(req, runtime.origins)) {
-				return sendJson(res, 403, { error: "Origin is not allowed" });
-			}
-			if (await serveStatic(res, path, assetsDir, ASSETS)) return;
-			if (path === "/health") {
-				return sendJson(res, ready ? 200 : 503, { ready, now: Date.now() });
-			}
-			if (path === "/session" && req.method === "POST") {
-				if (!ready) {
-					return sendJson(res, 503, { error: "Verso is restarting" });
+	let server: Bun.Server<undefined>;
+	try {
+		server = Bun.serve({
+			hostname: runtime.host,
+			port: runtime.port,
+			tls: serveTls(runtime.tls),
+			maxRequestBodySize: 2048,
+			// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: request routing and session minting stay in one place.
+			async fetch(req) {
+				const path = requestPath(req);
+				if (!isAllowedOrigin(req, runtime.origins)) {
+					return json({ error: "Origin is not allowed" }, 403);
 				}
-				if (Date.now() - loginWindow > 60_000) {
-					logins = 0;
-					loginWindow = Date.now();
-				}
-				if (++logins > 240) {
-					return sendJson(res, 429, { error: "Please wait a minute" });
-				}
-				const input = await readJsonObject(req);
-				if (typeof input.email !== "string" || input.email.length > 200) {
-					return sendJson(res, 400, { error: "Enter an email address" });
-				}
-				const email = normalizeEmail(input.email);
-				if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-					return sendJson(res, 400, {
-						error: "That is not an email address",
+				const asset = ASSETS.get(path);
+				if (asset) {
+					return new Response(Bun.file(join(assetsDir, asset)), {
+						headers: SECURITY_HEADERS,
 					});
 				}
-				return sendJson(res, 200, {
-					token: mint(subjectForEmail(email)),
-					database_url: runtime.external
-						? runtime.databaseUrl
-						: databaseUrlFor(req, runtime.databasePort),
-					email,
-				});
-			}
-			return sendJson(res, 404, { error: "Not found" });
-		} catch (error) {
-			if (!res.headersSent) {
-				sendJson(res, 400, {
-					error: error instanceof Error ? error.message : "Invalid request",
-				});
-			} else {
-				res.destroy();
-			}
-		}
-	}).catch(async (error) => {
+				if (path === "/health") {
+					return json({ ready, now: Date.now() }, ready ? 200 : 503);
+				}
+				if (path === "/session" && req.method === "POST") {
+					if (!ready) return json({ error: "Verso is restarting" }, 503);
+					if (Date.now() - loginWindow > 60_000) {
+						logins = 0;
+						loginWindow = Date.now();
+					}
+					if (++logins > 240) {
+						return json({ error: "Please wait a minute" }, 429);
+					}
+					const input = await readJsonObject(req);
+					if (typeof input.email !== "string" || input.email.length > 200) {
+						return json({ error: "Enter an email address" }, 400);
+					}
+					const email = normalizeEmail(input.email);
+					if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+						return json({ error: "That is not an email address" }, 400);
+					}
+					return json({
+						token: mint(subjectForEmail(email)),
+						database_url: runtime.external
+							? runtime.databaseUrl
+							: databaseUrlFor(req, runtime.databasePort),
+						email,
+					});
+				}
+				return json({ error: "Not found" }, 404);
+			},
+			error(error) {
+				return json(
+					{ error: error instanceof Error ? error.message : "Invalid request" },
+					400,
+				);
+			},
+		});
+	} catch (error) {
 		await runtime.stop();
 		throw error;
-	});
-	runtime.onStop(
-		() =>
-			new Promise<void>((resolveClose) => server.close(() => resolveClose())),
-	);
+	}
+	runtime.onStop(() => server.stop(true));
 	// Registered last so it runs first: a database exit during shutdown is expected.
 	runtime.onStop(() => {
 		stopping = true;
@@ -223,16 +225,6 @@ export async function startVersoServer(
 		ready = false;
 		console.error(`Verso ZyncBase exited with code ${code}`);
 	});
-
-	try {
-		await new Promise<void>((resolveListen, reject) => {
-			server.once("error", reject);
-			server.listen(runtime.port, runtime.host, resolveListen);
-		});
-	} catch (error) {
-		await runtime.stop();
-		throw error;
-	}
 
 	return {
 		port: runtime.port,

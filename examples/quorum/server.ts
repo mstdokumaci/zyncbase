@@ -14,12 +14,12 @@ import {
 import { startZyncBase, type ZyncBaseRuntimeOptions } from "zyncbase/dev";
 import {
 	appUrl,
-	createAppServer,
 	databaseUrlFor,
 	isAllowedOrigin,
+	json,
 	readJsonObject,
 	requestPath,
-	sendJson,
+	serveTls,
 } from "../shared/http";
 import { startWorker, type WorkerHandle } from "./worker";
 
@@ -117,98 +117,90 @@ export async function startQuorumServer(
 
 	let logins = 0;
 	let loginWindow = Date.now();
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: request routing and session minting stay in one place.
-	const server = await createAppServer(runtime.tls, async (req, res) => {
-		try {
-			const path = requestPath(req);
-			res.setHeader("X-Content-Type-Options", "nosniff");
-			res.setHeader("Referrer-Policy", "no-referrer");
-			if (!isAllowedOrigin(req, runtime.origins)) {
-				return sendJson(res, 403, { error: "Origin is not allowed" });
-			}
-			if (path === "/health") {
-				return sendJson(res, ready ? 200 : 503, {
-					ready,
-					rooms: workers.size,
-					now: Date.now(),
-				});
-			}
-			if (path === "/session" && req.method === "POST") {
-				if (!ready) return sendJson(res, 503, { error: "Quorum is starting" });
-				if (Date.now() - loginWindow > 60_000) {
-					logins = 0;
-					loginWindow = Date.now();
+	let server: Bun.Server<undefined>;
+	try {
+		server = Bun.serve({
+			hostname: runtime.host,
+			port: runtime.port,
+			tls: serveTls(runtime.tls),
+			maxRequestBodySize: 2048,
+			// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: request routing and session minting stay in one place.
+			async fetch(req) {
+				const path = requestPath(req);
+				if (!isAllowedOrigin(req, runtime.origins)) {
+					return json({ error: "Origin is not allowed" }, 403);
 				}
-				if (++logins > 240) {
-					return sendJson(res, 429, { error: "Please wait a minute" });
+				if (path === "/health") {
+					return json(
+						{ ready, rooms: workers.size, now: Date.now() },
+						ready ? 200 : 503,
+					);
 				}
-				const input = await readJsonObject(req);
-				if (!validRoom(input.room)) {
-					return sendJson(res, 400, { error: "Invalid room code" });
-				}
-				let subject: string;
-				let credential: string | undefined;
-				if (input.credential !== undefined) {
-					const verified = verifyCredential(input.credential);
-					if (!verified) {
-						return sendJson(res, 401, { error: "Session expired" });
+				if (path === "/session" && req.method === "POST") {
+					if (!ready) return json({ error: "Quorum is starting" }, 503);
+					if (Date.now() - loginWindow > 60_000) {
+						logins = 0;
+						loginWindow = Date.now();
 					}
-					subject = verified;
-				} else {
-					subject = `u:${randomUUID()}`;
-					credential = signCredential(subject);
-				}
-				try {
-					await workers.acquire(input.room);
-				} catch {
-					return sendJson(res, 503, {
-						error: "That room could not be started",
+					if (++logins > 240) {
+						return json({ error: "Please wait a minute" }, 429);
+					}
+					const input = await readJsonObject(req);
+					if (!validRoom(input.room)) {
+						return json({ error: "Invalid room code" }, 400);
+					}
+					let subject: string;
+					let credential: string | undefined;
+					if (input.credential !== undefined) {
+						const verified = verifyCredential(input.credential);
+						if (!verified) {
+							return json({ error: "Session expired" }, 401);
+						}
+						subject = verified;
+					} else {
+						subject = `u:${randomUUID()}`;
+						credential = signCredential(subject);
+					}
+					try {
+						await workers.acquire(input.room);
+					} catch {
+						return json({ error: "That room could not be started" }, 503);
+					}
+					const origin = req.headers.get("origin");
+					// Behind the Vite proxy the browser must keep using that origin,
+					// while workers still use the internal ZYNCBASE_URL.
+					const browserDatabaseUrl =
+						process.env.QUORUM_SAME_ORIGIN_WS === "1" && origin !== null
+							? `${origin.replace(/^http/, "ws")}/ws`
+							: runtime.external
+								? runtime.databaseUrl
+								: databaseUrlFor(req, runtime.databasePort);
+					return json({
+						token: mintToken({
+							secret: runtime.jwtSecret,
+							sub: subject,
+							claims: { role: "member", room: input.room },
+							ttlSeconds: 86_400,
+						}),
+						database_url: browserDatabaseUrl,
+						room: input.room,
+						...(credential ? { credential } : {}),
 					});
 				}
-				const origin = req.headers.origin;
-				// Behind the Vite proxy the browser must keep using that origin,
-				// while workers still use the internal ZYNCBASE_URL.
-				const browserDatabaseUrl =
-					process.env.QUORUM_SAME_ORIGIN_WS === "1" &&
-					typeof origin === "string"
-						? `${origin.replace(/^http/, "ws")}/ws`
-						: runtime.external
-							? runtime.databaseUrl
-							: databaseUrlFor(req, runtime.databasePort);
-				return sendJson(res, 200, {
-					token: mintToken({
-						secret: runtime.jwtSecret,
-						sub: subject,
-						claims: { role: "member", room: input.room },
-						ttlSeconds: 86_400,
-					}),
-					database_url: browserDatabaseUrl,
-					room: input.room,
-					...(credential ? { credential } : {}),
-				});
-			}
-			return sendJson(res, 404, { error: "Not found" });
-		} catch (error) {
-			if (!res.headersSent) {
-				sendJson(res, 400, {
-					error: error instanceof Error ? error.message : "Invalid request",
-				});
-			} else {
-				res.destroy();
-			}
-		}
-	}).catch(async (error) => {
+				return json({ error: "Not found" }, 404);
+			},
+			error(error) {
+				return json(
+					{ error: error instanceof Error ? error.message : "Invalid request" },
+					400,
+				);
+			},
+		});
+	} catch (error) {
 		await runtime.stop();
 		throw error;
-	});
-	runtime.onStop(async () => {
-		server.closeAllConnections();
-		if (server.listening) {
-			await new Promise<void>((resolveClose) =>
-				server.close(() => resolveClose()),
-			);
-		}
-	});
+	}
+	runtime.onStop(() => server.stop(true));
 	// Registered last so it runs first: a database exit during shutdown is expected.
 	runtime.onStop(() => {
 		stopping = true;
@@ -220,16 +212,6 @@ export async function startQuorumServer(
 		ready = false;
 		console.error(`Quorum ZyncBase exited with code ${code}`);
 	});
-
-	try {
-		await new Promise<void>((resolveListen, reject) => {
-			server.once("error", reject);
-			server.listen(runtime.port, runtime.host, resolveListen);
-		});
-	} catch (error) {
-		await runtime.stop();
-		throw error;
-	}
 
 	return {
 		port: runtime.port,
