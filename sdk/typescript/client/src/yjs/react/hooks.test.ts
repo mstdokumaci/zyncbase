@@ -185,16 +185,17 @@ describe("useYjsDocument", () => {
 	test("a document id change never exposes the previous document", async () => {
 		const client = seededClient([DOC_ID, "doc-2"]);
 		let documentId = DOC_ID;
-		const seen: Array<Y.Doc | null> = [];
+		const seen: Array<{ doc: Y.Doc | null; isLoading: boolean }> = [];
 		const { result, rerender } = renderHook(() => {
 			const state = useYjsDocument(documentId, {
 				client: asClient(client),
 				collections: { documents: "yjs_documents" },
 			});
-			seen.push(state.doc);
+			seen.push({ doc: state.doc, isLoading: state.isLoading });
 			return state;
 		});
 
+		expect(seen[0]?.isLoading).toBe(true);
 		await waitForResult(() => result.current.isSynced);
 		const first = result.current.doc;
 		expect(first).toBeInstanceOf(Y.Doc);
@@ -202,7 +203,7 @@ describe("useYjsDocument", () => {
 
 		documentId = "doc-2";
 		rerender({});
-		expect(seen).not.toContain(first);
+		expect(seen.map(({ doc }) => doc)).not.toContain(first);
 
 		await waitForResult(() => result.current.isSynced);
 		expect(result.current.doc).not.toBe(first);

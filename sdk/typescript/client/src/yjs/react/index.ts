@@ -291,6 +291,7 @@ export function useYjsDocument<
 	// resyncs on client reconnect, so buffered edits keep the doc visible.
 	const failed = provider !== null && state.error !== null && !provider.active;
 	const visible = enabled && current && !failed;
+	const error = enabled && current ? state.error : null;
 
 	return {
 		doc: visible ? state.doc : null,
@@ -298,10 +299,11 @@ export function useYjsDocument<
 		status: visible ? (provider?.status ?? "disconnected") : "disconnected",
 		isSynced: visible ? (provider?.synced ?? false) : false,
 		isLoading:
-			visible &&
+			enabled &&
 			activeDocId !== null &&
-			state.error === null &&
+			!failed &&
+			error === null &&
 			(provider === null || !provider.synced),
-		error: enabled && current ? state.error : null,
+		error,
 	};
 }

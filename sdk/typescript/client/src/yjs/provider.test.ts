@@ -976,6 +976,32 @@ describe("ZyncBaseYjsProvider reconnect", () => {
 		doc.destroy();
 	});
 
+	test("stops after a non-retryable resync failure", async () => {
+		const client = new FakeClient();
+		seedHeader(client);
+		const doc = new Y.Doc();
+		const provider = makeProvider(client, doc);
+		await provider.connect();
+		const errors: unknown[] = [];
+		provider.on("error", (error) => errors.push(error));
+		client.store.afterQuery = (collection) => {
+			if (collection !== UPDATES) return;
+			throw ZyncBaseError.fromServerResponse({
+				code: ErrorCodes.PERMISSION_DENIED,
+				message: "denied",
+			});
+		};
+
+		client.emit("synced");
+		await waitFor(() => provider.status === "disconnected");
+
+		expect(provider.active).toBe(false);
+		expect(errors).toHaveLength(1);
+		expect(client.store.subscriptions.size).toBe(0);
+		provider.destroy();
+		doc.destroy();
+	});
+
 	test("buffers local edits while disconnected and flushes on reconnect", async () => {
 		const client = new FakeClient();
 		seedHeader(client);

@@ -604,15 +604,15 @@ export class ZyncBaseYjsProvider<
 				if (generation !== this.generation || !this.running) return;
 				this.setSynced(false);
 				this.emitError(error);
-				if (error instanceof YjsDocumentNotFoundError) {
-					this.running = false;
-					this.setStatus("disconnected");
-					this.detachClientListeners();
-					this.awarenessBridge?.stop();
-					void this.clearSubscription();
+				if (isRetryable(error)) {
+					this.scheduleSyncRetry();
 					return;
 				}
-				if (isRetryable(error)) this.scheduleSyncRetry();
+				this.running = false;
+				this.setStatus("disconnected");
+				this.detachClientListeners();
+				this.awarenessBridge?.stop();
+				void this.clearSubscription();
 			});
 	}
 
