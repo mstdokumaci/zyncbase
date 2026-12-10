@@ -1,6 +1,8 @@
-import { useYjsDocument } from "@zyncbase/client/yjs/react";
+import {
+	useYjsDocument,
+	type YjsDocumentPhase,
+} from "@zyncbase/client/yjs/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Doc } from "yjs";
 import { useClient, usePresence, useQuery } from "./bindings";
 import { DocEditor } from "./editor/DocEditor";
 import { HistoryPanel } from "./history";
@@ -85,9 +87,8 @@ export function PageScreen({
 		setOpenError(errorMessage(error));
 	}, []);
 
-	// The editor opens after the first successful sync, then stays mounted
-	// through reconnects so offline editing keeps working.
-	const editorDoc = useSyncedDoc(yjs.doc, yjs.isSynced);
+	// The editor opens after the first sync and stays mounted through reconnects.
+	const editorDoc = editorDocOf(yjs.phase, yjs.doc);
 
 	// After the first sync, body-write failures surface through the provider's
 	// error event; load errors stay in the hook's `error`.
@@ -310,13 +311,9 @@ export function PageScreen({
 	);
 }
 
-/** The editor opens after the first successful sync per document. */
-function useSyncedDoc(doc: Doc | null, isSynced: boolean): Doc | null {
-	const [syncedDoc, setSyncedDoc] = useState<Doc | null>(null);
-	useEffect(() => {
-		if (isSynced && doc !== null) setSyncedDoc(doc);
-	}, [isSynced, doc]);
-	return doc !== null && doc === syncedDoc ? doc : null;
+/** The editor opens after the first sync and stays mounted through reconnects. */
+function editorDocOf<T>(phase: YjsDocumentPhase, doc: T | null): T | null {
+	return phase === "ready" || phase === "reconnecting" ? doc : null;
 }
 
 /** Re-render on a slow clock so relative labels advance while the page is idle. */

@@ -10,7 +10,6 @@ import { useOptionalClient } from "../../react/index.js";
 import type { SchemaLike } from "../../types.js";
 import type { ZyncBaseYjsAwarenessOptions } from "../awareness.js";
 import {
-	type YjsProviderStatus,
 	ZyncBaseYjsProvider,
 	type ZyncBaseYjsProviderOptions,
 } from "../provider.js";
@@ -26,18 +25,47 @@ export interface UseYjsDocumentOptions<
 	enabled?: boolean;
 }
 
-export interface YjsDocumentState<
+/**
+ * The request lifecycle of one document.
+ *
+ * - `idle`: no document id, paused, or not started.
+ * - `loading`: the first load of this document is in progress.
+ * - `ready`: synced.
+ * - `reconnecting`: synced before; the connection dropped or is resyncing.
+ * - `failed`: a load failure that cannot retry; `error` is set.
+ */
+export type YjsDocumentPhase =
+	| "idle"
+	| "loading"
+	| "ready"
+	| "reconnecting"
+	| "failed";
+
+export type YjsDocumentState<
 	S extends object = SchemaLike,
 	A = never,
 	P = never,
-> {
-	doc: Y.Doc | null;
-	provider: ZyncBaseYjsProvider<S, A, P> | null;
-	status: YjsProviderStatus;
-	isSynced: boolean;
-	isLoading: boolean;
-	error: unknown | null;
-}
+> =
+	| { phase: "idle"; doc: null; provider: null; error: null }
+	| {
+			phase: "loading";
+			doc: Y.Doc | null;
+			provider: ZyncBaseYjsProvider<S, A, P> | null;
+			error: unknown | null;
+	  }
+	| {
+			phase: "ready";
+			doc: Y.Doc;
+			provider: ZyncBaseYjsProvider<S, A, P>;
+			error: null;
+	  }
+	| {
+			phase: "reconnecting";
+			doc: Y.Doc;
+			provider: ZyncBaseYjsProvider<S, A, P>;
+			error: unknown | null;
+	  }
+	| { phase: "failed"; doc: null; provider: null; error: unknown };
 
 /**
  * Owns the `Y.Doc` and `ZyncBaseYjsProvider` for one document id.
@@ -114,20 +142,23 @@ export function useYjsDocument<
 		fromPresenceRef.current = fromPresence;
 	}, [toPresence, fromPresence]);
 
-	// The provider owns status/synced; this only tracks the lifecycle handles
-	// and the last load failure. Event handlers re-render without copying state.
+	// The provider owns status/synced; this only tracks the lifecycle handles,
+	// the last load failure, and whether this document ever synced (so a later
+	// drop reports `reconnecting` instead of `loading`).
 	const [state, setState] = useState<{
 		client: ZyncBaseClient<S, A, P> | null;
 		documentId: string | null;
 		doc: Y.Doc | null;
 		provider: ZyncBaseYjsProvider<S, A, P> | null;
 		error: unknown;
+		everSynced: boolean;
 	}>({
 		client: null,
 		documentId: null,
 		doc: null,
 		provider: null,
 		error: null,
+		everSynced: false,
 	});
 
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one lifecycle block wires the provider's events.
@@ -139,12 +170,14 @@ export function useYjsDocument<
 				doc: null,
 				provider: null,
 				error: null,
+				everSynced: false,
 			});
 			return;
 		}
 
 		let disposed = false;
 		let failure: unknown | null = null;
+		let everSynced = false;
 		const doc = new Y.Doc();
 		const awarenessOption: ZyncBaseYjsAwarenessOptions<P> | undefined =
 			awarenessOn
@@ -208,12 +241,16 @@ export function useYjsDocument<
 				doc,
 				provider,
 				error: failure,
+				everSynced,
 			});
 		};
 		const handleStatus = () => publish();
 		const handleSync = () => {
 			// A successful sync is the recovery signal: clear an earlier load error.
-			if (provider.synced) failure = null;
+			if (provider.synced) {
+				failure = null;
+				everSynced = true;
+			}
 			publish();
 		};
 		// Only load/sync failures are document state. Write and subscription
@@ -231,6 +268,7 @@ export function useYjsDocument<
 				doc: null,
 				provider: null,
 				error: null,
+				everSynced: false,
 			});
 		};
 
@@ -286,24 +324,29 @@ export function useYjsDocument<
 		void provider.connect().catch(() => {});
 	}, [enabled, provider]);
 
-	// A provider that stopped is terminal: `disconnect()`, `destroy()`, or a
-	// load failure that cannot retry. A dropped connection stays active and
-	// resyncs on client reconnect, so buffered edits keep the doc visible.
-	const failed = provider !== null && state.error !== null && !provider.active;
-	const visible = enabled && current && !failed;
-	const error = enabled && current ? state.error : null;
-
-	return {
-		doc: visible ? state.doc : null,
-		provider: visible ? provider : null,
-		status: visible ? (provider?.status ?? "disconnected") : "disconnected",
-		isSynced: visible ? (provider?.synced ?? false) : false,
-		isLoading:
-			enabled &&
-			activeDocId !== null &&
-			!failed &&
-			error === null &&
-			(provider === null || !provider.synced),
-		error,
-	};
+	if (!enabled || activeDocId === null) {
+		return { phase: "idle", doc: null, provider: null, error: null };
+	}
+	// A changed identity returns null handles for one commit instead of the
+	// previous document's.
+	if (!current || provider === null || state.doc === null) {
+		return { phase: "loading", doc: null, provider: null, error: null };
+	}
+	// A provider that stopped is terminal. A dropped connection stays active
+	// and resyncs, so its document remains visible.
+	if (state.error !== null && !provider.active) {
+		return { phase: "failed", doc: null, provider: null, error: state.error };
+	}
+	if (provider.synced) {
+		return { phase: "ready", doc: state.doc, provider, error: null };
+	}
+	if (state.everSynced) {
+		return {
+			phase: "reconnecting",
+			doc: state.doc,
+			provider,
+			error: state.error,
+		};
+	}
+	return { phase: "loading", doc: state.doc, provider, error: state.error };
 }

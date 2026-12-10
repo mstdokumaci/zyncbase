@@ -282,7 +282,7 @@ In React, `@zyncbase/client/yjs/react` owns the `Y.Doc` and provider for one doc
 ```tsx
 import { useYjsDocument } from "@zyncbase/client/yjs/react";
 
-const { doc, provider, isSynced, isLoading, error } = useYjsDocument(
+const { phase, doc, provider, error } = useYjsDocument(
 	pageId || null,
 	{
 		collections: {
@@ -294,6 +294,14 @@ const { doc, provider, isSynced, isLoading, error } = useYjsDocument(
 	},
 );
 ```
+
+`phase` is the request lifecycle: `"idle"` (no id, paused, or not started),
+`"loading"` (first sync pending), `"ready"` (synced), `"reconnecting"` (synced
+before, now waiting for a resync after a drop), or `"failed"` (terminal load
+failure; `error` is set). `phase === "ready"` means synced;
+`phase === "loading"` is initial loading only - a reconnect is `"reconnecting"`,
+so an editor gated on `"loading"` stays mounted through a network blip. The raw
+connection status is `provider?.status`.
 
 The client comes from `<ZyncBaseProvider>` unless you pass `client`. Inline
 `collections`/`awareness` objects do not recreate the document; changing the id,

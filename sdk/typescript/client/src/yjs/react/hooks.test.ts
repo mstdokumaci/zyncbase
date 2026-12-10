@@ -55,11 +55,11 @@ describe("useYjsDocument", () => {
 			wrapper: wrapperFor(client),
 		});
 
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		expect(result.current.doc).toBeInstanceOf(Y.Doc);
 		expect(result.current.provider?.documentId).toBe(DOC_ID);
-		expect(result.current.status).toBe("connected");
-		expect(result.current.isLoading).toBe(false);
+		expect(result.current.provider?.status).toBe("connected");
+		expect(result.current.phase).toBe("ready");
 		expect(result.current.error).toBeNull();
 		expect(client.presenceNamespace).toBe("public");
 	});
@@ -72,14 +72,14 @@ describe("useYjsDocument", () => {
 			}),
 		);
 
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		expect(result.current.provider?.documentId).toBe(DOC_ID);
 	});
 
 	test("skips a null id or a disabled document without a client", () => {
 		const noClient = renderHook(() => useYjsDocument(null));
 		expect(noClient.result.current.doc).toBeNull();
-		expect(noClient.result.current.isLoading).toBe(false);
+		expect(noClient.result.current.phase).toBe("idle");
 		noClient.unmount();
 
 		const disabled = renderHook(() =>
@@ -107,7 +107,7 @@ describe("useYjsDocument", () => {
 			{ initialProps: { enabled: true } },
 		);
 
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		const doc = result.current.doc;
 		expect(doc).toBeInstanceOf(Y.Doc);
 		doc?.getText("scratch").insert(0, "buffered");
@@ -123,7 +123,7 @@ describe("useYjsDocument", () => {
 				0,
 			);
 		});
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		expect(result.current.doc).toBe(doc);
 	});
 
@@ -149,7 +149,7 @@ describe("useYjsDocument", () => {
 			);
 
 		const { result, rerender } = render();
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		const doc = result.current.doc;
 
 		rerender({ userId: "u2" });
@@ -171,13 +171,13 @@ describe("useYjsDocument", () => {
 			{ initialProps: {} },
 		);
 
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		const first = result.current.doc;
 
 		documentId = "doc-2";
 		rerender({});
 
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		expect(result.current.doc).not.toBe(first);
 		expect(result.current.provider?.documentId).toBe("doc-2");
 	});
@@ -185,18 +185,18 @@ describe("useYjsDocument", () => {
 	test("a document id change never exposes the previous document", async () => {
 		const client = seededClient([DOC_ID, "doc-2"]);
 		let documentId = DOC_ID;
-		const seen: Array<{ doc: Y.Doc | null; isLoading: boolean }> = [];
+		const seen: Array<{ doc: Y.Doc | null; phase: string }> = [];
 		const { result, rerender } = renderHook(() => {
 			const state = useYjsDocument(documentId, {
 				client: asClient(client),
 				collections: { documents: "yjs_documents" },
 			});
-			seen.push({ doc: state.doc, isLoading: state.isLoading });
+			seen.push({ doc: state.doc, phase: state.phase });
 			return state;
 		});
 
-		expect(seen[0]?.isLoading).toBe(true);
-		await waitForResult(() => result.current.isSynced);
+		expect(seen[0]?.phase).toBe("loading");
+		await waitForResult(() => result.current.phase === "ready");
 		const first = result.current.doc;
 		expect(first).toBeInstanceOf(Y.Doc);
 		seen.length = 0;
@@ -205,7 +205,7 @@ describe("useYjsDocument", () => {
 		rerender({});
 		expect(seen.map(({ doc }) => doc)).not.toContain(first);
 
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		expect(result.current.doc).not.toBe(first);
 		expect(result.current.provider?.documentId).toBe("doc-2");
 	});
@@ -218,8 +218,7 @@ describe("useYjsDocument", () => {
 
 		await waitForResult(() => result.current.error !== null);
 		expect(result.current.error).toBeInstanceOf(YjsDocumentNotFoundError);
-		expect(result.current.isSynced).toBe(false);
-		expect(result.current.isLoading).toBe(false);
+		expect(result.current.phase).toBe("failed");
 		expect(result.current.doc).toBeNull();
 		expect(result.current.provider).toBeNull();
 	});
@@ -230,7 +229,7 @@ describe("useYjsDocument", () => {
 			useYjsDocument(DOC_ID, { client: asClient(client) }),
 		);
 
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		const doc = result.current.doc;
 
 		// Hold a write in flight, drop the client, then fail that write. The
@@ -243,7 +242,7 @@ describe("useYjsDocument", () => {
 		await act(async () => {
 			client.disconnect();
 		});
-		await waitForResult(() => result.current.status === "disconnected");
+		await waitForResult(() => result.current.phase === "reconnecting");
 		await act(async () => {
 			client.store.releaseSets();
 		});
@@ -255,8 +254,30 @@ describe("useYjsDocument", () => {
 			await client.connect();
 		});
 		await waitForResult(
-			() => result.current.isSynced && result.current.error === null,
+			() => result.current.phase === "ready" && result.current.error === null,
 		);
+		expect(result.current.doc).toBe(doc);
+	});
+
+	test("a dropped connection reports reconnecting, not loading", async () => {
+		const client = seededClient();
+		const { result } = renderHook(() =>
+			useYjsDocument(DOC_ID, { client: asClient(client) }),
+		);
+
+		await waitForResult(() => result.current.phase === "ready");
+		const doc = result.current.doc;
+
+		await act(async () => {
+			client.disconnect();
+		});
+		await waitForResult(() => result.current.phase === "reconnecting");
+		expect(result.current.doc).toBe(doc);
+
+		await act(async () => {
+			await client.connect();
+		});
+		await waitForResult(() => result.current.phase === "ready");
 		expect(result.current.doc).toBe(doc);
 	});
 
@@ -266,7 +287,7 @@ describe("useYjsDocument", () => {
 			useYjsDocument(DOC_ID, { client: asClient(client) }),
 		);
 
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		const doc = result.current.doc;
 		unmount();
 		expect(doc?.isDestroyed).toBe(true);
@@ -287,7 +308,7 @@ describe("useYjsDocument", () => {
 				),
 		});
 
-		await waitForResult(() => result.current.isSynced);
+		await waitForResult(() => result.current.phase === "ready");
 		expect(result.current.doc).toBeInstanceOf(Y.Doc);
 		expect(result.current.doc?.isDestroyed).toBe(false);
 		expect(result.current.provider?.status).toBe("connected");

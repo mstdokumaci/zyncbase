@@ -122,7 +122,7 @@ await client.store.create("tasks", { title: "New" });
 ```tsx
 import { useYjsDocument } from "@zyncbase/client/yjs/react";
 
-const { doc, provider, status, isSynced, isLoading, error } = useYjsDocument(
+const { phase, doc, provider, error } = useYjsDocument(
   pageId || null,
   {
     collections: {
@@ -135,7 +135,7 @@ const { doc, provider, status, isSynced, isLoading, error } = useYjsDocument(
 );
 ```
 
-- Returned state is `{ doc, provider, status, isSynced, isLoading, error }`. `doc` and `provider` are `null` while the hook is idle, disabled, or after a terminal load failure (`error` set and `provider.active === false`). A dropped connection leaves the provider active, so the document stays usable and resyncs on reconnect. `status`, `isSynced`, and `isLoading` are derived from the live provider, not stored separately. `isLoading` is true while an enabled request waits for its first sync and no error is reported; it is false when the hook is idle or paused, when `error` is set, and once the provider is synced.
+- Returned state is `{ phase, doc, provider, error }`. `phase` is the request lifecycle: `idle` (no id, paused, or not started), `loading` (the first load of this document is pending), `ready` (synced), `reconnecting` (synced before; the connection dropped or is resyncing), or `failed` (a load failure that cannot retry; `error` is set). `doc` and `provider` are `null` while idle or failed and in the pending commit before handles exist; they stay non-null through reconnects. `phase === "ready"` means synced; `phase === "loading"` is initial loading only: a reconnect is `reconnecting`, not loading. The raw connection status is `provider?.status`. A dropped connection leaves the provider active, so the document stays usable and resyncs on reconnect.
 - The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`.
 - `enabled` defaults to `true`. A `null`, empty, or missing `documentId` keeps the hook idle and requires no provider. `enabled: false` pauses: it disconnects the provider, keeps buffered edits, and reuses the same document when re-enabled. A hook mounted disabled never connects, and stays idle when no client is available.
 - Passing `enabled: true` with a document id outside a provider throws the same error as the other hooks.
