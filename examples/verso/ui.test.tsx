@@ -7,11 +7,11 @@ import {
 	dropSockets,
 	eventually,
 	freePort,
+	isolatedRuntimeEnv,
 	once,
 	recordWebSockets,
 	waitForHttp,
 } from "@zyncbase/testing";
-import { isolatedRuntimeEnv } from "../shared/test-helpers";
 
 setDefaultTimeout(120_000);
 

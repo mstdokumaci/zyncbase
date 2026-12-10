@@ -242,6 +242,29 @@ failure. `isUniqueViolation` recognises `UNIQUE_CONSTRAINT_VIOLATED` for the
 idempotency pattern above; both predicates are re-exported from
 `@zyncbase/client`.
 
+## App server helpers
+
+`appUrl`, `databaseUrlFor`, and `isAllowedOrigin` cover the deployment-side
+plumbing of an app server in front of ZyncBase. They take plain runtime values
+or the incoming `Request`, so they work with any server (`Bun.serve`,
+`node:http`, ...):
+
+```ts
+import { appUrl, databaseUrlFor, isAllowedOrigin } from "@zyncbase/backend";
+
+const url = appUrl(host, port, tls !== undefined, origins);
+
+// In a request handler:
+if (!isAllowedOrigin(req, origins)) return new Response(null, { status: 403 });
+const databaseUrl = databaseUrlFor(req, databasePort);
+```
+
+`appUrl` normalizes wildcard and loopback binds to `localhost` and prefers a
+configured origin with the same scheme and port. `databaseUrlFor` derives the
+browser-facing `ws(s)://.../ws` URL from the request's `Host` or forwarded
+headers. `isAllowedOrigin` allows requests without an `Origin` (non-browser
+clients) and compares the rest case-insensitively.
+
 ## Runtime support
 
 The package uses the client connection and therefore needs a global
