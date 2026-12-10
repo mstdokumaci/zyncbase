@@ -13,8 +13,8 @@ keeps only app-server and test plumbing.
 
 | File | Purpose |
 |---|---|
-| `http.ts` | JSON responses and request bodies, origin checks, request paths, the browser-facing app and ZyncBase URLs, and HTTP/HTTPS app server creation. |
-| `static.ts` | Serves prebuilt browser assets with an optional SPA fallback. |
+| `http.ts` | `Request`/`Response` helpers for the examples' `Bun.serve` app servers: JSON responses and request bodies, origin checks, request paths, the browser-facing app and ZyncBase URLs, and TLS options. |
+| `static.ts` | Serves prebuilt browser assets to the node-based local edge (cordon-off) with an optional SPA fallback. |
 | `test-helpers.ts` | `isolatedRuntimeEnv`: a child environment with the shell's runtime overrides, such as `ZYNCBASE_URL`, secrets and `TLS_*`, removed. |
 
 A typical app boot uses the launcher and backend packages:
@@ -56,4 +56,5 @@ See the `zyncbase` launcher README for the shared environment contract
 
 Cordon-off keeps a local edge because it mirrors the Cloudflare production
 routing and is exercised by the TLS smoke test. That proxy is intentionally not
-part of the shared layer.
+part of the shared layer, which is why `static.ts` still speaks `node:http` for
+it while the app servers use `Bun.serve`.
