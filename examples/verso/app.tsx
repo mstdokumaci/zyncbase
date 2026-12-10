@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { limits } from "./schema-types";
 import {
 	fallbackColor,
 	joinWorkspace,
@@ -93,7 +94,7 @@ function Join({ onJoined }: { onJoined: (session: VersoSession) => void }) {
 					<span>Display name</span>
 					<input
 						type="text"
-						maxLength={64}
+						maxLength={limits.store.users.name.maxLength}
 						placeholder="Ada"
 						value={name}
 						onChange={(event) => setName(event.target.value)}

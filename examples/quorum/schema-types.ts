@@ -4,6 +4,7 @@ import {
 	type BatchOperation,
 	type ClientOptions,
 	createClient,
+	type DocumentRowOf,
 	type ZyncBaseClient,
 } from "@zyncbase/client";
 
@@ -77,6 +78,19 @@ export type ZyncBaseSchema = {
 		author_name: string;
 	};
 };
+
+/** Stored row type for collection `C` (schema fields plus system columns). */
+export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<
+	ZyncBaseSchema,
+	C
+>;
+export type RoomsRow = DocumentRowOf<ZyncBaseSchema, "rooms">;
+export type MembersRow = DocumentRowOf<ZyncBaseSchema, "members">;
+export type BudgetsRow = DocumentRowOf<ZyncBaseSchema, "budgets">;
+export type CardsRow = DocumentRowOf<ZyncBaseSchema, "cards">;
+export type BallotsRow = DocumentRowOf<ZyncBaseSchema, "ballots">;
+export type ResultsRow = DocumentRowOf<ZyncBaseSchema, "results">;
+export type DecisionsRow = DocumentRowOf<ZyncBaseSchema, "decisions">;
 
 export type ZyncBaseActions = {
 	create_room: {
@@ -204,6 +218,120 @@ export type ZyncBasePresence = {
 		done?: boolean;
 	};
 };
+
+/** Valid enum values declared in `schema.json`. */
+export const enums = {
+	store: {
+		rooms: {
+			template: ["retro", "list"],
+			phase: ["collect", "vote", "results", "discuss", "closed"],
+		},
+		members: { role: ["host", "member"] },
+	},
+	actions: { create_room: { params: { template: ["retro", "list"] } } },
+	presence: { user: { role: ["host", "member"] } },
+} as const;
+
+/** Field validation constraints declared in `schema.json`. */
+export const limits = {
+	store: {
+		rooms: {
+			room_code: { minLength: 6, maxLength: 12 },
+			title: { minLength: 1, maxLength: 80 },
+			round: { minimum: 1 },
+			host_user_id: { minLength: 1, maxLength: 40 },
+			vote_budget: { minimum: 1, maximum: 20 },
+			max_per_card: { minimum: 1, maximum: 20 },
+			max_cards: { minimum: 1, maximum: 100 },
+			max_members: { minimum: 1, maximum: 50 },
+			members_count: { minimum: 0 },
+			cards_count: { minimum: 0 },
+			votes_cast: { minimum: 0 },
+			votes_version: { minimum: 0 },
+			results_count: { minimum: 0 },
+			decisions_count: { minimum: 0 },
+			vote_started_at: { minimum: 0 },
+			vote_ends_at: { minimum: 0 },
+			vote_closed_at: { minimum: 0 },
+			focus_card_id: { maxLength: 36 },
+		},
+		members: {
+			room_code: { minLength: 6, maxLength: 12 },
+			user_id: { minLength: 1, maxLength: 40 },
+			presence_id: { minLength: 1, maxLength: 40 },
+			name: { minLength: 1, maxLength: 24 },
+			color: { pattern: "^#[0-9a-fA-F]{6}$" },
+		},
+		budgets: {
+			room_code: { minLength: 6, maxLength: 12 },
+			user_id: { minLength: 1, maxLength: 40 },
+			votes_left: { minimum: 0, maximum: 20 },
+		},
+		cards: {
+			room_code: { minLength: 6, maxLength: 12 },
+			round: { minimum: 1 },
+			lane: { minLength: 1, maxLength: 20 },
+			text: { minLength: 1, maxLength: 280 },
+		},
+		ballots: {
+			room_code: { minLength: 6, maxLength: 12 },
+			round: { minimum: 1 },
+			user_id: { minLength: 1, maxLength: 40 },
+			card_id: { minLength: 1, maxLength: 40 },
+			count: { minimum: 0, maximum: 20 },
+		},
+		results: {
+			room_code: { minLength: 6, maxLength: 12 },
+			round: { minimum: 1 },
+			card_id: { minLength: 1, maxLength: 40 },
+			lane: { minLength: 1, maxLength: 20 },
+			text: { minLength: 1, maxLength: 280 },
+			votes: { minimum: 0 },
+			rank: { minimum: 1 },
+		},
+		decisions: {
+			room_code: { minLength: 6, maxLength: 12 },
+			round: { minimum: 1 },
+			card_id: { maxLength: 40 },
+			text: { minLength: 1, maxLength: 280 },
+			author_name: { minLength: 1, maxLength: 24 },
+		},
+	},
+	actions: {
+		create_room: {
+			params: {
+				name: { minLength: 1, maxLength: 24 },
+				title: { minLength: 1, maxLength: 80 },
+				vote_budget: { minimum: 1, maximum: 20 },
+				max_per_card: { minimum: 1, maximum: 20 },
+			},
+		},
+		join_room: { params: { name: { minLength: 1, maxLength: 24 } } },
+		add_card: {
+			params: {
+				lane: { minLength: 1, maxLength: 20 },
+				text: { minLength: 1, maxLength: 280 },
+			},
+		},
+		remove_card: { params: { card_id: { minLength: 1, maxLength: 40 } } },
+		start_vote: {
+			params: { duration_ms: { minimum: 60000, maximum: 3600000 } },
+		},
+		extend_vote: {
+			params: { duration_ms: { minimum: 60000, maximum: 3600000 } },
+		},
+		cast_vote: { params: { card_id: { minLength: 1, maxLength: 40 } } },
+		retract_vote: { params: { card_id: { minLength: 1, maxLength: 40 } } },
+		focus_topic: { params: { card_id: { minLength: 1, maxLength: 40 } } },
+		add_decision: { params: { text: { minLength: 1, maxLength: 280 } } },
+	},
+	presence: {
+		user: {
+			name: { minLength: 1, maxLength: 24 },
+			color: { pattern: "^#[0-9a-fA-F]{6}$" },
+		},
+	},
+} as const;
 
 /** A client typed by this schema. */
 export type AppClient = ZyncBaseClient<

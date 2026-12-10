@@ -941,6 +941,67 @@ describe("ZyncBaseYjsProvider reconnect", () => {
 		provider.destroy();
 	});
 
+	test("retries a retryable initial-load failure and stays active", async () => {
+		const client = new FakeClient();
+		client.status = "disconnected";
+		seedHeader(client);
+		let failures = 1;
+		const connect = client.connect.bind(client);
+		client.connect = async () => {
+			if (failures > 0) {
+				failures -= 1;
+				throw ZyncBaseError.fromServerResponse({
+					code: ErrorCodes.CONNECTION_FAILED,
+					message: "offline",
+				});
+			}
+			await connect();
+		};
+		const doc = new Y.Doc();
+		const provider = makeProvider(client, doc, {
+			retryDelayMs: 5,
+			maxRetryDelayMs: 20,
+		});
+		const errors: unknown[] = [];
+		provider.on("error", (error) => errors.push(error));
+
+		await expect(provider.connect()).rejects.toBeTruthy();
+		expect(provider.active).toBe(true);
+		expect(provider.synced).toBe(false);
+		expect(errors).toHaveLength(1);
+
+		await waitFor(() => provider.synced);
+		expect(provider.status).toBe("connected");
+		provider.destroy();
+		doc.destroy();
+	});
+
+	test("stops after a non-retryable resync failure", async () => {
+		const client = new FakeClient();
+		seedHeader(client);
+		const doc = new Y.Doc();
+		const provider = makeProvider(client, doc);
+		await provider.connect();
+		const errors: unknown[] = [];
+		provider.on("error", (error) => errors.push(error));
+		client.store.afterQuery = (collection) => {
+			if (collection !== UPDATES) return;
+			throw ZyncBaseError.fromServerResponse({
+				code: ErrorCodes.PERMISSION_DENIED,
+				message: "denied",
+			});
+		};
+
+		client.emit("synced");
+		await waitFor(() => provider.status === "disconnected");
+
+		expect(provider.active).toBe(false);
+		expect(errors).toHaveLength(1);
+		expect(client.store.subscriptions.size).toBe(0);
+		provider.destroy();
+		doc.destroy();
+	});
+
 	test("buffers local edits while disconnected and flushes on reconnect", async () => {
 		const client = new FakeClient();
 		seedHeader(client);

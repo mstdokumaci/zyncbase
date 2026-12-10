@@ -103,6 +103,21 @@ async function runPackageChecks(): Promise<void> {
 	);
 	expect(entry).toMatch(/from\s+["']yjs["']/);
 
+	const reactEntry = readFileSync(
+		join(
+			import.meta.dir,
+			"../../../sdk/typescript/client/dist/yjs/react/index.js",
+		),
+		"utf8",
+	);
+	// The hook bundle must reuse the package entries instead of duplicating
+	// the shared context, the provider class, or the error class.
+	expect(reactEntry.startsWith('"use client";')).toBe(true);
+	expect(reactEntry).toMatch(/from\s+["']@zyncbase\/client\/react["']/);
+	expect(reactEntry).toMatch(/from\s+["']@zyncbase\/client\/yjs["']/);
+	expect(reactEntry).not.toMatch(/createContext\(/);
+	expect(reactEntry).not.toMatch(/class\s+ZyncBaseError/);
+
 	const retryClient = new FakeClient();
 	retryClient.status = "connected";
 	retryClient.store.setErrorFactory((code) =>

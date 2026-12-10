@@ -1,4 +1,4 @@
-import { createAppClient } from "./schema-types";
+import { createAppClient, limits } from "./schema-types";
 import {
 	type AppClient,
 	COLORS,
@@ -60,7 +60,10 @@ export async function joinWorkspace(input: Identity): Promise<VersoSession> {
 	const initial = await requestSession(email);
 	const identity: Identity = {
 		email,
-		name: cleanText(input.name, 64) || email.split("@")[0] || "Someone",
+		name:
+			cleanText(input.name, limits.store.users.name.maxLength) ||
+			email.split("@")[0] ||
+			"Someone",
 		color: input.color,
 	};
 	const client = createAppClient({
