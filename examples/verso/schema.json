@@ -2,7 +2,14 @@
 	"version": "0.1.1",
 	"metadata": {
 		"zyncbase": {
-			"yjsAwarenessPreset": "prosemirror"
+			"yjs": {
+				"collections": {
+					"documents": "pages",
+					"snapshots": "page_snapshots",
+					"updates": "page_changes"
+				},
+				"awarenessPreset": "prosemirror"
+			}
 		}
 	},
 	"store": {
@@ -19,11 +26,6 @@
 			}
 		},
 		"pages": {
-			"metadata": {
-				"zyncbase": {
-					"yjs": "documents"
-				}
-			},
 			"required": ["compaction_version", "title", "position"],
 			"unique": [["slug"]],
 			"fields": {
@@ -68,11 +70,6 @@
 			}
 		},
 		"page_snapshots": {
-			"metadata": {
-				"zyncbase": {
-					"yjs": "snapshots"
-				}
-			},
 			"required": [
 				"document_id",
 				"snapshot_id",
@@ -114,11 +111,6 @@
 			}
 		},
 		"page_changes": {
-			"metadata": {
-				"zyncbase": {
-					"yjs": "updates"
-				}
-			},
 			"required": ["document_id", "update_id", "part", "parts"],
 			"unique": [["update_id", "part"]],
 			"fields": {

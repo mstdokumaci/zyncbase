@@ -54,10 +54,14 @@ const presencePositionSchema = {
 	},
 } as const;
 
+/** Built-in awareness preset name for the ProseMirror cursor mapping. */
+export const PROSEMIRROR_AWARENESS_PRESET = "prosemirror" as const;
+
 /**
- * `presence.user` fields the ProseMirror awareness preset reads and writes.
- * Merge into the app's presence definition; app-owned fields (such as `user`)
- * are additions. See specs/implementation/yjs-provider.md.
+ * `presence.user` fields the ProseMirror awareness preset reads and writes,
+ * with the default `clientIdField` (`yjsClientId`). Merge into the app's
+ * presence definition; app-owned fields (such as `user`) are additions, and a
+ * custom `clientIdField` is app-owned too. See specs/implementation/yjs-provider.md.
  */
 export const prosemirrorPresenceSchema = {
 	yjsClientId: { type: "integer", minimum: 0, maximum: 0xffff_ffff },

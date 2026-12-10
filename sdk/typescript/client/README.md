@@ -233,26 +233,35 @@ the package, or copy this JSON:
 }
 ```
 
-To rename the collections, mark each table in `schema.json`:
+To rename the collections, configure them at the schema root:
 
 ```json
-"pages": {
-	"metadata": { "zyncbase": { "yjs": "documents" } },
-	"fields": { ... }
+"metadata": {
+	"zyncbase": {
+		"yjs": {
+			"collections": {
+				"documents": "pages",
+				"snapshots": "page_snapshots",
+				"updates": "page_changes"
+			}
+		}
+	}
 }
 ```
 
-The roles are `documents`, `snapshots`, and `updates`;
-`yjsStoreSchema({ documents, snapshots, updates })` returns the matching
-fragment. `zyncbase-generate` then emits a `yjsCollections` constant and
-validates each marked table against the SDK fragment, so a schema that drifts
-from the SDK fails generation instead of breaking at runtime. Pass the
-generated names to the provider and the compactor as `collections`.
+The roles are `documents`, `snapshots`, and `updates`; omitted roles keep the
+SDK names, and those tables must exist too. `yjsStoreSchema({ documents,
+snapshots, updates })` returns the matching fragment. `zyncbase-generate` emits
+a `yjsCollections` constant with all three resolved names and validates every
+resolved table against the SDK fragment, so a schema that drifts from the SDK
+fails generation instead of breaking at runtime. Pass the generated names to
+the provider and the compactor as `collections`.
 
-The awareness cursor works the same way: mark the schema root with
-`"metadata": { "zyncbase": { "yjsAwarenessPreset": "prosemirror" } }`, and the
+The awareness cursor is configured the same way: add
+`"awarenessPreset": "prosemirror"` under `metadata.zyncbase.yjs`, and the
 generator validates `presence.user` against `prosemirrorPresenceSchema` and
-emits `yjsAwarenessPreset`.
+emits `yjsAwarenessPreset`. The fragment covers the default client id field
+(`yjsClientId`); a custom `clientIdField` is app-owned.
 
 The document header is a normal store row. Create it first, then pass its id to
 the provider:

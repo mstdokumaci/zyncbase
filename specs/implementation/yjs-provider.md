@@ -16,6 +16,8 @@ Documents are first-class store rows. Other collections can reference
 | `yjs_snapshots` | compactor | Chunked compacted `Y.Doc` state |
 | `yjs_updates` | providers | Chunked append-only incremental updates |
 
+These are the SDK default names. An app can map each role to another collection with `metadata.zyncbase.yjs.collections` in its schema (see `sdk/typescript/client/README.md`).
+
 `yjs_documents` fields:
 
 - `slug` (optional, unique, ≤ 120 chars) — application-facing name.
@@ -173,9 +175,10 @@ and, by default, copies every other local state key into `presence.user`. The
 presence schema must therefore declare an integer `yjsClientId` field plus every
 awareness key the app publishes (for example `cursor` and `user` object fields
 with their own sub-fields). `prosemirrorPresenceSchema` from
-`@zyncbase/client/yjs` is the `cursor` half of that declaration: mark the schema
-root with `metadata.zyncbase.yjsAwarenessPreset: "prosemirror"` and
-`zyncbase-generate` validates the copy and emits `yjsAwarenessPreset`.
+`@zyncbase/client/yjs` declares the cursor fields for the default client id
+field: set `metadata.zyncbase.yjs.awarenessPreset: "prosemirror"` at the schema
+root and `zyncbase-generate` validates the copy and emits
+`yjsAwarenessPreset`. A custom `clientIdField` is app-owned.
 
 `toPresence` and `fromPresence` override the mapping; `toPresence` returns the
 complete desired presence state, not a partial patch. Removed keys are sent as

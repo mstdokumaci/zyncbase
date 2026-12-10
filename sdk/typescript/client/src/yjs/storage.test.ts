@@ -221,4 +221,10 @@ describe("yjsStoreSchema", () => {
 		]);
 		expect(schema.yjs_updates.fields.document_id.references).toBe("pages");
 	});
+
+	test("rejects duplicate collection names", () => {
+		expect(() =>
+			yjsStoreSchema({ documents: "pages", snapshots: "pages" }),
+		).toThrow(/distinct/);
+	});
 });

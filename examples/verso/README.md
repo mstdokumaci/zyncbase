@@ -99,13 +99,12 @@ Three consequences worth looking at:
 
 The SDK names its Yjs tables after the mechanism: `yjs_documents`,
 `yjs_updates`, `yjs_snapshots`. Verso names them after its domain: `pages`,
-`page_changes`, `page_snapshots`. The three tables carry
-`metadata.zyncbase.yjs` markers in `schema.json`, so the generated
-`collections` constant and the schema validation are SDK behavior, not Verso
-code; see [the client README](../../sdk/typescript/client/README.md) for the
-marker format and what the generator checks. The root
-`metadata.zyncbase.yjsAwarenessPreset` marker does the same for the presence
-cursor schema and feeds `yjsAwarenessPreset`.
+`page_changes`, `page_snapshots`. The root `metadata.zyncbase.yjs` config in
+`schema.json` maps each role to Verso's table, so the generated `collections`
+constant and the schema validation are SDK behavior, not Verso code; see [the
+client README](../../sdk/typescript/client/README.md) for the config format and
+what the generator checks. The same object's `awarenessPreset` covers the
+presence cursor schema and feeds `yjsAwarenessPreset`.
 
 ### History
 

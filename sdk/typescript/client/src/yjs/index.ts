@@ -29,7 +29,10 @@ export {
 export type {
 	AssembledPayload,
 	ChunkPayloadRow,
+	YjsCollectionRole,
 	YjsStoreCollections,
+	YjsStoreField,
+	YjsTableSchema,
 } from "./storage.js";
 export {
 	ChunkAssembler,

@@ -34,7 +34,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/scripts/build.ts` | Package build: `tsc` declarations, split core/Yjs bundles, React entry with `"use client"`, the `yjs/react` bundle with package-entry imports externalized, and the CLI. |
 | `sdk/typescript/client/src/types.ts` | Public SDK types and interfaces. |
 | `sdk/typescript/client/src/index.ts` | Public export barrel. |
-| `sdk/typescript/client/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop), `--react <path>` (typed `"use client"` hook bindings). Emits `AppRowOf`, one `<Collection>Row` alias per collection, and the `enums`/`limits` `as const` constants. Tables marked with `metadata.zyncbase.yjs` are validated against the Yjs store fragment and emit a `yjsCollections` mapping; the root `metadata.zyncbase.yjsAwarenessPreset` validates `presence.user` and emits `yjsAwarenessPreset`. |
+| `sdk/typescript/client/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop), `--react <path>` (typed `"use client"` hook bindings). Emits `AppRowOf`, one `<Collection>Row` alias per collection, and the `enums`/`limits` `as const` constants. The root `metadata.zyncbase.yjs` config is validated against the Yjs store and presence fragments and emits `yjsCollections`/`yjsAwarenessPreset`. |
 
 ## Important Types
 

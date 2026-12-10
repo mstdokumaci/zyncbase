@@ -622,9 +622,19 @@ describe("validateSchema", () => {
 
 const yjsSchema = (): SchemaFile => ({
 	version: "1.0.0",
+	metadata: {
+		zyncbase: {
+			yjs: {
+				collections: {
+					documents: "pages",
+					snapshots: "page_snapshots",
+					updates: "page_changes",
+				},
+			},
+		},
+	},
 	store: {
 		pages: {
-			metadata: { zyncbase: { yjs: "documents" } },
 			required: ["compaction_version", "title"],
 			unique: [["slug"]],
 			fields: {
@@ -636,7 +646,6 @@ const yjsSchema = (): SchemaFile => ({
 			},
 		},
 		page_snapshots: {
-			metadata: { zyncbase: { yjs: "snapshots" } },
 			required: [
 				"document_id",
 				"snapshot_id",
@@ -661,7 +670,6 @@ const yjsSchema = (): SchemaFile => ({
 			},
 		},
 		page_changes: {
-			metadata: { zyncbase: { yjs: "updates" } },
 			required: ["document_id", "update_id", "part", "parts"],
 			unique: [["update_id", "part"]],
 			fields: {
@@ -681,8 +689,17 @@ const yjsSchema = (): SchemaFile => ({
 	},
 });
 
-describe("Yjs schema markers", () => {
-	test("emits yjsCollections for marked tables", () => {
+interface YjsTestConfig {
+	collections?: Record<string, string>;
+	awarenessPreset?: string;
+}
+
+function setYjsConfig(schema: SchemaFile, config: YjsTestConfig): void {
+	schema.metadata = { zyncbase: { yjs: config } };
+}
+
+describe("Yjs schema config", () => {
+	test("emits resolved yjsCollections", () => {
 		const output = generateTypes(yjsSchema());
 		expect(output).toContain("export const yjsCollections =");
 		expect(output).toContain('documents: "pages"');
@@ -690,7 +707,7 @@ describe("Yjs schema markers", () => {
 		expect(output).toContain('updates: "page_changes"');
 	});
 
-	test("emits nothing without markers", () => {
+	test("emits nothing without the config", () => {
 		expect(generateTypes(sampleSchema)).not.toContain("yjsCollections");
 	});
 
@@ -698,34 +715,56 @@ describe("Yjs schema markers", () => {
 		expect(validateSchema(yjsSchema())).toBeNull();
 	});
 
-	test("allows a documents-only marker", () => {
+	test("fills omitted roles with the SDK defaults", () => {
 		const schema = yjsSchema();
-		delete schema.store.page_snapshots.metadata;
-		delete schema.store.page_changes.metadata;
+		schema.store.yjs_snapshots = schema.store.page_snapshots;
+		schema.store.yjs_updates = schema.store.page_changes;
+		delete schema.store.page_snapshots;
+		delete schema.store.page_changes;
+		setYjsConfig(schema, { collections: { documents: "pages" } });
+		expect(validateSchema(schema)).toBeNull();
 		const output = generateTypes(schema);
-		expect(output).toContain('documents: "pages"');
-		expect(output).not.toContain('snapshots: "page_snapshots"');
-		expect(output).not.toContain('updates: "page_changes"');
+		expect(output).toContain('snapshots: "yjs_snapshots"');
+		expect(output).toContain('updates: "yjs_updates"');
 	});
 
-	test("rejects an unknown role", () => {
+	test("rejects a missing resolved table", () => {
 		const schema = yjsSchema();
-		schema.store.pages.metadata = { zyncbase: { yjs: "document" } };
-		expect(validateSchema(schema)).toContain("metadata.zyncbase.yjs");
+		setYjsConfig(schema, { collections: { documents: "pages" } });
+		expect(validateSchema(schema)).toContain('"yjs_snapshots"');
 	});
 
-	test("rejects a duplicate role", () => {
+	test("rejects duplicate resolved names", () => {
 		const schema = yjsSchema();
-		schema.store.page_changes.metadata = { zyncbase: { yjs: "documents" } };
-		expect(validateSchema(schema)).toContain("both marked as Yjs documents");
+		setYjsConfig(schema, {
+			collections: { documents: "pages", snapshots: "pages" },
+		});
+		expect(validateSchema(schema)).toContain("distinct");
 	});
 
-	test("rejects updates without documents", () => {
+	test("rejects an unknown collection role", () => {
 		const schema = yjsSchema();
-		delete schema.store.pages.metadata;
-		expect(validateSchema(schema)).toContain(
-			'requires a collection marked as Yjs "documents"',
-		);
+		setYjsConfig(schema, { collections: { document: "pages" } });
+		expect(validateSchema(schema)).toContain("unknown role");
+	});
+
+	test("rejects an unknown config key", () => {
+		const schema = yjsSchema();
+		schema.metadata = { zyncbase: { yjs: { collection: {} } } };
+		expect(validateSchema(schema)).toContain("unknown key");
+	});
+
+	test("rejects a non-object config", () => {
+		const schema = yjsSchema();
+		schema.metadata = { zyncbase: { yjs: "documents" } };
+		expect(validateSchema(schema)).toContain("must be an object");
+	});
+
+	test("an empty config emits nothing", () => {
+		const schema = yjsSchema();
+		setYjsConfig(schema, {});
+		expect(validateSchema(schema)).toBeNull();
+		expect(generateTypes(schema)).not.toContain("yjsCollections");
 	});
 
 	test("rejects a missing SDK field", () => {
@@ -756,7 +795,7 @@ describe("Yjs schema markers", () => {
 		const schema = yjsSchema();
 		schema.store.page_changes.fields.document_id = {
 			type: "string",
-			references: "other",
+			references: "yjs_documents",
 			onDelete: "cascade",
 			indexed: true,
 		};
@@ -766,7 +805,7 @@ describe("Yjs schema markers", () => {
 
 const awarenessSchema = (): SchemaFile => ({
 	version: "1.0.0",
-	metadata: { zyncbase: { yjsAwarenessPreset: "prosemirror" } },
+	metadata: { zyncbase: { yjs: { awarenessPreset: "prosemirror" } } },
 	store: {},
 	presence: {
 		user: {
@@ -779,15 +818,19 @@ const awarenessSchema = (): SchemaFile => ({
 	},
 });
 
-describe("Yjs awareness preset marker", () => {
+describe("Yjs awareness preset config", () => {
 	test("emits yjsAwarenessPreset", () => {
 		expect(generateTypes(awarenessSchema())).toContain(
 			'export const yjsAwarenessPreset = "prosemirror" as const;',
 		);
 	});
 
-	test("emits nothing without the marker", () => {
+	test("emits nothing without the config", () => {
 		expect(generateTypes(sampleSchema)).not.toContain("yjsAwarenessPreset");
+	});
+
+	test("emits only the preset when collections are omitted", () => {
+		expect(generateTypes(awarenessSchema())).not.toContain("yjsCollections");
 	});
 
 	test("accepts app-only presence fields", () => {
@@ -796,11 +839,11 @@ describe("Yjs awareness preset marker", () => {
 
 	test("rejects an unknown preset", () => {
 		const schema = awarenessSchema();
-		schema.metadata = { zyncbase: { yjsAwarenessPreset: "tiptap" } };
+		setYjsConfig(schema, { awarenessPreset: "tiptap" });
 		expect(validateSchema(schema)).toContain('expected "prosemirror"');
 	});
 
-	test("rejects a marker without presence.user", () => {
+	test("rejects a config without presence.user", () => {
 		const schema = awarenessSchema();
 		delete schema.presence;
 		expect(validateSchema(schema)).toContain("no presence.user definition");

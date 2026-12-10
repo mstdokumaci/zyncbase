@@ -139,6 +139,7 @@ describe("useYjsDocument", () => {
 							snapshots: "yjs_snapshots",
 							updates: "yjs_updates",
 						},
+						onError: () => {},
 						awareness: {
 							namespace: "verse:page-1",
 							toPresence: (state) => ({ ...state, userId }),
