@@ -11,7 +11,11 @@ const INHERITED_RUNTIME_ENV = [
 	"HOST",
 ] as const;
 
-/** Builds a child environment with runtime overrides removed. */
+/**
+ * Builds a child environment with the shell's runtime overrides removed, so a
+ * spawned app server starts its own ZyncBase instead of joining a dev one.
+ * See the `zyncbase` launcher README for the environment contract.
+ */
 export function isolatedRuntimeEnv(
 	overrides: Record<string, string | undefined>,
 ): Record<string, string | undefined> {

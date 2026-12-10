@@ -9,6 +9,8 @@ export type {
 export { ActionError } from "@zyncbase/client";
 export type { RetryOnConflictOptions } from "./conflict.js";
 export { isConflict, isUniqueViolation, retryOnConflict } from "./conflict.js";
+export type { DatabaseUrlOptions } from "./http.js";
+export { appUrl, databaseUrlFor, isAllowedOrigin } from "./http.js";
 export type { MintServiceTokenOptions, MintTokenOptions } from "./mint.js";
 export { mintServiceToken, mintToken, serviceAuth } from "./mint.js";
 export type {
