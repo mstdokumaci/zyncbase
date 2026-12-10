@@ -135,14 +135,14 @@ const { doc, provider, status, isSynced, isLoading, error } = useYjsDocument(
 );
 ```
 
-- Returned state is `{ doc, provider, status, isSynced, isLoading, error }`. `doc` and `provider` are `null` while the hook is idle, disabled, or after a terminal load failure (`error` set and `provider.active === false`). A dropped connection leaves the provider active, so the document stays usable and resyncs on reconnect. `status`, `isSynced`, and `isLoading` are derived from the live provider, not stored separately.
+- Returned state is `{ doc, provider, status, isSynced, isLoading, error }`. `doc` and `provider` are `null` while the hook is idle, disabled, or after a terminal load failure (`error` set and `provider.active === false`). A dropped connection leaves the provider active, so the document stays usable and resyncs on reconnect. `status`, `isSynced`, and `isLoading` are derived from the live provider, not stored separately. `isLoading` is true while an enabled request waits for its first sync and no error is reported; it is false when the hook is idle or paused, when `error` is set, and once the provider is synced.
 - The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`.
 - `enabled` defaults to `true`. A `null`, empty, or missing `documentId` keeps the hook idle and requires no provider. `enabled: false` pauses: it disconnects the provider, keeps buffered edits, and reuses the same document when re-enabled. A hook mounted disabled never connects, and stays idle when no client is available.
 - Passing `enabled: true` with a document id outside a provider throws the same error as the other hooks.
 - `error` reports document load and sync failures. A later successful sync clears it. Write and subscription failures while synced surface through the provider's `error` event and `flush()` instead.
 - Options are compared field by field. Inline `collections` and `awareness` objects do not recreate the document; changing the document id, a collection name, a numeric option, the awareness namespace or preset, or the awareness instance does.
 - `toPresence` and `fromPresence` are held in refs, so changing the callback identity does not recreate the document. `preset` and custom transforms remain mutually exclusive.
-- The hook connects the provider, forwards `status`, `sync`, and `error` events, and destroys the provider and the document on unmount or when the options change.
+- The hook connects the provider, forwards `status`, `sync`, and `error` events, and destroys the provider and the document on unmount or when the options change. Apps must not destroy the returned provider or document themselves; the hook owns their lifetime.
 
 Awareness requires the document namespace to be the connection's presence namespace. `awareness.namespace` must be a non-empty string. `connect()` calls `client.setPresenceNamespace(awareness.namespace)` before the bridge starts.
 
