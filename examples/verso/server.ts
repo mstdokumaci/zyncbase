@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { mintToken, serviceAuth } from "@zyncbase/backend";
 import { startYjsCompactor } from "@zyncbase/backend/yjs";
+import { isUniqueViolation } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import * as Y from "yjs";
 import { startZyncBase, type ZyncBaseRuntimeOptions } from "zyncbase/dev";
@@ -79,8 +80,9 @@ async function ensureWelcome(client: AppClient): Promise<void> {
 			position: 1000,
 			compaction_version: 0,
 		});
-	} catch {
+	} catch (error) {
 		// Another server instance claimed the slug first.
+		if (!isUniqueViolation(error)) throw error;
 		return;
 	}
 	const doc = new Y.Doc();

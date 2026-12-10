@@ -1,50 +1,43 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
-import { mintToken, serviceAuth } from "@zyncbase/backend";
 import type { AuthConfig } from "@zyncbase/client";
-import { startZyncBase } from "zyncbase/dev";
-import { type AppClient, createAppClient } from "./schema-types";
+import { createTestRuntime } from "@zyncbase/testing";
+import type {
+	AppClient,
+	ZyncBaseActions,
+	ZyncBasePresence,
+	ZyncBaseSchema,
+} from "./schema-types";
 import { generateRoomCode, roomNamespace } from "./shared";
 
 setDefaultTimeout(60_000);
 
 // Quorum's own config and authorization.json, without the app server: each
 // test signs in users and workers the way /session and the worker pool do.
-const db = await startZyncBase({
+const runtime = await createTestRuntime({
 	config: join(import.meta.dir, "zyncbase-config.json"),
-	test: true,
 });
-afterAll(() => db.stop());
+afterAll(() => runtime.stop());
 
-const newUser = () => `u:${crypto.randomUUID()}`;
+const newUser = () => runtime.uniqueNamespace("u");
 
 /** A user token for `room`, with the claims /session gives a member. */
 function userAuth(room: string, sub = newUser(), role = "member"): AuthConfig {
-	return {
-		token: mintToken({ secret: db.jwtSecret, sub, claims: { role, room } }),
-	};
+	return runtime.userAuth({ sub, claims: { role, room } });
 }
 
 /** The room's worker: a service token, as the worker pool mints it. */
 function workerAuth(room: string): AuthConfig {
-	return serviceAuth({
-		secret: db.serviceSecret,
-		sub: `service:${room}`,
-		claims: { room },
-	});
+	return runtime.serviceAuth({ sub: `service:${room}`, claims: { room } });
 }
 
-/** Opens `room`'s namespace; the client disconnects before the database stops. */
-async function connect(room: string, auth: AuthConfig): Promise<AppClient> {
-	const client = createAppClient({
-		url: db.databaseUrl,
+/** Opens `room`'s namespace; the runtime disconnects the client on stop. */
+function connect(room: string, auth: AuthConfig): Promise<AppClient> {
+	return runtime.connect<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>({
 		auth,
 		storeNamespace: roomNamespace(room),
 		reconnect: false,
 	});
-	db.onStop(() => client.disconnect());
-	await client.connect();
-	return client;
 }
 
 test("only the room's worker writes room data", async () => {

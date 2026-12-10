@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DocumentRowOf } from "@zyncbase/client";
-import { freePort } from "@zyncbase/testing";
+import { type DocumentRowOf, ErrorCodes } from "@zyncbase/client";
+import { decodeJwt, freePort, eventually as waitFor } from "@zyncbase/testing";
 import { isolatedRuntimeEnv } from "../shared/test-helpers";
 import { buildBrowser } from "./build";
 import { startLocalEdge } from "./dev";
@@ -27,18 +27,16 @@ import {
 
 type RosterRow = DocumentRowOf<ZyncBaseSchema, "users">;
 
+/** Call sites here pass the check first; the SDK takes the label first. */
 async function eventually<T>(
 	check: () => Promise<T>,
 	label: string,
-	timeoutMs = 30000,
+	timeoutMs = 30_000,
 ) {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const value = await check();
-		if (value) return value;
-		await Bun.sleep(100);
-	}
-	throw new Error(`Timed out: ${label}`);
+	const value = await waitFor(label, check, timeoutMs);
+	// waitFor only resolves truthy values; this keeps the old copy's narrowing.
+	if (!value) throw new Error(`Timed out: ${label}`);
+	return value;
 }
 
 const dataDir = await mkdtemp(join(tmpdir(), "cordon-off-smoke-"));
@@ -103,6 +101,9 @@ function spawnGame(reset: boolean, env: Record<string, string>) {
 			env: isolatedRuntimeEnv({
 				GAME_DEPLOY: "0",
 				GAME_IDLE_WIPE_MS: "0",
+				// The SDK polls faster than the old local loop; keep /session out of
+				// the 120/minute demo budget while the smoke waits on leases.
+				GAME_SESSION_BUDGET: "100000",
 				GAME_ASSETS_DIR: assets,
 				...env,
 				PORT: String(authPort),
@@ -536,9 +537,7 @@ async function connect(
 			"base64url",
 		).toString(),
 	);
-	const jwt = JSON.parse(
-		Buffer.from(token.split(".")[1], "base64url").toString(),
-	);
+	const jwt = decodeJwt(token);
 	assert.equal(payload.session.tokenExpiresAt, jwt.exp);
 	assert.ok(payload.session.tokenExpiresAt > payload.exp);
 	const client = createAppClient({
@@ -848,7 +847,7 @@ try {
 	);
 	let actionDenied = false;
 	alice.client.on("error", (error) => {
-		if ((error as { code?: string })?.code === "PERMISSION_DENIED")
+		if ((error as { code?: string })?.code === ErrorCodes.PERMISSION_DENIED)
 			actionDenied = true;
 	});
 	void alice.client.actions.handle("player_move", () => {}).catch(() => {});

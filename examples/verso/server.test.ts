@@ -1,21 +1,27 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { eventually, freePort, recordWebSockets } from "@zyncbase/testing";
+import {
+	dropSockets,
+	eventually,
+	freePort,
+	once,
+	recordWebSockets,
+	type WebSocketRecorder,
+} from "@zyncbase/testing";
 import { startVersoServer } from "./server";
 
 setDefaultTimeout(120_000);
 
 let server: Awaited<ReturnType<typeof startVersoServer>>;
-let serviceSockets: WebSocket[];
+let recorder: WebSocketRecorder;
 
 beforeAll(async () => {
 	// The compactor's client is the only socket the server opens.
-	const recorder = recordWebSockets();
+	recorder = recordWebSockets();
 	try {
 		server = await startVersoServer({ port: await freePort(), test: true });
 	} finally {
 		recorder.restore();
 	}
-	serviceSockets = recorder.sockets;
 });
 
 afterAll(async () => {
@@ -24,10 +30,8 @@ afterAll(async () => {
 
 test("the compactor's client reconnects after its connection drops", async () => {
 	expect(server.client.status).toBe("connected");
-	const dropped = new Promise<void>((resolve) => {
-		server.client.on("disconnected", () => resolve());
-	});
-	for (const socket of serviceSockets) socket.close();
+	const dropped = once(server.client, "disconnected");
+	dropSockets(recorder);
 	await dropped;
 	await eventually(
 		"compactor client reconnected",

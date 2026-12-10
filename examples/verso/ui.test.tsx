@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
+	dropSockets,
 	eventually,
 	freePort,
+	once,
 	recordWebSockets,
 	waitForHttp,
 } from "@zyncbase/testing";
@@ -128,10 +130,8 @@ test("a reconnecting browser client asks the app for a fresh token", async () =>
 	}).finally(recorder.restore);
 	try {
 		expect(sessionRequests).toBe(before + 1);
-		const dropped = new Promise<void>((resolve) => {
-			session.client.on("disconnected", () => resolve());
-		});
-		for (const socket of recorder.sockets) socket.close();
+		const dropped = once(session.client, "disconnected");
+		dropSockets(recorder);
 		await dropped;
 		await eventually(
 			"browser client reconnected",

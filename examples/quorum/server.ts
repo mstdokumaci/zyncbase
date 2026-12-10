@@ -102,8 +102,6 @@ export async function startQuorumServer(
 				}),
 			}),
 		maxWorkers: 100,
-		idleMs: 10 * 60_000,
-		sweepIntervalMs: 60_000,
 		canEvict: async (code, handle) => {
 			const room = await handle.client.store
 				.queryOne("rooms", { where: { room_code: code } })

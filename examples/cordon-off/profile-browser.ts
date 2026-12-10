@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { eventually } from "@zyncbase/testing";
 import { buildServerIfNeeded } from "../../tests/e2e/src/harness";
 import { buildBrowser } from "./build";
 import { startLocalEdge } from "./dev";
@@ -164,17 +165,6 @@ function processSnapshot() {
 			];
 		});
 }
-async function until(
-	check: () => Promise<boolean>,
-	label: string,
-	timeout = 30000,
-) {
-	const deadline = performance.now() + timeout;
-	while (!(await check())) {
-		assert(performance.now() < deadline, `Timed out: ${label}`);
-		await Bun.sleep(100);
-	}
-}
 
 async function addPeer(codes: number[]) {
 	// The server we spawn below lifts its session budget for the ramp; an
@@ -280,13 +270,17 @@ try {
 			})
 		).stop;
 	}
-	await until(async () => {
-		try {
-			return (await health()).ready;
-		} catch {
-			return false;
-		}
-	}, "server ready");
+	await eventually(
+		"server ready",
+		async () => {
+			try {
+				return (await health()).ready;
+			} catch {
+				return false;
+			}
+		},
+		30_000,
+	);
 	browser = await chromium.launch({
 		channel: values.channel,
 		headless: !values.headed,
@@ -369,9 +363,10 @@ try {
 	// Zoom is keyboard-only now (= / -, one step per press from the default 8).
 	for (let i = 0; i < Math.abs(zoom - 8); i++)
 		await page.keyboard.press(zoom > 8 ? "=" : "-");
-	await until(
-		async () => (await health()).players >= 1,
+	await eventually(
 		"observer admitted to the world",
+		async () => (await health()).players >= 1,
+		30_000,
 	);
 	const codes = [
 		(await health()).countries.find((row) => row.name === "Profile 1")
@@ -385,9 +380,10 @@ try {
 			await addPeer(codes as number[]);
 			if (admitted % 100 === 0) console.log(`Admitted ${admitted}/${target}`);
 		}
-		await until(
-			async () => (await health()).players === target,
+		await eventually(
 			`${target} admitted players`,
+			async () => (await health()).players === target,
+			30_000,
 		);
 		await broadcast({ type: "move", moving: true });
 		await page.keyboard.down("ArrowRight");
