@@ -984,13 +984,22 @@ try {
 		"[]",
 		"{",
 		JSON.stringify({ countryName: "\u0000" }),
-		JSON.stringify({ countryName: "x".repeat(1024) }),
 	]) {
 		assert.equal(
 			(await fetch(`${origin}/session`, { method: "POST", body })).status,
 			400,
 		);
 	}
+	// The listener's maxRequestBodySize rejects an oversized body before routing.
+	assert.equal(
+		(
+			await fetch(`${origin}/session`, {
+				method: "POST",
+				body: JSON.stringify({ countryName: "x".repeat(1024) }),
+			})
+		).status,
+		413,
+	);
 	assert.equal(
 		(
 			await fetch(`${origin}/session`, {

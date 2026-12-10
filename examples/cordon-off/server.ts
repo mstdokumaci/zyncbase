@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
-import type { Duplex } from "node:stream";
 import {
 	mintToken,
 	registerActionHandlers,
@@ -10,11 +8,11 @@ import {
 import { ActionError, type CollectionsOf } from "@zyncbase/client";
 import { startZyncBase } from "zyncbase/dev";
 import {
-	createAppServer,
 	isAllowedOrigin,
+	json,
 	readJsonObject,
 	requestPath,
-	sendJson,
+	serveTls,
 } from "../shared/http";
 import { deployIfChanged, publishAssets } from "./deploy";
 import {
@@ -131,7 +129,6 @@ const ROSTER_PUBLISH_EVERY_TICKS = 10;
 // refuses unknown owner codes; creating a country therefore forces a roster
 // flush. Existing count updates stay throttled.
 const persistedCountries = new Set<number>();
-const connections = new Set<Duplex>();
 
 function roundInfo() {
 	return {
@@ -193,13 +190,10 @@ const presentUsers = new Set<string>();
 
 /** Network key: IPv4 exact, IPv6 grouped by /64 so rotating interface ids
  * share one pool. Cloudflare sets cf-connecting-ip and strips client copies. */
-function clientKey(req: IncomingMessage) {
+function clientKey(req: Request, address: string | undefined) {
 	const header =
-		req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"];
-	const raw =
-		(Array.isArray(header) ? header[0] : header)?.split(",")[0]?.trim() ||
-		req.socket.remoteAddress ||
-		"unknown";
+		req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for");
+	const raw = header?.split(",")[0]?.trim() || address || "unknown";
 	const ip = raw.toLowerCase().replace(/^::ffff:/, "");
 	if (!ip.includes(":")) return ip;
 	const [head, tail = ""] = ip.split("::");
@@ -308,132 +302,123 @@ function onPlayerPresenceLeave(userId: string) {
 	scheduleSessionExpiry(sessionId, lease);
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: login validation stays together with its rate limit and responses.
-const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
-	try {
-		const path = requestPath(req);
-		res.setHeader("X-Content-Type-Options", "nosniff");
-		res.setHeader("Referrer-Policy", "no-referrer");
-		if (!isAllowedOrigin(req, runtime.origins))
-			return sendJson(res, 403, { error: "Origin is not allowed" });
-		if (path === "/health")
-			return sendJson(res, ready ? 200 : 503, {
+const handleRequest = async (
+	req: Request,
+	address: string | undefined,
+	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: login validation stays together with its rate limit and responses.
+): Promise<Response> => {
+	const path = requestPath(req);
+	if (!isAllowedOrigin(req, runtime.origins))
+		return json({ error: "Origin is not allowed" }, 403);
+	if (path === "/health")
+		return json(
+			{
 				ready,
 				players: world.humanCount,
 				bots: world.players.size - world.humanCount,
 				countries: [...world.countries.values()],
 				round: roundInfo(),
 				now: Date.now(),
-			});
-		if (path === "/session" && req.method === "POST") {
-			if (!ready) return sendJson(res, 503, { error: "The world is starting" });
-			if (Date.now() - loginWindow > 60000) {
-				logins = 0;
-				loginWindow = Date.now();
-			}
-			if (++logins > sessionBudget)
-				return sendJson(res, 429, {
-					error: "Please wait a minute before trying again",
-				});
-			const input = await readJsonObject(req, 1024);
-			if (!input || typeof input !== "object" || Array.isArray(input))
-				throw new Error("Expected a session request object");
-			if (!ready) return sendJson(res, 503, { error: "The world is starting" });
-			if (world.humanCount >= MAX_PLAYERS)
-				return sendJson(res, 409, {
-					error: "The world is full. Try again after someone leaves.",
-				});
-			const key = clientKey(req);
-			roundActive = true;
-			let country: Country | undefined;
-			let declaredCountryId: number | undefined;
-			if (Object.hasOwn(input, "countryName")) {
-				// Bot countries are created lazily, so the name check must run
-				// before creation, not just against existing rows.
-				if (reservedBotCountry(input.countryName))
-					return sendJson(res, 409, {
-						error: "That country is reserved for bots.",
-					});
-				country = world.country(input.countryName);
-				if (!country)
-					return sendJson(res, 409, {
-						error: "All country slots are taken. Join an existing country.",
-					});
-				if (country.is_bot)
-					return sendJson(res, 409, {
-						error: "That country is reserved for bots.",
-					});
-				// Release an unused slot if the browser never completes admission.
-				reserveCountry(country.country_id);
-			} else if (Object.hasOwn(input, "countryId")) {
-				const declared = input.countryId;
-				if (
-					typeof declared !== "number" ||
-					!Number.isSafeInteger(declared) ||
-					declared < 0
-				)
-					throw new Error("countryId must be a non-negative integer");
-				const target = world.countries.get(declared);
-				if (!target)
-					return sendJson(res, 409, {
-						error: "That country is no longer available.",
-					});
-				if (target.is_bot)
-					return sendJson(res, 409, {
-						error: "That country is reserved for bots.",
-					});
-				declaredCountryId = declared;
-			}
-			const countryId = country?.country_id ?? declaredCountryId;
-			const pool = `${key}|${countryId ?? ""}`;
-			if (playersPerIp && (ipSessions.get(pool)?.size ?? 0) >= playersPerIp)
-				return sendJson(res, 429, {
-					error: `Only ${playersPerIp} players from one network can join the same country.`,
-				});
-			// A declared country can be reaped by an earlier reservation timer
-			// before this session completes admission; re-anchor it on success
-			// so the browser still has a full lease window to reach player_join.
-			if (declaredCountryId !== undefined) reserveCountry(declaredCountryId);
-			// Held only on success: rejected country requests must not burn a slot.
-			const sub = `player:${randomUUID()}`;
-			const sessionId = randomUUID();
-			holdSession(pool, countryId, sessionId);
-			return sendJson(res, 200, {
-				token: mintToken({
-					secret: runtime.jwtSecret,
-					sub,
-					claims: { role: "player" },
-					ttlSeconds: 86_400,
-				}),
-				session_id: sessionId,
-				country_id: countryId,
-				round: roundInfo(),
-				now: Date.now(),
-			});
+			},
+			ready ? 200 : 503,
+		);
+	if (path === "/session" && req.method === "POST") {
+		if (!ready) return json({ error: "The world is starting" }, 503);
+		if (Date.now() - loginWindow > 60000) {
+			logins = 0;
+			loginWindow = Date.now();
 		}
-		return sendJson(res, 404, { error: "Not found" });
-	} catch (error) {
-		if (!res.headersSent)
-			sendJson(res, 400, {
-				error: error instanceof Error ? error.message : "Invalid request",
-			});
-		else res.destroy();
+		if (++logins > sessionBudget)
+			return json({ error: "Please wait a minute before trying again" }, 429);
+		const input = await readJsonObject(req);
+		if (!ready) return json({ error: "The world is starting" }, 503);
+		if (world.humanCount >= MAX_PLAYERS)
+			return json(
+				{ error: "The world is full. Try again after someone leaves." },
+				409,
+			);
+		const key = clientKey(req, address);
+		roundActive = true;
+		let country: Country | undefined;
+		let declaredCountryId: number | undefined;
+		if (Object.hasOwn(input, "countryName")) {
+			// Bot countries are created lazily, so the name check must run
+			// before creation, not just against existing rows.
+			if (reservedBotCountry(input.countryName))
+				return json({ error: "That country is reserved for bots." }, 409);
+			country = world.country(input.countryName);
+			if (!country)
+				return json(
+					{ error: "All country slots are taken. Join an existing country." },
+					409,
+				);
+			if (country.is_bot)
+				return json({ error: "That country is reserved for bots." }, 409);
+			// Release an unused slot if the browser never completes admission.
+			reserveCountry(country.country_id);
+		} else if (Object.hasOwn(input, "countryId")) {
+			const declared = input.countryId;
+			if (
+				typeof declared !== "number" ||
+				!Number.isSafeInteger(declared) ||
+				declared < 0
+			)
+				throw new Error("countryId must be a non-negative integer");
+			const target = world.countries.get(declared);
+			if (!target)
+				return json({ error: "That country is no longer available." }, 409);
+			if (target.is_bot)
+				return json({ error: "That country is reserved for bots." }, 409);
+			declaredCountryId = declared;
+		}
+		const countryId = country?.country_id ?? declaredCountryId;
+		const pool = `${key}|${countryId ?? ""}`;
+		if (playersPerIp && (ipSessions.get(pool)?.size ?? 0) >= playersPerIp)
+			return json(
+				{
+					error: `Only ${playersPerIp} players from one network can join the same country.`,
+				},
+				429,
+			);
+		// A declared country can be reaped by an earlier reservation timer
+		// before this session completes admission; re-anchor it on success
+		// so the browser still has a full lease window to reach player_join.
+		if (declaredCountryId !== undefined) reserveCountry(declaredCountryId);
+		// Held only on success: rejected country requests must not burn a slot.
+		const sub = `player:${randomUUID()}`;
+		const sessionId = randomUUID();
+		holdSession(pool, countryId, sessionId);
+		return json({
+			token: mintToken({
+				secret: runtime.jwtSecret,
+				sub,
+				claims: { role: "player" },
+				ttlSeconds: 86_400,
+			}),
+			session_id: sessionId,
+			country_id: countryId,
+			round: roundInfo(),
+			now: Date.now(),
+		});
 	}
+	return json({ error: "Not found" }, 404);
 };
-const front = await createAppServer(runtime.tls, handleRequest).catch(
-	async (error) => {
-		await runtime.stop();
-		throw error;
-	},
-);
-front.on("connection", (socket) => {
-	connections.add(socket);
-	socket.on("close", () => connections.delete(socket));
-});
+let front: Bun.Server<undefined>;
 try {
-	await new Promise<void>((resolve, reject) => {
-		front.once("error", reject);
-		front.listen(port, host, resolve);
+	front = Bun.serve({
+		hostname: host,
+		port,
+		tls: serveTls(runtime.tls),
+		maxRequestBodySize: 1024,
+		fetch(req, server) {
+			return handleRequest(req, server.requestIP(req)?.address);
+		},
+		error(error) {
+			return json(
+				{ error: error instanceof Error ? error.message : "Invalid request" },
+				400,
+			);
+		},
 	});
 } catch (error) {
 	await runtime.stop();
@@ -700,8 +685,7 @@ async function stop(code = 0) {
 	clearInterval(tick);
 	clearInterval(statistics);
 	clearTimeout(deployTimer);
-	front.close();
-	for (const socket of connections) socket.destroy();
+	void front.stop(true);
 	try {
 		// A round end already archived the world; the next boot wipes it.
 		if (code === 0 && !ending) {
