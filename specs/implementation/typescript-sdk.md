@@ -73,10 +73,12 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `src/worker.ts` | `createActionWorker` and `registerActionHandlers`: connect a worker and register typed handler maps. |
 | `src/worker-pool.ts` | Lazy per-namespace workers with cap, idle sweep, eviction guard, and stop-all. |
 | `src/conflict.ts` | `retryOnConflict` and `isConflict`: rerun a guarded read-decide-write step on `PRECONDITION_FAILED`. |
+| `src/http.ts` | `appUrl`, `databaseUrlFor`, and `isAllowedOrigin`: browser-facing app and ZyncBase URL derivation plus origin checks for app servers. |
 | `src/yjs/index.ts`, `src/yjs/worker.ts` | `@zyncbase/backend/yjs`: the [Yjs compactor](./yjs-compactor.md). A separate entry so the package root never imports `yjs`. |
 
-The backend package does not own process startup, config generation, HTTP
-serving, or static assets. Those belong to `zyncbase/dev` and the application.
+The backend package provides app-server URL and origin helpers, but does not
+own process startup, config generation, HTTP serving, or static assets. Those
+belong to `zyncbase/dev` and the application.
 
 ## React Bindings
 

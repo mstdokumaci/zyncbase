@@ -1,19 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import {
+	isAllowedOrigin,
 	mintToken,
 	registerActionHandlers,
 	serviceAuth,
 } from "@zyncbase/backend";
 import { ActionError, type CollectionsOf } from "@zyncbase/client";
 import { startZyncBase } from "zyncbase/dev";
-import {
-	isAllowedOrigin,
-	json,
-	readJsonObject,
-	requestPath,
-	serveTls,
-} from "../shared/http";
+import { json, readJsonObject, requestPath, serveTls } from "../shared/http";
 import { deployIfChanged, publishAssets } from "./deploy";
 import {
 	archiveRound,

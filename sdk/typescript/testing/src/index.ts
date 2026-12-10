@@ -1,3 +1,4 @@
+export { isolatedRuntimeEnv } from "./env.js";
 export type { WaitForHttpOptions, WebSocketRecorder } from "./net.js";
 export {
 	decodeJwt,
