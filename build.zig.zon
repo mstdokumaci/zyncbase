@@ -5,8 +5,8 @@
     // Licensed under FSL-1.1-ALv2 (Functional Source License). See LICENSE for details.
     .dependencies = .{
         .sqlite = .{
-            .url = "https://github.com/vrischmann/zig-sqlite/archive/946d77c.tar.gz",
-            .hash = "sqlite-3.48.0-F2R_azCQDgBGaWDIX4g2vxKpuqzYEQOOfAeJGMNocPu0",
+            .url = "https://github.com/vrischmann/zig-sqlite/archive/dd31c41.tar.gz",
+            .hash = "sqlite-3.48.0-F2R_a5WnDgDih1PvGtkl_zmo9I1cGSpGETTiwFtrcaUv",
         },
         .zig_msgpack = .{
             .url = "https://github.com/zigcc/zig-msgpack/archive/e5d5f8604cf7aa50593df8e450686a269a7299c6.tar.gz",
@@ -15,6 +15,15 @@
         .libressl = .{
             .url = "git+https://github.com/allyourcodebase/libressl#8c63fadf71925d74942a847b9a6b3a28930792a3",
             .hash = "libressl-4.0.0--kqV4FHUAABdqKrbT3i3K-m1m7s_HyZZMMoBpbHjCiNQ",
+        },
+        .mimalloc = .{
+            .url = "https://github.com/microsoft/mimalloc/archive/refs/tags/v2.2.3.tar.gz",
+            .hash = "N-V-__8AAGmhTAD-BdB2tfCU0PF00NiEE0Zpj7tve0nsPqtX",
+            .lazy = true,
+        },
+        .sqlite_amalgamation = .{
+            .url = "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip",
+            .hash = "N-V-__8AAPRWtQD9EgYrDke0CIdhKw8pWf9S_s3ljxZ_gzhD",
         },
     },
     .paths = .{
