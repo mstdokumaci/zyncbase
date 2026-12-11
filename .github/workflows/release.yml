@@ -58,10 +58,10 @@ jobs:
           - target: x86_64-macos
             os: macos-15-intel
             suffix: macos-x86_64
-          - target: aarch64-linux-gnu
+          - target: aarch64-linux-gnu.2.28
             os: ubuntu-24.04-arm
             suffix: linux-aarch64
-          - target: x86_64-linux-gnu
+          - target: x86_64-linux-gnu.2.28
             os: ubuntu-latest
             suffix: linux-x86_64
     steps:
@@ -76,6 +76,7 @@ jobs:
         run: |
           ZIG_FLAGS=(
             "build"
+            "-Dtarget=${{ matrix.target }}"
             "-Doptimize=ReleaseFast"
             "--prefix" "release-out"
             "--summary" "all"
@@ -88,6 +89,26 @@ jobs:
           fi
 
           zig "${ZIG_FLAGS[@]}"
+
+      - name: Verify binary dependencies
+        shell: bash
+        run: |
+          if [[ "${{ matrix.target }}" == *"linux"* ]]; then
+            needed="$(readelf -d release-out/bin/zyncbase | awk -F'[][]' '/\(NEEDED\)/ {print $2}')"
+            echo "$needed"
+            if echo "$needed" | grep -Ev '^(libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|ld-linux-[^[:space:]]+\.so\.[0-9]+)$' | grep -q .; then
+              echo "Unexpected dynamic library dependencies:"
+              echo "$needed"
+              exit 1
+            fi
+            docker run --rm -v "$PWD/release-out/bin:/bin-test:ro" gcr.io/distroless/base-debian12:nonroot /bin-test/zyncbase --help
+          else
+            otool -L release-out/bin/zyncbase
+            if otool -L release-out/bin/zyncbase | tail -n +2 | grep -Ev "^[[:space:]]+(/usr/lib/|/System/Library/Frameworks/)"; then
+              echo "Expected only Apple system libraries in macOS binary"
+              exit 1
+            fi
+          fi
 
       - name: Package Release
         shell: bash
@@ -259,3 +280,81 @@ jobs:
               sleep 15
             done
           done
+
+  docker:
+    name: Publish Docker image
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download Linux release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: zyncbase-linux-*
+          path: docker-ctx
+          merge-multiple: true
+
+      - name: Copy Docker context files
+        run: |
+          cp -r docker docker-ctx/docker
+          cp LICENSE docker-ctx/LICENSE
+
+      - name: Extract version and tags
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          tags="ghcr.io/${{ github.repository_owner }}/zyncbase:${version}"
+          if [[ "${GITHUB_REF_NAME}" != *-* ]]; then
+            # Avoid moving `latest` backwards when re-releasing or publishing an older branch tag.
+            current=$(
+              gh api --paginate "repos/${{ github.repository }}/releases" \
+                --jq '.[] | select(.draft == false and .prerelease == false and (.tag_name | contains("-") | not)) | (.tag_name | ltrimstr("v"))' \
+              | sort -V \
+              | tail -n 1
+            )
+            newest="$version"
+            if [[ -n "$current" ]]; then
+              newest=$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)
+            fi
+            if [[ "$newest" == "$version" ]]; then
+              tags="${tags},ghcr.io/${{ github.repository_owner }}/zyncbase:latest"
+            else
+              echo "Current stable release ${current} is newer than ${version}; skipping latest tag"
+            fi
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: docker-ctx
+          file: docker-ctx/docker/Dockerfile.release
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ github.sha }}

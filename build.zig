@@ -11,12 +11,16 @@ pub fn build(b: *std.Build) void {
         "Enable sanitizer: address, leak, or thread",
     );
 
-    // Add SQLite dependency
+    // Add SQLite dependency (compiled from official amalgamation + zig-sqlite wrapper)
+    const sqlite_amalgamation_dep = b.dependency("sqlite_amalgamation", .{});
+    const sqlite_lib = buildSqliteLib(b, sqlite_amalgamation_dep, target, optimize);
     const sqlite_dep = b.dependency("sqlite", .{
         .target = target,
         .optimize = optimize,
     });
-    const sqlite_module = sqlite_dep.module("sqlite");
+    const sqlite_module = sqlite_dep.module("sqliteext");
+    sqlite_module.addIncludePath(sqlite_amalgamation_dep.path("."));
+    sqlite_module.linkLibrary(sqlite_lib);
 
     // Use zig-msgpack dependency
     const msgpack_dep = b.dependency("zig_msgpack", .{
@@ -24,13 +28,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     const msgpack_module = msgpack_dep.module("msgpack");
-
-    // httpx dependency for HTTP client with timeout support
-    const httpx_dep = b.dependency("httpx", .{
-        .target = target,
-        .optimize = optimize,
-    });
-    const httpx_module = httpx_dep.module("httpx");
 
     // Create the main executable
     const exe = b.addExecutable(.{
@@ -43,13 +40,16 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("sqlite", sqlite_module);
     exe.root_module.addImport("msgpack", msgpack_module);
-    exe.root_module.addImport("httpx", httpx_module);
     if (sanitize) |san| {
         if (std.mem.eql(u8, san, "thread")) {
             exe.root_module.sanitize_thread = true;
         }
     }
-    linkUWS(b, exe, sanitize);
+    exe.stack_size = 8 * 1024 * 1024;
+    if (optimize == .ReleaseFast) {
+        exe.root_module.strip = true;
+    }
+    linkUWS(b, exe, sanitize, sqlite_lib);
     b.installArtifact(exe);
 
     // Setup Test Targets
@@ -57,12 +57,12 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Filter tests by name");
 
     // 1. All Tests (Unified)
-    const all_tests = setupTest(b, target, optimize, sqlite_module, msgpack_module, httpx_module, "src/test_all.zig", sanitize, test_filter, false);
+    const all_tests = setupTest(b, target, optimize, sqlite_lib, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, false);
     const run_all_tests = b.addRunArtifact(all_tests);
     test_step.dependOn(&run_all_tests.step);
 
     const test_slowest_step = b.step("test-slowest", "Run all tests and report the slowest ones");
-    const slow_tests = setupTest(b, target, optimize, sqlite_module, msgpack_module, httpx_module, "src/test_all.zig", sanitize, test_filter, true);
+    const slow_tests = setupTest(b, target, optimize, sqlite_lib, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, true);
     const run_slow_tests = b.addRunArtifact(slow_tests);
     test_slowest_step.dependOn(&run_slow_tests.step);
 
@@ -79,11 +79,10 @@ pub fn build(b: *std.Build) void {
     });
     exe_check.root_module.addImport("sqlite", sqlite_module);
     exe_check.root_module.addImport("msgpack", msgpack_module);
-    exe_check.root_module.addImport("httpx", httpx_module);
-    linkUWS(b, exe_check, sanitize);
+    linkUWS(b, exe_check, sanitize, sqlite_lib);
     check_step.dependOn(&exe_check.step);
 
-    const test_check = setupTest(b, target, optimize, sqlite_module, msgpack_module, httpx_module, "src/test_all.zig", sanitize, test_filter, false);
+    const test_check = setupTest(b, target, optimize, sqlite_lib, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, false);
     check_step.dependOn(&test_check.step);
 }
 
@@ -91,9 +90,9 @@ fn setupTest(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
+    sqlite_lib: *std.Build.Step.Compile,
     sqlite_module: *std.Build.Module,
     msgpack_module: *std.Build.Module,
-    httpx_module: *std.Build.Module,
     root_file: []const u8,
     sanitize: ?[]const u8,
     test_filter: ?[]const u8,
@@ -117,27 +116,54 @@ fn setupTest(
 
     t.root_module.addImport("sqlite", sqlite_module);
     t.root_module.addImport("msgpack", msgpack_module);
-    t.root_module.addImport("httpx", httpx_module);
     if (sanitize) |san| {
         if (std.mem.eql(u8, san, "thread")) {
             t.root_module.sanitize_thread = true;
         }
     }
-    linkUWS(b, t, sanitize);
+    t.stack_size = 8 * 1024 * 1024;
+    linkUWS(b, t, sanitize, sqlite_lib);
     return t;
 }
 
-fn linkUWS(b: *std.Build, step: *std.Build.Step.Compile, sanitize: ?[]const u8) void {
+fn buildSqliteLib(
+    b: *std.Build,
+    sqlite_amalgamation_dep: *std.Build.Dependency,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+) *std.Build.Step.Compile {
+    const mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    mod.addIncludePath(sqlite_amalgamation_dep.path("."));
+    mod.addCSourceFile(.{
+        .file = sqlite_amalgamation_dep.path("sqlite3.c"),
+        .flags = &.{
+            "-std=c99",
+            "-DSQLITE_DEFAULT_MEMSTATUS=0",
+            "-fno-sanitize=undefined",
+        },
+    });
+    return b.addLibrary(.{
+        .name = "sqlite3",
+        .linkage = .static,
+        .root_module = mod,
+    });
+}
+
+fn linkUWS(
+    b: *std.Build,
+    step: *std.Build.Step.Compile,
+    sanitize: ?[]const u8,
+    sqlite_lib: *std.Build.Step.Compile,
+) void {
     const target = step.root_module.resolved_target.?.result;
     step.root_module.link_libcpp = true;
     step.root_module.linkSystemLibrary("pthread", .{});
-    
-    // Core Linkage fix: Ensure we link the library's static artifact to avoid needing external headers.
-    const sqlite_dep = b.dependency("sqlite", .{
-        .target = step.root_module.resolved_target.?,
-        .optimize = step.root_module.optimize.?,
-    });
-    step.root_module.linkLibrary(sqlite_dep.artifact("sqlite"));
+
+    step.root_module.linkLibrary(sqlite_lib);
 
     const is_linux = step.root_module.resolved_target.?.result.os.tag == .linux;
 
@@ -145,22 +171,14 @@ fn linkUWS(b: *std.Build, step: *std.Build.Step.Compile, sanitize: ?[]const u8) 
     step.root_module.addIncludePath(b.path("vendor/usockets"));
     step.root_module.addIncludePath(b.path("src"));
 
-    // System OpenSSL — arch-gated (native: ARM /opt/homebrew, Intel /usr/local)
-    if (target.os.tag == .macos) {
-        if (target.cpu.arch == .aarch64) {
-            step.root_module.addIncludePath(.{ .cwd_relative = "/opt/homebrew/opt/openssl/include" });
-            step.root_module.addLibraryPath(.{ .cwd_relative = "/opt/homebrew/opt/openssl/lib" });
-        } else {
-            step.root_module.addIncludePath(.{ .cwd_relative = "/usr/local/opt/openssl/include" });
-            step.root_module.addLibraryPath(.{ .cwd_relative = "/usr/local/opt/openssl/lib" });
-        }
-    }
-    step.root_module.linkSystemLibrary("ssl", .{});
-    step.root_module.linkSystemLibrary("crypto", .{});
-
-    if (is_linux) {
-        step.root_module.linkSystemLibrary("dl", .{});
-    }
+    // Static LibreSSL (compiled from source; no host OpenSSL/dl dependency)
+    const libressl_dep = b.dependency("libressl", .{
+        .target = step.root_module.resolved_target.?,
+        .optimize = step.root_module.optimize.?,
+        .@"enable-asm" = (sanitize == null),
+    });
+    step.root_module.linkLibrary(libressl_dep.artifact("ssl"));
+    step.root_module.linkLibrary(libressl_dep.artifact("crypto"));
 
     const linux_flags: []const []const u8 = if (is_linux) &.{
         "-D_GNU_SOURCE",
@@ -188,7 +206,8 @@ fn linkUWS(b: *std.Build, step: *std.Build.Step.Compile, sanitize: ?[]const u8) 
     });
 
     const usockets_flags = std.mem.concat(b.allocator, []const u8, &.{
-        linux_flags, sanitize_flags, &.{
+        linux_flags, sanitize_flags,
+        &.{
             "-std=c11",
             "-fno-sanitize=undefined", // Avoid trapping on alignment/bitfield issues in usockets
             "-DUWS_NO_ZLIB",

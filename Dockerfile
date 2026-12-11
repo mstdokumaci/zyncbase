@@ -1,38 +1,74 @@
-FROM ubuntu:24.04
+# syntax=docker/dockerfile:1
 
-# Prevent interactive prompts during package installation
+FROM --platform=$BUILDPLATFORM ubuntu:24.04 AS builder
+
+ARG TARGETARCH
+ARG ZIG_VERSION=0.16.0
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Install dependencies for Zig, OpenSSL, and TSAN
-# (llvm provides llvm-objcopy for the libc++ workaround and llvm-symbolizer for
-# TSAN reports, as binutils addr2line cannot parse Zig's DWARF)
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    binutils \
+    ca-certificates \
     curl \
+    file \
     xz-utils \
-    libssl-dev \
-    unzip \
-    llvm \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Bun (pinned, checksum verified; mirrors the install script layout)
-# SHA-256 computed from the upstream release asset.
-RUN curl -fsSL --retry 5 --retry-delay 5 -o /tmp/bun.zip \
-        "https://github.com/oven-sh/bun/releases/download/bun-v1.3.11/bun-linux-x64.zip" \
-    && echo "8611ba935af886f05a6f38740a15160326c15e5d5d07adef966130b4493607ed  /tmp/bun.zip" | sha256sum -c - \
-    && unzip -d /usr/local /tmp/bun.zip \
-    && ln -s /usr/local/bun-linux-x64/bun /usr/local/bin/bun \
-    && rm /tmp/bun.zip
+RUN set -eu; \
+    host_arch="$(uname -m)"; \
+    case "$host_arch" in \
+        x86_64|amd64) zig_arch="x86_64" ;; \
+        aarch64|arm64) zig_arch="aarch64" ;; \
+        *) echo "Unsupported build arch: $host_arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-${zig_arch}-linux-${ZIG_VERSION}.tar.xz" \
+        | tar -xJ -C /usr/local; \
+    ln -s "/usr/local/zig-${zig_arch}-linux-${ZIG_VERSION}/zig" /usr/local/bin/zig
 
-# Install Zig 0.16.0
-RUN curl -L https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz | tar -xJ -C /usr/local
-RUN ln -s /usr/local/zig-x86_64-linux-0.16.0/zig /usr/bin/zig
+WORKDIR /src
+COPY . .
 
-WORKDIR /app
+RUN set -eu; \
+    mkdir -p "${ZIG_GLOBAL_CACHE_DIR:-/root/.cache/zig}/tmp"; \
+    case "${TARGETARCH}" in \
+        amd64) zig_target="x86_64-linux-gnu.2.28"; zig_cpu="x86_64_v2" ;; \
+        arm64) zig_target="aarch64-linux-gnu.2.28"; zig_cpu="baseline" ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    zig build \
+        -Dtarget="$zig_target" \
+        -Dcpu="$zig_cpu" \
+        -Doptimize=ReleaseFast \
+        --prefix /out \
+        --summary all; \
+    needed="$(readelf -d /out/bin/zyncbase | awk -F'[][]' '/\(NEEDED\)/ {print $2}')"; \
+    if echo "$needed" | grep -Ev '^(libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|ld-linux-[^[:space:]]+\.so\.[0-9]+)$' | grep -q .; then \
+        echo "Unexpected dynamic library dependencies:" >&2; \
+        echo "$needed" >&2; \
+        exit 1; \
+    fi; \
+    mkdir -p /rootfs/data; \
+    chmod 0750 /rootfs/data
 
-# LLVM's symbolizer can parse Zig 0.16 DWARF; binutils addr2line cannot
-# ("unknown format content type 8193"), so TSAN reports would be unreadable.
-ENV TSAN_OPTIONS="second_deadlock_stack=1:history_size=7:external_symbolizer_path=/usr/lib/llvm-18/bin/llvm-symbolizer"
+FROM gcr.io/distroless/base-debian12:nonroot
 
-# Runs TSAN prep (zig libc++ guard-symbol workaround) before tsan builds.
-# The repo must be mounted at /app.
-ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]
+LABEL org.opencontainers.image.title="ZyncBase" \
+      org.opencontainers.image.source="https://github.com/mstdokumaci/zyncbase" \
+      org.opencontainers.image.licenses="FSL-1.1-ALv2"
+
+# distroless/base-debian12:nonroot provides glibc, /etc/ssl/certs/ca-certificates.crt, /tmp, and UID 65532.
+COPY --from=builder --chown=65532:65532 /rootfs/data /data
+COPY --from=builder /out/bin/zyncbase /usr/local/bin/zyncbase
+COPY docker/zyncbase-config.json /etc/zyncbase/zyncbase-config.json
+COPY LICENSE /LICENSE
+
+USER 65532:65532
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 3000
+
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["/usr/local/bin/zyncbase", "healthcheck", "--config", "/etc/zyncbase/zyncbase-config.json"]
+
+ENTRYPOINT ["/usr/local/bin/zyncbase"]
+CMD ["--config", "/etc/zyncbase/zyncbase-config.json"]

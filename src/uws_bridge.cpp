@@ -9,8 +9,7 @@
 #include <openssl/rsa.h>
 #include <openssl/ec.h>
 #include <openssl/err.h>
-#include <openssl/param_build.h>
-#include <openssl/core_names.h>
+#include <openssl/obj_mac.h>
 #include <regex.h>
 
 
@@ -427,41 +426,52 @@ extern "C"
         return value.length();
     }
 
+    static const EVP_MD *resolve_digest(const char *hash_alg)
+    {
+        if (!hash_alg) return nullptr;
+        if (strcmp(hash_alg, "SHA256") == 0) return EVP_sha256();
+        if (strcmp(hash_alg, "SHA384") == 0) return EVP_sha384();
+        if (strcmp(hash_alg, "SHA512") == 0) return EVP_sha512();
+        return nullptr;
+    }
+
     void* openssl_build_rsa_pkey(
         const unsigned char *n_bytes, size_t n_len,
         const unsigned char *e_bytes, size_t e_len)
     {
-        OSSL_PARAM_BLD *param_bld = OSSL_PARAM_BLD_new();
-        if (!param_bld) return nullptr;
+        if (!n_bytes || !e_bytes) return nullptr;
 
         BIGNUM *bn_n = BN_bin2bn(n_bytes, n_len, nullptr);
         BIGNUM *bn_e = BN_bin2bn(e_bytes, e_len, nullptr);
         if (!bn_n || !bn_e) {
             if (bn_n) BN_free(bn_n);
             if (bn_e) BN_free(bn_e);
-            OSSL_PARAM_BLD_free(param_bld);
             return nullptr;
         }
 
-        OSSL_PARAM_BLD_push_BN(param_bld, OSSL_PKEY_PARAM_RSA_N, bn_n);
-        OSSL_PARAM_BLD_push_BN(param_bld, OSSL_PKEY_PARAM_RSA_E, bn_e);
-
-        OSSL_PARAM *params = OSSL_PARAM_BLD_to_param(param_bld);
-        OSSL_PARAM_BLD_free(param_bld);
-        BN_free(bn_n);
-        BN_free(bn_e);
-
-        if (!params) return nullptr;
-
-        EVP_PKEY_CTX *pkey_ctx = EVP_PKEY_CTX_new_from_name(nullptr, "RSA", nullptr);
-        EVP_PKEY *pkey = nullptr;
-        if (pkey_ctx) {
-            if (EVP_PKEY_fromdata_init(pkey_ctx) == 1) {
-                EVP_PKEY_fromdata(pkey_ctx, &pkey, EVP_PKEY_PUBLIC_KEY, params);
-            }
-            EVP_PKEY_CTX_free(pkey_ctx);
+        RSA *rsa = RSA_new();
+        if (!rsa) {
+            BN_free(bn_n);
+            BN_free(bn_e);
+            return nullptr;
         }
-        OSSL_PARAM_free(params);
+        if (RSA_set0_key(rsa, bn_n, bn_e, nullptr) != 1) {
+            BN_free(bn_n);
+            BN_free(bn_e);
+            RSA_free(rsa);
+            return nullptr;
+        }
+
+        EVP_PKEY *pkey = EVP_PKEY_new();
+        if (!pkey) {
+            RSA_free(rsa);
+            return nullptr;
+        }
+        if (EVP_PKEY_assign_RSA(pkey, rsa) != 1) {
+            RSA_free(rsa);
+            EVP_PKEY_free(pkey);
+            return nullptr;
+        }
 
         return (void*)pkey;
     }
@@ -471,50 +481,59 @@ extern "C"
         const unsigned char *x_bytes, size_t x_len,
         const unsigned char *y_bytes, size_t y_len)
     {
-        OSSL_PARAM_BLD *param_bld = OSSL_PARAM_BLD_new();
-        if (!param_bld) return nullptr;
+        if (!curve_name || !x_bytes || !y_bytes) return nullptr;
 
-        const char *group_name = nullptr;
+        int nid = NID_undef;
         if (strcmp(curve_name, "P-256") == 0) {
-            group_name = "P-256";
+            nid = NID_X9_62_prime256v1;
         } else if (strcmp(curve_name, "P-384") == 0) {
-            group_name = "P-384";
+            nid = NID_secp384r1;
         } else if (strcmp(curve_name, "P-521") == 0) {
-            group_name = "P-521";
+            nid = NID_secp521r1;
         } else {
-            OSSL_PARAM_BLD_free(param_bld);
             return nullptr;
         }
 
-        OSSL_PARAM_BLD_push_utf8_string(param_bld, OSSL_PKEY_PARAM_GROUP_NAME, group_name, 0);
+        EC_KEY *ec_key = EC_KEY_new_by_curve_name(nid);
+        if (!ec_key) return nullptr;
+
+        const EC_GROUP *group = EC_KEY_get0_group(ec_key);
+        EC_POINT *point = group ? EC_POINT_new(group) : nullptr;
+        if (!point) {
+            EC_KEY_free(ec_key);
+            return nullptr;
+        }
 
         size_t pub_key_len = 1 + x_len + y_len;
         unsigned char *pub_key_oct = (unsigned char *)malloc(pub_key_len);
         if (!pub_key_oct) {
-            OSSL_PARAM_BLD_free(param_bld);
+            EC_POINT_free(point);
+            EC_KEY_free(ec_key);
             return nullptr;
         }
         pub_key_oct[0] = 0x04; // uncompressed format
         memcpy(pub_key_oct + 1, x_bytes, x_len);
         memcpy(pub_key_oct + 1 + x_len, y_bytes, y_len);
 
-        OSSL_PARAM_BLD_push_octet_string(param_bld, OSSL_PKEY_PARAM_PUB_KEY, pub_key_oct, pub_key_len);
-
-        OSSL_PARAM *params = OSSL_PARAM_BLD_to_param(param_bld);
-        OSSL_PARAM_BLD_free(param_bld);
+        int ok = EC_POINT_oct2point(group, point, pub_key_oct, pub_key_len, nullptr);
         free(pub_key_oct);
-
-        if (!params) return nullptr;
-
-        EVP_PKEY_CTX *pkey_ctx = EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr);
-        EVP_PKEY *pkey = nullptr;
-        if (pkey_ctx) {
-            if (EVP_PKEY_fromdata_init(pkey_ctx) == 1) {
-                EVP_PKEY_fromdata(pkey_ctx, &pkey, EVP_PKEY_PUBLIC_KEY, params);
-            }
-            EVP_PKEY_CTX_free(pkey_ctx);
+        if (ok != 1 || EC_KEY_set_public_key(ec_key, point) != 1) {
+            EC_POINT_free(point);
+            EC_KEY_free(ec_key);
+            return nullptr;
         }
-        OSSL_PARAM_free(params);
+        EC_POINT_free(point);
+
+        EVP_PKEY *pkey = EVP_PKEY_new();
+        if (!pkey) {
+            EC_KEY_free(ec_key);
+            return nullptr;
+        }
+        if (EVP_PKEY_assign_EC_KEY(pkey, ec_key) != 1) {
+            EC_KEY_free(ec_key);
+            EVP_PKEY_free(pkey);
+            return nullptr;
+        }
 
         return (void*)pkey;
     }
@@ -542,7 +561,7 @@ extern "C"
         EVP_MD_CTX *ctx = EVP_MD_CTX_new();
         if (!ctx) return 0;
 
-        const EVP_MD *md = EVP_get_digestbyname(hash_alg);
+        const EVP_MD *md = resolve_digest(hash_alg);
         if (!md) {
             EVP_MD_CTX_free(ctx);
             return 0;
@@ -571,7 +590,7 @@ extern "C"
         EVP_MD_CTX *ctx = EVP_MD_CTX_new();
         if (!ctx) return 0;
 
-        const EVP_MD *md = EVP_get_digestbyname(hash_alg);
+        const EVP_MD *md = resolve_digest(hash_alg);
         if (!md) {
             EVP_MD_CTX_free(ctx);
             return 0;

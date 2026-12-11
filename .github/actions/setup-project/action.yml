@@ -1,6 +1,12 @@
 name: 'Setup ZyncBase Project'
 description: 'Standard setup steps for ZyncBase project including Zig'
 
+inputs:
+  cache-key:
+    description: 'Explicit Zig cache key override'
+    required: false
+    default: ''
+
 runs:
   using: "composite"
   steps:
@@ -8,7 +14,7 @@ runs:
       uses: mlugg/setup-zig@v2
       with:
         version: 0.16.0
-        cache-key: ${{ matrix.optimize }}-${{ matrix.target }}
+        cache-key: ${{ inputs.cache-key || format('{0}-{1}', matrix.optimize, matrix.target) }}
         cache-size-limit: 4096
 
     - name: Prepare Zig global cache

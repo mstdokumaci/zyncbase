@@ -30,8 +30,9 @@ fn queryText(db: *sqlite.Db, allocator: std.mem.Allocator, sql: []const u8) ![]c
     return (try db.oneDynamicAlloc([]const u8, allocator, sql, .{}, .{})) orelse error.TestExpectedValue;
 }
 
-test "sqlite contract: bundled version supports STRICT tables" {
-    try std.testing.expect(c.SQLITE_VERSION_NUMBER >= 3037000);
+test "sqlite contract: bundled version is >= 3.55.0 and supports STRICT tables" {
+    try std.testing.expect(c.SQLITE_VERSION_NUMBER >= 3055000);
+    try std.testing.expectEqual(@as(c_int, c.SQLITE_VERSION_NUMBER), c.sqlite3_libversion_number());
 }
 
 test "sqlite contract: STRICT rejects lossy or cross-class values" {

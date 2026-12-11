@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS rootfs
+
+ARG TARGETARCH
+COPY . /ctx
+
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) suffix="linux-x86_64" ;; \
+        arm64) suffix="linux-aarch64" ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /out/bin /rootfs/data; \
+    tar -xzf "/ctx/zyncbase-${suffix}.tar.gz" -C /out/bin; \
+    mv "/out/bin/zyncbase-${suffix}" /out/bin/zyncbase; \
+    chmod 0755 /out/bin/zyncbase; \
+    chmod 0750 /rootfs/data
+
+FROM gcr.io/distroless/base-debian12:nonroot
+
+ARG VERSION=""
+ARG REVISION=""
+
+LABEL org.opencontainers.image.title="ZyncBase" \
+      org.opencontainers.image.source="https://github.com/mstdokumaci/zyncbase" \
+      org.opencontainers.image.licenses="FSL-1.1-ALv2" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}"
+
+# distroless/base-debian12:nonroot provides glibc, /etc/ssl/certs/ca-certificates.crt, /tmp, and UID 65532.
+COPY --from=rootfs --chown=65532:65532 /rootfs/data /data
+COPY --from=rootfs /out/bin/zyncbase /usr/local/bin/zyncbase
+COPY docker/zyncbase-config.json /etc/zyncbase/zyncbase-config.json
+COPY LICENSE /LICENSE
+
+USER 65532:65532
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 3000
+
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["/usr/local/bin/zyncbase", "healthcheck", "--config", "/etc/zyncbase/zyncbase-config.json"]
+
+ENTRYPOINT ["/usr/local/bin/zyncbase"]
+CMD ["--config", "/etc/zyncbase/zyncbase-config.json"]

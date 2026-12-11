@@ -1,7 +1,6 @@
 const std = @import("std");
 
-const httpx = @import("httpx");
-
+const http_client = @import("../http_client.zig");
 const json_read = @import("../json/read.zig");
 const typed_codec = @import("../typed/codec.zig");
 const typed = @import("../typed/types.zig");
@@ -211,7 +210,7 @@ pub const Jwks = struct {
     /// should not start without valid keys.
     pub fn loadJwks(self: *Jwks) !void {
         const url = self.jwks_url orelse return;
-        const keys = try fetchJwks(self.allocator, url);
+        const keys = try fetchJwks(self.io, self.allocator, url);
         const new_state = JwksState{ .keys = keys };
         if (self.state) |old| {
             old.deinit(self.allocator);
@@ -301,7 +300,7 @@ pub const Jwks = struct {
     fn fetchAndRefresh(self: *Jwks) void {
         defer self.fetch_done.store(true, .release);
         const url = self.jwks_url orelse return;
-        const keys = fetchJwks(self.allocator, url) catch |err| {
+        const keys = fetchJwks(self.io, self.allocator, url) catch |err| {
             std.log.warn("JWKS refresh failed: {}", .{err});
             return;
         };
@@ -330,20 +329,18 @@ const JwkWire = struct {
     y: ?[]const u8 = null,
 };
 
-fn fetchJwks(allocator: Allocator, url_str: []const u8) ![]Jwk {
-    var client = httpx.Client.init(allocator);
-    defer client.deinit();
-
-    var response = try client.get(url_str, .{
+fn fetchJwks(io: std.Io, allocator: Allocator, url_str: []const u8) ![]Jwk {
+    var response = try http_client.get(io, allocator, url_str, .{
         .timeout_ms = jwks_fetch_timeout_ms,
+        .max_body_bytes = 1024 * 1024,
+        .follow_redirects = true,
     });
-    defer response.deinit();
+    defer response.deinit(allocator);
 
-    if (!response.ok()) return error.HttpFetchFailed;
+    if (response.status != .ok) return error.HttpFetchFailed;
+    if (response.body.len == 0) return error.EmptyBody;
 
-    const body = response.text() orelse return error.EmptyBody;
-
-    return parseJwks(allocator, body) catch |err| {
+    return parseJwks(allocator, response.body) catch |err| {
         if (err == error.ReservedJwksKid) {
             std.log.err("JWKS at {s} has a key with the reserved kid \"{s}\"; its tokens would route to the service verifier", .{ url_str, service_kid });
         }

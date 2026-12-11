@@ -10,108 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test (${{ matrix.optimize }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        optimize: [ReleaseSafe, ReleaseFast]
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup project
-        uses: ./.github/actions/setup-project
-
-      - name: Run tests
-        run: zig build test -Doptimize=${{ matrix.optimize }} -Dcpu=x86_64_v2 --summary all
-
-  test-sanitized:
-    name: Test with ThreadSanitizer
-    # Pinned: TSAN_OPTIONS points at /usr/lib/llvm-18/bin/llvm-symbolizer,
-    # which matches ubuntu-24.04's default `llvm` package.
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup project
-        uses: ./.github/actions/setup-project
-
-      - name: Install LLVM symbolizer
-        run: sudo apt-get update && sudo apt-get install -y llvm
-
-      - name: Prepare TSAN (zig libc++ guard-symbol workaround)
-        run: bash scripts/tsan-prep.sh
-
-      - name: Run tests with ThreadSanitizer
-        run: zig build test -Dsanitize=thread --summary all
-        env:
-          # LLVM's symbolizer can parse Zig 0.16 DWARF; binutils addr2line cannot.
-          TSAN_OPTIONS: second_deadlock_stack=1:history_size=7:external_symbolizer_path=/usr/lib/llvm-18/bin/llvm-symbolizer
-
-  typescript:
-    name: TypeScript
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup project
-        uses: ./.github/actions/setup-project
-
-      - name: Install Bun dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Check release versions
-        run: bun scripts/release-check.ts
-
-      - name: Check TypeScript formatting and lint
-        run: bunx biome check --error-on-warnings
-
-      - name: Type-check TypeScript projects
-        run: bun run typecheck
-
-      - name: Test TypeScript SDK
-        run: bun run test:sdk
-
-      - name: Test npm launcher
-        run: bun test packages/zyncbase
-
-      - name: Run TypeScript E2E tests
-        run: bun run test:e2e
-
-  examples:
-    name: Examples
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup project
-        uses: ./.github/actions/setup-project
-
-      - name: Install Bun dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Check specs
-        run: bun run specs:check
-
-      # The example launchers run zig-out/bin/zyncbase.
-      - name: Build ZyncBase
-        run: zig build -Doptimize=ReleaseFast
-
-      - name: Test Quorum
-        run: bun run test:quorum
-
-      - name: Test Verso
-        run: bun run test:verso
-
-      # The --tls smoke signs a throwaway certificate with the runner's openssl.
-      - name: Test Cordon Off
-        run: bun run test:game
-
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -121,6 +19,8 @@ jobs:
 
       - name: Setup project
         uses: ./.github/actions/setup-project
+        with:
+          cache-key: lint
 
       - name: Install linters
         run: |
@@ -149,10 +49,11 @@ jobs:
       - name: Run lint
         run: bun run lint
 
-  build:
-    name: Build (${{ matrix.optimize }})
+  test:
+    name: Test (${{ matrix.optimize }})
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         optimize: [ReleaseSafe, ReleaseFast]
     steps:
@@ -161,6 +62,202 @@ jobs:
 
       - name: Setup project
         uses: ./.github/actions/setup-project
+        with:
+          cache-key: test-${{ matrix.optimize }}-gnu228
 
-      - name: Build
-        run: zig build -Doptimize=${{ matrix.optimize }} -Dcpu=x86_64_v2
+      - name: Run tests
+        run: zig build test -Dtarget=x86_64-linux-gnu.2.28 -Dcpu=x86_64_v2 -Doptimize=${{ matrix.optimize }} --summary all
+
+  test-sanitized:
+    name: Test with ThreadSanitizer
+    # Pinned: TSAN_OPTIONS points at /usr/lib/llvm-18/bin/llvm-symbolizer,
+    # which matches ubuntu-24.04's default `llvm` package.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup project
+        uses: ./.github/actions/setup-project
+        with:
+          cache-key: tsan
+
+      - name: Install LLVM symbolizer
+        run: sudo apt-get update && sudo apt-get install -y llvm
+
+      - name: Prepare TSAN (zig libc++ guard-symbol workaround)
+        run: bash scripts/tsan-prep.sh
+
+      - name: Run tests with ThreadSanitizer
+        run: zig build test -Dsanitize=thread --summary all
+        env:
+          # LLVM's symbolizer can parse Zig 0.16 DWARF; binutils addr2line cannot.
+          TSAN_OPTIONS: second_deadlock_stack=1:history_size=7:external_symbolizer_path=/usr/lib/llvm-18/bin/llvm-symbolizer
+
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-linux-gnu.2.28
+            cpu: x86_64_v2
+          - target: aarch64-linux-gnu.2.28
+            cpu: baseline
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup project
+        uses: ./.github/actions/setup-project
+        with:
+          cache-key: release-${{ matrix.target }}
+
+      - name: Build ReleaseFast binary
+        run: zig build -Dtarget=${{ matrix.target }} -Dcpu=${{ matrix.cpu }} -Doptimize=ReleaseFast --prefix release-out --summary all
+
+      - name: Verify glibc-only dynamic dependencies
+        run: |
+          needed="$(readelf -d release-out/bin/zyncbase | awk -F'[][]' '/\(NEEDED\)/ {print $2}')"
+          echo "$needed"
+          if echo "$needed" | grep -Ev '^(libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|ld-linux-[^[:space:]]+\.so\.[0-9]+)$' | grep -q .; then
+            echo "Unexpected dynamic library dependencies:"
+            echo "$needed"
+            exit 1
+          fi
+
+      - name: Upload x86_64 binary for downstream jobs
+        if: matrix.target == 'x86_64-linux-gnu.2.28'
+        uses: actions/upload-artifact@v4
+        with:
+          name: zyncbase-linux-x86_64
+          path: release-out/bin/zyncbase
+          retention-days: 1
+
+  typescript:
+    name: TypeScript
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Download built server binary
+        uses: actions/download-artifact@v4
+        with:
+          name: zyncbase-linux-x86_64
+          path: zig-out/bin
+
+      - name: Mark server binary executable and current
+        run: chmod +x zig-out/bin/zyncbase && touch zig-out/bin/zyncbase
+
+      - name: Install Bun dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check release versions
+        run: bun scripts/release-check.ts
+
+      - name: Check TypeScript formatting and lint
+        run: bunx biome check --error-on-warnings
+
+      - name: Type-check TypeScript projects
+        run: bun run typecheck
+
+      - name: Test TypeScript SDK
+        run: bun run test:sdk
+
+      - name: Test npm launcher
+        run: bun test packages/zyncbase
+
+      - name: Run TypeScript E2E tests
+        run: bun run test:e2e
+
+  examples:
+    name: Examples
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Download built server binary
+        uses: actions/download-artifact@v4
+        with:
+          name: zyncbase-linux-x86_64
+          path: zig-out/bin
+
+      - name: Mark server binary executable and current
+        run: chmod +x zig-out/bin/zyncbase && touch zig-out/bin/zyncbase
+
+      - name: Install Bun dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check specs
+        run: bun run specs:check
+
+      - name: Test Quorum
+        run: bun run test:quorum
+
+      - name: Test Verso
+        run: bun run test:verso
+
+      # The --tls smoke signs a throwaway certificate with the runner's openssl.
+      - name: Test Cordon Off
+        run: bun run test:game
+
+  docker:
+    name: Docker (distroless)
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download built server binary
+        uses: actions/download-artifact@v4
+        with:
+          name: zyncbase-linux-x86_64
+          path: docker-ctx/bin
+
+      - name: Prepare release Docker context
+        run: |
+          cp docker-ctx/bin/zyncbase docker-ctx/zyncbase-linux-x86_64
+          cp LICENSE docker-ctx/LICENSE
+          tar -C docker-ctx -czf docker-ctx/zyncbase-linux-x86_64.tar.gz zyncbase-linux-x86_64 LICENSE
+          rm -rf docker-ctx/bin docker-ctx/zyncbase-linux-x86_64
+          cp -r docker docker-ctx/docker
+
+      - name: Build and smoke-test release image
+        run: |
+          docker build -f docker-ctx/docker/Dockerfile.release -t zyncbase-ci:test docker-ctx
+          cid=$(docker run -d --cpus 2 zyncbase-ci:test)
+          cleanup() {
+            docker rm -f "$cid" >/dev/null 2>&1 || true
+            docker rmi zyncbase-ci:test >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          healthy=false
+          for _ in $(seq 1 30); do
+            if docker exec "$cid" /usr/local/bin/zyncbase healthcheck --config /etc/zyncbase/zyncbase-config.json; then
+              healthy=true
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$healthy" != "true" ]; then
+            docker logs "$cid" || true
+            exit 1
+          fi
+          docker stop "$cid"
+          docker run --rm --entrypoint /usr/local/bin/zyncbase zyncbase-ci:test healthcheck --url https://www.googleapis.com/oauth2/v3/certs
