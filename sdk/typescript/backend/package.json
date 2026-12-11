@@ -1,6 +1,6 @@
 {
 	"name": "@zyncbase/backend",
-	"version": "0.4.4",
+	"version": "0.4.5",
 	"description": "Server-side ZyncBase helpers: JWT minting and action workers.",
 	"license": "Apache-2.0",
 	"type": "module",
@@ -38,7 +38,7 @@
 	},
 	"dependencies": {},
 	"peerDependencies": {
-		"@zyncbase/client": "^0.4.4",
+		"@zyncbase/client": "^0.4.5",
 		"yjs": "^13.6.0"
 	},
 	"peerDependenciesMeta": {
