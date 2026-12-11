@@ -39,9 +39,17 @@ test "formatHealthcheckUrl normalizes wildcard and IPv6 hosts" {
     defer alloc.free(v6_wild);
     try std.testing.expectEqualStrings("https://[::1]:8443/health", v6_wild);
 
+    const v6_wild_expanded = try cli.formatHealthcheckUrl(alloc, "0:0:0:0:0:0:0:0", 8443, true);
+    defer alloc.free(v6_wild_expanded);
+    try std.testing.expectEqualStrings("https://[::1]:8443/health", v6_wild_expanded);
+
     const v6_literal = try cli.formatHealthcheckUrl(alloc, "::1", 3000, false);
     defer alloc.free(v6_literal);
     try std.testing.expectEqualStrings("http://[::1]:3000/health", v6_literal);
+
+    const v6_expanded = try cli.formatHealthcheckUrl(alloc, "0:0:0:0:0:0:0:1", 3000, false);
+    defer alloc.free(v6_expanded);
+    try std.testing.expectEqualStrings("http://[0:0:0:0:0:0:0:1]:3000/health", v6_expanded);
 
     const named = try cli.formatHealthcheckUrl(alloc, "localhost", 4000, true);
     defer alloc.free(named);
@@ -52,10 +60,19 @@ test "isLoopbackHost distinguishes loopback and wildcard binds from external hos
     try std.testing.expect(cli.isLoopbackHost("0.0.0.0"));
     try std.testing.expect(cli.isLoopbackHost("::"));
     try std.testing.expect(cli.isLoopbackHost("[::]"));
+    try std.testing.expect(cli.isLoopbackHost("0:0:0:0:0:0:0:0"));
+    try std.testing.expect(cli.isLoopbackHost("[0:0:0:0:0:0:0:0]"));
     try std.testing.expect(cli.isLoopbackHost("127.0.0.1"));
     try std.testing.expect(cli.isLoopbackHost("127.0.1.1"));
     try std.testing.expect(cli.isLoopbackHost("::1"));
     try std.testing.expect(cli.isLoopbackHost("[::1]"));
+    try std.testing.expect(cli.isLoopbackHost("0:0:0:0:0:0:0:1"));
+    try std.testing.expect(cli.isLoopbackHost("[0:0:0:0:0:0:0:1]"));
+    try std.testing.expect(cli.isLoopbackHost("0000:0000:0000:0000:0000:0000:0000:0001"));
+    try std.testing.expect(cli.isLoopbackHost("::0001"));
+    try std.testing.expect(cli.isLoopbackHost("::ffff:127.0.0.1"));
+    try std.testing.expect(cli.isLoopbackHost("[::ffff:127.0.0.1]"));
+    try std.testing.expect(cli.isLoopbackHost("0:0:0:0:0:ffff:7f00:1"));
     try std.testing.expect(cli.isLoopbackHost("localhost"));
     try std.testing.expect(cli.isLoopbackHost("LOCALHOST"));
 
@@ -64,5 +81,11 @@ test "isLoopbackHost distinguishes loopback and wildcard binds from external hos
     try std.testing.expect(!cli.isLoopbackHost("127.0.0.256"));
     try std.testing.expect(!cli.isLoopbackHost("127.0.0.1.example.com"));
     try std.testing.expect(!cli.isLoopbackHost("localhost.evil.com"));
+    try std.testing.expect(!cli.isLoopbackHost("2001:db8::1"));
+    try std.testing.expect(!cli.isLoopbackHost("[2001:db8::1]"));
+    try std.testing.expect(!cli.isLoopbackHost("::2"));
+    try std.testing.expect(!cli.isLoopbackHost("fe80::1"));
+    try std.testing.expect(!cli.isLoopbackHost("::ffff:10.0.0.1"));
+    try std.testing.expect(!cli.isLoopbackHost("[127.0.0.1]"));
     try std.testing.expect(!cli.isLoopbackHost(""));
 }

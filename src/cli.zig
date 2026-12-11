@@ -261,8 +261,10 @@ pub fn formatHealthcheckUrl(
     if (std.mem.eql(u8, host, "0.0.0.0")) {
         return std.fmt.allocPrint(allocator, "{s}://127.0.0.1:{d}/health", .{ scheme, port });
     }
-    if (std.mem.eql(u8, host, "::") or std.mem.eql(u8, host, "[::]")) {
-        return std.fmt.allocPrint(allocator, "{s}://[::1]:{d}/health", .{ scheme, port });
+    if (parseIp6Host(host)) |ip6| {
+        if (isUnspecifiedIp6(ip6)) {
+            return std.fmt.allocPrint(allocator, "{s}://[::1]:{d}/health", .{ scheme, port });
+        }
     }
     if (std.mem.indexOfScalar(u8, host, ':') != null and !std.mem.startsWith(u8, host, "[")) {
         return std.fmt.allocPrint(allocator, "{s}://[{s}]:{d}/health", .{ scheme, host, port });
@@ -270,37 +272,48 @@ pub fn formatHealthcheckUrl(
     return std.fmt.allocPrint(allocator, "{s}://{s}:{d}/health", .{ scheme, host, port });
 }
 
-fn isIpv4Loopback(host: []const u8) bool {
-    var octets: [4]u8 = undefined;
-    var count: usize = 0;
-    var iter = std.mem.splitScalar(u8, host, '.');
-    while (iter.next()) |part| {
-        if (count >= 4 or part.len == 0 or part.len > 3) return false;
-        var val: u16 = 0;
-        for (part) |ch| {
-            if (ch < '0' or ch > '9') return false;
-            val = val * 10 + (ch - '0');
-        }
-        if (val > 255) return false;
-        octets[count] = @intCast(val);
-        count += 1;
+fn parseIp6Host(host: []const u8) ?std.Io.net.Ip6Address {
+    const raw = if (host.len >= 2 and host[0] == '[' and host[host.len - 1] == ']')
+        host[1 .. host.len - 1]
+    else
+        host;
+    if (std.Io.net.Ip6Address.parse(raw, 0)) |ip6| {
+        return ip6;
+    } else |_| {
+        return null;
     }
-    return count == 4 and octets[0] == 127;
 }
 
-/// Returns true for local wildcard or loopback bind addresses (`0.0.0.0`, `::`,
-/// `127.0.0.0/8`, `::1`, `localhost`).
+fn isUnspecifiedIp6(ip6: std.Io.net.Ip6Address) bool {
+    return std.mem.eql(u8, &ip6.bytes, &([_]u8{0} ** 16));
+}
+
+fn isLoopbackIp6(ip6: std.Io.net.Ip6Address) bool {
+    return std.mem.eql(u8, &ip6.bytes, &.{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 });
+}
+
+fn isLoopbackOrUnspecifiedIp4(ip4: std.Io.net.Ip4Address) bool {
+    return ip4.bytes[0] == 127 or std.mem.eql(u8, &ip4.bytes, &.{ 0, 0, 0, 0 });
+}
+
+/// Returns true for localhost, wildcard bind addresses (`0.0.0.0`, `::`, and
+/// expanded forms), IPv4 `127.0.0.0/8`, IPv6 `::1` (any valid numeric
+/// representation), and IPv4-mapped IPv6 loopback/wildcard addresses.
 pub fn isLoopbackHost(host: []const u8) bool {
-    if (std.mem.eql(u8, host, "0.0.0.0") or
-        std.mem.eql(u8, host, "::") or
-        std.mem.eql(u8, host, "[::]") or
-        std.mem.eql(u8, host, "::1") or
-        std.mem.eql(u8, host, "[::1]") or
-        std.ascii.eqlIgnoreCase(host, "localhost"))
-    {
-        return true;
+    if (std.ascii.eqlIgnoreCase(host, "localhost")) return true;
+
+    if (std.Io.net.Ip4Address.parse(host, 0)) |ip4| {
+        return isLoopbackOrUnspecifiedIp4(ip4);
+    } else |_| {}
+
+    if (parseIp6Host(host)) |ip6| {
+        if (isLoopbackIp6(ip6) or isUnspecifiedIp6(ip6)) return true;
+        if (std.Io.net.Ip4Address.fromIp6(ip6)) |ip4| {
+            return isLoopbackOrUnspecifiedIp4(ip4);
+        }
     }
-    return isIpv4Loopback(host);
+
+    return false;
 }
 
 fn runHealthcheck(
