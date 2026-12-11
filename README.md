@@ -330,7 +330,7 @@ Methodology and isolation checks: [benchmark/README.md](benchmark/README.md).
 
 Single-node operation is documented in [OPERATIONS.md](OPERATIONS.md):
 
-- Self-contained binaries (minimal glibc 2.28+ on Linux with LibreSSL and SQLite compiled in; Apple system libraries only on macOS) and a multi-arch distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, requiring at least 2 vCPUs).
+- Self-contained binaries (minimal glibc 2.28+ on Linux with LibreSSL and SQLite compiled in; Apple system libraries only on macOS) and a multi-arch distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, requiring at least 2 vCPUs). On Windows, run the server in **WSL 2** (keeping `dataDir` on the Linux filesystem, not `/mnt/c`) or via **Docker**; the TypeScript SDKs work natively on Windows.
 - Consistent online snapshots, `verify`, and restore with a safety copy.
 - Cron/systemd scheduling, retention, offsite copies, and Litestream for
   second-level RPO.
