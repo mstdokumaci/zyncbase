@@ -270,12 +270,46 @@ pub fn formatHealthcheckUrl(
     return std.fmt.allocPrint(allocator, "{s}://{s}:{d}/health", .{ scheme, host, port });
 }
 
+fn isIpv4Loopback(host: []const u8) bool {
+    var octets: [4]u8 = undefined;
+    var count: usize = 0;
+    var iter = std.mem.splitScalar(u8, host, '.');
+    while (iter.next()) |part| {
+        if (count >= 4 or part.len == 0 or part.len > 3) return false;
+        var val: u16 = 0;
+        for (part) |ch| {
+            if (ch < '0' or ch > '9') return false;
+            val = val * 10 + (ch - '0');
+        }
+        if (val > 255) return false;
+        octets[count] = @intCast(val);
+        count += 1;
+    }
+    return count == 4 and octets[0] == 127;
+}
+
+/// Returns true for local wildcard or loopback bind addresses (`0.0.0.0`, `::`,
+/// `127.0.0.0/8`, `::1`, `localhost`).
+pub fn isLoopbackHost(host: []const u8) bool {
+    if (std.mem.eql(u8, host, "0.0.0.0") or
+        std.mem.eql(u8, host, "::") or
+        std.mem.eql(u8, host, "[::]") or
+        std.mem.eql(u8, host, "::1") or
+        std.mem.eql(u8, host, "[::1]") or
+        std.ascii.eqlIgnoreCase(host, "localhost"))
+    {
+        return true;
+    }
+    return isIpv4Loopback(host);
+}
+
 fn runHealthcheck(
     io: std.Io,
     environ: std.process.Environ,
     allocator: Allocator,
     hc_args: HealthcheckArgs,
 ) !void {
+    var verify_ssl = true;
     const target_url = if (hc_args.url) |explicit_url|
         try allocator.dupe(u8, explicit_url)
     else blk: {
@@ -290,6 +324,9 @@ fn runHealthcheck(
         }
         var config = try ConfigLoader.load(io, &env_map, allocator, config_path);
         defer config.deinit();
+        // Local loopback probes connect to 127.0.0.1 / [::1], which typically does
+        // not match an external certificate SAN; non-loopback hosts still verify TLS.
+        verify_ssl = !isLoopbackHost(config.server.host);
         break :blk try formatHealthcheckUrl(
             allocator,
             config.server.host,
@@ -299,19 +336,11 @@ fn runHealthcheck(
     };
     defer allocator.free(target_url);
 
-    // Local config probes connect to 127.0.0.1 / [::1], which typically does
-    // not match an external certificate SAN; explicit --url keeps verification on.
-    const verify_ssl = hc_args.url != null;
-
-    var response = try http_client.get(io, allocator, target_url, .{
+    const status = try http_client.probeStatus(io, allocator, target_url, .{
         .timeout_ms = healthcheck_timeout_ms,
-        .max_body_bytes = 0,
-        .follow_redirects = false,
         .verify_ssl = verify_ssl,
     });
-    defer response.deinit(allocator);
-
-    if (response.status != .ok) {
+    if (status != .ok) {
         return error.Unhealthy;
     }
 }

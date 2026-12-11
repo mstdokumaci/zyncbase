@@ -21,8 +21,8 @@ RUN set -eu; \
 
 FROM scratch
 
+# Zig's std.crypto.Certificate.Bundle scans this path directly for outbound HTTPS (JWKS, healthcheck --url).
 COPY --from=rootfs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 COPY --from=rootfs --chown=65532:65532 /rootfs/data /data
 COPY --from=rootfs /rootfs/tmp /tmp
 COPY --from=rootfs /out/bin/zyncbase /usr/local/bin/zyncbase

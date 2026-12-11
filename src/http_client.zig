@@ -17,7 +17,18 @@ pub const GetOptions = struct {
     timeout_ms: u64 = 10_000,
     max_body_bytes: usize = 1024 * 1024,
     follow_redirects: bool = true,
+};
+
+pub const ProbeOptions = struct {
+    timeout_ms: u64 = 2_000,
     verify_ssl: bool = true,
+};
+
+const RequestOptions = struct {
+    timeout_ms: u64,
+    max_body_bytes: usize,
+    follow_redirects: bool,
+    verify_ssl: bool,
 };
 
 const FetchOutcome = union(enum) {
@@ -30,12 +41,45 @@ const SelectOutcome = union(enum) {
     timer: void,
 };
 
-/// Performs an HTTP/HTTPS GET request bounded by `options.timeout_ms`.
+/// Performs a verified HTTP/HTTPS GET request bounded by `options.timeout_ms`.
 pub fn get(
     io: std.Io,
     allocator: Allocator,
     url: []const u8,
     options: GetOptions,
+) !Response {
+    return execute(io, allocator, url, .{
+        .timeout_ms = options.timeout_ms,
+        .max_body_bytes = options.max_body_bytes,
+        .follow_redirects = options.follow_redirects,
+        .verify_ssl = true,
+    });
+}
+
+/// Probes an HTTP/HTTPS endpoint for its status code without reading a response
+/// body or following redirects. `verify_ssl = false` is intended strictly for
+/// local loopback healthchecks.
+pub fn probeStatus(
+    io: std.Io,
+    allocator: Allocator,
+    url: []const u8,
+    options: ProbeOptions,
+) !std.http.Status {
+    var response = try execute(io, allocator, url, .{
+        .timeout_ms = options.timeout_ms,
+        .max_body_bytes = 0,
+        .follow_redirects = false,
+        .verify_ssl = options.verify_ssl,
+    });
+    defer response.deinit(allocator);
+    return response.status;
+}
+
+fn execute(
+    io: std.Io,
+    allocator: Allocator,
+    url: []const u8,
+    options: RequestOptions,
 ) !Response {
     var select_buf: [2]SelectOutcome = undefined;
     var select: std.Io.Select(SelectOutcome) = .init(io, &select_buf);
@@ -66,7 +110,7 @@ fn getTask(
     io: std.Io,
     allocator: Allocator,
     url: []const u8,
-    options: GetOptions,
+    options: RequestOptions,
 ) FetchOutcome {
     const response = getOnce(io, allocator, url, options) catch |err| return .{ .err = err };
     return .{ .ok = response };
@@ -84,7 +128,7 @@ fn getOnce(
     io: std.Io,
     allocator: Allocator,
     url: []const u8,
-    options: GetOptions,
+    options: RequestOptions,
 ) !Response {
     const uri = try std.Uri.parse(url);
     const is_http = std.mem.eql(u8, uri.scheme, "http");

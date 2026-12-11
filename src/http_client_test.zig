@@ -14,9 +14,17 @@ test "parseStatusLine parses valid HTTP/1.x status lines and rejects malformed o
     try std.testing.expectError(error.InvalidHttpResponse, http_client.parseStatusLine("HTTP/1.1 600 Bad"));
 }
 
-test "http_client.get rejects unsupported URI schemes" {
-    const err = http_client.get(std.testing.io, std.testing.allocator, "ws://127.0.0.1:3000/health", .{
-        .timeout_ms = 500,
-    });
-    try std.testing.expectError(error.UnsupportedScheme, err);
+test "http_client rejects unsupported URI schemes" {
+    try std.testing.expectError(error.UnsupportedScheme, http_client.get(
+        std.testing.io,
+        std.testing.allocator,
+        "ws://127.0.0.1:3000/health",
+        .{ .timeout_ms = 500 },
+    ));
+    try std.testing.expectError(error.UnsupportedScheme, http_client.probeStatus(
+        std.testing.io,
+        std.testing.allocator,
+        "ws://127.0.0.1:3000/health",
+        .{ .timeout_ms = 500 },
+    ));
 }

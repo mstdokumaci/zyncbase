@@ -10,7 +10,7 @@ if [[ "$(docker images -q zyncbase-repro 2> /dev/null)" == "" ]]; then
     docker build -f docker/Dockerfile.dev -t zyncbase-repro .
 fi
 
-PLATFORMS=("x86_64-linux" "aarch64-linux")
+PLATFORMS=("x86_64-linux-musl" "aarch64-linux-musl")
 OPTIMIZE="ReleaseSafe"
 
 echo "🏗️ Starting structured build for platforms: ${PLATFORMS[*]}"
@@ -20,7 +20,7 @@ for TARGET in "${PLATFORMS[@]}"; do
     echo "👉 Building for $TARGET..."
     
     # Use Docker for Linux builds
-    if [[ $TARGET == *"-linux" ]]; then
+    if [[ $TARGET == *"-linux"* ]]; then
         docker run --rm -v "$(pwd):/app" zyncbase-repro build \
             -Dtarget="$TARGET" \
             -Doptimize="$OPTIMIZE" \

@@ -47,3 +47,22 @@ test "formatHealthcheckUrl normalizes wildcard and IPv6 hosts" {
     defer alloc.free(named);
     try std.testing.expectEqualStrings("https://localhost:4000/health", named);
 }
+
+test "isLoopbackHost distinguishes loopback and wildcard binds from external hosts" {
+    try std.testing.expect(cli.isLoopbackHost("0.0.0.0"));
+    try std.testing.expect(cli.isLoopbackHost("::"));
+    try std.testing.expect(cli.isLoopbackHost("[::]"));
+    try std.testing.expect(cli.isLoopbackHost("127.0.0.1"));
+    try std.testing.expect(cli.isLoopbackHost("127.0.1.1"));
+    try std.testing.expect(cli.isLoopbackHost("::1"));
+    try std.testing.expect(cli.isLoopbackHost("[::1]"));
+    try std.testing.expect(cli.isLoopbackHost("localhost"));
+    try std.testing.expect(cli.isLoopbackHost("LOCALHOST"));
+
+    try std.testing.expect(!cli.isLoopbackHost("zyncbase.example.com"));
+    try std.testing.expect(!cli.isLoopbackHost("10.0.0.1"));
+    try std.testing.expect(!cli.isLoopbackHost("127.0.0.256"));
+    try std.testing.expect(!cli.isLoopbackHost("127.0.0.1.example.com"));
+    try std.testing.expect(!cli.isLoopbackHost("localhost.evil.com"));
+    try std.testing.expect(!cli.isLoopbackHost(""));
+}

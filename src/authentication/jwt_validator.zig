@@ -334,7 +334,6 @@ fn fetchJwks(io: std.Io, allocator: Allocator, url_str: []const u8) ![]Jwk {
         .timeout_ms = jwks_fetch_timeout_ms,
         .max_body_bytes = 1024 * 1024,
         .follow_redirects = true,
-        .verify_ssl = true,
     });
     defer response.deinit(allocator);
 
