@@ -6,6 +6,7 @@
 2. **C/C++ Compiler**
    - macOS: Xcode Command Line Tools (`xcode-select --install`)
    - Linux: `sudo apt-get install build-essential`
+   - Windows: not supported natively — develop inside **WSL 2** (Ubuntu/Debian, keeping the repository and `dataDir` on the Linux filesystem under `~/...` rather than `/mnt/c/...` for SQLite WAL performance and locking) or use **Docker** (`ghcr.io/mstdokumaci/zyncbase`).
 3. **Bun** — https://bun.sh (for `test:tsan`, lint, and E2E commands)
 
 SQLite and LibreSSL are compiled statically from source by `zig build`, so no system `openssl` / `libssl-dev` package is required.
