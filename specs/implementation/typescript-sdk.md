@@ -28,13 +28,13 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/src/auth.ts`, `sdk/typescript/client/src/anonymous.ts` | Auth endpoint derivation and anonymous subject helpers. |
 | `sdk/typescript/client/src/react/index.ts` | React provider (one shared context across factories, optional `onError`), hook factory, query/listen subscriptions, action binding, and layered presence sharing. Public hook behavior is defined in [React API](../api-design/react-api.md). |
 | `sdk/typescript/client/src/react/hooks.test.ts` | React hook lifecycle and behavior tests. |
-| `sdk/typescript/client/src/yjs/prosemirror.ts` | Tiptap/ProseMirror cursor mapping (`preset: "prosemirror"`) plus `cursorToPresence`/`cursorFromPresence`. |
+| `sdk/typescript/client/src/yjs/prosemirror.ts` | Tiptap/ProseMirror cursor mapping (`preset: "prosemirror"`), `cursorToPresence`/`cursorFromPresence`, and the `prosemirrorPresenceSchema` fragment. |
 | `sdk/typescript/client/src/yjs/react/index.ts` | `useYjsDocument` hook: owns the `Y.Doc` and provider for one document, resolves the client from options or context, and compares option fields so inline objects do not recreate the document. |
 | `sdk/typescript/client/src/yjs/react/hooks.test.ts` | Yjs hook lifecycle, option stability, StrictMode, and error tests. |
 | `sdk/typescript/client/scripts/build.ts` | Package build: `tsc` declarations, split core/Yjs bundles, React entry with `"use client"`, the `yjs/react` bundle with package-entry imports externalized, and the CLI. |
 | `sdk/typescript/client/src/types.ts` | Public SDK types and interfaces. |
 | `sdk/typescript/client/src/index.ts` | Public export barrel. |
-| `sdk/typescript/client/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop), `--react <path>` (typed `"use client"` hook bindings). Emits `AppRowOf`, one `<Collection>Row` alias per collection, and the `enums`/`limits` `as const` constants. |
+| `sdk/typescript/client/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop), `--react <path>` (typed `"use client"` hook bindings). Emits `AppRowOf`, one `<Collection>Row` alias per collection, and the `enums`/`limits` `as const` constants. The root `metadata.zyncbase.yjs` config is validated against the Yjs store and presence fragments and emits `yjsCollections`/`yjsAwarenessPreset`. |
 
 ## Important Types
 

@@ -3,6 +3,7 @@ import type { Doc } from "yjs";
 
 import type { Presence, PresenceEntry } from "../types.js";
 import {
+	PROSEMIRROR_AWARENESS_PRESET,
 	prosemirrorFromPresence,
 	prosemirrorToPresence,
 	stripNulls,
@@ -19,7 +20,7 @@ export interface AwarenessPresence<P = never> {
 }
 
 /** Built-in awareness field mapping. */
-export type YjsAwarenessPreset = "prosemirror";
+export type YjsAwarenessPreset = typeof PROSEMIRROR_AWARENESS_PRESET;
 
 export interface ZyncBaseYjsAwarenessOptions<P = never> {
 	/** Presence namespace for this document, switched automatically on connect. */
@@ -108,7 +109,7 @@ export class PresenceAwarenessBridge<P = never> {
 			);
 		}
 		const preset: unknown = config.preset;
-		if (preset !== undefined && preset !== "prosemirror") {
+		if (preset !== undefined && preset !== PROSEMIRROR_AWARENESS_PRESET) {
 			throw new TypeError(`Unknown awareness.preset "${String(preset)}"`);
 		}
 		if (
@@ -125,12 +126,14 @@ export class PresenceAwarenessBridge<P = never> {
 		this.clientIdField = clientIdField;
 		this.toPresence =
 			config.toPresence ??
-			(preset === "prosemirror"
+			(preset === PROSEMIRROR_AWARENESS_PRESET
 				? prosemirrorToPresence
 				: (state: Record<string, unknown>) => state);
 		this.fromPresence =
 			config.fromPresence ??
-			(preset === "prosemirror" ? prosemirrorFromPresence : stripNulls);
+			(preset === PROSEMIRROR_AWARENESS_PRESET
+				? prosemirrorFromPresence
+				: stripNulls);
 		this.onError = config.onError;
 		this.ownsAwareness = config.instance === undefined;
 		this.awareness = config.instance ?? new Awareness(config.doc);

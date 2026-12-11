@@ -1,7 +1,4 @@
-import {
-	useYjsDocument,
-	type YjsDocumentPhase,
-} from "@zyncbase/client/yjs/react";
+import { editorDocOf, useYjsDocument } from "@zyncbase/client/yjs/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useClient, usePresence, useQuery } from "./bindings";
 import { DocEditor } from "./editor/DocEditor";
@@ -9,6 +6,7 @@ import { HistoryPanel } from "./history";
 import { createPage, positionAtEnd, renamePage, siblingsOf } from "./pages";
 import {
 	limits,
+	yjsAwarenessPreset,
 	type ZyncBasePresence,
 	type ZyncBaseSchema,
 } from "./schema-types";
@@ -59,15 +57,20 @@ export function PageScreen({
 	const pagesRef = useRef(pages);
 	pagesRef.current = pages;
 
+	const onError = useCallback((error: unknown) => {
+		setOpenError(errorMessage(error));
+	}, []);
+
 	// One provider per open page. Awareness follows the page, so the namespace
 	// is switched on connect.
 	const yjs = useYjsDocument<ZyncBaseSchema, never, ZyncBasePresence>(
 		pageId || null,
 		{
 			collections,
+			onError,
 			awareness: {
 				namespace: pageNamespace(pageId),
-				preset: "prosemirror",
+				preset: yjsAwarenessPreset,
 			},
 		},
 	);
@@ -83,26 +86,8 @@ export function PageScreen({
 	const creator = userOf(page?.owner_id, people);
 	const editor = userOf(lastChange?.owner_id, people);
 
-	const onError = useCallback((error: unknown) => {
-		setOpenError(errorMessage(error));
-	}, []);
-
 	// The editor opens after the first sync and stays mounted through reconnects.
 	const editorDoc = editorDocOf(yjs.phase, yjs.doc);
-
-	// After the first sync, body-write failures surface through the provider's
-	// error event; load errors stay in the hook's `error`.
-	const provider = yjs.provider;
-	useEffect(() => {
-		if (provider === null) return;
-		const onProviderError = (error: unknown) => {
-			if (provider.synced) onError(error);
-		};
-		provider.on("error", onProviderError);
-		return () => {
-			provider.off("error", onProviderError);
-		};
-	}, [provider, onError]);
 
 	// A page switch resets the local editor chrome, not the document state.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: page switches reset local UI state.
@@ -309,11 +294,6 @@ export function PageScreen({
 			) : null}
 		</div>
 	);
-}
-
-/** The editor opens after the first sync and stays mounted through reconnects. */
-function editorDocOf<T>(phase: YjsDocumentPhase, doc: T | null): T | null {
-	return phase === "ready" || phase === "reconnecting" ? doc : null;
 }
 
 /** Re-render on a slow clock so relative labels advance while the page is idle. */

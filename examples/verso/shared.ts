@@ -11,11 +11,7 @@ export const WORKSPACE = "main";
 export const STORE_NAMESPACE = `verso:${WORKSPACE}`;
 export const pageNamespace = (pageId: string) =>
 	`${STORE_NAMESPACE}:doc:${pageId}`;
-export const collections = {
-	documents: "pages",
-	snapshots: "page_snapshots",
-	updates: "page_changes",
-} as const;
+export { yjsCollections as collections } from "./schema-types";
 
 export type PageRow = PagesRow;
 /** `owner_id` is the connection that wrote the change, so the person who typed it. */

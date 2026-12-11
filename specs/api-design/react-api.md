@@ -139,7 +139,9 @@ const { phase, doc, provider, error } = useYjsDocument(
 - The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`.
 - `enabled` defaults to `true`. A `null`, empty, or missing `documentId` keeps the hook idle and requires no provider. `enabled: false` pauses: it disconnects the provider, keeps buffered edits, and reuses the same document when re-enabled. A hook mounted disabled never connects, and stays idle when no client is available.
 - Passing `enabled: true` with a document id outside a provider throws the same error as the other hooks.
-- `error` reports document load and sync failures. A later successful sync clears it. Write and subscription failures while synced surface through the provider's `error` event and `flush()` instead.
+- `error` reports document load and sync failures. A later successful sync clears it. Write and subscription failures while synced go to `options.onError` when set; they also surface through the provider's `error` event and `flush()`.
+- `onError` is held in a ref, so changing its identity does not recreate the document.
+- `editorDocOf(phase, doc)`, exported next to the hook, returns `doc` for `ready` and `reconnecting` and `null` otherwise: the editor gate that stays mounted through reconnects.
 - Options are compared field by field. Inline `collections` and `awareness` objects do not recreate the document; changing the document id, a collection name, a numeric option, the awareness namespace or preset, or the awareness instance does.
 - `toPresence` and `fromPresence` are held in refs, so changing the callback identity does not recreate the document. `preset` and custom transforms remain mutually exclusive.
 - The hook connects the provider, forwards `status`, `sync`, and `error` events, and destroys the provider and the document on unmount or when the options change. Apps must not destroy the returned provider or document themselves; the hook owns their lifetime.

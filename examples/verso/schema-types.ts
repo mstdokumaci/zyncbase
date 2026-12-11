@@ -124,6 +124,16 @@ export const limits = {
 	},
 } as const;
 
+/** Yjs collection names declared by `metadata.zyncbase.yjs.collections` in `schema.json`. */
+export const yjsCollections = {
+	documents: "pages",
+	snapshots: "page_snapshots",
+	updates: "page_changes",
+} as const;
+
+/** Awareness preset declared by `metadata.zyncbase.yjs.awarenessPreset` in `schema.json`. */
+export const yjsAwarenessPreset = "prosemirror" as const;
+
 /** A client typed by this schema. */
 export type AppClient = ZyncBaseClient<ZyncBaseSchema, never, ZyncBasePresence>;
 

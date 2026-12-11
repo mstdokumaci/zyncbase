@@ -26,6 +26,7 @@ import {
 	YJS_DOCUMENTS_COLLECTION,
 	YJS_SNAPSHOTS_COLLECTION,
 	YJS_UPDATES_COLLECTION,
+	type YjsCollectionRole,
 	type YjsDocumentRow,
 } from "./storage.js";
 
@@ -69,11 +70,7 @@ export interface ZyncBaseYjsProviderOptions<
 	P = never,
 > {
 	/** Collection names; defaults match `yjsStoreSchema`. */
-	collections?: {
-		documents?: CollectionsOf<S>;
-		snapshots?: CollectionsOf<S>;
-		updates?: CollectionsOf<S>;
-	};
+	collections?: { [K in YjsCollectionRole]?: CollectionsOf<S> };
 	/** Maximum payload bytes stored per row. Default 32 KiB. */
 	chunkSize?: number;
 	/** Rows fetched per history/snapshot page. Default 64. */

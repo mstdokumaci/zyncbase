@@ -14,6 +14,19 @@ The root must be an object. `version` and `store` are required; `presence`, `act
 | `actions` | object | No | Map of action names to action definitions. Omission declares no actions. |
 | `metadata` | object | No | Preserved metadata for tools and generated clients. |
 
+### Metadata
+
+The server preserves `metadata` and does not interpret it. Tools may reserve namespaces inside it; ZyncBase tooling reserves `metadata.zyncbase`.
+
+The Yjs SDK reads `metadata.zyncbase.yjs`:
+
+| Key | Value |
+|---|---|
+| `collections` | Maps the Yjs roles `documents`, `snapshots`, and `updates` to collection names. Omitted roles keep the SDK defaults (`yjs_documents`, `yjs_snapshots`, `yjs_updates`). The resolved names must be distinct, the collections must be namespaced, and each definition must match the `yjsStoreSchema` table: SDK-owned fields exactly (app `metadata` excepted), with no required fields beyond the fragment on the snapshot and update collections. |
+| `awarenessPreset` | Awareness field mapping. `"prosemirror"` maps Tiptap/ProseMirror cursors; `presence.user` must contain the fields of `prosemirrorPresenceSchema`, including the default `yjsClientId` field. A custom `clientIdField` is app-owned and must be declared in addition. |
+
+`zyncbase-generate` validates this configuration and emits `yjsCollections` and `yjsAwarenessPreset` for the app to pass to the provider, compactor, and awareness options. An empty Yjs configuration is ignored.
+
 ---
 
 ## Presence Schema (`presence`)

@@ -23,6 +23,12 @@ export interface UseYjsDocumentOptions<
 	client?: ZyncBaseClient<S, A, P>;
 	/** Connect only when `true` (and `documentId` is non-empty). Default `true`. */
 	enabled?: boolean;
+	/**
+	 * Called for provider errors while the document is synced (writes,
+	 * subscriptions, awareness). Errors during reconnect stay in the returned
+	 * `error`.
+	 */
+	onError?: (error: unknown) => void;
 }
 
 /**
@@ -142,6 +148,12 @@ export function useYjsDocument<
 		fromPresenceRef.current = fromPresence;
 	}, [toPresence, fromPresence]);
 
+	const onError = options?.onError;
+	const onErrorRef = useRef(onError);
+	useEffect(() => {
+		onErrorRef.current = onError;
+	}, [onError]);
+
 	// The provider owns status/synced; this only tracks the lifecycle handles,
 	// the last load failure, and whether this document ever synced (so a later
 	// drop reports `reconnecting` instead of `loading`).
@@ -254,9 +266,12 @@ export function useYjsDocument<
 			publish();
 		};
 		// Only load/sync failures are document state. Write and subscription
-		// errors while synced surface through the provider's own events.
+		// errors while synced go to the caller's onError instead.
 		const handleError = (error: unknown) => {
-			if (provider.synced) return;
+			if (provider.synced) {
+				onErrorRef.current?.(error);
+				return;
+			}
 			failure = error;
 			publish();
 		};
@@ -349,4 +364,15 @@ export function useYjsDocument<
 		};
 	}
 	return { phase: "loading", doc: state.doc, provider, error: state.error };
+}
+
+/**
+ * The document an editor should hold: open after the first sync and through
+ * reconnects, closed while loading, idle, or failed.
+ */
+export function editorDocOf<T>(
+	phase: YjsDocumentPhase,
+	doc: T | null,
+): T | null {
+	return phase === "ready" || phase === "reconnecting" ? doc : null;
 }

@@ -1,5 +1,17 @@
 {
 	"version": "0.1.1",
+	"metadata": {
+		"zyncbase": {
+			"yjs": {
+				"collections": {
+					"documents": "pages",
+					"snapshots": "page_snapshots",
+					"updates": "page_changes"
+				},
+				"awarenessPreset": "prosemirror"
+			}
+		}
+	},
 	"store": {
 		"users": {
 			"fields": {

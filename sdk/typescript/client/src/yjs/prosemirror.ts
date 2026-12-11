@@ -38,6 +38,39 @@ export interface AwarenessCursor {
 	head: RelativePositionJson;
 }
 
+const presencePositionSchema = {
+	type: "object",
+	fields: {
+		type: {
+			type: "object",
+			fields: { client: { type: "integer" }, clock: { type: "integer" } },
+		},
+		tname: { type: "string" },
+		item: {
+			type: "object",
+			fields: { client: { type: "integer" }, clock: { type: "integer" } },
+		},
+		assoc: { type: "integer" },
+	},
+} as const;
+
+/** Built-in awareness preset name for the ProseMirror cursor mapping. */
+export const PROSEMIRROR_AWARENESS_PRESET = "prosemirror" as const;
+
+/**
+ * `presence.user` fields the ProseMirror awareness preset reads and writes,
+ * with the default `clientIdField` (`yjsClientId`). Merge into the app's
+ * presence definition; app-owned fields (such as `user`) are additions, and a
+ * custom `clientIdField` is app-owned too. See specs/implementation/yjs-provider.md.
+ */
+export const prosemirrorPresenceSchema = {
+	yjsClientId: { type: "integer", minimum: 0, maximum: 0xffff_ffff },
+	cursor: {
+		type: "object",
+		fields: { anchor: presencePositionSchema, head: presencePositionSchema },
+	},
+} as const;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }

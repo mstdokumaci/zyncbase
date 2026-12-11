@@ -4,70 +4,124 @@ export const YJS_DOCUMENTS_COLLECTION = "yjs_documents";
 export const YJS_SNAPSHOTS_COLLECTION = "yjs_snapshots";
 export const YJS_UPDATES_COLLECTION = "yjs_updates";
 
+/** Roles a Yjs collection can play, in canonical order. */
+export const YJS_COLLECTION_ROLES = [
+	"documents",
+	"snapshots",
+	"updates",
+] as const;
+
+export type YjsCollectionRole = (typeof YJS_COLLECTION_ROLES)[number];
+
+/** Collection names for the Yjs store schema, by role; each defaults to the SDK's. */
+export type YjsStoreCollections = Partial<Record<YjsCollectionRole, string>>;
+
+/** One field of an SDK-owned Yjs table. */
+export interface YjsStoreField {
+	type: "string" | "integer" | "boolean" | "bytes";
+	minLength?: number;
+	maxLength?: number;
+	minimum?: number;
+	references?: string;
+	onDelete?: "cascade";
+	indexed?: boolean;
+}
+
+/** One SDK-owned Yjs table definition. */
+export interface YjsTableSchema {
+	required: string[];
+	unique: string[][];
+	fields: Record<string, YjsStoreField>;
+}
+
+/** App names by role, with the SDK defaults for omitted roles. */
+export function resolveYjsCollections(
+	collections: YjsStoreCollections = {},
+): Required<YjsStoreCollections> {
+	return {
+		documents: collections.documents ?? YJS_DOCUMENTS_COLLECTION,
+		snapshots: collections.snapshots ?? YJS_SNAPSHOTS_COLLECTION,
+		updates: collections.updates ?? YJS_UPDATES_COLLECTION,
+	};
+}
+
 /**
  * Store definitions for a first-class Yjs document:
- * - `yjs_documents`: one header row per document; app metadata lives here.
- * - `yjs_snapshots`: chunked compacted state, owned by the compactor.
- * - `yjs_updates`: chunked append-only updates, written by providers.
+ * - `documents`: one header row per document; app metadata lives here.
+ * - `snapshots`: chunked compacted state, owned by the compactor.
+ * - `updates`: chunked append-only updates, written by providers.
  *
- * Merge into the `store` object of a ZyncBase schema. If collections are
- * renamed, update the keys and the provider's `collections` option together.
+ * Merge into the `store` object of a ZyncBase schema. Pass the same names to
+ * the provider's and compactor's `collections` option.
  */
-export const yjsStoreSchema = {
-	yjs_documents: {
-		required: ["compaction_version"],
-		unique: [["slug"]],
-		fields: {
-			slug: { type: "string", minLength: 1, maxLength: 120 },
-			current_snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
-			compacted_through: { type: "integer", minimum: 0 },
-			compaction_version: { type: "integer", minimum: 0 },
-		},
-	},
-	yjs_snapshots: {
-		required: [
-			"document_id",
-			"snapshot_id",
-			"compaction_version",
-			"part",
-			"parts",
-		],
-		unique: [["snapshot_id", "part"]],
-		fields: {
-			document_id: {
-				type: "string",
-				references: "yjs_documents",
-				onDelete: "cascade",
-				indexed: true,
+export function yjsStoreSchema(
+	collections: YjsStoreCollections = {},
+): Record<string, YjsTableSchema> {
+	const { documents, snapshots, updates } = resolveYjsCollections(collections);
+	const names = [documents, snapshots, updates];
+	if (new Set(names).size !== names.length) {
+		throw new Error(
+			`yjsStoreSchema: collection names must be distinct; got ${names
+				.map((name) => JSON.stringify(name))
+				.join(", ")}.`,
+		);
+	}
+	return {
+		[documents]: {
+			required: ["compaction_version"],
+			unique: [["slug"]],
+			fields: {
+				slug: { type: "string", minLength: 1, maxLength: 120 },
+				current_snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
+				compacted_through: { type: "integer", minimum: 0 },
+				compaction_version: { type: "integer", minimum: 0 },
 			},
-			snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
-			compaction_version: { type: "integer", minimum: 0 },
-			part: { type: "integer", minimum: 0 },
-			parts: { type: "integer", minimum: 1 },
-			committed: { type: "boolean" },
-			data: { type: "bytes" },
 		},
-	},
-	yjs_updates: {
-		required: ["document_id", "update_id", "part", "parts"],
-		unique: [["update_id", "part"]],
-		fields: {
-			document_id: {
-				type: "string",
-				references: "yjs_documents",
-				onDelete: "cascade",
-				indexed: true,
+		[snapshots]: {
+			required: [
+				"document_id",
+				"snapshot_id",
+				"compaction_version",
+				"part",
+				"parts",
+			],
+			unique: [["snapshot_id", "part"]],
+			fields: {
+				document_id: {
+					type: "string",
+					references: documents,
+					onDelete: "cascade",
+					indexed: true,
+				},
+				snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
+				compaction_version: { type: "integer", minimum: 0 },
+				part: { type: "integer", minimum: 0 },
+				parts: { type: "integer", minimum: 1 },
+				committed: { type: "boolean" },
+				data: { type: "bytes" },
 			},
-			update_id: { type: "string", minLength: 1, maxLength: 64 },
-			part: { type: "integer", minimum: 0 },
-			parts: { type: "integer", minimum: 1 },
-			committed: { type: "boolean" },
-			data: { type: "bytes" },
 		},
-	},
-} as const;
+		[updates]: {
+			required: ["document_id", "update_id", "part", "parts"],
+			unique: [["update_id", "part"]],
+			fields: {
+				document_id: {
+					type: "string",
+					references: documents,
+					onDelete: "cascade",
+					indexed: true,
+				},
+				update_id: { type: "string", minLength: 1, maxLength: 64 },
+				part: { type: "integer", minimum: 0 },
+				parts: { type: "integer", minimum: 1 },
+				committed: { type: "boolean" },
+				data: { type: "bytes" },
+			},
+		},
+	};
+}
 
-/** A `yjs_documents` row as read by the provider. */
+/** A documents-table row as read by the provider. */
 export interface YjsDocumentRow {
 	id: string;
 	slug?: string | null;
