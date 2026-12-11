@@ -169,7 +169,7 @@ for the full contract.
 | `ZYNCBASE_CACHE_DIR` | Cache root; defaults to `~/Library/Caches/zyncbase` on macOS and `$XDG_CACHE_HOME/zyncbase` (or `~/.cache/zyncbase`) on Linux. |
 | `ZYNCBASE_RELEASE_BASE_URL` | Override the release asset directory, for testing or mirrors. |
 
-Supported: macOS (arm64, x64) and Linux (arm64, x64). The release archives are
+Supported: macOS (arm64, x64) and Linux (arm64, x64 — glibc 2.28+; Alpine/musl is not supported). The release archives are
 unpacked with the system `unzip` (macOS) or `tar` (Linux).
 
 Runs on Bun 1.3.13+ or Node 22+. The `zyncbase` command uses Bun when it is on

@@ -3,8 +3,6 @@ import {
 	assetFileName,
 	assetUrl,
 	cacheRoot,
-	glibcLoaderPaths,
-	muslLoaderPath,
 	resolveAsset,
 } from "../src/resolve";
 
@@ -37,16 +35,4 @@ test("resolves the cache directory", () => {
 	);
 	expect(cacheRoot("darwin", {}, "/h2")).toBe("/h2/Library/Caches/zyncbase");
 	expect(cacheRoot("linux", {}, "/h2")).toBe("/h2/.cache/zyncbase");
-});
-
-test("maps arch to the musl loader path", () => {
-	expect(muslLoaderPath("x64")).toBe("/lib/ld-musl-x86_64.so.1");
-	expect(muslLoaderPath("arm64")).toBe("/lib/ld-musl-aarch64.so.1");
-	expect(muslLoaderPath("ia32")).toBe(null);
-});
-
-test("lists the glibc loader paths", () => {
-	expect(glibcLoaderPaths("x64")).toContain("/lib64/ld-linux-x86-64.so.2");
-	expect(glibcLoaderPaths("arm64")).toContain("/lib/ld-linux-aarch64.so.1");
-	expect(glibcLoaderPaths("ia32")).toEqual([]);
 });

@@ -15,8 +15,6 @@ import {
 	assetFileName,
 	assetUrl,
 	cacheRoot,
-	glibcLoaderPaths,
-	muslLoaderPath,
 	RELEASES_URL,
 	resolveAsset,
 } from "./resolve";
@@ -97,17 +95,6 @@ export async function releaseBinary(): Promise<string> {
 		throw new Error(
 			`no binary for ${process.platform}/${process.arch} (macOS and Linux only)`,
 		);
-	}
-	// Releases are glibc builds. Reject only musl-only hosts: a glibc host may
-	// also carry musl for cross-compiling, and the release still runs there.
-	if (process.platform === "linux") {
-		const musl = muslLoaderPath(process.arch);
-		const glibc = glibcLoaderPaths(process.arch);
-		if (musl && existsSync(musl) && !glibc.some((path) => existsSync(path))) {
-			throw new Error(
-				"musl/Alpine is not supported (releases are glibc builds); build from source instead",
-			);
-		}
 	}
 	const base =
 		process.env.ZYNCBASE_RELEASE_BASE_URL || `${RELEASES_URL}/v${version}`;

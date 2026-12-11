@@ -1,12 +1,15 @@
 const std = @import("std");
 
 const backup = @import("backup.zig");
+const http_client = @import("http_client.zig");
 const migration_cli = @import("migration/cli.zig");
 const observability_log = @import("observability/log.zig");
 const ConfigLoader = @import("config/loader.zig").ConfigLoader;
 const Config = @import("config/state.zig").Config;
 
 const Allocator = std.mem.Allocator;
+
+const healthcheck_timeout_ms: u64 = 2000;
 
 const Parsed = struct {
     config_path: ?[]const u8 = null,
@@ -15,10 +18,16 @@ const Parsed = struct {
     path: []const u8,
 };
 
+pub const HealthcheckArgs = struct {
+    config_path: ?[]const u8 = null,
+    url: ?[]const u8 = null,
+};
+
 pub fn isCommand(arg: []const u8) bool {
     return std.mem.eql(u8, arg, "backup") or
         std.mem.eql(u8, arg, "restore") or
         std.mem.eql(u8, arg, "verify") or
+        std.mem.eql(u8, arg, "healthcheck") or
         std.mem.eql(u8, arg, "migrate") or
         std.mem.eql(u8, arg, "reset") or
         std.mem.eql(u8, arg, "help") or
@@ -58,6 +67,13 @@ pub fn run(
         try backup.verify(io, allocator, parsed.path, true);
         std.log.info("verify: {s}: ok", .{parsed.path});
         return;
+    }
+    if (std.mem.eql(u8, command, "healthcheck")) {
+        const hc_args = parseHealthcheckArgs(rest) catch |err| {
+            printUsage(io, true);
+            return err;
+        };
+        return runHealthcheck(io, environ, allocator, hc_args);
     }
     if (std.mem.eql(u8, command, "migrate")) {
         const cmd = migration_cli.parseMigrate(rest) catch |err| {
@@ -207,6 +223,141 @@ fn parseArgs(args: []const []const u8, allow_restore_flags: bool) !Parsed {
     };
 }
 
+pub fn parseHealthcheckArgs(args: []const []const u8) !HealthcheckArgs {
+    var config_path: ?[]const u8 = null;
+    var url: ?[]const u8 = null;
+    var index: usize = 0;
+
+    while (index < args.len) : (index += 1) {
+        const arg = args[index];
+        if (std.mem.eql(u8, arg, "--config")) {
+            index += 1;
+            if (index >= args.len) return error.MissingConfigPath;
+            config_path = args[index];
+        } else if (std.mem.eql(u8, arg, "--url")) {
+            index += 1;
+            if (index >= args.len) return error.MissingUrl;
+            url = args[index];
+        } else if (std.mem.startsWith(u8, arg, "-")) {
+            return error.UnknownOption;
+        } else {
+            return error.UnexpectedArgument;
+        }
+    }
+
+    return .{
+        .config_path = config_path,
+        .url = url,
+    };
+}
+
+pub fn formatHealthcheckUrl(
+    allocator: Allocator,
+    host: []const u8,
+    port: u16,
+    tls: bool,
+) ![]u8 {
+    const scheme = if (tls) "https" else "http";
+    if (std.mem.eql(u8, host, "0.0.0.0")) {
+        return std.fmt.allocPrint(allocator, "{s}://127.0.0.1:{d}/health", .{ scheme, port });
+    }
+    if (parseIp6Host(host)) |ip6| {
+        if (isUnspecifiedIp6(ip6)) {
+            return std.fmt.allocPrint(allocator, "{s}://[::1]:{d}/health", .{ scheme, port });
+        }
+    }
+    if (std.mem.indexOfScalar(u8, host, ':') != null and !std.mem.startsWith(u8, host, "[")) {
+        return std.fmt.allocPrint(allocator, "{s}://[{s}]:{d}/health", .{ scheme, host, port });
+    }
+    return std.fmt.allocPrint(allocator, "{s}://{s}:{d}/health", .{ scheme, host, port });
+}
+
+fn parseIp6Host(host: []const u8) ?std.Io.net.Ip6Address {
+    const raw = if (host.len >= 2 and host[0] == '[' and host[host.len - 1] == ']')
+        host[1 .. host.len - 1]
+    else
+        host;
+    if (std.Io.net.Ip6Address.parse(raw, 0)) |ip6| {
+        return ip6;
+    } else |_| {
+        return null;
+    }
+}
+
+fn isUnspecifiedIp6(ip6: std.Io.net.Ip6Address) bool {
+    return std.mem.eql(u8, &ip6.bytes, &([_]u8{0} ** 16));
+}
+
+fn isLoopbackIp6(ip6: std.Io.net.Ip6Address) bool {
+    return std.mem.eql(u8, &ip6.bytes, &.{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 });
+}
+
+fn isLoopbackOrUnspecifiedIp4(ip4: std.Io.net.Ip4Address) bool {
+    return ip4.bytes[0] == 127 or std.mem.eql(u8, &ip4.bytes, &.{ 0, 0, 0, 0 });
+}
+
+/// Returns true for localhost, wildcard bind addresses (`0.0.0.0`, `::`, and
+/// expanded forms), IPv4 `127.0.0.0/8`, IPv6 `::1` (any valid numeric
+/// representation), and IPv4-mapped IPv6 loopback/wildcard addresses.
+pub fn isLoopbackHost(host: []const u8) bool {
+    if (std.ascii.eqlIgnoreCase(host, "localhost")) return true;
+
+    if (std.Io.net.Ip4Address.parse(host, 0)) |ip4| {
+        return isLoopbackOrUnspecifiedIp4(ip4);
+    } else |_| {}
+
+    if (parseIp6Host(host)) |ip6| {
+        if (isLoopbackIp6(ip6) or isUnspecifiedIp6(ip6)) return true;
+        if (std.Io.net.Ip4Address.fromIp6(ip6)) |ip4| {
+            return isLoopbackOrUnspecifiedIp4(ip4);
+        }
+    }
+
+    return false;
+}
+
+fn runHealthcheck(
+    io: std.Io,
+    environ: std.process.Environ,
+    allocator: Allocator,
+    hc_args: HealthcheckArgs,
+) !void {
+    var verify_ssl = true;
+    const target_url = if (hc_args.url) |explicit_url|
+        try allocator.dupe(u8, explicit_url)
+    else blk: {
+        var env_map = try environ.createMap(allocator);
+        defer env_map.deinit();
+        const config_path = hc_args.config_path orelse "zyncbase-config.json";
+        if (hc_args.config_path != null) {
+            std.Io.Dir.cwd().access(io, config_path, .{}) catch |err| {
+                std.log.err("Cannot read config file {s}: {s}", .{ config_path, @errorName(err) });
+                return err;
+            };
+        }
+        var config = try ConfigLoader.load(io, &env_map, allocator, config_path);
+        defer config.deinit();
+        // Local loopback probes connect to 127.0.0.1 / [::1], which typically does
+        // not match an external certificate SAN; non-loopback hosts still verify TLS.
+        verify_ssl = !isLoopbackHost(config.server.host);
+        break :blk try formatHealthcheckUrl(
+            allocator,
+            config.server.host,
+            config.server.port,
+            config.server.tls_cert_file != null,
+        );
+    };
+    defer allocator.free(target_url);
+
+    const status = try http_client.probeStatus(io, allocator, target_url, .{
+        .timeout_ms = healthcheck_timeout_ms,
+        .verify_ssl = verify_ssl,
+    });
+    if (status != .ok) {
+        return error.Unhealthy;
+    }
+}
+
 fn printUsage(io: std.Io, to_stderr: bool) void {
     const file: std.Io.File = if (to_stderr) .stderr() else .stdout();
     // Best-effort help output: a closed pipe is not a CLI failure.
@@ -216,6 +367,7 @@ fn printUsage(io: std.Io, to_stderr: bool) void {
         \\  zyncbase backup <out.db> [--config <path>] [--data-dir <dir>]
         \\  zyncbase restore <in.db> [--config <path>] [--data-dir <dir>] [--no-safety-copy]
         \\  zyncbase verify <in.db>
+        \\  zyncbase healthcheck [--config <path>] [--url <url>]
         \\  zyncbase migrate status [--config <path>] [--data-dir <dir>] [--db <file>]
         \\  zyncbase migrate new <name> [--from <file.db|schema.json>] [--amend] [--config <path>] [--data-dir <dir>]
         \\  zyncbase migrate check [--config <path>]
