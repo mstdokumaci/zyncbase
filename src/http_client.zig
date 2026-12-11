@@ -124,16 +124,28 @@ fn waitTimeout(io: std.Io, timeout_ms: u64) void {
     };
 }
 
+/// Validates and canonicalizes `uri.scheme` to lowercase `"http"` or `"https"`,
+/// returning `true` for HTTPS. `std.http.Client` requires lowercase schemes.
+pub fn canonicalizeScheme(uri: *std.Uri) !bool {
+    if (std.ascii.eqlIgnoreCase(uri.scheme, "http")) {
+        uri.scheme = "http";
+        return false;
+    }
+    if (std.ascii.eqlIgnoreCase(uri.scheme, "https")) {
+        uri.scheme = "https";
+        return true;
+    }
+    return error.UnsupportedScheme;
+}
+
 fn getOnce(
     io: std.Io,
     allocator: Allocator,
     url: []const u8,
     options: RequestOptions,
 ) !Response {
-    const uri = try std.Uri.parse(url);
-    const is_http = std.mem.eql(u8, uri.scheme, "http");
-    const is_https = std.mem.eql(u8, uri.scheme, "https");
-    if (!is_http and !is_https) return error.UnsupportedScheme;
+    var uri = try std.Uri.parse(url);
+    const is_https = try canonicalizeScheme(&uri);
 
     if (is_https and !options.verify_ssl) {
         return getHttpsUnverifiedStatus(io, allocator, uri);

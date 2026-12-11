@@ -306,11 +306,29 @@ jobs:
       - name: Extract version and tags
         id: meta
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           tags="ghcr.io/${{ github.repository_owner }}/zyncbase:${version}"
           if [[ "${GITHUB_REF_NAME}" != *-* ]]; then
-            tags="${tags},ghcr.io/${{ github.repository_owner }}/zyncbase:latest"
+            # Avoid moving `latest` backwards when re-releasing or publishing an older branch tag.
+            current=$(
+              gh api --paginate "repos/${{ github.repository }}/releases" \
+                --jq '.[] | select(.draft == false and .prerelease == false and (.tag_name | contains("-") | not)) | (.tag_name | ltrimstr("v"))' \
+              | sort -V \
+              | tail -n 1
+            )
+            newest="$version"
+            if [[ -n "$current" ]]; then
+              newest=$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)
+            fi
+            if [[ "$newest" == "$version" ]]; then
+              tags="${tags},ghcr.io/${{ github.repository_owner }}/zyncbase:latest"
+            else
+              echo "Current stable release ${current} is newer than ${version}; skipping latest tag"
+            fi
           fi
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
 

@@ -24,6 +24,9 @@ docker run -d --name zyncbase \
   ghcr.io/mstdokumaci/zyncbase:latest
 ```
 
+> [!NOTE]
+> Mounting `/etc/zyncbase/zyncbase-config.json` **replaces** the image's default configuration rather than merging settings, so your mounted config must explicitly include `"dataDir": "/data"` (and bind `"server.host"` / `"server.port"`, e.g. `0.0.0.0:3000`). The `authorization.json` mount is optional if your config does not reference `./authorization.json`.
+
 Compose example with a Litestream replication sidecar:
 
 ```yaml

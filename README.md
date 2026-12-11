@@ -343,8 +343,11 @@ docker run -d --name zyncbase \
   -v zyncbase-data:/data \
   -v ./zyncbase-config.json:/etc/zyncbase/zyncbase-config.json:ro \
   -v ./schema.json:/etc/zyncbase/schema.json:ro \
+  -v ./authorization.json:/etc/zyncbase/authorization.json:ro \
   ghcr.io/mstdokumaci/zyncbase:latest
 ```
+
+Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default config rather than merging settings, so your mounted config must include `"dataDir": "/data"`. Omit the `./authorization.json` mount if your config does not set `"authorization": "./authorization.json"`.
 
 **Boundary:** backups and restores are covered; automatic failover and
 multi-node replication are not. Plan for manual recovery or add external

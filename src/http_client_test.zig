@@ -14,6 +14,23 @@ test "parseStatusLine parses valid HTTP/1.x status lines and rejects malformed o
     try std.testing.expectError(error.InvalidHttpResponse, http_client.parseStatusLine("HTTP/1.1 600 Bad"));
 }
 
+test "canonicalizeScheme accepts HTTP/HTTPS case-insensitively and rejects others" {
+    var lower_http = try std.Uri.parse("http://127.0.0.1:3000/health");
+    try std.testing.expect(!try http_client.canonicalizeScheme(&lower_http));
+    try std.testing.expectEqualStrings("http", lower_http.scheme);
+
+    var upper_http = try std.Uri.parse("HTTP://127.0.0.1:3000/health");
+    try std.testing.expect(!try http_client.canonicalizeScheme(&upper_http));
+    try std.testing.expectEqualStrings("http", upper_http.scheme);
+
+    var mixed_https = try std.Uri.parse("HtTpS://example.com/jwks.json");
+    try std.testing.expect(try http_client.canonicalizeScheme(&mixed_https));
+    try std.testing.expectEqualStrings("https", mixed_https.scheme);
+
+    var upper_ws = try std.Uri.parse("WS://127.0.0.1:3000/health");
+    try std.testing.expectError(error.UnsupportedScheme, http_client.canonicalizeScheme(&upper_ws));
+}
+
 test "http_client rejects unsupported URI schemes" {
     try std.testing.expectError(error.UnsupportedScheme, http_client.get(
         std.testing.io,
@@ -24,7 +41,7 @@ test "http_client rejects unsupported URI schemes" {
     try std.testing.expectError(error.UnsupportedScheme, http_client.probeStatus(
         std.testing.io,
         std.testing.allocator,
-        "ws://127.0.0.1:3000/health",
+        "WS://127.0.0.1:3000/health",
         .{ .timeout_ms = 500 },
     ));
 }
