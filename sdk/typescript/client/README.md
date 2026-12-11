@@ -190,8 +190,8 @@ A Yjs persistence/sync provider ships under the `/yjs` subpath. `yjs` is an opti
 bun add yjs
 ```
 
-Add the three collections to the server schema. Merge `yjsStoreSchema` from the
-package, or copy this JSON:
+Add the three collections to the server schema. Merge `yjsStoreSchema()` from
+the package, or copy this JSON:
 
 ```json
 {
@@ -232,6 +232,40 @@ package, or copy this JSON:
 	}
 }
 ```
+
+To rename the collections, configure them at the schema root:
+
+```json
+"metadata": {
+	"zyncbase": {
+		"yjs": {
+			"collections": {
+				"documents": "pages",
+				"snapshots": "page_snapshots",
+				"updates": "page_changes"
+			}
+		}
+	}
+}
+```
+
+The roles are `documents`, `snapshots`, and `updates`; omitted roles keep the
+SDK names, and those tables must exist too. `yjsStoreSchema({ documents,
+snapshots, updates })` returns the matching fragment. `zyncbase-generate` emits
+a `yjsCollections` constant with all three resolved names and validates every
+resolved table against the SDK fragment: SDK-owned fields must match exactly
+(app `metadata` excepted), and the snapshot and update collections cannot add
+required fields the SDK does not write. A schema that drifts from the SDK fails
+generation instead of breaking at runtime. Pass the generated names to the
+provider and the compactor as `collections`. The examples below use the SDK
+default names; configured names replace them everywhere.
+
+The awareness cursor is configured the same way: add
+`"awarenessPreset": "prosemirror"` under `metadata.zyncbase.yjs`, and the
+generator validates `presence.user` against `prosemirrorPresenceSchema` and
+emits `yjsAwarenessPreset`. The preset config validates the default client id
+field (`yjsClientId`); a custom `clientIdField` is app-owned and must be
+declared in addition when using it.
 
 The document header is a normal store row. Create it first, then pass its id to
 the provider:
@@ -301,7 +335,11 @@ before, now waiting for a resync after a drop), or `"failed"` (terminal load
 failure; `error` is set). `phase === "ready"` means synced;
 `phase === "loading"` is initial loading only - a reconnect is `"reconnecting"`,
 so an editor gated on `"loading"` stays mounted through a network blip. The raw
-connection status is `provider?.status`.
+connection status is `provider?.status`. `editorDocOf(phase, doc)` applies that
+rule: it returns the document for `"ready"` and `"reconnecting"` and `null`
+otherwise. Pass `onError` to receive provider errors while the document is
+synced (writes, subscriptions, awareness) instead of wiring the provider's
+`error` event yourself; errors during reconnect stay in `error`.
 
 The client comes from `<ZyncBaseProvider>` unless you pass `client`. Inline
 `collections`/`awareness` objects do not recreate the document; changing the id,

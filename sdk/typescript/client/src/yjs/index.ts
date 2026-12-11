@@ -12,7 +12,9 @@ export type {
 export {
 	cursorFromPresence,
 	cursorToPresence,
+	PROSEMIRROR_AWARENESS_PRESET,
 	pickRelativePosition,
+	prosemirrorPresenceSchema,
 } from "./prosemirror.js";
 export type {
 	YjsProviderStatus,
@@ -25,7 +27,14 @@ export {
 } from "./provider.js";
 // Chunk-format primitives are public because the provider and the
 // `@zyncbase/backend/yjs` compactor must agree on the stored layout.
-export type { AssembledPayload, ChunkPayloadRow } from "./storage.js";
+export type {
+	AssembledPayload,
+	ChunkPayloadRow,
+	YjsCollectionRole,
+	YjsStoreCollections,
+	YjsStoreField,
+	YjsTableSchema,
+} from "./storage.js";
 export {
 	ChunkAssembler,
 	chunkPayload,

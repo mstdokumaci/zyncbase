@@ -20,6 +20,7 @@ import {
 	YJS_DOCUMENTS_COLLECTION,
 	YJS_SNAPSHOTS_COLLECTION,
 	YJS_UPDATES_COLLECTION,
+	type YjsCollectionRole,
 } from "@zyncbase/client/yjs";
 import * as Y from "yjs";
 import { isConflict } from "../conflict.js";
@@ -45,11 +46,7 @@ export interface YjsCompactedEvent {
 }
 
 export interface YjsCompactorOptions<S extends object = SchemaLike> {
-	collections?: {
-		documents?: CollectionsOf<S>;
-		snapshots?: CollectionsOf<S>;
-		updates?: CollectionsOf<S>;
-	};
+	collections?: { [K in YjsCollectionRole]?: CollectionsOf<S> };
 	/**
 	 * Namespaces to process. Omit to use the client's current store namespace.
 	 * A callback lets a multi-tenant app track active namespaces.
