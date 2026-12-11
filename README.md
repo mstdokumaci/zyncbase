@@ -330,11 +330,21 @@ Methodology and isolation checks: [benchmark/README.md](benchmark/README.md).
 
 Single-node operation is documented in [OPERATIONS.md](OPERATIONS.md):
 
+- Zero-dependency static binaries (macOS and Linux glibc/musl) and a minimal multi-arch Docker image (`ghcr.io/mstdokumaci/zyncbase`, requiring at least 2 vCPUs).
 - Consistent online snapshots, `verify`, and restore with a safety copy.
 - Cron/systemd scheduling, retention, offsite copies, and Litestream for
   second-level RPO.
 - Startup migrations with dry-run, pre-migration snapshots, and rollback.
 - `storage.synchronous` durability modes and WAL/checkpoint monitoring.
+
+```sh
+docker run -d --name zyncbase \
+  -p 3000:3000 \
+  -v zyncbase-data:/data \
+  -v ./zyncbase-config.json:/etc/zyncbase/zyncbase-config.json:ro \
+  -v ./schema.json:/etc/zyncbase/schema.json:ro \
+  ghcr.io/mstdokumaci/zyncbase:latest
+```
 
 **Boundary:** backups and restores are covered; automatic failover and
 multi-node replication are not. Plan for manual recovery or add external

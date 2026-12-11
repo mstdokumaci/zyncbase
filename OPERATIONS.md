@@ -6,6 +6,59 @@ Backups are **not automatic**. The server ships the commands; your scheduler dec
 
 ---
 
+## Docker deployment
+
+The official image `ghcr.io/mstdokumaci/zyncbase` packages the static Linux binary on `FROM scratch` (with `/etc/ssl/certs/ca-certificates.crt` for HTTPS `jwksUrl` fetches), runs as non-root `65532:65532`, stores data in `/data`, and defines a built-in `HEALTHCHECK` using `zyncbase healthcheck`.
+
+> [!IMPORTANT]
+> ZyncBase requires at least **2 CPU cores / 2 vCPUs** (`ThreadBudget` rejects 1-vCPU containers on startup). Ensure container CPU limits (`--cpus` / `cpus`) allocate at least `2`.
+
+```bash
+docker run -d --name zyncbase \
+  --cpus 2 \
+  -p 3000:3000 \
+  -v zyncbase-data:/data \
+  -v "$PWD/zyncbase-config.json:/etc/zyncbase/zyncbase-config.json:ro" \
+  -v "$PWD/schema.json:/etc/zyncbase/schema.json:ro" \
+  -v "$PWD/authorization.json:/etc/zyncbase/authorization.json:ro" \
+  ghcr.io/mstdokumaci/zyncbase:latest
+```
+
+Compose example with a Litestream replication sidecar:
+
+```yaml
+services:
+  zyncbase:
+    image: ghcr.io/mstdokumaci/zyncbase:latest
+    ports:
+      - "3000:3000"
+    volumes:
+      - zyncbase_data:/data
+      - ./zyncbase-config.json:/etc/zyncbase/zyncbase-config.json:ro
+      - ./schema.json:/etc/zyncbase/schema.json:ro
+      - ./authorization.json:/etc/zyncbase/authorization.json:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+
+  litestream:
+    image: litestream/litestream:0.3
+    command: ["replicate", "-config", "/etc/litestream.yml"]
+    user: "65532:65532"
+    volumes:
+      - zyncbase_data:/data
+      - ./litestream.yml:/etc/litestream.yml:ro
+    depends_on:
+      zyncbase:
+        condition: service_healthy
+
+volumes:
+  zyncbase_data:
+```
+
+---
+
 ## Durability and recovery points
 
 `storage.synchronous` in `zyncbase-config.json` controls the live database:

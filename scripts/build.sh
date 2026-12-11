@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 # Build Docker image if not present
 if [[ "$(docker images -q zyncbase-repro 2> /dev/null)" == "" ]]; then
     echo "📦 Building Docker image..."
-    docker build -t zyncbase-repro .
+    docker build -f docker/Dockerfile.dev -t zyncbase-repro .
 fi
 
 PLATFORMS=("x86_64-linux" "aarch64-linux")

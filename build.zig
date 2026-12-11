@@ -25,13 +25,6 @@ pub fn build(b: *std.Build) void {
     });
     const msgpack_module = msgpack_dep.module("msgpack");
 
-    // httpx dependency for HTTP client with timeout support
-    const httpx_dep = b.dependency("httpx", .{
-        .target = target,
-        .optimize = optimize,
-    });
-    const httpx_module = httpx_dep.module("httpx");
-
     // Create the main executable
     const exe = b.addExecutable(.{
         .name = "zyncbase",
@@ -43,11 +36,14 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("sqlite", sqlite_module);
     exe.root_module.addImport("msgpack", msgpack_module);
-    exe.root_module.addImport("httpx", httpx_module);
     if (sanitize) |san| {
         if (std.mem.eql(u8, san, "thread")) {
             exe.root_module.sanitize_thread = true;
         }
+    }
+    exe.stack_size = 8 * 1024 * 1024;
+    if (optimize == .ReleaseFast) {
+        exe.root_module.strip = true;
     }
     linkUWS(b, exe, sanitize);
     b.installArtifact(exe);
@@ -57,12 +53,12 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Filter tests by name");
 
     // 1. All Tests (Unified)
-    const all_tests = setupTest(b, target, optimize, sqlite_module, msgpack_module, httpx_module, "src/test_all.zig", sanitize, test_filter, false);
+    const all_tests = setupTest(b, target, optimize, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, false);
     const run_all_tests = b.addRunArtifact(all_tests);
     test_step.dependOn(&run_all_tests.step);
 
     const test_slowest_step = b.step("test-slowest", "Run all tests and report the slowest ones");
-    const slow_tests = setupTest(b, target, optimize, sqlite_module, msgpack_module, httpx_module, "src/test_all.zig", sanitize, test_filter, true);
+    const slow_tests = setupTest(b, target, optimize, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, true);
     const run_slow_tests = b.addRunArtifact(slow_tests);
     test_slowest_step.dependOn(&run_slow_tests.step);
 
@@ -79,11 +75,10 @@ pub fn build(b: *std.Build) void {
     });
     exe_check.root_module.addImport("sqlite", sqlite_module);
     exe_check.root_module.addImport("msgpack", msgpack_module);
-    exe_check.root_module.addImport("httpx", httpx_module);
     linkUWS(b, exe_check, sanitize);
     check_step.dependOn(&exe_check.step);
 
-    const test_check = setupTest(b, target, optimize, sqlite_module, msgpack_module, httpx_module, "src/test_all.zig", sanitize, test_filter, false);
+    const test_check = setupTest(b, target, optimize, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, false);
     check_step.dependOn(&test_check.step);
 }
 
@@ -93,7 +88,6 @@ fn setupTest(
     optimize: std.builtin.OptimizeMode,
     sqlite_module: *std.Build.Module,
     msgpack_module: *std.Build.Module,
-    httpx_module: *std.Build.Module,
     root_file: []const u8,
     sanitize: ?[]const u8,
     test_filter: ?[]const u8,
@@ -117,12 +111,12 @@ fn setupTest(
 
     t.root_module.addImport("sqlite", sqlite_module);
     t.root_module.addImport("msgpack", msgpack_module);
-    t.root_module.addImport("httpx", httpx_module);
     if (sanitize) |san| {
         if (std.mem.eql(u8, san, "thread")) {
             t.root_module.sanitize_thread = true;
         }
     }
+    t.stack_size = 8 * 1024 * 1024;
     linkUWS(b, t, sanitize);
     return t;
 }
@@ -145,22 +139,14 @@ fn linkUWS(b: *std.Build, step: *std.Build.Step.Compile, sanitize: ?[]const u8) 
     step.root_module.addIncludePath(b.path("vendor/usockets"));
     step.root_module.addIncludePath(b.path("src"));
 
-    // System OpenSSL — arch-gated (native: ARM /opt/homebrew, Intel /usr/local)
-    if (target.os.tag == .macos) {
-        if (target.cpu.arch == .aarch64) {
-            step.root_module.addIncludePath(.{ .cwd_relative = "/opt/homebrew/opt/openssl/include" });
-            step.root_module.addLibraryPath(.{ .cwd_relative = "/opt/homebrew/opt/openssl/lib" });
-        } else {
-            step.root_module.addIncludePath(.{ .cwd_relative = "/usr/local/opt/openssl/include" });
-            step.root_module.addLibraryPath(.{ .cwd_relative = "/usr/local/opt/openssl/lib" });
-        }
-    }
-    step.root_module.linkSystemLibrary("ssl", .{});
-    step.root_module.linkSystemLibrary("crypto", .{});
-
-    if (is_linux) {
-        step.root_module.linkSystemLibrary("dl", .{});
-    }
+    // Static LibreSSL (compiled from source; no host OpenSSL/dl dependency)
+    const libressl_dep = b.dependency("libressl", .{
+        .target = step.root_module.resolved_target.?,
+        .optimize = step.root_module.optimize.?,
+        .@"enable-asm" = (sanitize == null),
+    });
+    step.root_module.linkLibrary(libressl_dep.artifact("ssl"));
+    step.root_module.linkLibrary(libressl_dep.artifact("crypto"));
 
     const linux_flags: []const []const u8 = if (is_linux) &.{
         "-D_GNU_SOURCE",

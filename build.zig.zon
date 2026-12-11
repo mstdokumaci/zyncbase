@@ -12,9 +12,9 @@
             .url = "https://github.com/zigcc/zig-msgpack/archive/e5d5f8604cf7aa50593df8e450686a269a7299c6.tar.gz",
             .hash = "zig_msgpack-0.0.14-evvueL5SBQACmim6j6klQ9wWIIG_UxGlPvVYdiNy0KT8",
         },
-        .httpx = .{
-            .url = "https://github.com/muhammad-fiaz/httpx.zig/archive/refs/tags/0.1.5.tar.gz",
-            .hash = "httpx-0.1.5-8qj2elGlFQAoJQ22AGRef6ckhz_R_RaJ1hkrSiQNrjor",
+        .libressl = .{
+            .url = "git+https://github.com/allyourcodebase/libressl#8c63fadf71925d74942a847b9a6b3a28930792a3",
+            .hash = "libressl-4.0.0--kqV4FHUAABdqKrbT3i3K-m1m7s_HyZZMMoBpbHjCiNQ",
         },
     },
     .paths = .{

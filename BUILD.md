@@ -3,13 +3,12 @@
 ## Prerequisites
 
 1. **Zig** (0.16.0) — https://ziglang.org/download/
-2. **OpenSSL**
-   - macOS: `brew install openssl` (include/lib paths auto-detected by `build.zig`)
-   - Linux: `sudo apt-get install libssl-dev`
-3. **C/C++ Compiler**
+2. **C/C++ Compiler**
    - macOS: Xcode Command Line Tools (`xcode-select --install`)
    - Linux: `sudo apt-get install build-essential`
-4. **Bun** — https://bun.sh (for `test:tsan`, lint, and E2E commands)
+3. **Bun** — https://bun.sh (for `test:tsan`, lint, and E2E commands)
+
+SQLite and LibreSSL are compiled statically from source by `zig build`, so no system `openssl` / `libssl-dev` package is required.
 
 ## Build
 

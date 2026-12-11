@@ -5,7 +5,7 @@ const rootIdx = process.argv.indexOf("--root");
 const SRC = path.resolve(rootIdx !== -1 && process.argv[rootIdx + 1]
     ? process.argv[rootIdx + 1]
     : path.join(__dirname, "..", "src"));
-const EXTERNAL = new Set(["std", "builtin", "sqlite", "msgpack", "httpx"]);
+const EXTERNAL = new Set(["std", "builtin", "sqlite", "msgpack"]);
 const INCLUDE_TESTS = process.argv.includes("--include-tests");
 // Boundary-aware test-path classification on canonical paths ("src/foo_test.zig"):
 // *_test.zig suffix, test_all.zig, *test_helper(s).zig, *test_runner.zig.

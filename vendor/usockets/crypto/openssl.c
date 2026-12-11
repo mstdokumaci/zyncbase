@@ -111,6 +111,7 @@ long BIO_s_custom_ctrl(BIO *bio, int cmd, long num, void *user) {
 
 int BIO_s_custom_write(BIO *bio, const char *data, int length) {
     struct loop_ssl_data *loop_ssl_data = (struct loop_ssl_data *) BIO_get_data(bio);
+    BIO_clear_retry_flags(bio);
 
     //printf("BIO_s_custom_write\n");
 
@@ -129,6 +130,7 @@ int BIO_s_custom_write(BIO *bio, const char *data, int length) {
 
 int BIO_s_custom_read(BIO *bio, char *dst, int length) {
     struct loop_ssl_data *loop_ssl_data = (struct loop_ssl_data *) BIO_get_data(bio);
+    BIO_clear_retry_flags(bio);
 
     //printf("BIO_s_custom_read\n");
 
@@ -234,8 +236,10 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
 
     // bug checking: this loop needs a lot of attention and clean-ups and check-ups
     int read = 0;
+    int want_read_no_progress = 0;
     restart:
     while (1) {
+        unsigned int input_len_before = loop_ssl_data->ssl_read_input_length;
         int just_read = SSL_read(s->ssl, loop_ssl_data->ssl_read_output + LIBUS_RECV_BUFFER_PADDING + read, LIBUS_RECV_BUFFER_LENGTH - read);
 
         if (just_read <= 0) {
@@ -252,6 +256,21 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
                 // terminate connection here
                 return us_internal_ssl_socket_close(s, 0, NULL);
             } else {
+                // LibreSSL TLS 1.3 returns SSL_ERROR_WANT_READ right after handshake
+                // completion or a 0-byte record even while unread ciphertext remains in
+                // our custom BIO buffer. Keep draining while progress is made (allowing
+                // one 0-byte transition step when handshake_completed flips).
+                if (err == SSL_ERROR_WANT_READ && loop_ssl_data->ssl_read_input_length) {
+                    if (loop_ssl_data->ssl_read_input_length < input_len_before) {
+                        want_read_no_progress = 0;
+                        continue;
+                    }
+                    if (!want_read_no_progress) {
+                        want_read_no_progress = 1;
+                        continue;
+                    }
+                }
+
                 // emit the data we have and exit
 
                 if (err == SSL_ERROR_WANT_WRITE) {
@@ -281,6 +300,7 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
 
         }
 
+        want_read_no_progress = 0;
         read += just_read;
 
         // at this point we might be full and need to emit the data to application and start over

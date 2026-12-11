@@ -164,3 +164,29 @@ jobs:
 
       - name: Build
         run: zig build -Doptimize=${{ matrix.optimize }} -Dcpu=x86_64_v2
+
+  build-static-musl:
+    name: Build Static (x86_64-linux-musl)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup project
+        uses: ./.github/actions/setup-project
+
+      - name: Build static ReleaseFast binary
+        run: zig build -Dtarget=x86_64-linux-musl -Dcpu=x86_64_v2 -Doptimize=ReleaseFast --prefix release-musl --summary all
+
+      - name: Verify static linkage and Alpine execution
+        run: |
+          file release-musl/bin/zyncbase | grep -Eq "statically linked|static-pie linked"
+          if readelf -d release-musl/bin/zyncbase 2>/dev/null | grep -q NEEDED; then
+            echo "Expected zero dynamic library dependencies"
+            readelf -d release-musl/bin/zyncbase
+            exit 1
+          fi
+          docker run --rm -v "$PWD/release-musl/bin:/bin-test:ro" alpine:3.21 /bin-test/zyncbase --help
+
+      - name: Run unit tests (musl)
+        run: zig build test -Dtarget=x86_64-linux-musl -Dcpu=x86_64_v2 -Doptimize=ReleaseSafe --summary all

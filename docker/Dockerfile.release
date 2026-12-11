@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1
+
+FROM --platform=$BUILDPLATFORM alpine:3.21 AS rootfs
+
+ARG TARGETARCH
+COPY . /ctx
+
+RUN set -eu; \
+    apk add --no-cache ca-certificates tar; \
+    case "${TARGETARCH}" in \
+        amd64) suffix="linux-x86_64" ;; \
+        arm64) suffix="linux-aarch64" ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /out/bin /rootfs/data /rootfs/tmp; \
+    tar -xzf "/ctx/zyncbase-${suffix}.tar.gz" -C /out/bin; \
+    mv "/out/bin/zyncbase-${suffix}" /out/bin/zyncbase; \
+    chmod 0755 /out/bin/zyncbase; \
+    chmod 0750 /rootfs/data; \
+    chmod 1777 /rootfs/tmp
+
+FROM scratch
+
+COPY --from=rootfs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+COPY --from=rootfs --chown=65532:65532 /rootfs/data /data
+COPY --from=rootfs /rootfs/tmp /tmp
+COPY --from=rootfs /out/bin/zyncbase /usr/local/bin/zyncbase
+COPY docker/zyncbase-config.json /etc/zyncbase/zyncbase-config.json
+COPY LICENSE /LICENSE
+
+USER 65532:65532
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 3000
+
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["/usr/local/bin/zyncbase", "healthcheck", "--config", "/etc/zyncbase/zyncbase-config.json"]
+
+ENTRYPOINT ["/usr/local/bin/zyncbase"]
+CMD ["--config", "/etc/zyncbase/zyncbase-config.json"]

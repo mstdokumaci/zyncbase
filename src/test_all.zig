@@ -77,6 +77,8 @@ test {
     _ = @import("memory/strategy_test.zig");
     _ = @import("config/loader_test.zig");
     _ = @import("backup_test.zig");
+    _ = @import("cli_test.zig");
+    _ = @import("http_client_test.zig");
     _ = @import("data_lock_test.zig");
 
     _ = @import("uwebsockets_wrapper_test.zig");

@@ -23,8 +23,8 @@ echo -e "${BLUE}========================================${NC}"
 TARGETS=(
     "aarch64-macos|macOS Silicon|macos-aarch64"
     "x86_64-macos|macOS Intel|macos-x86_64"
-    "aarch64-linux-gnu|Linux ARM64|linux-aarch64"
-    "x86_64-linux-gnu|Linux x86_64|linux-x86_64"
+    "aarch64-linux-musl|Linux ARM64|linux-aarch64"
+    "x86_64-linux-musl|Linux x86_64|linux-x86_64"
 )
 
 # Native builds — no sysroot needed (linkFramework finds SDK)

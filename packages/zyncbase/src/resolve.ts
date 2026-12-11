@@ -4,24 +4,6 @@ import { join } from "node:path";
 export const RELEASES_URL =
 	"https://github.com/mstdokumaci/zyncbase/releases/download";
 
-const muslLoaders: Partial<Record<string, string>> = {
-	x64: "/lib/ld-musl-x86_64.so.1",
-	arm64: "/lib/ld-musl-aarch64.so.1",
-};
-
-const glibcLoaders: Partial<Record<string, string[]>> = {
-	x64: ["/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux-x86-64.so.2"],
-	arm64: ["/lib/ld-linux-aarch64.so.1", "/lib64/ld-linux-aarch64.so.1"],
-};
-
-export function muslLoaderPath(arch: string): string | null {
-	return muslLoaders[arch] ?? null;
-}
-
-export function glibcLoaderPaths(arch: string): string[] {
-	return glibcLoaders[arch] ?? [];
-}
-
 export function resolveAsset(platform: string, arch: string): string | null {
 	if (platform === "darwin" && arch === "arm64") return "macos-aarch64";
 	if (platform === "darwin" && arch === "x64") return "macos-x86_64";

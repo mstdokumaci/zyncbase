@@ -58,10 +58,10 @@ jobs:
           - target: x86_64-macos
             os: macos-15-intel
             suffix: macos-x86_64
-          - target: aarch64-linux-gnu
+          - target: aarch64-linux-musl
             os: ubuntu-24.04-arm
             suffix: linux-aarch64
-          - target: x86_64-linux-gnu
+          - target: x86_64-linux-musl
             os: ubuntu-latest
             suffix: linux-x86_64
     steps:
@@ -76,6 +76,7 @@ jobs:
         run: |
           ZIG_FLAGS=(
             "build"
+            "-Dtarget=${{ matrix.target }}"
             "-Doptimize=ReleaseFast"
             "--prefix" "release-out"
             "--summary" "all"
@@ -88,6 +89,25 @@ jobs:
           fi
 
           zig "${ZIG_FLAGS[@]}"
+
+      - name: Verify static linkage
+        shell: bash
+        run: |
+          if [[ "${{ matrix.target }}" == *"linux"* ]]; then
+            file release-out/bin/zyncbase | grep -Eq "statically linked|static-pie linked"
+            if readelf -d release-out/bin/zyncbase 2>/dev/null | grep -q NEEDED; then
+              echo "Expected zero dynamic library dependencies"
+              readelf -d release-out/bin/zyncbase
+              exit 1
+            fi
+            docker run --rm -v "$PWD/release-out/bin:/bin-test:ro" alpine:3.21 /bin-test/zyncbase --help
+          else
+            otool -L release-out/bin/zyncbase
+            if otool -L release-out/bin/zyncbase | tail -n +2 | grep -Ev "^[[:space:]]+(/usr/lib/|/System/Library/Frameworks/)"; then
+              echo "Expected only Apple system libraries in macOS binary"
+              exit 1
+            fi
+          fi
 
       - name: Package Release
         shell: bash
@@ -259,3 +279,59 @@ jobs:
               sleep 15
             done
           done
+
+  docker:
+    name: Publish Docker image
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download Linux release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: zyncbase-linux-*
+          path: docker-ctx
+          merge-multiple: true
+
+      - name: Copy Docker context files
+        run: |
+          cp -r docker docker-ctx/docker
+          cp LICENSE docker-ctx/LICENSE
+
+      - name: Extract version and tags
+        id: meta
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          tags="ghcr.io/${{ github.repository_owner }}/zyncbase:${version}"
+          if [[ "${GITHUB_REF_NAME}" != *-* ]]; then
+            tags="${tags},ghcr.io/${{ github.repository_owner }}/zyncbase:latest"
+          fi
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: docker-ctx
+          file: docker-ctx/docker/Dockerfile.release
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
