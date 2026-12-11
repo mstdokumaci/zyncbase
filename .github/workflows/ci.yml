@@ -38,8 +38,8 @@ jobs:
 
       - name: Setup project
         uses: ./.github/actions/setup-project
-
-      - name: Install LLVM symbolizer
+        with:
+          cache-key: tsan
         run: sudo apt-get update && sudo apt-get install -y llvm
 
       - name: Prepare TSAN (zig libc++ guard-symbol workaround)
@@ -60,6 +60,8 @@ jobs:
 
       - name: Setup project
         uses: ./.github/actions/setup-project
+        with:
+          cache-key: typescript
 
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
@@ -91,6 +93,8 @@ jobs:
 
       - name: Setup project
         uses: ./.github/actions/setup-project
+        with:
+          cache-key: examples
 
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
@@ -121,6 +125,8 @@ jobs:
 
       - name: Setup project
         uses: ./.github/actions/setup-project
+        with:
+          cache-key: lint
 
       - name: Install linters
         run: |
@@ -165,28 +171,60 @@ jobs:
       - name: Build
         run: zig build -Doptimize=${{ matrix.optimize }} -Dcpu=x86_64_v2
 
-  build-static-musl:
-    name: Build Static (x86_64-linux-musl)
+  build-linux-release:
+    name: Build Release (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-linux-gnu.2.28
+            cpu: x86_64_v2
+          - target: aarch64-linux-gnu.2.28
+            cpu: baseline
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Setup project
         uses: ./.github/actions/setup-project
+        with:
+          cache-key: release-${{ matrix.target }}
 
-      - name: Build static ReleaseFast binary
-        run: zig build -Dtarget=x86_64-linux-musl -Dcpu=x86_64_v2 -Doptimize=ReleaseFast --prefix release-musl --summary all
+      - name: Build ReleaseFast binary
+        run: zig build -Dtarget=${{ matrix.target }} -Dcpu=${{ matrix.cpu }} -Doptimize=ReleaseFast --prefix release-out --summary all
 
-      - name: Verify static linkage and Alpine execution
+      - name: Verify glibc-only dynamic dependencies
         run: |
-          file release-musl/bin/zyncbase | grep -Eq "statically linked|static-pie linked"
-          if readelf -d release-musl/bin/zyncbase 2>/dev/null | grep -q NEEDED; then
-            echo "Expected zero dynamic library dependencies"
-            readelf -d release-musl/bin/zyncbase
+          needed="$(readelf -d release-out/bin/zyncbase | awk -F'[][]' '/\(NEEDED\)/ {print $2}')"
+          echo "$needed"
+          if echo "$needed" | grep -Ev '^(libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|ld-linux-[^[:space:]]+\.so\.[0-9]+)$' | grep -q .; then
+            echo "Unexpected dynamic library dependencies:"
+            echo "$needed"
             exit 1
           fi
-          docker run --rm -v "$PWD/release-musl/bin:/bin-test:ro" alpine:3.21 /bin-test/zyncbase --help
 
-      - name: Run unit tests (musl)
-        run: zig build test -Dtarget=x86_64-linux-musl -Dcpu=x86_64_v2 -Doptimize=ReleaseSafe --summary all
+      - name: Smoke-test distroless binary and Dockerfile
+        if: matrix.target == 'x86_64-linux-gnu.2.28'
+        run: |
+          docker run --rm -v "$PWD/release-out/bin:/bin-test:ro" gcr.io/distroless/base-debian12:nonroot /bin-test/zyncbase --help
+          docker build -t zyncbase-ci:test .
+          cid=$(docker run -d --cpus 2 zyncbase-ci:test)
+          cleanup() {
+            docker rm -f "$cid" >/dev/null 2>&1 || true
+            docker rmi zyncbase-ci:test >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          healthy=false
+          for _ in $(seq 1 30); do
+            if docker exec "$cid" /usr/local/bin/zyncbase healthcheck --config /etc/zyncbase/zyncbase-config.json; then
+              healthy=true
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$healthy" != "true" ]; then
+            docker logs "$cid" || true
+            exit 1
+          fi
+          docker stop "$cid"

@@ -49,7 +49,7 @@ pub fn build(b: *std.Build) void {
     if (optimize == .ReleaseFast) {
         exe.root_module.strip = true;
     }
-    linkUWS(b, exe, sanitize, sqlite_amalgamation_dep, sqlite_lib);
+    linkUWS(b, exe, sanitize, sqlite_lib);
     b.installArtifact(exe);
 
     // Setup Test Targets
@@ -57,12 +57,12 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Filter tests by name");
 
     // 1. All Tests (Unified)
-    const all_tests = setupTest(b, target, optimize, sqlite_amalgamation_dep, sqlite_lib, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, false);
+    const all_tests = setupTest(b, target, optimize, sqlite_lib, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, false);
     const run_all_tests = b.addRunArtifact(all_tests);
     test_step.dependOn(&run_all_tests.step);
 
     const test_slowest_step = b.step("test-slowest", "Run all tests and report the slowest ones");
-    const slow_tests = setupTest(b, target, optimize, sqlite_amalgamation_dep, sqlite_lib, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, true);
+    const slow_tests = setupTest(b, target, optimize, sqlite_lib, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, true);
     const run_slow_tests = b.addRunArtifact(slow_tests);
     test_slowest_step.dependOn(&run_slow_tests.step);
 
@@ -79,10 +79,10 @@ pub fn build(b: *std.Build) void {
     });
     exe_check.root_module.addImport("sqlite", sqlite_module);
     exe_check.root_module.addImport("msgpack", msgpack_module);
-    linkUWS(b, exe_check, sanitize, sqlite_amalgamation_dep, sqlite_lib);
+    linkUWS(b, exe_check, sanitize, sqlite_lib);
     check_step.dependOn(&exe_check.step);
 
-    const test_check = setupTest(b, target, optimize, sqlite_amalgamation_dep, sqlite_lib, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, false);
+    const test_check = setupTest(b, target, optimize, sqlite_lib, sqlite_module, msgpack_module, "src/test_all.zig", sanitize, test_filter, false);
     check_step.dependOn(&test_check.step);
 }
 
@@ -90,7 +90,6 @@ fn setupTest(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-    sqlite_amalgamation_dep: *std.Build.Dependency,
     sqlite_lib: *std.Build.Step.Compile,
     sqlite_module: *std.Build.Module,
     msgpack_module: *std.Build.Module,
@@ -123,7 +122,7 @@ fn setupTest(
         }
     }
     t.stack_size = 8 * 1024 * 1024;
-    linkUWS(b, t, sanitize, sqlite_amalgamation_dep, sqlite_lib);
+    linkUWS(b, t, sanitize, sqlite_lib);
     return t;
 }
 
@@ -158,7 +157,6 @@ fn linkUWS(
     b: *std.Build,
     step: *std.Build.Step.Compile,
     sanitize: ?[]const u8,
-    sqlite_amalgamation_dep: *std.Build.Dependency,
     sqlite_lib: *std.Build.Step.Compile,
 ) void {
     const target = step.root_module.resolved_target.?.result;
@@ -245,45 +243,6 @@ fn linkUWS(
     });
 
     step.root_module.link_libc = true;
-    if (target.abi.isMusl()) {
-        if (b.lazyDependency("mimalloc", .{})) |mimalloc_dep| {
-            const mimalloc_mod = b.createModule(.{
-                .target = step.root_module.resolved_target.?,
-                .optimize = step.root_module.optimize.?,
-                .link_libc = true,
-            });
-            mimalloc_mod.addIncludePath(mimalloc_dep.path("include"));
-            mimalloc_mod.addCSourceFile(.{
-                .file = mimalloc_dep.path("src/static.c"),
-                .flags = &.{
-                    "-std=c11",
-                    "-DNDEBUG",
-                    "-DMI_BUILD_RELEASE",
-                    "-DMI_OVERRIDE=0",
-                    "-D_LINUX_PRCTL_H",
-                    "-Wno-date-time",
-                    "-fno-sanitize=undefined",
-                },
-            });
-            const mimalloc_lib = b.addLibrary(.{
-                .name = "mimalloc",
-                .linkage = .static,
-                .root_module = mimalloc_mod,
-            });
-            step.root_module.linkLibrary(mimalloc_lib);
-
-            // Compile directly on the root module so the constructor is not stripped from an archive.
-            step.root_module.addIncludePath(mimalloc_dep.path("include"));
-            step.root_module.addIncludePath(sqlite_amalgamation_dep.path("."));
-            step.root_module.addCSourceFile(.{
-                .file = b.path("src/sqlite_mimalloc.c"),
-                .flags = &.{
-                    "-std=c11",
-                    "-fno-sanitize=undefined",
-                },
-            });
-        }
-    }
     if (target.os.tag == .macos) {
         step.root_module.linkFramework("CoreFoundation", .{});
         step.root_module.linkFramework("Security", .{});

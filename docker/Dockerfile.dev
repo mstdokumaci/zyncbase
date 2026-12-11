@@ -23,7 +23,8 @@ RUN curl -fsSL --retry 5 --retry-delay 5 -o /tmp/bun.zip \
     && rm /tmp/bun.zip
 
 # Install Zig 0.16.0
-RUN curl -L https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz | tar -xJ -C /usr/local
+RUN curl -L https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz | tar -xJ -C /usr/local \
+    && mkdir -p /root/.cache/zig/tmp
 RUN ln -s /usr/local/zig-x86_64-linux-0.16.0/zig /usr/bin/zig
 
 WORKDIR /app

@@ -8,7 +8,7 @@ Backups are **not automatic**. The server ships the commands; your scheduler dec
 
 ## Docker deployment
 
-The official image `ghcr.io/mstdokumaci/zyncbase` packages the static Linux binary on `FROM scratch` (with `/etc/ssl/certs/ca-certificates.crt` for HTTPS `jwksUrl` fetches), runs as non-root `65532:65532`, stores data in `/data`, and defines a built-in `HEALTHCHECK` using `zyncbase healthcheck`.
+The official image `ghcr.io/mstdokumaci/zyncbase` packages the Linux glibc 2.28+ binary (with LibreSSL and SQLite compiled in) on `gcr.io/distroless/base-debian12:nonroot` (including `/etc/ssl/certs/ca-certificates.crt` for HTTPS `jwksUrl` fetches), runs as non-root `65532:65532`, stores data in `/data`, and defines a built-in `HEALTHCHECK` using `zyncbase healthcheck`.
 
 > [!IMPORTANT]
 > ZyncBase requires at least **2 CPU cores / 2 vCPUs** (`ThreadBudget` rejects 1-vCPU containers on startup). Ensure container CPU limits (`--cpus` / `cpus`) allocate at least `2`.

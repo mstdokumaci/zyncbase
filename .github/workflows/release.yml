@@ -58,10 +58,10 @@ jobs:
           - target: x86_64-macos
             os: macos-15-intel
             suffix: macos-x86_64
-          - target: aarch64-linux-musl
+          - target: aarch64-linux-gnu.2.28
             os: ubuntu-24.04-arm
             suffix: linux-aarch64
-          - target: x86_64-linux-musl
+          - target: x86_64-linux-gnu.2.28
             os: ubuntu-latest
             suffix: linux-x86_64
     steps:
@@ -90,17 +90,18 @@ jobs:
 
           zig "${ZIG_FLAGS[@]}"
 
-      - name: Verify static linkage
+      - name: Verify binary dependencies
         shell: bash
         run: |
           if [[ "${{ matrix.target }}" == *"linux"* ]]; then
-            file release-out/bin/zyncbase | grep -Eq "statically linked|static-pie linked"
-            if readelf -d release-out/bin/zyncbase 2>/dev/null | grep -q NEEDED; then
-              echo "Expected zero dynamic library dependencies"
-              readelf -d release-out/bin/zyncbase
+            needed="$(readelf -d release-out/bin/zyncbase | awk -F'[][]' '/\(NEEDED\)/ {print $2}')"
+            echo "$needed"
+            if echo "$needed" | grep -Ev '^(libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|ld-linux-[^[:space:]]+\.so\.[0-9]+)$' | grep -q .; then
+              echo "Unexpected dynamic library dependencies:"
+              echo "$needed"
               exit 1
             fi
-            docker run --rm -v "$PWD/release-out/bin:/bin-test:ro" alpine:3.21 /bin-test/zyncbase --help
+            docker run --rm -v "$PWD/release-out/bin:/bin-test:ro" gcr.io/distroless/base-debian12:nonroot /bin-test/zyncbase --help
           else
             otool -L release-out/bin/zyncbase
             if otool -L release-out/bin/zyncbase | tail -n +2 | grep -Ev "^[[:space:]]+(/usr/lib/|/System/Library/Frameworks/)"; then
@@ -330,6 +331,7 @@ jobs:
               echo "Current stable release ${current} is newer than ${version}; skipping latest tag"
             fi
           fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
@@ -353,3 +355,6 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ github.sha }}

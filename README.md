@@ -330,7 +330,7 @@ Methodology and isolation checks: [benchmark/README.md](benchmark/README.md).
 
 Single-node operation is documented in [OPERATIONS.md](OPERATIONS.md):
 
-- Zero-dependency binaries (statically linked on Linux; Apple system libraries only on macOS) and a minimal multi-arch Docker image (`ghcr.io/mstdokumaci/zyncbase`, requiring at least 2 vCPUs).
+- Self-contained binaries (minimal glibc 2.28+ on Linux with LibreSSL and SQLite compiled in; Apple system libraries only on macOS) and a multi-arch distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, requiring at least 2 vCPUs).
 - Consistent online snapshots, `verify`, and restore with a safety copy.
 - Cron/systemd scheduling, retention, offsite copies, and Litestream for
   second-level RPO.

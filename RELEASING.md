@@ -1,8 +1,10 @@
 # Releasing ZyncBase
 
 One tag drives the whole release. `.github/workflows/release.yml` runs on `v*`
-tags, builds the four server binaries, attaches them to the GitHub Release, and
-publishes `zyncbase`, `@zyncbase/client`, and `@zyncbase/backend` to npm with provenance.
+tags, builds the four server binaries, attaches them to the GitHub Release,
+publishes `zyncbase`, `@zyncbase/client`, `@zyncbase/backend`, and
+`@zyncbase/testing` to npm with provenance, and pushes the multi-arch
+distroless Docker image to `ghcr.io/mstdokumaci/zyncbase`.
 
 ## Cutting a release
 
@@ -13,9 +15,10 @@ publishes `zyncbase`, `@zyncbase/client`, and `@zyncbase/backend` to npm with pr
    bun run release:check
    ```
 
-   The bump updates `@zyncbase/client`, `@zyncbase/backend`, `zyncbase`, and the
-   backend's peer dependency on the client. The check rejects any mismatch. The
-   workflow's verify job runs the same check with `--tag` before building.
+   The bump updates `@zyncbase/client`, `@zyncbase/backend`, `zyncbase`,
+   `@zyncbase/testing`, and the peer dependencies on `@zyncbase/client`. The
+   check rejects any mismatch. The workflow's verify job runs the same check
+   with `--tag` before building.
 
 2. Tag the bump commit and push:
 
@@ -24,7 +27,7 @@ publishes `zyncbase`, `@zyncbase/client`, and `@zyncbase/backend` to npm with pr
    git push origin HEAD v0.4.0
    ```
 
-3. The workflow runs `verify → build → release → publish`.
+3. The workflow runs `verify → build → release → {publish, docker}`.
 
 Creating the release from the GitHub UI also works: publishing it creates the
 tag and triggers the workflow, which fills the empty release.

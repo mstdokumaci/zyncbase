@@ -29,9 +29,10 @@ WORKDIR /src
 COPY . .
 
 RUN set -eu; \
+    mkdir -p "${ZIG_GLOBAL_CACHE_DIR:-/root/.cache/zig}/tmp"; \
     case "${TARGETARCH}" in \
-        amd64) zig_target="x86_64-linux-musl"; zig_cpu="x86_64_v2" ;; \
-        arm64) zig_target="aarch64-linux-musl"; zig_cpu="baseline" ;; \
+        amd64) zig_target="x86_64-linux-gnu.2.28"; zig_cpu="x86_64_v2" ;; \
+        arm64) zig_target="aarch64-linux-gnu.2.28"; zig_cpu="baseline" ;; \
         *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     zig build \
@@ -40,22 +41,23 @@ RUN set -eu; \
         -Doptimize=ReleaseFast \
         --prefix /out \
         --summary all; \
-    file /out/bin/zyncbase | grep -Eq "statically linked|static-pie linked"; \
-    if readelf -d /out/bin/zyncbase 2>/dev/null | grep -q NEEDED; then \
-        echo "Expected zero dynamic library dependencies" >&2; \
-        readelf -d /out/bin/zyncbase >&2; \
+    needed="$(readelf -d /out/bin/zyncbase | awk -F'[][]' '/\(NEEDED\)/ {print $2}')"; \
+    if echo "$needed" | grep -Ev '^(libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|ld-linux-[^[:space:]]+\.so\.[0-9]+)$' | grep -q .; then \
+        echo "Unexpected dynamic library dependencies:" >&2; \
+        echo "$needed" >&2; \
         exit 1; \
     fi; \
-    mkdir -p /rootfs/data /rootfs/tmp; \
-    chmod 0750 /rootfs/data; \
-    chmod 1777 /rootfs/tmp
+    mkdir -p /rootfs/data; \
+    chmod 0750 /rootfs/data
 
-FROM scratch
+FROM gcr.io/distroless/base-debian12:nonroot
 
-# Zig's std.crypto.Certificate.Bundle scans this path directly for outbound HTTPS (JWKS, healthcheck --url).
-COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+LABEL org.opencontainers.image.title="ZyncBase" \
+      org.opencontainers.image.source="https://github.com/mstdokumaci/zyncbase" \
+      org.opencontainers.image.licenses="FSL-1.1-ALv2"
+
+# distroless/base-debian12:nonroot provides glibc, /etc/ssl/certs/ca-certificates.crt, /tmp, and UID 65532.
 COPY --from=builder --chown=65532:65532 /rootfs/data /data
-COPY --from=builder /rootfs/tmp /tmp
 COPY --from=builder /out/bin/zyncbase /usr/local/bin/zyncbase
 COPY docker/zyncbase-config.json /etc/zyncbase/zyncbase-config.json
 COPY LICENSE /LICENSE

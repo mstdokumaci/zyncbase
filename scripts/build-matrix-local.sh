@@ -23,8 +23,8 @@ echo -e "${BLUE}========================================${NC}"
 TARGETS=(
     "aarch64-macos|macOS Silicon|macos-aarch64"
     "x86_64-macos|macOS Intel|macos-x86_64"
-    "aarch64-linux-musl|Linux ARM64|linux-aarch64"
-    "x86_64-linux-musl|Linux x86_64|linux-x86_64"
+    "aarch64-linux-gnu.2.28|Linux ARM64|linux-aarch64"
+    "x86_64-linux-gnu.2.28|Linux x86_64|linux-x86_64"
 )
 
 # Native builds — no sysroot needed (linkFramework finds SDK)
@@ -52,6 +52,8 @@ for ENTRY in "${TARGETS[@]}"; do
     )
     if [[ $TARGET == "x86_64"* ]]; then
         ZIG_FLAGS+=("-Dcpu=x86_64_v2")
+    elif [[ $TARGET == "aarch64"* ]]; then
+        ZIG_FLAGS+=("-Dcpu=baseline")
     fi
     
     # Native — no sysroot
