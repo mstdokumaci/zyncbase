@@ -8,20 +8,37 @@ Downloads the native binary matching this package's version on first run, verifi
 its checksum, caches it, and executes it with the arguments you pass. There is no
 `postinstall` script and no build step.
 
-Install it in the project that runs the server, together with `@zyncbase/client`;
-both are released at the same version:
+Install `zyncbase` (and `@zyncbase/testing`) in `devDependencies`, together with `@zyncbase/client` and `@zyncbase/backend` in `dependencies` — all four packages release at the exact same version. `zyncbase` also bundles the matching version of the developer documentation under `node_modules/zyncbase/docs/`.
 
 ```sh
-bun add --exact zyncbase @zyncbase/client
-bun add --exact @zyncbase/backend   # workers/backends only
+bun add --exact @zyncbase/client @zyncbase/backend
+bun add -D --exact zyncbase @zyncbase/testing
 bunx zyncbase --config zyncbase-config.json
 ```
 
-To try it without a project:
+To scaffold a new project directory with `zyncbase-config.json`, bare `schema.json` and `authorization.json`, lockstep dependencies, `.env.example`, `.gitignore`, and a version-locked `AGENTS.md`:
+
+```sh
+bunx zyncbase init my-app
+```
+
+To try the CLI without a project:
 
 ```sh
 bunx zyncbase@latest --help
 ```
+
+## Project scaffolding (`zyncbase init`)
+
+```sh
+zyncbase init [dir] [--react] [--force]
+```
+
+- `[dir]` defaults to `.` and fails if the target directory already exists and is non-empty unless `--force` is passed.
+- `--react` adds `--react src/zyncbase-bindings.ts` to the generated `types` and `types:check` scripts.
+- Generates `package.json` with `zyncbase` + `@zyncbase/testing` in `devDependencies` and `@zyncbase/client` + `@zyncbase/backend` in `dependencies`, pinned to the exact package version.
+- Generates `.env.example` and `.gitignore` (note: `zyncbase dev` auto-generates unset `${ZYNCBASE_*}` secrets without needing a `.env` file, while the server binary itself reads only the process environment).
+- Generates `AGENTS.md` pointing primarily to `node_modules/zyncbase/docs/` so AI coding agents always read docs matching the installed version.
 
 ## Development command
 
