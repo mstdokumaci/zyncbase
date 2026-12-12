@@ -80,7 +80,7 @@ creator line under the title reads `owner_id`; the editor line reads the newest
 `page_changes.owner_id`. Both are looked up in `users`, so no name is copied
 onto a page.
 
-Three consequences worth looking at:
+Three consequences:
 
 - **Deleting a page is one write.** `pages.parent_id` references `pages` with
   `onDelete: "cascade"`, and the chunk rows reference `pages` the same way, so a

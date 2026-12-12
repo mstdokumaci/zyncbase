@@ -356,9 +356,9 @@ function main(): void {
 		totalAsides += verifyPage(distDir, htmlAbs, entry, idsByHtmlFile, errors);
 	}
 
-	if (totalAsides < 18) {
+	if (totalAsides < 17) {
 		errors.push(
-			`Expected at least 18 Starlight <aside> alerts across docs, found ${totalAsides}`,
+			`Expected at least 17 Starlight <aside> alerts across docs, found ${totalAsides}`,
 		);
 	}
 

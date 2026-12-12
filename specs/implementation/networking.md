@@ -162,7 +162,7 @@ When updating the vendored uWebSockets or µSockets source files from upstream:
 Local changes that must be re-applied after that copy:
 - `usockets/libusockets.h`, `loop.c`, `socket.c`, `uwebsockets/App.h`, `WebSocketContextData.h` — 1 s timeout granularity, not upstream's 4 s, so a 2 s idle budget is expressible. `App.h` bounds `idleTimeout` with `>=`, not `>`, because `>` permits a full-wheel timeout that comes due on the sweep that armed it.
 - `usockets/eventing/epoll_kqueue.c` — async registers once with `EV_ADD | EV_CLEAR` and wakes with a bare `NOTE_TRIGGER`; FreeBSD drops upstream's oneshot pattern.
-- `usockets/loop.c`, `socket.c`, `internal/internal.h`, `internal/loop_data.h` — `sweep_pending` runs the 1 s sweep from `us_internal_loop_post`, after I/O dispatch; `timeout_iteration` defers a timeout armed in that same iteration. Both halves are load-bearing.
+- `usockets/loop.c`, `socket.c`, `internal/internal.h`, `internal/loop_data.h` — `sweep_pending` runs the 1 s sweep from `us_internal_loop_post`, after I/O dispatch; `timeout_iteration` defers a timeout armed in that same iteration. Both halves are required.
 
 ## Performance Contract
 

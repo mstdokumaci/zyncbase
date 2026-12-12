@@ -1,8 +1,8 @@
 # Combo server load test
 
 This is a server-side load test for ZyncBase. It drives a captured realtime
-workload — filtered store subscriptions, writes, presence, and isolated
-namespaces — and reports server CPU, memory, message and fanout counts, plus
+workload (filtered store subscriptions, writes, presence, and isolated
+namespaces) and reports server CPU, memory, message and fanout counts, plus
 client-observed fanout latency.
 
 The measured claim is:
@@ -151,8 +151,8 @@ many more clients and is not measured by this corpus.
 
 ## Sizing guidance
 
-If your app has a similar shape — filtered subscriptions, presence, moderate
-writes, fanout to thousands of subscribers, single-node deployment — 50k
+If your app has a similar shape (filtered subscriptions, presence, moderate
+writes, fanout to thousands of subscribers, single-node deployment), 50k
 concurrent clients is a measured reference point.
 
 Estimate your fanout:
@@ -173,5 +173,5 @@ a starting point, not a per-client guarantee: payloads, caches, and retained
 history all add to it.
 
 If you expect to operate beyond roughly 50k clients on one node, measure your
-own tail latency: this harness stays stable to 50k, then spends the extra
-clients on queueing rather than throughput.
+own tail latency: this harness stays stable to 50k; beyond that, extra
+clients add queueing rather than throughput.

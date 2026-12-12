@@ -2,7 +2,7 @@
 
 **Drivers**: [ADR-013](../architecture/adrs.md#adr-013-query-language), [ADR-014](../architecture/adrs.md#adr-014-unified-subscription-engine), [Query Engine](./query-engine.md), [Storage](./storage.md)
 
-ZyncBase exposes a purely cursor-driven pagination topology over offset-based equivalents (`offset/limit`). Cursor pagination scales securely and provides deterministic sequence navigation regardless of new inserts mutating sequence positions beneath the pointer.
+ZyncBase exposes only cursor-driven pagination, not offset-based pagination (`offset/limit`). Cursor pagination scales securely and keeps page navigation deterministic even when new inserts shift row positions beneath the cursor.
 
 ---
 
