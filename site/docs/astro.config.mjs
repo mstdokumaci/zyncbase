@@ -5,6 +5,7 @@ import { unified } from "@astrojs/markdown-remark";
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 import starlightGithubAlerts from "starlight-github-alerts";
+import starlightImageZoom from "starlight-image-zoom";
 import { syncDocs } from "./scripts/prepare-docs.ts";
 import { remarkArchitectureDiagram } from "./src/plugins/remark-architecture-diagram.ts";
 import { remarkRelativeMdLinks } from "./src/plugins/remark-relative-md-links.ts";
@@ -110,7 +111,10 @@ export default defineConfig({
 			],
 			customCss: ["./src/styles/custom.css"],
 			routeMiddleware: "./src/routeData.ts",
-			plugins: [starlightGithubAlerts()],
+			plugins: [
+				starlightGithubAlerts(),
+				starlightImageZoom({ showCaptions: false }),
+			],
 			expressiveCode: {
 				shiki: {
 					langAlias: { cron: "text" },

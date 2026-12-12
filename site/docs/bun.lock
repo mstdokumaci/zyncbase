@@ -9,6 +9,7 @@
         "@astrojs/starlight": "^0.43.3",
         "astro": "^7.5.1",
         "starlight-github-alerts": "^0.5.0",
+        "starlight-image-zoom": "^0.16.3",
       },
       "devDependencies": {
         "@types/mdast": "^4.0.4",
@@ -991,6 +992,8 @@
     "space-separated-tokens": ["space-separated-tokens@2.0.2", "", {}, "sha512-PEGlAwrG8yXGXRjW32fGbg66JAlOAwbObuqVoJpv/mRgoWDQfgH1wDPvtzWyUSNAXBGSk8h755YDbbcEy3SH2Q=="],
 
     "starlight-github-alerts": ["starlight-github-alerts@0.5.0", "", { "dependencies": { "satteri": "^0.10.3", "unist-util-visit": "^5.1.0" }, "peerDependencies": { "@astrojs/starlight": ">=0.42.0" } }, "sha512-EmbNr3YW7UG7gzUjPHpqoQQA4EmYCpuYMUdfX3SdeP3NfIAfjL8BYS9wveM/a6rxZ0cQgfQBueRyTqoiOrxHCA=="],
+
+    "starlight-image-zoom": ["starlight-image-zoom@0.16.3", "", { "dependencies": { "mdast-util-mdx-jsx": "^3.2.0", "rehype-raw": "^7.0.0", "satteri": "^0.10.3", "unist-util-visit": "^5.1.0", "unist-util-visit-parents": "^6.0.2" }, "peerDependencies": { "@astrojs/starlight": ">=0.42.0", "astro": ">=7.2.10" } }, "sha512-Bvpb+ybxeWsIGU9QilpguiokjctzMNjiEbAvQMyQakEzcjzB7t2q8EMu4k1aIjVaRfrchD1rdbe3Nq40iLCjkA=="],
 
     "stringify-entities": ["stringify-entities@4.0.5", "", { "dependencies": { "character-entities-html4": "^2.0.0", "character-entities-legacy": "^3.0.0" } }, "sha512-jNuI2fNNw5ecxrWmgm90R3iH0Kc/94AQwoQWoSUYphWzvmUA2pjFG34H56Z7Z3FkvH3FpYwwewKAa97oQnPFhw=="],
 
