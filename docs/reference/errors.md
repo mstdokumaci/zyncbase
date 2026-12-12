@@ -35,7 +35,7 @@ interface ZyncBaseError extends Error {
 
 ## Error Propagation
 
-Errors reach the developer through two channels:
+Errors reach the developer through four channels:
 
 ### 1. `try/catch` on async methods
 

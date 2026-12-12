@@ -8,7 +8,7 @@ For user-facing developer documentation, guides, operations, and public API cont
 
 ### [Architecture](./architecture/README.md)
 Core principles and long-term architectural decisions.
-- [Core Principles](./architecture/core-principles.md) — The fundamental pillars of ZyncBase.
+- [Core Principles](./architecture/core-principles.md) — The principles that guide ZyncBase's design.
 - [Architecture Decisions (ADRs)](./architecture/adrs.md) — Record of major technical choices.
 - [Architecture Components](./architecture/README.md#architectural-component-specs) — Threading model overview.
 

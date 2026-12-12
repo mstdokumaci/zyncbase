@@ -139,7 +139,7 @@ Contract: [ADR-018](../architecture/adrs.md#adr-018-mutation-outcomes-and-optimi
 - `store.subscribe` callbacks receive the current full snapshot of matching records and fire **at most once per event-loop tick** while deltas arrive. Local writes add a synchronous delivery from the write call (and one when they settle). Deltas within a tick are applied to the local materialized view in arrival order, then one snapshot is delivered. A tick whose ops applied nothing (e.g. removes of absent records) fires no callback. The view state read inside a callback is always current; only the callback timing is batched (≈1 tick, sub-ms to a few ms under load). Unchanged records keep their object reference across snapshots.
 - `store.listen` callbacks are synchronous per emitted committed delta within the message handling task (single-record projection, O(1) per delta). A field-path delta whose projected value is deep-equal to the last delivered value is not delivered; document-level listens deliver each updated record. A delta represents one record's transaction endpoints, not one write: repeated writes to a record in one writer transaction may yield one callback, and create-then-delete may yield none.
 - Both preserve per-subscription arrival order; there is no cross-subscription ordering contract.
-- Delivery is per server subscription, not per consumer: all consumers of a shared key observe the same snapshots at the same times — no per-consumer buffering or divergence.
+- Delivery is per server subscription, not per consumer: all consumers of a shared key observe the same snapshots at the same times, without per-consumer buffering or divergence.
 
 ## Subscription Registration Lifecycle
 

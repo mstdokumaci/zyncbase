@@ -138,7 +138,7 @@ Complete applications demonstrating ZyncBase end-to-end (build from source via [
 
 ## Where ZyncBase fits
 
-ZyncBase bridges the gap between simple single-binary backends and expensive managed realtime clouds:
+ZyncBase sits between simple single-binary backends and expensive managed realtime clouds:
 
 | Capability | PocketBase | Convex / Liveblocks / Firebase | ZyncBase |
 | :--- | :--- | :--- | :--- |
@@ -173,7 +173,7 @@ ZyncBase bridges the gap between simple single-binary backends and expensive man
 
 ## Performance
 
-A single modern VPS handles tens of thousands of active connections vertically without cluster coordination tax. Reference run on a 12-logical-CPU host:
+A single modern VPS handles tens of thousands of active connections vertically without cluster coordination. Reference run on a 12-logical-CPU host:
 
 | Scenario | CPU | Memory | Throughput | Store p99 |
 |---|---|---|---|---|

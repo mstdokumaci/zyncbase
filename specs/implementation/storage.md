@@ -136,7 +136,7 @@ Long-lived readers can pin WAL frames and stall checkpoint progress, which lets 
 
 ### Reader Pool
 
-Actual reader OS threads consuming from an SPMC blocking work queue. Each reader thread owns its SQLite connection and statement cache exclusively.
+Reader OS threads consuming from an SPMC blocking work queue. Each reader thread owns its SQLite connection and statement cache exclusively.
 
 | Property | Value | Notes |
 |----------|-------|-------|
@@ -178,7 +178,7 @@ Actual reader OS threads consuming from an SPMC blocking work queue. Each reader
 - All durable writes enter through the single-writer path; bypassing it breaks write ordering.
 - Write outcome encoding happens on the writer thread after the transaction outcome is known. Outcomes reach the origin loop's send queue only after every delta of the transaction's change jobs.
 - Background producers call `us_wakeup_loop()` after successful enqueue so the owning reactor processes queued work promptly.
-- Reader threads execute SQLite queries on dedicated connections; no contention with the owning reactor or writer thread.
+- Reader threads execute SQLite queries on dedicated connections and do not contend with the owning reactor or writer thread.
 - StoreSubscribe registration happens in `MessageHandler` before the read request is enqueued to the reader pool.
 - Documents are never cached in memory; every read goes to SQLite. The namespace and identity maps are mutex-guarded, and only the writer inserts into them, after commit.
 

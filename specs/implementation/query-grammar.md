@@ -94,7 +94,7 @@ Canonicalization makes logically equivalent requests share subscription groups a
 [20, 6, 0, [[3, 4, 18], [4, 0, "active"]], [[6, 0, "admin"], [6, 0, "editor"]], [[2, 0], [8, 1]], 50, "eyJpZCI6..."]
 ```
 
-`20` is the numeric wire ID for `StoreQuery` from the [Message Type Registry](./wire-protocol.md#message-type-registry); `6` is the request `id`. The remaining eight positions are `table_index`, `conditions`, `orConditions`, `orderBy`, `limit`, and `after`; absent `orderBy`/`limit`/`after` are `nil`.
+`20` is the numeric wire ID for `StoreQuery` from the [Message Type Registry](./wire-protocol.md#message-type-registry); `6` is the request `id`. The remaining six positions are `table_index`, `conditions`, `orConditions`, `orderBy`, `limit`, and `after`; absent `orderBy`/`limit`/`after` are `nil`.
 
 ---
 
