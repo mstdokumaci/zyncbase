@@ -1,0 +1,38 @@
+/* ZyncBase brand theme (Ink, Night, Steel, Zinc, Frost; Spark stays inside the crystal mark). */
+
+:root {
+	--sl-color-accent-low: #19253b;
+	--sl-color-accent: #6c88b5;
+	--sl-color-accent-high: #c6d7f0;
+
+	--sl-color-white: #e6edf7;
+	--sl-color-gray-1: #dbe4f2;
+	--sl-color-gray-2: #9db0cc;
+	--sl-color-gray-3: #7c91b2;
+	--sl-color-gray-4: #52668a;
+	--sl-color-gray-5: #243047;
+	--sl-color-gray-6: #1b2436;
+	--sl-color-black: #0e1422;
+}
+
+:root[data-theme="light"] {
+	--sl-color-accent-low: #e6edf7;
+	--sl-color-accent: #3d547a;
+	--sl-color-accent-high: #1b2436;
+
+	--sl-color-white: #0e1422;
+	--sl-color-gray-1: #1b2436;
+	--sl-color-gray-2: #364561;
+	--sl-color-gray-3: #52668a;
+	--sl-color-gray-4: #7b8fae;
+	--sl-color-gray-5: #dbe3ef;
+	--sl-color-gray-6: #f4f7fb;
+	--sl-color-gray-7: #f8fafd;
+	--sl-color-black: #ffffff;
+}
+
+.mermaid {
+	margin: 1.5rem auto;
+	overflow-x: auto;
+	text-align: center;
+}

@@ -1,0 +1,31 @@
+{
+	"name": "zyncbase-docs",
+	"private": true,
+	"type": "module",
+	"packageManager": "bun@1.4.5",
+	"scripts": {
+		"prepare:docs": "bun scripts/prepare-docs.ts",
+		"verify:build": "bun scripts/verify-build.ts",
+		"predev": "bun scripts/prepare-docs.ts",
+		"dev": "astro dev",
+		"prebuild": "bun scripts/prepare-docs.ts",
+		"build": "astro build && bun scripts/verify-build.ts",
+		"preview": "astro preview",
+		"deploy": "wrangler deploy"
+	},
+	"dependencies": {
+		"@astrojs/markdown-remark": "^7.4.0",
+		"@astrojs/starlight": "^0.43.3",
+		"astro": "^7.5.1",
+		"astro-mermaid": "^2.2.2",
+		"mermaid": "^12.4.1",
+		"starlight-github-alerts": "^0.5.0"
+	},
+	"devDependencies": {
+		"@types/mdast": "^4.0.4",
+		"@types/node": "^26.6.12",
+		"typescript": "^7.0.2",
+		"unist-util-visit": "^5.2.0",
+		"wrangler": "^4.173.1"
+	}
+}

@@ -1,0 +1,54 @@
+name: Docs
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'docs/**'
+      - 'site/docs/**'
+      - 'assets/brand/**'
+      - '.github/workflows/docs.yml'
+  pull_request:
+    branches: [ main, develop ]
+    paths:
+      - 'docs/**'
+      - 'site/docs/**'
+      - 'assets/brand/**'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & Verify Docs
+    runs-on: ubuntu-latest
+    concurrency:
+      group: docs-build-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Check specs and docs links
+        run: bun scripts/check-specs.js
+
+      - name: Install docs dependencies
+        working-directory: site/docs
+        run: bun install --frozen-lockfile
+
+      - name: Build and verify docs site
+        working-directory: site/docs
+        run: bun run build
+
+      - name: Validate Cloudflare config and asset rules
+        working-directory: site/docs
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: bunx wrangler deploy --dry-run
