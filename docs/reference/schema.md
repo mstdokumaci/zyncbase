@@ -1,3 +1,8 @@
+---
+title: Schema
+description: Grammar and validation rules for schema.json collections, fields, constraints, relations, presence, and actions.
+---
+
 # Schema (`schema.json`)
 
 This reference defines the supported `schema.json` grammar and its validation rules.
@@ -8,7 +13,7 @@ The root must be an object. `version` and `store` are required; `presence`, `act
 
 | Property | Type | Required | Default or behavior |
 |---|---|---:|---|
-| `version` | string | Yes | Semantic version with exactly three non-negative integer components, such as `1.2.0`. Version transition rules are in [Schema Migrations](./schema-migrations.md). |
+| `version` | string | Yes | Semantic version with exactly three non-negative integer components, such as `1.2.0`. Version transition rules are in [Schema Migrations](./migrations.md). |
 | `store` | object | Yes | Map of collection names to table definitions. |
 | `presence` | object | No | User and shared presence definitions. If omitted, ZyncBase supplies the default user field `status: string`; if present, the supplied definition is authoritative. |
 | `actions` | object | No | Map of action names to action definitions. Omission declares no actions. |
@@ -86,7 +91,7 @@ Presence permissions are configured in [`authorization.json`](./authorization.md
 
 ## Actions Schema (`actions`)
 
-Actions define schema-validated client-to-worker messages. The execution tier is derived from the declaration: a `returns` object declares a synchronous call; `null` or omission declares an asynchronous stream. See [Actions API](./actions-api.md) for call behavior.
+Actions define schema-validated client-to-worker messages. The execution tier is derived from the declaration: a `returns` object declares a synchronous call; `null` or omission declares an asynchronous stream. See [Actions API](./actions.md) for call behavior.
 
 ```json
 {
@@ -294,8 +299,8 @@ Rules and behavior:
 - **Namespace scoping**: Equal values may exist in different namespaces but never within the same namespace. For `"namespaced": false` tables, uniqueness is global. There is no global-uniqueness override for a namespaced table.
 - **Required plus unique**: Constrained components may be `null`, and multiple records may have a `null` value. A field that must be present and unique must also be listed in `required`.
 - **Case sensitivity**: String comparisons are case-sensitive.
-- **Writes**: A duplicate create or update aborts the write; it never updates the other row. The write rejects with public code `UNIQUE_CONSTRAINT_VIOLATED` (`validation`, non-retryable) (see [Store API](./store-api.md)).
-- **Migrations**: Constraint changes follow the [Schema Migrations](./schema-migrations.md) workflow.
+- **Writes**: A duplicate create or update aborts the write; it never updates the other row. The write rejects with public code `UNIQUE_CONSTRAINT_VIOLATED` (`validation`, non-retryable) (see [Store API](./store.md)).
+- **Migrations**: Constraint changes follow the [Schema Migrations](./migrations.md) workflow.
 - **Grammar**: `unique` entries must be non-empty arrays of existing stored user-field paths; system and `bytes` fields cannot be named, fields cannot repeat within one entry, and the same field set cannot be declared twice. There is no per-field `"unique": true` alias.
 
 ### Example: The Reserved `users` Collection
@@ -468,11 +473,11 @@ The default `restrict` rule prevents deleting a referenced record. `cascade` del
 
 ---
 
-## Related API Docs
+## Related Reference Docs
 
-- [Store API](./store-api.md)
-- [Presence API](./presence-api.md)
-- [Actions API](./actions-api.md)
+- [Store API](./store.md)
+- [Presence API](./presence.md)
+- [Actions API](./actions.md)
 - [Server Configuration](./configuration.md)
 - [Authorization](./authorization.md)
-- [Schema Migrations](./schema-migrations.md)
+- [Schema Migrations](./migrations.md)

@@ -101,7 +101,7 @@ export function useYjsDocument<
 	if (resolvedClient === null && enabled && activeDocId !== null) {
 		throw new Error(
 			"ZyncBase React hooks must be used inside <ZyncBaseProvider client={...}> " +
-				"from @zyncbase/client/react. See specs/api-design/react-api.md.",
+				"from @zyncbase/client/react. See https://docs.zyncbase.dev/reference/react.",
 		);
 	}
 
@@ -113,7 +113,7 @@ export function useYjsDocument<
 		(typeof awarenessNamespace !== "string" || awarenessNamespace.length === 0)
 	) {
 		throw new Error(
-			'The Yjs hook "awareness" option requires a non-empty "namespace". See specs/api-design/react-api.md.',
+			'The Yjs hook "awareness" option requires a non-empty "namespace". See https://docs.zyncbase.dev/reference/react.',
 		);
 	}
 	const awarenessPreset = awareness?.preset;

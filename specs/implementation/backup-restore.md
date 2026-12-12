@@ -98,7 +98,7 @@ The backup schedule determines a separate recovery point: a restore loses everyt
 - **Retention and offsite copies** are owned by the operator's scheduler and storage tools, not the server.
 - **Backups are not automatic**. The server writes a snapshot before applying a pending developer migration: `<dataDir>/zyncbase.db.pre-migration-<id>-<timestamp>` ([Schema Migrations](./schema-migrations.md#startup-procedure)). These snapshots are never pruned automatically.
 
-See [OPERATIONS.md](../../OPERATIONS.md) for the runbook, cron/systemd examples, Litestream recipe, and restore drill.
+See [Backups and Restore](../../docs/operations/backups-and-restore.md) for the runbook, cron/systemd examples, Litestream recipe, and restore drill.
 
 ---
 

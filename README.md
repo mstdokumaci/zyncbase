@@ -94,7 +94,7 @@ production, run the same file directly:
 bunx zyncbase --config zyncbase-config.json
 ```
 
-See [configuration](specs/api-design/configuration.md) for the full config and
+See [configuration](docs/reference/configuration.md) for the full config and
 schema reference, the [launcher](packages/zyncbase/README.md) for every
 `zyncbase dev` flag, and [BUILD.md](BUILD.md) to build from source.
 
@@ -126,7 +126,7 @@ await client.store.set("tasks.t1.status", "done");
 ### Track who's online
 
 Without a `presence` section in the schema, each user has one `status` string.
-Declare more fields, such as cursors, in [the schema](specs/api-design/schema.md#presence-schema-presence).
+Declare more fields, such as cursors, in [the schema](docs/reference/schema.md#presence-schema-presence).
 
 ```ts
 await client.presence.set({ status: "active" });
@@ -328,7 +328,7 @@ Methodology and isolation checks: [benchmark/README.md](benchmark/README.md).
 
 ## Production
 
-Single-node operation is documented in [OPERATIONS.md](OPERATIONS.md):
+Single-node operation is documented in [the operations docs](docs/operations/deployment.md):
 
 - Self-contained binaries (minimal glibc 2.28+ on Linux with LibreSSL and SQLite compiled in; Apple system libraries only on macOS) and a multi-arch distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, requiring at least 2 vCPUs). On Windows, run the server in **WSL 2** (keeping `dataDir` on the Linux filesystem, not `/mnt/c`) or via **Docker**; the TypeScript SDKs work natively on Windows.
 - Consistent online snapshots, `verify`, and restore with a safety copy.
@@ -378,8 +378,9 @@ with predictable cost and no per-operation billing.
 
 | I want to… | Read |
 |---|---|
+| Read the developer documentation | [docs/index.md](docs/index.md) |
 | Build from source | [BUILD.md](BUILD.md) |
-| Deploy, back up, restore, migrate | [OPERATIONS.md](OPERATIONS.md) |
+| Deploy, back up, restore, migrate | [docs/operations/](docs/operations/deployment.md) |
 | See benchmark results and caveats | [benchmark/README.md](benchmark/README.md) |
 | Use the TypeScript SDK | [sdk/typescript/client/README.md](sdk/typescript/client/README.md) |
 | Try a complete app | [examples/](examples/) |

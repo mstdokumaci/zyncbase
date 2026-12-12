@@ -1,16 +1,11 @@
+---
+title: Query Language
+description: Filter operators, boolean composition, sorting semantics, and cursor pagination for Store queries and subscriptions.
+---
+
 # ZyncBase Query Language Reference
 
 `client.store.query()` and `client.store.subscribe()` use the same filter and sort syntax. This document defines their operators, conditions, ordering, and pagination.
-
----
-
-## Table of Contents
-
-1. [Query Operators](#query-operators)
-2. [Combining Conditions](#combining-conditions)
-3. [Sorting](#sorting)
-4. [Pagination](#pagination)
-5. [Examples](#examples)
 
 ---
 
@@ -626,8 +621,10 @@ For complex queries beyond these limitations:
 
 ---
 
-## Related Specifications
+## Related Reference Docs
 
-- [README](./README.md) - API overview and entry point
-- [Store API](./store-api.md) - How to use queries in the SDK
+- [Docs Overview](../index.md) - ZyncBase overview and package map
+- [Store API](./store.md) - How to use queries in the SDK
 - [Configuration](./configuration.md) - Schema and index configuration
+- [Schema](./schema.md) - Collection fields and `indexed` declarations
+- [Authorization](./authorization.md) - Query condition operators in rule conditions
