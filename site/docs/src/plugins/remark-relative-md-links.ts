@@ -12,7 +12,11 @@ function resolveMdHref(
 	if (!url || SKIP_SCHEME_RE.test(url)) return null;
 
 	const hashIdx = url.indexOf("#");
-	const rawPath = hashIdx === -1 ? url : url.slice(0, hashIdx);
+	const beforeHash = hashIdx === -1 ? url : url.slice(0, hashIdx);
+	const rawHash = hashIdx === -1 ? "" : url.slice(hashIdx);
+	const queryIdx = beforeHash.indexOf("?");
+	const rawPath = queryIdx === -1 ? beforeHash : beforeHash.slice(0, queryIdx);
+	const rawQuery = queryIdx === -1 ? "" : beforeHash.slice(queryIdx);
 	if (!rawPath.endsWith(".md")) return null;
 
 	const targetAbs = path.resolve(fileDir, decodeURIComponent(rawPath));
@@ -27,8 +31,7 @@ function resolveMdHref(
 		route = `/${withoutExt.slice(0, -"/index".length)}/`;
 	}
 
-	const rawHash = hashIdx === -1 ? "" : url.slice(hashIdx + 1);
-	return rawHash ? `${route}#${rawHash}` : route;
+	return `${route}${rawQuery}${rawHash}`;
 }
 
 /**
