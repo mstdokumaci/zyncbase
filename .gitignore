@@ -17,3 +17,9 @@ examples/cordon-off/dist/
 examples/quorum/dist/
 examples/verso/dist/
 examples/cordon-off/.wrangler/
+site/docs/.astro/
+site/docs/dist/
+site/docs/.wrangler/
+site/docs/src/content/docs/
+site/docs/src/assets/
+site/docs/public/

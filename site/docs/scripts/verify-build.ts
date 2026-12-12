@@ -1,0 +1,355 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { type DefaultTreeAdapterTypes, parse as parseHtml } from "parse5";
+
+const DOCS_ORIGIN = "https://docs.zyncbase.dev";
+const GITHUB_EDIT_BASE =
+	"https://github.com/mstdokumaci/zyncbase/edit/main/docs/";
+const SCHEME_OR_SLASH_RE = /^(?:[a-z][a-z\d+.-]*:|\/\/|\/|#)/i;
+
+interface NavManifest {
+	sections: Array<{ title: string; items: string[] }>;
+}
+
+interface PageEntry {
+	docRelPath: string;
+	html: string;
+	dom: PageDom;
+}
+
+interface PageDom {
+	ids: Set<string>;
+	anchorHrefs: string[];
+}
+
+const REQUIRED_ROOT_OUTPUTS = [
+	"404.html",
+	"llms.txt",
+	"_headers",
+	"_redirects",
+	"favicon.svg",
+	"favicon.ico",
+	"social-preview.png",
+	"pagefind/pagefind.js",
+];
+
+function htmlRelPathForDoc(docRelPath: string): string {
+	if (docRelPath === "index.md") return "index.html";
+	return path.join(docRelPath.slice(0, -".md".length), "index.html");
+}
+
+function pageUrlForDoc(docRelPath: string): URL {
+	if (docRelPath === "index.md") return new URL("/", DOCS_ORIGIN);
+	return new URL(`/${docRelPath.slice(0, -".md".length)}/`, DOCS_ORIGIN);
+}
+
+function isFile(filePath: string): boolean {
+	return existsSync(filePath) && statSync(filePath).isFile();
+}
+
+function isNonEmptyFile(filePath: string): boolean {
+	return isFile(filePath) && statSync(filePath).size > 0;
+}
+
+function resolveDistFile(distDir: string, urlPath: string): string | null {
+	const cleaned = urlPath.replace(/^\/+/, "");
+	const candidates = cleaned
+		? [
+				path.join(distDir, cleaned),
+				path.join(distDir, cleaned, "index.html"),
+				path.join(distDir, `${cleaned}.html`),
+			]
+		: [path.join(distDir, "index.html")];
+
+	return candidates.find(isFile) ?? null;
+}
+
+function walkElements(
+	node: DefaultTreeAdapterTypes.ParentNode,
+	onElement: (el: DefaultTreeAdapterTypes.Element) => void,
+): void {
+	for (const child of node.childNodes) {
+		if ("tagName" in child) {
+			onElement(child);
+			if (child.tagName === "template" && "content" in child) {
+				walkElements(child.content, onElement);
+			}
+			walkElements(child, onElement);
+		}
+	}
+}
+
+function attrValue(
+	el: DefaultTreeAdapterTypes.Element,
+	attrName: string,
+): string | null {
+	const attr = el.attrs.find((entry) => entry.name === attrName);
+	return attr ? attr.value : null;
+}
+
+function extractPageDom(html: string): PageDom {
+	const ids = new Set<string>();
+	const anchorHrefs: string[] = [];
+	const doc = parseHtml(html);
+
+	walkElements(doc, (el) => {
+		const id = attrValue(el, "id");
+		if (id) ids.add(id);
+
+		if (el.tagName === "a") {
+			const href = attrValue(el, "href");
+			if (href !== null) anchorHrefs.push(href);
+		}
+	});
+
+	return { ids, anchorHrefs };
+}
+
+function checkRootOutputs(distDir: string, errors: string[]): void {
+	for (const requiredFile of REQUIRED_ROOT_OUTPUTS) {
+		const fullPath = path.join(distDir, requiredFile);
+		if (!isNonEmptyFile(fullPath)) {
+			errors.push(
+				`Missing or empty required build output: dist/${requiredFile}`,
+			);
+		}
+	}
+
+	if (existsSync(path.join(distDir, "llms-full.txt"))) {
+		errors.push("dist/llms-full.txt must not be generated");
+	}
+}
+
+function checkLlmsLinks(distDir: string, errors: string[]): void {
+	const llmsPath = path.join(distDir, "llms.txt");
+	if (!isNonEmptyFile(llmsPath)) return;
+
+	const llmsText = readFileSync(llmsPath, "utf8");
+	for (const match of llmsText.matchAll(
+		/\]\((https:\/\/docs\.zyncbase\.dev\/[^)\s]+)\)/g,
+	)) {
+		const url = new URL(match[1]);
+		if (!resolveDistFile(distDir, url.pathname)) {
+			errors.push(`llms.txt points to missing asset: ${match[1]}`);
+		}
+	}
+}
+
+function collectPages(
+	distDir: string,
+	docItems: string[],
+	errors: string[],
+): {
+	pageHtml: Map<string, PageEntry>;
+	idsByHtmlFile: Map<string, Set<string>>;
+} {
+	const pageHtml = new Map<string, PageEntry>();
+	const idsByHtmlFile = new Map<string, Set<string>>();
+
+	for (const docRelPath of docItems) {
+		const mdMirror = path.join(distDir, docRelPath);
+		if (!isNonEmptyFile(mdMirror)) {
+			errors.push(`Missing raw markdown mirror: dist/${docRelPath}`);
+		}
+
+		const htmlRel = htmlRelPathForDoc(docRelPath);
+		const htmlAbs = path.join(distDir, htmlRel);
+		if (!isNonEmptyFile(htmlAbs)) {
+			errors.push(`Missing rendered HTML page: dist/${htmlRel}`);
+			continue;
+		}
+		const html = readFileSync(htmlAbs, "utf8");
+		const dom = extractPageDom(html);
+		pageHtml.set(htmlAbs, { docRelPath, html, dom });
+		idsByHtmlFile.set(htmlAbs, dom.ids);
+	}
+
+	return { pageHtml, idsByHtmlFile };
+}
+
+function isPathRelativeMdLink(href: string): boolean {
+	if (SCHEME_OR_SLASH_RE.test(href)) return false;
+	const rawPath = href.split(/[?#]/, 1)[0] ?? "";
+	return rawPath.toLowerCase().endsWith(".md");
+}
+
+function verifyTargetFragment(
+	targetFile: string,
+	rawFragment: string,
+	href: string,
+	relHtml: string,
+	idsByHtmlFile: Map<string, Set<string>>,
+	errors: string[],
+): void {
+	if (!rawFragment || !targetFile.endsWith(".html")) return;
+
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(rawFragment);
+	} catch {
+		errors.push(`${relHtml}: malformed fragment #${rawFragment} for ${href}`);
+		return;
+	}
+
+	let ids = idsByHtmlFile.get(targetFile);
+	if (!ids) {
+		ids = extractPageDom(readFileSync(targetFile, "utf8")).ids;
+		idsByHtmlFile.set(targetFile, ids);
+	}
+	if (!ids.has(decoded)) {
+		errors.push(`${relHtml}: missing target #${decoded} for link ${href}`);
+	}
+}
+
+function verifyLinkHref(
+	href: string,
+	pageUrl: URL,
+	distDir: string,
+	relHtml: string,
+	idsByHtmlFile: Map<string, Set<string>>,
+	errors: string[],
+): void {
+	if (!href) return;
+	if (isPathRelativeMdLink(href)) {
+		errors.push(`${relHtml}: leaked relative .md link ${href}`);
+		return;
+	}
+
+	let resolved: URL;
+	try {
+		resolved = new URL(href, pageUrl);
+	} catch {
+		errors.push(`${relHtml}: invalid link URL ${href}`);
+		return;
+	}
+
+	if (resolved.origin !== DOCS_ORIGIN) return;
+
+	const targetFile = resolveDistFile(distDir, resolved.pathname);
+	if (!targetFile) {
+		errors.push(`${relHtml}: broken internal link ${href}`);
+		return;
+	}
+
+	verifyTargetFragment(
+		targetFile,
+		resolved.hash.slice(1),
+		href,
+		relHtml,
+		idsByHtmlFile,
+		errors,
+	);
+}
+
+function verifyPage(
+	distDir: string,
+	htmlAbs: string,
+	entry: PageEntry,
+	idsByHtmlFile: Map<string, Set<string>>,
+	errors: string[],
+): number {
+	const { docRelPath, html, dom } = entry;
+	const relHtml = path.relative(distDir, htmlAbs);
+	const pageUrl = pageUrlForDoc(docRelPath);
+
+	const h1Count = (html.match(/<h1\b/gi) ?? []).length;
+	if (h1Count !== 1) {
+		errors.push(`${relHtml}: expected exactly 1 <h1>, found ${h1Count}`);
+	}
+
+	const htmlWithoutCode = html
+		.replace(/<pre\b[\s\S]*?<\/pre>/gi, "")
+		.replace(/<code\b[\s\S]*?<\/code>/gi, "");
+	if (/\[!(?:NOTE|IMPORTANT|WARNING|TIP|CAUTION)\]/i.test(htmlWithoutCode)) {
+		errors.push(`${relHtml}: unconverted GitHub alert syntax found in HTML`);
+	}
+
+	const expectedAltHref = `/${docRelPath}`;
+	const escapedAltHref = expectedAltHref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const hasAltMarkdown = new RegExp(
+		`<link\\b[^>]*rel=["']alternate["'][^>]*type=["']text/markdown["'][^>]*href=["']${escapedAltHref}["']`,
+		"i",
+	).test(html);
+	if (!hasAltMarkdown) {
+		errors.push(
+			`${relHtml}: missing <link rel="alternate" type="text/markdown" href="${expectedAltHref}">`,
+		);
+	}
+
+	const expectedEditUrl = `${GITHUB_EDIT_BASE}${docRelPath}`;
+	if (!html.includes(expectedEditUrl)) {
+		errors.push(`${relHtml}: missing expected editUrl ${expectedEditUrl}`);
+	}
+
+	for (const href of dom.anchorHrefs) {
+		verifyLinkHref(href, pageUrl, distDir, relHtml, idsByHtmlFile, errors);
+	}
+
+	return (html.match(/class="[^"]*\bstarlight-aside\b/gi) ?? []).length;
+}
+
+function checkMermaid(
+	pageHtml: Map<string, PageEntry>,
+	distDir: string,
+	errors: string[],
+): void {
+	const indexHtml = pageHtml.get(path.join(distDir, "index.html"))?.html;
+	if (!indexHtml) return;
+
+	if (indexHtml.includes('data-language="mermaid"')) {
+		errors.push(
+			"dist/index.html: Mermaid block was swallowed by Expressive Code",
+		);
+	}
+	if (!/<pre\b[^>]*class="[^"]*\bmermaid\b/i.test(indexHtml)) {
+		errors.push(
+			'dist/index.html: missing rendered <pre class="mermaid"> container',
+		);
+	}
+}
+
+function main(): void {
+	const siteDir = path.resolve(
+		path.dirname(fileURLToPath(import.meta.url)),
+		"..",
+	);
+	const repoRoot = path.resolve(siteDir, "../..");
+	const docsDir = path.join(repoRoot, "docs");
+	const distDir = path.join(siteDir, "dist");
+
+	const nav = JSON.parse(
+		readFileSync(path.join(docsDir, "nav.json"), "utf8"),
+	) as NavManifest;
+	const docItems = nav.sections.flatMap((section) => section.items);
+	const errors: string[] = [];
+
+	checkRootOutputs(distDir, errors);
+	checkLlmsLinks(distDir, errors);
+
+	const { pageHtml, idsByHtmlFile } = collectPages(distDir, docItems, errors);
+	let totalAsides = 0;
+	for (const [htmlAbs, entry] of pageHtml) {
+		totalAsides += verifyPage(distDir, htmlAbs, entry, idsByHtmlFile, errors);
+	}
+
+	if (totalAsides < 18) {
+		errors.push(
+			`Expected at least 18 Starlight <aside> alerts across docs, found ${totalAsides}`,
+		);
+	}
+
+	checkMermaid(pageHtml, distDir, errors);
+
+	if (errors.length > 0) {
+		console.error(errors.join("\n"));
+		process.exitCode = 1;
+		return;
+	}
+
+	console.log(
+		`Verified ${docItems.length} doc pages, ${totalAsides} asides, llms.txt, raw .md mirrors, internal anchors, and Mermaid output.`,
+	);
+}
+
+main();
