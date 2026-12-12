@@ -1,18 +1,11 @@
+---
+title: Error Handling
+description: ZyncBaseError structure, error propagation, optimistic rollback, public error catalog, disconnect codes, and retry policy.
+---
+
 # Error Handling
 
 This document defines the errors returned to SDK consumers and the retry rules they can expect.
-
----
-
-## Table of Contents
-
-1. [The ZyncBaseError Object](#the-zyncbaseerror-object)
-2. [Error Propagation](#error-propagation)
-3. [Write Failure Reporting](#write-failure-reporting)
-4. [Categories](#categories)
-5. [Public Catalog](#public-catalog)
-6. [Disconnect Codes](#disconnect-codes)
-7. [Retry Policy](#retry-policy)
 
 ---
 
@@ -91,13 +84,15 @@ Writer failures arrive as `WriteError`s. They carry the write's request id, and 
 
 A write the SDK showed optimistically reverts when it fails, whatever the failure: an accept-phase `error`, a `WriteError`, a timeout, or a disconnect. The SDK removes only that write's overlay, then recomputes the displayed value from committed state plus any remaining pending writes; earlier or later pending writes to the same document stay visible. The value returns to committed state only when no pending write remains. Subscriptions and listens deliver the recomputed value again before the promise rejects. `WriteError` is used for user feedback and diagnostics.
 
-### 4. Framework hooks
+### 4. React hooks
 
-Framework integrations (React/Vue) populate an `error` field in the hook return value:
+`@zyncbase/client/react` hooks populate an `error` field in their return value for `useQuery` and `useListen`, while `<ZyncBaseProvider client={client} onError={...}>` subscribes to client-level errors (see [React API](./react.md)):
 
-```typescript
-const { data, error } = useStore('tasks.123')
-if (error) { /* render error state */ }
+```tsx
+const { data, isLoading, error } = useQuery("tasks", {
+  where: { status: { eq: "active" } },
+});
+if (error) { /* render subscription error state */ }
 ```
 
 ---
@@ -181,7 +176,7 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `TOKEN_EXPIRED` | Only with `auth.tokenProvider` | The refresh window closed without a replacement. With a provider, the SDK reconnects and asks it for a fresh token; otherwise reconnect with a fresh ticket via `connect()`. |
 | `SESSION_CLAIMS_CHANGED` | Yes | Reconnect with the refreshed token; every registration is re-authorized on the new connection. |
 | `SERVER_SHUTDOWN` | Yes | Reconnect on the standard backoff. |
-| `BACKPRESSURE_LIMIT` | Yes | Reconnect on normal backoff. See [Connection Management](./connection-management.md#reconnection-strategy) if it recurs. |
+| `BACKPRESSURE_LIMIT` | Yes | Reconnect on normal backoff. See [Connection Management](./connection.md#reconnection-strategy) if it recurs. |
 | `MAX_CONNECTIONS` | Yes | Reconnect on the standard backoff. |
 
 Any other `ServerDisconnect` code is treated as `INTERNAL_ERROR`: not retryable, and a bug or operational problem on the server.
@@ -209,7 +204,7 @@ Action call results are never auto-retried by the SDK, regardless of category: a
 
 `server` retries are capped by the SDK's `maxServerRetries` option (default: 3).
 
-## Related API docs
+## Related Reference Docs
 
-- [Connection Management](./connection-management.md) — Connection retry and reconnect behavior.
-- [Store API](./store-api.md) — Write outcomes and operation errors.
+- [Connection Management](./connection.md) — Connection retry and reconnect behavior.
+- [Store API](./store.md) — Write outcomes and operation errors.

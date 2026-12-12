@@ -16,6 +16,7 @@ live core where they meet. Use the files in this folder as they are.
 | `icon.svg` | Avatars and app icons: the crystal on a rounded Ink tile. |
 | `icon-128.png` | The icon as a PNG, where a raster image is needed. Show it at 64 px. |
 | `social-preview.svg`, `social-preview.png` | 1280 × 640 link preview. Upload the PNG under the repository's Settings → Social preview. |
+| `stack-collapse-on-dark.svg`, `stack-collapse-on-light.svg`, `architecture-on-dark.svg`, `architecture-on-light.svg` | README stack-collapse and architecture diagrams in light and dark variants. |
 
 Favicon markup for a website:
 

@@ -1,6 +1,6 @@
 # Error Taxonomy
 
-This document maps internal errors to the public codes defined in [API Error Handling](../api-design/error-handling.md). It also records the source path and propagation behavior.
+This document maps internal errors to the public codes defined in [API Error Handling](../../docs/reference/errors.md). It also records the source path and propagation behavior.
 
 ## Source Files
 
@@ -11,7 +11,7 @@ This document maps internal errors to the public codes defined in [API Error Han
 
 ## Internal Error Mapping Rules
 
-- `src/wire/errors.zig` maps internal Zig errors to the public codes listed in [API Error Handling](../api-design/error-handling.md).
+- `src/wire/errors.zig` maps internal Zig errors to the public codes listed in [API Error Handling](../../docs/reference/errors.md).
 - Parser limit failures map to `MESSAGE_TOO_LARGE` or `INVALID_MESSAGE_FORMAT`.
 - SQLite, cache, checkpoint, and allocator failures map to `ENGINE_UNHEALTHY` or `INTERNAL_ERROR`.
 - Authorization failures map to `NAMESPACE_UNAUTHORIZED` only for namespace admission. Store, presence, and action operation denials map to `PERMISSION_DENIED`.
@@ -23,11 +23,11 @@ This document maps internal errors to the public codes defined in [API Error Han
 - Asynchronous scope resolution failures: background resolution checks `scope_seq`; superseded work reports `REQUEST_SUPERSEDED` or is dropped if no longer relevant.
 - Writer failures: the writer emits `WriteError` with the write's request id when a store write fails after the immediate request phase.
 - Local SDK failures: the SDK creates `ZyncBaseError` directly for path validation, write timeout, and connection failures.
-- Token expiry first emits an uncorrelated `TOKEN_EXPIRED` error (`id` omitted); [Connection Management](../api-design/connection-management.md) defines the terminal disconnect behavior.
+- Token expiry first emits an uncorrelated `TOKEN_EXPIRED` error (`id` omitted); [Connection Management](../../docs/reference/connection.md) defines the terminal disconnect behavior.
 
 ## Related Specifications
 
-- [API Error Handling](../api-design/error-handling.md) — Public error codes and retry behavior.
+- [API Error Handling](../../docs/reference/errors.md) — Public error codes and retry behavior.
 
 - [Wire Protocol](./wire-protocol.md) - Error response and `WriteError` push shape.
 - [Message Handler](./message-handler.md) - Request propagation path.

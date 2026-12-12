@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 320" width="920" height="320" role="img">
+  <title>ZyncBase collapses database, WebSocket relay, presence service, and CRDT server into one binary and one SQLite file</title>
+  <rect x="1" y="1" width="918" height="318" rx="14" fill="#F6F8FB" stroke="#D0DCEB" stroke-width="1.5"/>
+
+  <text x="28" y="34" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" letter-spacing="1.4">TYPICAL REALTIME STACK</text>
+
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <rect x="28" y="48" width="344" height="50" rx="8" fill="#FFFFFF" stroke="#C6D4E6" stroke-width="1"/>
+    <text x="44" y="78" fill="#1B2436" font-size="13.5" font-weight="600">Database</text>
+    <text x="356" y="77" text-anchor="end" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">Postgres / managed store</text>
+
+    <rect x="28" y="106" width="344" height="50" rx="8" fill="#FFFFFF" stroke="#C6D4E6" stroke-width="1"/>
+    <text x="44" y="136" fill="#1B2436" font-size="13.5" font-weight="600">WebSocket Relay</text>
+    <text x="356" y="135" text-anchor="end" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">Redis Pub/Sub + WS cluster</text>
+
+    <rect x="28" y="164" width="344" height="50" rx="8" fill="#FFFFFF" stroke="#C6D4E6" stroke-width="1"/>
+    <text x="44" y="194" fill="#1B2436" font-size="13.5" font-weight="600">Presence Service</text>
+    <text x="356" y="193" text-anchor="end" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">Liveblocks / custom rooms</text>
+
+    <rect x="28" y="222" width="344" height="50" rx="8" fill="#FFFFFF" stroke="#C6D4E6" stroke-width="1"/>
+    <text x="44" y="252" fill="#1B2436" font-size="13.5" font-weight="600">CRDT Server</text>
+    <text x="356" y="251" text-anchor="end" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">Hosted Yjs / sync backend</text>
+  </g>
+
+  <text x="200" y="296" text-anchor="middle" fill="#64748B" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">4 services · 4 hops · per-message billing</text>
+
+  <g>
+    <text x="434" y="150" text-anchor="middle" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">collapse</text>
+    <line x1="390" y1="168" x2="474" y2="168" stroke="#52668A" stroke-width="2" stroke-linecap="round"/>
+    <path d="M469,162 L479,168 L469,174" fill="none" stroke="#52668A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="434" cy="168" r="4" fill="#FF5C39"/>
+  </g>
+
+  <text x="496" y="34" fill="#1B2436" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" letter-spacing="1.4">ZYNCBASE</text>
+
+  <rect x="496" y="48" width="396" height="224" rx="10" fill="#FFFFFF" stroke="#52668A" stroke-width="1.5"/>
+
+  <g transform="translate(514, 62) scale(0.28)">
+    <path fill="#9DB0CC" d="M41.38,43.17 L11.76,26.08 L50,4 L88.24,26.08 L58.62,43.17 A11,11 0 0 0 41.38,43.17 Z"/>
+    <path fill="#52668A" d="M48.4,60.88 L48.4,95.08 L10.16,73 L10.16,28.85 L39.78,45.94 A11,11 0 0 0 48.4,60.88 Z"/>
+    <path fill="#1B2436" d="M60.22,45.94 L89.84,28.85 L89.84,73 L51.6,95.08 L51.6,60.88 A11,11 0 0 0 60.22,45.94 Z"/>
+    <circle cx="50" cy="50" r="7" fill="#FF5C39"/>
+  </g>
+
+  <text x="552" y="81" fill="#1B2436" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="700">ZyncBase Server</text>
+  <rect x="742" y="64" width="132" height="24" rx="6" fill="#F0F4FA" stroke="#D0DCEB" stroke-width="1"/>
+  <text x="808" y="80" text-anchor="middle" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">~7 MB Zig binary</text>
+
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <rect x="514" y="100" width="174" height="52" rx="7" fill="#F0F4FA" stroke="#D0DCEB" stroke-width="1"/>
+    <text x="528" y="122" fill="#1B2436" font-size="13" font-weight="600">Store</text>
+    <text x="528" y="140" fill="#52668A" font-size="11.5">Filtered live queries</text>
+
+    <rect x="700" y="100" width="174" height="52" rx="7" fill="#F0F4FA" stroke="#D0DCEB" stroke-width="1"/>
+    <text x="714" y="122" fill="#1B2436" font-size="13" font-weight="600">Presence</text>
+    <text x="714" y="140" fill="#52668A" font-size="11.5">60fps ephemeral state</text>
+
+    <rect x="514" y="160" width="174" height="52" rx="7" fill="#F0F4FA" stroke="#D0DCEB" stroke-width="1"/>
+    <text x="528" y="182" fill="#1B2436" font-size="13" font-weight="600">Actions</text>
+    <text x="528" y="200" fill="#52668A" font-size="11.5">Typed worker RPC</text>
+
+    <rect x="700" y="160" width="174" height="52" rx="7" fill="#F0F4FA" stroke="#D0DCEB" stroke-width="1"/>
+    <text x="714" y="182" fill="#1B2436" font-size="13" font-weight="600">Yjs</text>
+    <text x="714" y="200" fill="#52668A" font-size="11.5">Persisted CRDT + cursors</text>
+
+    <rect x="514" y="220" width="360" height="36" rx="7" fill="#F0F4FA" stroke="#52668A" stroke-width="1"/>
+    <text x="528" y="243" fill="#1B2436" font-size="12.5" font-weight="600">One SQLite WAL file</text>
+    <text x="860" y="242" text-anchor="end" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">zyncbase.db · Litestream</text>
+  </g>
+
+  <text x="694" y="296" text-anchor="middle" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">1 WebSocket · 50k clients on ~3 cores · $0 per-op fees</text>
+</svg>

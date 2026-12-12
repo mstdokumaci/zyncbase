@@ -1,6 +1,8 @@
-# ZyncBase Project Specifications
+# ZyncBase Maintainer Specifications
 
-This directory contains the formal specifications and architectural decisions for ZyncBase.
+This directory contains the internal architectural decisions and implementation specifications for ZyncBase maintainers and contributors.
+
+For user-facing developer documentation, guides, operations, and public API contracts, see [`../docs/index.md`](../docs/index.md).
 
 ## Documentation Index
 
@@ -9,12 +11,6 @@ Core principles and long-term architectural decisions.
 - [Core Principles](./architecture/core-principles.md) — The fundamental pillars of ZyncBase.
 - [Architecture Decisions (ADRs)](./architecture/adrs.md) — Record of major technical choices.
 - [Architecture Components](./architecture/README.md#architectural-component-specs) — Threading model overview.
-
-### [API Design](./api-design/README.md)
-External contracts for clients and SDKs.
-- [Store API](./api-design/store-api.md) — Path-based synchronization and batching.
-- [Query Language](./api-design/query-language.md) — Reference for filtering and sorting.
-- [Presence API](./api-design/presence-api.md) — Ephemeral state and user awareness.
 
 ### [Implementation](./implementation/README.md)
 Technical specs for the server core and internal systems.

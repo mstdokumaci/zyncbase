@@ -2,15 +2,51 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 const root = process.cwd();
-const specs = path.join(root, "specs");
-const markdown = [];
+const specsDir = path.join(root, "specs");
+const docsDir = path.join(root, "docs");
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const HARDCODED_DOCS_URL_RE =
+	/^https?:\/\/(?:docs\.zyncbase\.dev(?:\/|$)|github\.com\/mstdokumaci\/zyncbase\/(?:blob|tree)\/[^/]+\/(?:docs|specs)(?:\/|$))/i;
 
-function walk(dir) {
+function walkMarkdown(dir, out = []) {
+	if (!existsSync(dir)) return out;
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		const file = path.join(dir, entry.name);
-		if (entry.isDirectory()) walk(file);
-		else if (entry.isFile() && file.endsWith(".md")) markdown.push(file);
+		if (entry.isDirectory()) walkMarkdown(file, out);
+		else if (entry.isFile() && file.endsWith(".md")) out.push(file);
 	}
+	return out;
+}
+
+function stripFrontmatter(source) {
+	return source.replace(FRONTMATTER_RE, "");
+}
+
+function parseFrontmatter(source) {
+	const match = source.match(FRONTMATTER_RE);
+	if (!match) return null;
+	let parsed;
+	try {
+		parsed = Bun.YAML.parse(match[1]);
+	} catch {
+		return null;
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return null;
+	}
+	return parsed;
+}
+
+function headingSlug(heading) {
+	return heading
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+		.replace(/<[^>]*>/g, "")
+		.replace(/`([^`]+)`/g, "$1")
+		.replace(/[!*_~]/g, "")
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}\s-]/gu, "")
+		.trim()
+		.replace(/\s/g, "-");
 }
 
 function anchorsFor(source) {
@@ -18,7 +54,7 @@ function anchorsFor(source) {
 	const counts = new Map();
 	let fenceMarker = null;
 	let fenceLength = 0;
-	for (const line of source.split(/\r?\n/)) {
+	for (const line of stripFrontmatter(source).split(/\r?\n/)) {
 		const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
 		if (fence) {
 			if (fenceMarker === null) {
@@ -39,15 +75,7 @@ function anchorsFor(source) {
 
 		const heading = line.match(/^#{1,6}\s+(.+?)\s*#*\s*$/)?.[1];
 		if (!heading) continue;
-		const title = heading
-			.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-			.replace(/<[^>]*>/g, "")
-			.replace(/`([^`]+)`/g, "$1")
-			.replace(/[!*_~]/g, "")
-			.toLowerCase()
-			.replace(/[^\p{L}\p{N}\s-]/gu, "")
-			.trim()
-			.replace(/\s/g, "-");
+		const title = headingSlug(heading);
 		let count = counts.get(title) ?? 0;
 		let anchor = count === 0 ? title : `${title}-${count}`;
 		while (anchors.has(anchor)) {
@@ -60,65 +88,178 @@ function anchorsFor(source) {
 	return anchors;
 }
 
-function selfCheck() {
-	const sample =
-		"# Intro\n\n## Hooks\n\n## Hooks\n\n## hooks-1\n\n```md\n## Hidden\n```\n\n~~~\n## Also Hidden\n~~~\n\n```js`bad\n## After invalid opener";
-	const anchors = anchorsFor(sample);
-	for (const anchor of ["intro", "hooks", "hooks-1", "hooks-1-1", "after-invalid-opener"]) {
-		if (!anchors.has(anchor)) throw new Error(`Markdown anchor self-check failed: ${anchor}`);
+function stripFencedCode(source) {
+	const kept = [];
+	let fenceMarker = null;
+	let fenceLength = 0;
+	for (const line of stripFrontmatter(source).split(/\r?\n/)) {
+		const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+		if (fence) {
+			if (fenceMarker === null) {
+				if (fence[1][0] !== "`" || !fence[2].includes("`")) {
+					fenceMarker = fence[1][0];
+					fenceLength = fence[1].length;
+					continue;
+				}
+			} else if (
+				fence[1][0] === fenceMarker &&
+				fence[1].length >= fenceLength &&
+				/^\s*$/.test(fence[2])
+			) {
+				fenceMarker = null;
+				fenceLength = 0;
+				continue;
+			}
+		}
+		if (fenceMarker === null) kept.push(line);
 	}
-	for (const anchor of ["hidden", "also-hidden"]) {
-		if (anchors.has(anchor)) throw new Error(`Code fence heading was counted: ${anchor}`);
-	}
+	return kept.join("\n");
 }
 
-selfCheck();
-walk(specs);
-const anchorCache = new Map();
-const errors = [];
+function isInside(parentDir, targetPath) {
+	return (
+		targetPath === parentDir || targetPath.startsWith(parentDir + path.sep)
+	);
+}
 
-for (const file of markdown) {
-	const relative = path.relative(root, file);
-	const source = readFileSync(file, "utf8");
-	const inApi = relative.startsWith("specs/api-design/");
-	const inPrinciples = relative === "specs/architecture/core-principles.md";
-	const inAdrs = relative === "specs/architecture/adrs.md";
-
-	if (inPrinciples && (/\]\(/.test(source) || /\bADR-\d{3}\b/.test(source))) {
+function validateAdrRules(relative, source, errors) {
+	if (
+		relative === "specs/architecture/core-principles.md" &&
+		(/\]\(/.test(source) || /\bADR-\d{3}\b/.test(source))
+	) {
 		errors.push(`${relative}: core principles must not link out or mention ADRs`);
 	}
-	if (inAdrs && /\]\([^)]*implementation\//i.test(source)) {
+	if (
+		relative === "specs/architecture/adrs.md" &&
+		/\]\([^)]*implementation\//i.test(source)
+	) {
 		errors.push(`${relative}: ADRs must not link to implementation specs`);
 	}
-	if (inAdrs) {
-		const sections = source.split(/(?=^## ADR-\d{3}:)/m);
-		for (const section of sections) {
-			const id = section.match(/^## ADR-(\d{3}):/m)?.[1];
-			if (!id) continue;
-			for (const [, referenced] of section.matchAll(/\bADR-(\d{3})\b/g)) {
-				if (Number(referenced) > Number(id)) {
-					errors.push(`${relative}: ADR-${id} refers forward to ADR-${referenced}`);
-				}
+	if (relative !== "specs/architecture/adrs.md") return;
+	for (const section of source.split(/(?=^## ADR-\d{3}:)/m)) {
+		const id = section.match(/^## ADR-(\d{3}):/m)?.[1];
+		if (!id) continue;
+		for (const [, referenced] of section.matchAll(/\bADR-(\d{3})\b/g)) {
+			if (Number(referenced) > Number(id)) {
+				errors.push(
+					`${relative}: ADR-${id} refers forward to ADR-${referenced}`,
+				);
 			}
 		}
 	}
+}
 
+function validateNav(docFiles, errors) {
+	const navPath = path.join(docsDir, "nav.json");
+	if (!existsSync(navPath)) {
+		errors.push("docs/nav.json: missing navigation manifest");
+		return;
+	}
+	let parsed;
+	try {
+		parsed = JSON.parse(readFileSync(navPath, "utf8"));
+	} catch (error) {
+		errors.push(`docs/nav.json: invalid JSON (${error.message})`);
+		return;
+	}
+	if (!parsed || !Array.isArray(parsed.sections)) {
+		errors.push("docs/nav.json: expected root { sections: [...] }");
+		return;
+	}
+	const seen = new Set();
+	for (const section of parsed.sections) {
+		if (!section || typeof section.title !== "string" || !Array.isArray(section.items)) {
+			errors.push("docs/nav.json: every section requires title and items array");
+			continue;
+		}
+		for (const item of section.items) {
+			if (typeof item !== "string" || !item.endsWith(".md")) {
+				errors.push(`docs/nav.json: invalid item ${String(item)}`);
+				continue;
+			}
+			const resolved = path.resolve(docsDir, item);
+			if (!isInside(docsDir, resolved) || !existsSync(resolved)) {
+				errors.push(`docs/nav.json: missing target ${item}`);
+				continue;
+			}
+			if (seen.has(resolved)) {
+				errors.push(`docs/nav.json: duplicate entry ${item}`);
+				continue;
+			}
+			seen.add(resolved);
+		}
+	}
+	for (const file of docFiles) {
+		if (!seen.has(file)) {
+			errors.push(`docs/nav.json: orphaned doc ${path.relative(docsDir, file)}`);
+		}
+	}
+}
+
+function validateBoundary(relative, target, targetPath, errors) {
+	const inDocs = relative.startsWith("docs/");
+	if (inDocs) {
+		if (!isInside(docsDir, targetPath)) {
+			errors.push(`${relative}: docs may link only within docs/ (${target})`);
+		}
+		return;
+	}
+	const inImpl = relative.startsWith("specs/implementation/");
+	if (inImpl && isInside(docsDir, targetPath)) {
+		const docsRel = path.relative(docsDir, targetPath);
+		const allowed =
+			docsRel === "index.md" ||
+			docsRel.startsWith("reference/") ||
+			docsRel.startsWith("operations/");
+		if (!allowed) {
+			errors.push(
+				`${relative}: implementation specs may link only to docs/index.md, docs/reference/*, or docs/operations/* (${target})`,
+			);
+		}
+	}
+}
+
+function checkFile(file, anchorCache, errors) {
+	const relative = path.relative(root, file);
+	const source = readFileSync(file, "utf8");
+	const inDocs = relative.startsWith("docs/");
+
+	if (inDocs) {
+		const fm = parseFrontmatter(source);
+		const validTitle =
+			typeof fm?.title === "string" && fm.title.trim().length > 0;
+		const validDesc =
+			typeof fm?.description === "string" && fm.description.trim().length > 0;
+		if (!validTitle || !validDesc) {
+			errors.push(
+				`${relative}: docs pages require YAML frontmatter with non-empty string title and description`,
+			);
+		}
+	} else {
+		validateAdrRules(relative, source, errors);
+	}
+
+	const linkSource = stripFencedCode(source);
 	const links = /!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)/g;
-	for (const match of source.matchAll(links)) {
+	for (const match of linkSource.matchAll(links)) {
 		const target = match[1] ?? match[2];
 		if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) {
-			if (inApi) errors.push(`${relative}: API docs must use internal links (${target})`);
+			if (inDocs && HARDCODED_DOCS_URL_RE.test(target)) {
+				errors.push(
+					`${relative}: docs must use relative .md links instead of ${target}`,
+				);
+			}
 			continue;
 		}
 		const [rawPath, rawFragment] = target.split("#", 2);
-		const targetPath = rawPath ? path.resolve(path.dirname(file), decodeURIComponent(rawPath)) : file;
+		const targetPath = rawPath
+			? path.resolve(path.dirname(file), decodeURIComponent(rawPath))
+			: file;
 		if (!existsSync(targetPath)) {
 			errors.push(`${relative}: missing link target ${target}`);
 			continue;
 		}
-		if (inApi && !targetPath.startsWith(path.join(specs, "api-design") + path.sep) && targetPath !== path.join(specs, "api-design")) {
-			errors.push(`${relative}: API docs may link only within api-design (${target})`);
-		}
+		validateBoundary(relative, target, targetPath, errors);
 		if (rawFragment && targetPath.endsWith(".md")) {
 			let anchors = anchorCache.get(targetPath);
 			if (!anchors) {
@@ -126,14 +267,80 @@ for (const file of markdown) {
 				anchorCache.set(targetPath, anchors);
 			}
 			const fragment = decodeURIComponent(rawFragment);
-			if (!anchors.has(fragment)) errors.push(`${relative}: missing anchor ${target}`);
+			if (!anchors.has(fragment)) {
+				errors.push(`${relative}: missing anchor ${target}`);
+			}
 		}
 	}
+}
+
+function selfCheck() {
+	const sample =
+		'---\ntitle: "Sample #1"\ndescription: Test frontmatter stripping.\n---\n\n# Intro\n\n## Hooks\n\n## Hooks\n\n## hooks-1\n\n```md\n## Hidden\n[hidden](./hidden.md)\n```\n\n~~~\n## Also Hidden\n~~~\n\n```js`bad [ok](./a.md)\n## After invalid opener';
+	const fm = parseFrontmatter(sample);
+	if (
+		fm?.title !== "Sample #1" ||
+		fm?.description !== "Test frontmatter stripping."
+	) {
+		throw new Error("Frontmatter self-check failed");
+	}
+	for (const bad of [
+		"---\ntitle: 123\ndescription: ok\n---\n",
+		'---\ntitle: ""\ndescription: ok\n---\n',
+		"---\ntitle: # comment\ndescription: ok\n---\n",
+	]) {
+		const parsed = parseFrontmatter(bad);
+		if (typeof parsed?.title === "string" && parsed.title.trim().length > 0) {
+			throw new Error(`Invalid frontmatter accepted: ${bad}`);
+		}
+	}
+	const stripped = stripFencedCode(sample);
+	if (stripped.includes("[hidden](./hidden.md)") || !stripped.includes("[ok](./a.md)")) {
+		throw new Error("Fence stripping self-check failed");
+	}
+	const anchors = anchorsFor(sample);
+	for (const anchor of [
+		"intro",
+		"hooks",
+		"hooks-1",
+		"hooks-1-1",
+		"after-invalid-opener",
+	]) {
+		if (!anchors.has(anchor)) {
+			throw new Error(`Markdown anchor self-check failed: ${anchor}`);
+		}
+	}
+	for (const anchor of ["hidden", "also-hidden", "title-sample"]) {
+		if (anchors.has(anchor)) {
+			throw new Error(`Non-heading was counted as anchor: ${anchor}`);
+		}
+	}
+}
+
+selfCheck();
+
+const errors = [];
+if (existsSync(path.join(specsDir, "api-design"))) {
+	errors.push("specs/api-design must be retired; developer docs live in docs/");
+}
+if (existsSync(path.join(root, "OPERATIONS.md"))) {
+	errors.push("OPERATIONS.md must be retired; operations docs live in docs/operations/");
+}
+
+const specFiles = walkMarkdown(specsDir);
+const docFiles = walkMarkdown(docsDir);
+const anchorCache = new Map();
+
+validateNav(docFiles, errors);
+for (const file of [...specFiles, ...docFiles]) {
+	checkFile(file, anchorCache, errors);
 }
 
 if (errors.length) {
 	console.error(errors.join("\n"));
 	process.exitCode = 1;
 } else {
-	console.log(`Checked ${markdown.length} spec files and their internal links.`);
+	console.log(
+		`Checked ${specFiles.length} spec files, ${docFiles.length} doc files, docs/nav.json, and all internal links.`,
+	);
 }

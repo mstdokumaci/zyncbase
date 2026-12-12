@@ -1,3 +1,8 @@
+---
+title: Presence API
+description: Ephemeral user and shared namespace presence methods, throttling, authorization, and multi-connection behavior.
+---
+
 # Presence API Reference
 
 The Presence API tracks short-lived state in real time. Presence data follows the `presence` declarations in [`schema.json`](./schema.md) and is not part of durable store data.
@@ -7,24 +12,6 @@ Two tiers of presence state exist:
 - **Shared state** (`presence.shared` fields): one record per namespace, writable by any authorized user, persists until all users leave (with a 5-second grace period for reconnects).
 
 Presence methods run in a presence scope. The SDK requests presence access when the first presence call or presence-scoped action runs. `client.setPresenceNamespace(namespace)` requests access immediately. A store-only app does not need a `presenceRead` grant. If access is denied, the call rejects with `NAMESPACE_UNAUTHORIZED` and the connection stays open. Calling presence methods before connecting rejects with `CONNECTION_FAILED`.
-
-## Table of Contents
-1. [Schema Definition](#schema-definition)
-2. [User Presence Methods](#user-presence-methods)
-   - [`presence.set(data)`](#presencesetdata)
-   - [`presence.subscribe(callback)`](#presencesubscribecallback)
-   - [`presence.get(userId)`](#presencegetuserid)
-   - [`presence.getAll(options?)`](#presencegetalloptions)
-   - [`presence.remove()`](#presenceremove)
-3. [Multiple Connections per User](#multiple-connections-per-user)
-4. [Shared State Methods](#shared-state-methods)
-   - [`presence.setShared(data)`](#presencesetshareddata)
-   - [`presence.subscribeShared(callback)`](#presencesubscribesharedcallback)
-   - [`presence.getShared()`](#presencegetshared)
-5. [Namespaces](#presence-namespaces)
-6. [Authorization](#authorization)
-7. [Use Cases & Examples](#use-cases--examples)
-8. [Best Practices](#best-practices)
 
 ---
 
@@ -301,8 +288,10 @@ client.presence.subscribeShared(({ playing, timestamp }) => {
 
 ---
 
-## Related Specifications
-- [Store API Reference](./store-api.md) — For persistent state management
+## Related Reference Docs
+- [Store API Reference](./store.md) — For persistent state management
 - [Schema](./schema.md) — Presence and store declarations in `schema.json`
 - [Authorization](./authorization.md) — Presence auth rules in `authorization.json`
-- [Error Handling](./error-handling.md) — Error types and handling strategies
+- [Connection Management](./connection.md) — Presence namespace switching and reconnects
+- [React API](./react.md) — `usePresence` hook for React 19
+- [Error Handling](./errors.md) — Error types and handling strategies
