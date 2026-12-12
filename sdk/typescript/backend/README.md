@@ -3,6 +3,8 @@
 Server-side helpers for ZyncBase application backends. This package is
 Node/Bun-only; browser code imports `@zyncbase/client` instead.
 
+Full documentation: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Backend & Dev API](https://docs.zyncbase.dev/reference/backend/) · [Auth & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [Action Workers](https://docs.zyncbase.dev/guides/action-workers/) · [Yjs Collaboration](https://docs.zyncbase.dev/guides/yjs-collaboration/)).
+
 ```bash
 bun add --exact @zyncbase/backend @zyncbase/client
 ```

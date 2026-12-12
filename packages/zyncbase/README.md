@@ -2,6 +2,8 @@
 
 Launcher for the [ZyncBase](https://github.com/mstdokumaci/zyncbase) server.
 
+Full documentation: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([CLI Reference](https://docs.zyncbase.dev/reference/cli/) · [Local Development](https://docs.zyncbase.dev/getting-started/local-development/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/)).
+
 Downloads the native binary matching this package's version on first run, verifies
 its checksum, caches it, and executes it with the arguments you pass. There is no
 `postinstall` script and no build step.
@@ -158,7 +160,7 @@ origins, and with them the config's `allowedOrigins`:
 zyncbase dev --config zyncbase-config.json --host 0.0.0.0 --run "bun run server.ts"
 ```
 
-See the [launcher spec](https://github.com/mstdokumaci/zyncbase/blob/main/specs/implementation/launcher.md)
+See the [CLI Reference](https://docs.zyncbase.dev/reference/cli/) and [Local Development Guide](https://docs.zyncbase.dev/getting-started/local-development/)
 for the full contract.
 
 ## Environment

@@ -4,6 +4,14 @@ import path from "node:path";
 const root = process.cwd();
 const specsDir = path.join(root, "specs");
 const docsDir = path.join(root, "docs");
+const DOCS_ORIGIN = "https://docs.zyncbase.dev";
+const PUBLIC_READMES = [
+	"README.md",
+	"packages/zyncbase/README.md",
+	"sdk/typescript/client/README.md",
+	"sdk/typescript/backend/README.md",
+	"sdk/typescript/testing/README.md",
+];
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const HARDCODED_DOCS_URL_RE =
 	/^https?:\/\/(?:docs\.zyncbase\.dev(?:\/|$)|github\.com\/mstdokumaci\/zyncbase\/(?:blob|tree)\/[^/]+\/(?:docs|specs)(?:\/|$))/i;
@@ -167,6 +175,7 @@ function validateNav(docFiles, errors) {
 		return;
 	}
 	const seen = new Set();
+	const navItems = new Set();
 	for (const section of parsed.sections) {
 		if (!section || typeof section.title !== "string" || !Array.isArray(section.items)) {
 			errors.push("docs/nav.json: every section requires title and items array");
@@ -187,11 +196,104 @@ function validateNav(docFiles, errors) {
 				continue;
 			}
 			seen.add(resolved);
+			navItems.add(item);
 		}
 	}
 	for (const file of docFiles) {
 		if (!seen.has(file)) {
 			errors.push(`docs/nav.json: orphaned doc ${path.relative(docsDir, file)}`);
+		}
+	}
+	return navItems;
+}
+
+function getAnchors(targetPath, anchorCache) {
+	let anchors = anchorCache.get(targetPath);
+	if (!anchors) {
+		anchors = anchorsFor(readFileSync(targetPath, "utf8"));
+		anchorCache.set(targetPath, anchors);
+	}
+	return anchors;
+}
+
+function validatePublicDocsTarget(relative, rawUrl, navItems, anchorCache, errors) {
+	let parsed;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		return;
+	}
+	if (parsed.origin !== DOCS_ORIGIN) return;
+
+	if (parsed.pathname === "/llms.txt") return;
+
+	if (parsed.pathname.endsWith(".md")) {
+		const docRel = parsed.pathname.slice(1);
+		if (!navItems.has(docRel)) {
+			errors.push(`${relative}: unknown docs.zyncbase.dev mirror ${rawUrl}`);
+		}
+		return;
+	}
+
+	if (!parsed.pathname.endsWith("/")) {
+		errors.push(`${relative}: docs.zyncbase.dev URL must end with "/" (${rawUrl})`);
+		return;
+	}
+
+	const docRel =
+		parsed.pathname === "/" ? "index.md" : `${parsed.pathname.slice(1, -1)}.md`;
+	if (!navItems.has(docRel)) {
+		errors.push(`${relative}: unknown docs.zyncbase.dev page ${rawUrl}`);
+		return;
+	}
+
+	if (parsed.hash) {
+		let fragment;
+		try {
+			fragment = decodeURIComponent(parsed.hash.slice(1));
+		} catch {
+			errors.push(`${relative}: malformed fragment in ${rawUrl}`);
+			return;
+		}
+		const targetPath = path.join(docsDir, docRel);
+		if (!getAnchors(targetPath, anchorCache).has(fragment)) {
+			errors.push(`${relative}: missing anchor in ${rawUrl}`);
+		}
+	}
+}
+
+function checkPublicDocsUrls(navItems, anchorCache, errors) {
+	const mdLinks = /!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)/g;
+	const htmlHrefs = /<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')/gi;
+
+	for (const relative of PUBLIC_READMES) {
+		const file = path.join(root, relative);
+		if (!existsSync(file)) {
+			errors.push(`Missing public README: ${relative}`);
+			continue;
+		}
+		const linkSource = stripFencedCode(readFileSync(file, "utf8"));
+		const targets = [];
+		for (const match of linkSource.matchAll(mdLinks)) {
+			targets.push(match[1] ?? match[2]);
+		}
+		for (const match of linkSource.matchAll(htmlHrefs)) {
+			targets.push(match[1] ?? match[2]);
+		}
+
+		for (const target of targets) {
+			if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) {
+				validatePublicDocsTarget(relative, target, navItems, anchorCache, errors);
+				continue;
+			}
+			const rawPath = target.split("#", 1)[0];
+			if (!rawPath) continue;
+			const targetPath = path.resolve(path.dirname(file), rawPath);
+			if (isInside(docsDir, targetPath)) {
+				errors.push(
+					`${relative}: public READMEs must link to ${DOCS_ORIGIN}/ instead of relative ${target}`,
+				);
+			}
 		}
 	}
 }
@@ -331,9 +433,12 @@ const specFiles = walkMarkdown(specsDir);
 const docFiles = walkMarkdown(docsDir);
 const anchorCache = new Map();
 
-validateNav(docFiles, errors);
+const navItems = validateNav(docFiles, errors);
 for (const file of [...specFiles, ...docFiles]) {
 	checkFile(file, anchorCache, errors);
+}
+if (navItems) {
+	checkPublicDocsUrls(navItems, anchorCache, errors);
 }
 
 if (errors.length) {
@@ -341,6 +446,6 @@ if (errors.length) {
 	process.exitCode = 1;
 } else {
 	console.log(
-		`Checked ${specFiles.length} spec files, ${docFiles.length} doc files, docs/nav.json, and all internal links.`,
+		`Checked ${specFiles.length} spec files, ${docFiles.length} doc files, ${PUBLIC_READMES.length} public READMEs, docs/nav.json, and all docs links.`,
 	);
 }
