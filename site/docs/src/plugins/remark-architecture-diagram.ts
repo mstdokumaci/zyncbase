@@ -4,8 +4,8 @@ import { visit } from "unist-util-visit";
 
 const ARCHITECTURE_DIAGRAM_HTML = [
 	'<figure class="zb-diagram">',
-	'  <img class="zb-diagram-dark" src="/architecture-on-dark.svg" alt="ZyncBase architecture: browser clients and backend workers connect over a single MessagePack WebSocket to the ~7 MB Zig server containing uWebSockets reactors, Store, Presence, Actions, and SQLite WAL" />',
-	'  <img class="zb-diagram-light" src="/architecture-on-light.svg" alt="ZyncBase architecture: browser clients and backend workers connect over a single MessagePack WebSocket to the ~7 MB Zig server containing uWebSockets reactors, Store, Presence, Actions, and SQLite WAL" />',
+	'  <div class="zb-diagram-dark"><img src="/architecture-on-dark.svg" alt="ZyncBase architecture: browser clients and backend workers connect over a single MessagePack WebSocket to the ~7 MB Zig server containing uWebSockets reactors, Store, Presence, Actions, and SQLite WAL" /></div>',
+	'  <div class="zb-diagram-light"><img src="/architecture-on-light.svg" alt="ZyncBase architecture: browser clients and backend workers connect over a single MessagePack WebSocket to the ~7 MB Zig server containing uWebSockets reactors, Store, Presence, Actions, and SQLite WAL" /></div>',
 	"</figure>",
 ].join("\n");
 

@@ -1,6 +1,8 @@
 /* ZyncBase brand theme (Ink, Night, Steel, Zinc, Frost; Spark stays inside the crystal mark). */
 
 :root {
+	--sl-content-width: 52rem;
+
 	--sl-color-accent-low: #19253b;
 	--sl-color-accent: #6c88b5;
 	--sl-color-accent-high: #c6d7f0;
