@@ -50,7 +50,7 @@ pre-release and publish to npm's `next` dist-tag instead of `latest`.
   run's build artifacts. The checked-in copy is only valid for an older
   version — never `npm publish` the launcher manually for a new tag.
 - Every release is published under `next` first. Stable releases are then
-  promoted to `latest`, all three packages back to back, only after all three
+  promoted to `latest`, all four packages back to back, only after all four
   publishes succeed. If a promotion fails, _Re-run failed jobs_: published
   versions are skipped and the tag moves are safe to repeat.
 

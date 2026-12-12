@@ -2,16 +2,16 @@
 
 **Current state (2026-11-30):** Bun 1.4.3, Linux x86_64, AMD Ryzen 5 3600; last A/B baseline `5da7414` (18 core commits after `bb5149a`: four reactors, SQLite statement cache, batched session resolution). Numbers in this file are session snapshots; re-baseline at the start of every session and do not compare across machines.
 
-**Latest measured state:** local 0.13–0.14 ms/tick (simulation 0.08, serialization 0.055); 512/1,024 live farm rx 40.6/109.3 MB/s, ack p95 21.4/136.2 ms, own-row p95 68.7/133.9 ms, ZyncBase 0.52/0.93 cores, Bun 0.10/0.14 cores. The Playwright observer renders both stages at 31 fps, draw p95 1.9/6.3 ms, zero long tasks. The 1,024 stage is peer-farm-bound (10.1/12 threads) and the server still holds 20.4 Hz, so its latency is not a clean server measurement. The farm receives 109 MB/s for ~0.74 MB/s of unique published rows (~147× replication), so the next lever is fan-out volume per subscriber, not the local simulation.
+**Latest measured state:** local 0.13–0.14 ms/tick (simulation 0.08, serialization 0.055); 512/1,024 live farm rx 40.6/109.3 MB/s, ack p95 21.4/136.2 ms, own-row p95 68.7/133.9 ms, ZyncBase 0.52/0.93 cores, Bun 0.10/0.14 cores. The Playwright observer renders both stages at 31 fps, draw p95 1.9/6.3 ms, zero long tasks. The 1,024 stage is peer-farm-bound (10.1/12 threads) and the server still holds 20.4 Hz, so its latency is not a clean server measurement. The farm receives 109 MB/s for ~0.74 MB/s of unique published rows (~147× replication), so the next target is fan-out volume per subscriber, not the local simulation.
 
 ## Iteration loop
 
-1. **Preflight.** Clean tree; record `git rev-parse HEAD`, `bun --version`, `uname -sm`, and the CPU model. Run `bun install`, `bun test examples/cordon-off`, `bun run typecheck:examples`, and `bun run lint`.
-2. **Baseline.** Three repeats per workload at interval 1 and 3; one 12,000-tick run. Same machine, no concurrent work, alternating baseline and candidate.
-3. **Attribute first.** Phase-split a `bun --cpu-prof` run and confirm sampled time covers the harness's phase totals. For live stages, sample the ZyncBase process natively and read `server.json`/`results.json`. Rank by absolute cost (ms/tick or cores), not by share of a small total.
-4. **One target.** Pick a change reachable from the profile; do not bundle unrelated wins.
-5. **A/B.** Baseline worktree at the recorded commit; three alternating pairs; run one pair in reverse order (candidate first) to rule out warm-up bias; medians and ranges; checksums must match. Keep only if the metric ranges separate and no user-visible behaviour regresses; otherwise revert and record why.
-6. **Record.** One changelog line with the commit, the kept change, and the evidence. Detailed tables stay in this file's git history.
+1. **Preflight:** clean tree; record `git rev-parse HEAD`, `bun --version`, `uname -sm`, and the CPU model. Run `bun install`, `bun test examples/cordon-off`, `bun run typecheck:examples`, and `bun run lint`.
+2. **Baseline:** three repeats per workload at interval 1 and 3; one 12,000-tick run. Same machine, no concurrent work, alternating baseline and candidate.
+3. **Attribute first:** phase-split a `bun --cpu-prof` run and confirm sampled time covers the harness's phase totals. For live stages, sample the ZyncBase process natively and read `server.json`/`results.json`. Rank by absolute cost (ms/tick or cores), not by share of a small total.
+4. **One target:** pick a change reachable from the profile; do not bundle unrelated wins.
+5. **A/B:** baseline worktree at the recorded commit; three alternating pairs; run one pair in reverse order (candidate first) to rule out warm-up bias; medians and ranges; checksums must match. Keep only if the metric ranges separate and no user-visible behaviour regresses; otherwise revert and record why.
+6. **Record:** one changelog line with the commit, the kept change, and the evidence. Detailed tables stay in this file's git history.
 
 ## Running a session
 

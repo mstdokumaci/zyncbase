@@ -190,7 +190,6 @@ Incompatible constraints are rejected. If both lower and upper bounds are set, t
 
 Collection and field identifiers start with an ASCII letter and contain only ASCII letters, digits, and underscores. Identifiers cannot contain `__`; names beginning with `_zync_` are reserved. Field names also cannot use the system names `id`, `namespace_id`, `owner_id`, `created_at`, or `updated_at`. The reserved `users.external_id` field is managed by ZyncBase.
 
-> [!IMPORTANT]
 ### Example: Collaborative Canvas
 
 ```json

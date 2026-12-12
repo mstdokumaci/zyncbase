@@ -82,7 +82,7 @@ The vectors in `sdk/typescript/client/src/filter_eval.vectors.ts` are the confor
 - Query grammar is owned by [Query Grammar](./query-grammar.md); do not duplicate operator catalogs here.
 - SQL lowering and in-memory filtering must agree for every supported operator.
 - Cursor tokens are bound to the collection and the canonical order; mismatched table, order, value count, type, or nullability is rejected deterministically.
-- Generated SQL must not depend on cursor values — only on schema, canonical descriptors, requiredness, and predicate/cursor/limit presence — so structural statement-cache reuse holds across pages.
+- Generated SQL must not depend on cursor values (only on schema, canonical descriptors, requiredness, and predicate/cursor/limit presence), so structural statement-cache reuse holds across pages.
 - Statement-cache structural hashes include the table index, ordered descriptors, and cursor presence, but exclude cursor values so only identical SQL templates can share a prepared statement.
 - Namespace filters and authorization predicates must be applied before returning records.
 - Subscription matching uses committed record changes only; speculative writes must not be broadcast.

@@ -218,7 +218,7 @@ client.on('synced', () => {
 })
 ```
 
-Subscription registrations issued before `synced` queue and dispatch when recovery completes — the exact queueing rules live under [Store API → Readiness queue](./store.md#readiness-queue). Writes and one-shot reads never queue: they fail fast while the store scope is unresolved, and once it is resolved — from a `connected` handler, or during replay after a drop — they are sent and answered, though against a connection whose subscriptions are not yet restored. Applications that must survive a gap do their writes and action registrations in `synced` and treat a connection failure as retryable from the last confirmed point.
+Subscription registrations issued before `synced` queue and dispatch when recovery completes. The exact queueing rules live under [Store API → Readiness queue](./store.md#readiness-queue). Writes and one-shot reads never queue: they fail fast while the store scope is unresolved, and once it is resolved — from a `connected` handler, or during replay after a drop — they are sent and answered, though against a connection whose subscriptions are not yet restored. Applications that must survive a gap do their writes and action registrations in `synced` and treat a connection failure as retryable from the last confirmed point.
 
 `reconnected` exists for where the two must differ: an application resuming an interrupted workflow resets state there, while one wanting a clean slate resets on `connected`. Without it, every application guesses with its own flag.
 
@@ -298,7 +298,7 @@ client.on('tokenExpired', async () => {
 | `tokenExpired` | `() => void` | Session token expired. Emitted while the connection is still open, so the token can be refreshed in place. Rejects no pending request |
 | `statusChange` | `(status, detail) => void` | Fired on any state transition (see below) |
 
-These signatures are the exported `ClientEvents` type. `client.on` and `client.off` are typed against it, so every event's callback is fully typed — no casts, no `unknown[]` payloads.
+These signatures are the exported `ClientEvents` type. `client.on` and `client.off` are typed against it, so every event's callback is fully typed without casts or `unknown[]` payloads.
 
 ### `disconnected` Detail
 
@@ -347,7 +347,7 @@ The current connection status, readable synchronously at any time:
 client.status // 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
 ```
 
-`status` is the value; `statusChange` is the transition. Reading `client.status` on first render produces an accurate connection indicator before any event has fired — no invented initial state — and `statusChange` keeps it current from there.
+`status` is the value; `statusChange` is the transition. Reading `client.status` on first render produces an accurate connection indicator before any event has fired, without inventing an initial state, and `statusChange` keeps it current from there.
 
 **Type:** `ConnectionStatus` (exported), also used by `StatusDetail.previousStatus`.
 
