@@ -3,6 +3,8 @@
 Test helpers for ZyncBase apps: an ephemeral server, connected clients, auth
 helpers, and awaitable snapshots.
 
+Full documentation: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Testing Guide](https://docs.zyncbase.dev/guides/testing/) · [Testing API Reference](https://docs.zyncbase.dev/reference/testing/)).
+
 ```sh
 bun add -d --exact @zyncbase/testing
 ```

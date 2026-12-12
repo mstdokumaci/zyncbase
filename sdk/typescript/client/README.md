@@ -2,6 +2,8 @@
 
 TypeScript client for ZyncBase: realtime store access, subscriptions, presence, and actions over WebSocket.
 
+Full documentation: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Store](https://docs.zyncbase.dev/reference/store/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [React](https://docs.zyncbase.dev/reference/react/) · [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/)).
+
 ```bash
 bun add --exact @zyncbase/client
 ```
@@ -134,7 +136,7 @@ Generated files are the single source of truth for client types; commit them and
 ## Server-side helpers
 
 Server-only helpers such as `mintToken` and action-worker lifecycle moved to
-[`@zyncbase/backend`](../backend/README.md). This package stays browser-safe.
+[`@zyncbase/backend`](https://docs.zyncbase.dev/reference/backend/). This package stays browser-safe.
 
 ## React
 
@@ -472,7 +474,7 @@ chunks risk `MESSAGE_TOO_LARGE`.
 
 The compactor folds updates into snapshots on the server side, so it ships in
 `@zyncbase/backend/yjs`. See the
-[backend README](../backend/README.md#yjs-compactor).
+[Backend & Dev API (`@zyncbase/backend/yjs`)](https://docs.zyncbase.dev/reference/backend/#zyncbasebackendyjs).
 
 ### Operational notes
 

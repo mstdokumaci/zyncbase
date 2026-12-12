@@ -18,7 +18,7 @@
   </p>
 
   <p>
-    <a href="docs/index.md">Documentation</a> ·
+    <a href="https://docs.zyncbase.dev/">Documentation</a> ·
     <a href="#quickstart">Quickstart</a> ·
     <a href="#examples">Examples</a> ·
     <a href="#how-it-works">How It Works</a> ·
@@ -121,10 +121,10 @@ root.render(
 
 | Goal | Read |
 |---|---|
-| Generate strict TypeScript types & typed React hooks (`zyncbase-generate`) | [Type Generation Guide](docs/guides/type-generation.md) |
-| Lock down reads/writes with `authorization.json` & JWTs/JWKS | [Authentication & Multi-Tenancy](docs/guides/auth-and-multitenancy.md) |
-| Run conflict-safe backend Action Workers (`@zyncbase/backend`) | [Action Workers Guide](docs/guides/action-workers.md) |
-| Add collaborative Yjs rich-text docs & cursors (`@zyncbase/client/yjs`) | [Yjs Collaboration Guide](docs/guides/yjs-collaboration.md) |
+| Generate strict TypeScript types & typed React hooks (`zyncbase-generate`) | [Type Generation Guide](https://docs.zyncbase.dev/guides/type-generation/) |
+| Lock down reads/writes with `authorization.json` & JWTs/JWKS | [Authentication & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) |
+| Run conflict-safe backend Action Workers (`@zyncbase/backend`) | [Action Workers Guide](https://docs.zyncbase.dev/guides/action-workers/) |
+| Add collaborative Yjs rich-text docs & cursors (`@zyncbase/client/yjs`) | [Yjs Collaboration Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/) |
 
 ## Examples
 
@@ -210,7 +210,7 @@ docker run -d --name zyncbase \
   ghcr.io/mstdokumaci/zyncbase:latest
 ```
 
-Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default config rather than merging settings, so your mounted config must include `"dataDir": "/data"`. Omit the `./authorization.json` mount if your config does not set `"authorization": "./authorization.json"`. See [Deployment](docs/operations/deployment.md) and [Backups and Restore](docs/operations/backups-and-restore.md) for TLS, cron/systemd snapshots, Litestream WAL replication, and restore drills.
+Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default config rather than merging settings, so your mounted config must include `"dataDir": "/data"`. Omit the `./authorization.json` mount if your config does not set `"authorization": "./authorization.json"`. See [Deployment](https://docs.zyncbase.dev/operations/deployment/) and [Backups and Restore](https://docs.zyncbase.dev/operations/backups-and-restore/) for TLS, cron/systemd snapshots, Litestream WAL replication, and restore drills.
 
 ## Documentation
 
@@ -218,11 +218,11 @@ Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default confi
 
 | I want to… | Read |
 |---|---|
-| Browse the full developer documentation | [docs/index.md](docs/index.md) |
-| Follow the 5-minute quickstart & local dev guide | [Quickstart](docs/getting-started/quickstart.md) · [Local Dev](docs/getting-started/local-development.md) |
-| Configure server, schema, authorization, or migrations | [Config](docs/reference/configuration.md) · [Schema](docs/reference/schema.md) · [Authz](docs/reference/authorization.md) · [Migrations](docs/reference/migrations.md) |
-| Look up SDK, CLI, or error references | [Store](docs/reference/store.md) · [Presence](docs/reference/presence.md) · [Actions](docs/reference/actions.md) · [React](docs/reference/react.md) · [CLI](docs/reference/cli.md) · [Errors](docs/reference/errors.md) |
-| Deploy, back up, monitor, and upgrade | [Deployment](docs/operations/deployment.md) · [Backups](docs/operations/backups-and-restore.md) · [Monitoring](docs/operations/monitoring-and-upgrades.md) |
+| Browse the full developer documentation | [docs.zyncbase.dev](https://docs.zyncbase.dev/) · [llms.txt](https://docs.zyncbase.dev/llms.txt) |
+| Follow the 5-minute quickstart & local dev guide | [Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) |
+| Configure server, schema, authorization, or migrations | [Config](https://docs.zyncbase.dev/reference/configuration/) · [Schema](https://docs.zyncbase.dev/reference/schema/) · [Authz](https://docs.zyncbase.dev/reference/authorization/) · [Migrations](https://docs.zyncbase.dev/reference/migrations/) |
+| Look up SDK, CLI, or error references | [Store](https://docs.zyncbase.dev/reference/store/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [React](https://docs.zyncbase.dev/reference/react/) · [CLI](https://docs.zyncbase.dev/reference/cli/) · [Errors](https://docs.zyncbase.dev/reference/errors/) |
+| Deploy, back up, monitor, and upgrade | [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Backups](https://docs.zyncbase.dev/operations/backups-and-restore/) · [Monitoring](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/) |
 
 ### For contributors & internals
 
