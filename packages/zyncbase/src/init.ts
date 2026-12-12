@@ -273,6 +273,11 @@ export function initProject(options: InitOptions = {}): InitResult {
 	};
 }
 
+function shellQuote(arg: string): string {
+	if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg)) return arg;
+	return `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
 /** CLI entry for `zyncbase init`. */
 export async function runInitCli(
 	args: string[],
@@ -298,7 +303,7 @@ export async function runInitCli(
 	console.log("");
 	console.log("Next steps:");
 	if (parsed.dir !== ".") {
-		console.log(`  cd ${parsed.dir}`);
+		console.log(`  cd ${shellQuote(parsed.dir)}`);
 	}
 	console.log("  bun install");
 	console.log("  bun run dev");

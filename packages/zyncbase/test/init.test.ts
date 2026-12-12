@@ -1,6 +1,13 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: config and docs placeholders are literal `${NAME}` strings.
 
-import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import {
+	afterAll,
+	describe,
+	expect,
+	setDefaultTimeout,
+	spyOn,
+	test,
+} from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
 	existsSync,
@@ -178,6 +185,21 @@ describe("zyncbase init", () => {
 		mkdirSync(dir, { recursive: true });
 		await runInitCli(["--help"], dir);
 		expect(existsSync(join(dir, "package.json"))).toBe(false);
+	});
+
+	test("shell-escapes next-step cd argument only when needed", async () => {
+		const lines: string[] = [];
+		const logSpy = spyOn(console, "log").mockImplementation((...args) => {
+			lines.push(args.join(" "));
+		});
+		try {
+			await runInitCli(["plain-app"], tempRoot);
+			await runInitCli(["my app's $dir"], tempRoot);
+		} finally {
+			logSpy.mockRestore();
+		}
+		expect(lines).toContain("  cd plain-app");
+		expect(lines).toContain("  cd 'my app'\\''s $dir'");
 	});
 
 	test("AGENTS.md indexes every nav.json doc under node_modules/zyncbase/docs/", () => {

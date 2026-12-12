@@ -100,11 +100,11 @@ Generated secrets reach the server and every `--run` command through the environ
 
 ## Project Init
 
-- `zyncbase init [dir] [--react] [--force]` runs purely in JS/TS (`src/init.ts`) without downloading the server binary.
-- Refuses existing non-empty directories unless `--force` is given; accepts empty directories cleanly.
-- Generates `zyncbase-config.json` (both `jwt` and `service` `${ZYNCBASE_*}` placeholders), bare `schema.json` (`{ "version": "0.1.0", "store": {} }`), fail-closed `authorization.json`, `package.json`, `.gitignore`, `.env.example`, and `AGENTS.md`.
-- Pins `@zyncbase/client` and `@zyncbase/backend` in `dependencies` and `zyncbase` and `@zyncbase/testing` in `devDependencies` to the exact lockstep package version.
-- During `bun run --filter zyncbase build`, `scripts/copy-docs.ts` copies root `docs/` into `packages/zyncbase/docs/` (gitignored, listed in `"files"`), so installed consumers and `AGENTS.md` always read version-locked docs from `node_modules/zyncbase/docs/`.
+Public flags and scaffolded files are defined in [CLI Reference](../../docs/reference/cli.md#project-scaffolding-zyncbase-init). Implementation details:
+
+- Dispatched directly in `src/cli.ts` → `src/init.ts` without resolving or downloading the native server binary.
+- Reads the exact lockstep package version from `package.json`, and loads `docs/nav.json` from bundled `docs/` with fallback to the repository root `docs/nav.json` for unbuilt workspace runs.
+- During `bun run --filter zyncbase build`, `scripts/copy-docs.ts` copies root `docs/` into `packages/zyncbase/docs/` (gitignored, included in `"files"`).
 
 ## Limits
 

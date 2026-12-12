@@ -47,7 +47,7 @@ bunx zyncbase init my-app [--react] [--force]
 |---|---|
 | `[dir]` | Target directory (defaults to `.`). Fails if the directory already exists and is non-empty unless `--force` is passed. |
 | `--react` | Add `--react src/zyncbase-bindings.ts` to the generated `types` and `types:check` scripts. |
-| `--force` | Replace generated files in an existing non-empty directory. |
+| `--force` | Replace generated files in an existing non-empty directory. `package.json` and `.gitignore` are overwritten entirely, so their existing dependencies, scripts, and ignore rules are lost; commit or back up existing files first. |
 
 ### Files Created
 
