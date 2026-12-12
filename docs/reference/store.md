@@ -1,3 +1,8 @@
+---
+title: Store API
+description: Durable path-based CRUD, filtered live subscriptions, conditional writes, atomic increments, and atomic batches.
+---
+
 # Store API Reference
 
 The Store API handles durable, synchronized data. Values are validated against [Schema](./schema.md), saved by the server, and synchronized to subscribed clients.
@@ -5,16 +10,6 @@ The Store API handles durable, synchronized data. Values are validated against [
 Store methods require a ready store scope. `client.connect()` and `client.setStoreNamespace(namespace)` resolve only after the server has resolved the namespace and internal `users.id`. Data operations (`get`, `set`, `remove`, `increment`, `create`, `query`, `batch`) issued before that point fail with `SESSION_NOT_READY`. Subscription registrations (`listen`, `subscribe`) are the exception: they are queued and dispatched when the session becomes ready — see [Subscription Lifecycle](#subscription-lifecycle).
 
 Mutating methods (`set`, `remove`, `increment`, `create`, `batch`) resolve when the write commits and reject on failure. A read issued after a write resolves observes that write unless a later write to the same field has superseded it. With default optimistic writes, subscription callbacks may include pending values before commit; use the callback's `pending` marker to distinguish them from committed state ([Optimistic Writes](#optimistic-writes)).
-
-## Table of Contents
-
-1.  [Direct Path Access](#direct-path-access-crud)
-2.  [Query API (Path Filtering)](#query-api-path-filtering)
-3.  [Batch Operations](#batch-operations)
-4.  [Optimistic Writes](#optimistic-writes)
-5.  [Subscription Lifecycle](#subscription-lifecycle)
-6.  [Multiple Connections per User](#multiple-connections-per-user)
-7.  [Path Syntax](#path-syntax-strings-vs-arrays)
 
 ---
 
@@ -48,7 +43,7 @@ Document IDs are unique per collection across all namespaces. A `set` whose ID a
 ### `store.get(path)`
 Read a committed value from the state tree; the client's pending writes are not applied.
 ```typescript
-const element = client.store.get('elements.rect-1')
+const element = await client.store.get('elements.rect-1')
 ```
 **Returns** (varies by path depth):
 - **Array of Objects**: If the path points to a collection (e.g., `client.store.get('users')` -> `Array<User>`)
@@ -98,7 +93,7 @@ await client.store.set('accounts.a1.balance', 900, {
 
 **State Propagation**: The write shows in the client's own subscriptions and listens synchronously, marked pending, unless it has `if` or `optimistic: false` ([Optimistic Writes](#optimistic-writes)). Committed state arrives through subscription updates; once the promise resolves, the client's subscriptions show the committed value.
 
-**Error Handling**: Every failure rejects the promise and is also emitted on `client.on('error')`; an un-awaited write does not raise an unhandled rejection. See [Error Handling](./error-handling.md#error-propagation). A failed `if` rejects with `PRECONDITION_FAILED` (`state`, non-retryable); the application may retry after re-reading.
+**Error Handling**: Every failure rejects the promise and is also emitted on `client.on('error')`; an un-awaited write does not raise an unhandled rejection. See [Error Handling](./errors.md#error-propagation). A failed `if` rejects with `PRECONDITION_FAILED` (`state`, non-retryable); the application may retry after re-reading.
 
 **Uniqueness**: Writes that collide with a schema-declared unique constraint (see [Schema](./schema.md#unique-constraints)) are rejected with `UNIQUE_CONSTRAINT_VIOLATED` (`validation`, non-retryable).
 
@@ -143,7 +138,7 @@ await client.store.increment('accounts.a1.coins', -100, {
 **Returns**: `Promise<void>`. The new value is delivered by the subscription; perform a `get` if the caller needs to report the value now.
 
 > [!WARNING]
-> Increments are not idempotent. A manual retry after an ambiguous connection failure or `TIMEOUT` may apply twice. See [Retry Policy](./error-handling.md#retry-policy).
+> Increments are not idempotent. A manual retry after an ambiguous connection failure or `TIMEOUT` may apply twice. See [Retry Policy](./errors.md#retry-policy).
 
 ### `store.listen(path, callback)`
 Listen to real-time updates at a specific path.
@@ -343,7 +338,7 @@ void client.store.set('tasks.t1.done', true) // t1 leaves the view now, not on c
 
 ### Readiness queue
 
-A registration issued before the session is ready — before `connect()` settles, while reconnecting, or during a namespace switch — is queued and dispatched automatically when the session becomes ready. On recovery that is the `synced` point described in [Recovery Complete](./connection-management.md#recovery-complete); on a namespace switch the switch itself flushes the queue before its promise resolves. Registrations never fail with `SESSION_NOT_READY`.
+A registration issued before the session is ready — before `connect()` settles, while reconnecting, or during a namespace switch — is queued and dispatched automatically when the session becomes ready. On recovery that is the `synced` point described in [Recovery Complete](./connection.md#recovery-complete); on a namespace switch the switch itself flushes the queue before its promise resolves. Registrations never fail with `SESSION_NOT_READY`.
 
 - `client.disconnect()` discards queued registrations: nothing is dispatched and their promises reject with `CONNECTION_FAILED`.
 - Writes and one-shot reads are **not** queued. They fail fast on purpose: a `set` landing minutes later against stale state is worse than an error.
@@ -437,13 +432,13 @@ All methods accept both dot-notation strings and Arrays of strings. **The Array 
 - Nested object fields are addressable at any depth; there is no depth limit.
 - Without type arguments, the permissive surface applies (`string` paths, `JsonValue` values, dynamic actions/presence).
 
-`batch` operation values remain dynamic. Generated files are committed and gated with `--check` in CI; `--watch` regenerates during development. The server validates all writes at runtime, regardless of client types.
+`batch` operation values remain dynamic. Generated files are committed and gated with `--check` in CI; `--watch` regenerates during development. The server validates all writes at runtime, regardless of client types. See [Type Generation](../guides/type-generation.md) for the full codegen guide.
 
 ---
 
-## Related Specifications
-- [Presence API](./presence-api.md) - For user awareness features
+## Related Reference Docs
+- [Presence API](./presence.md) - For user awareness features
 - [Query Language Reference](./query-language.md) - Detailed query syntax
 - [Configuration & Schema](./configuration.md) - For schema definitions
-- [Connection Management](./connection-management.md) - Client lifecycle and events
-- [Error Handling](./error-handling.md) - Error types and write failure reporting
+- [Connection Management](./connection.md) - Client lifecycle and events
+- [Error Handling](./errors.md) - Error types and write failure reporting

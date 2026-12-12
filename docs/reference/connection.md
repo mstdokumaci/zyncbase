@@ -1,19 +1,11 @@
+---
+title: Connection Management
+description: SDK client lifecycle, connect/disconnect semantics, liveness detection, namespace switching, events, reconnection, and token refresh.
+---
+
 # Connection Management
 
 SDK client lifecycle: creating clients, connecting, namespace switching, reconnection, and event handling.
-
----
-
-## Table of Contents
-
-1. [Creating a Client](#creating-a-client)
-2. [Connection Lifecycle](#connection-lifecycle)
-3. [Liveness Detection](#liveness-detection)
-4. [Recovery Complete](#recovery-complete)
-5. [Namespace Switching](#namespace-switching)
-6. [Event Listeners](#event-listeners)
-7. [Reconnection Strategy](#reconnection-strategy)
-8. [Token Refresh](#token-refresh)
 
 ---
 
@@ -226,7 +218,7 @@ client.on('synced', () => {
 })
 ```
 
-Subscription registrations issued before `synced` queue and dispatch when recovery completes — the exact queueing rules live under [Store API → Readiness queue](./store-api.md#readiness-queue). Writes and one-shot reads never queue: they fail fast while the store scope is unresolved, and once it is resolved — from a `connected` handler, or during replay after a drop — they are sent and answered, though against a connection whose subscriptions are not yet restored. Applications that must survive a gap do their writes and action registrations in `synced` and treat a connection failure as retryable from the last confirmed point.
+Subscription registrations issued before `synced` queue and dispatch when recovery completes — the exact queueing rules live under [Store API → Readiness queue](./store.md#readiness-queue). Writes and one-shot reads never queue: they fail fast while the store scope is unresolved, and once it is resolved — from a `connected` handler, or during replay after a drop — they are sent and answered, though against a connection whose subscriptions are not yet restored. Applications that must survive a gap do their writes and action registrations in `synced` and treat a connection failure as retryable from the last confirmed point.
 
 `reconnected` exists for where the two must differ: an application resuming an interrupted workflow resets state there, while one wanting a clean slate resets on `connected`. Without it, every application guesses with its own flag.
 
@@ -326,7 +318,7 @@ client.on('disconnected', (detail) => {
 
 `code` is always set.
 
-After `BACKPRESSURE_LIMIT`, the SDK reconnects with the active subscriptions. Reduce subscription fan-out if the close recurs. See [Error Handling](./error-handling.md#disconnect-codes) for the retry behavior of each disconnect code.
+After `BACKPRESSURE_LIMIT`, the SDK reconnects with the active subscriptions. Reduce subscription fan-out if the close recurs. See [Error Handling](./errors.md#disconnect-codes) for the retry behavior of each disconnect code.
 
 Two behaviors follow:
 
@@ -518,8 +510,8 @@ const client = createClient({
 
 ---
 
-## Related Specifications
+## Related Reference Docs
 
-- [Store API](./store-api.md) — Persistent state operations
-- [Presence API](./presence-api.md) — Ephemeral user awareness
-- [Error Handling](./error-handling.md) — Error types and retry behavior
+- [Store API](./store.md) — Persistent state operations
+- [Presence API](./presence.md) — Ephemeral user awareness
+- [Error Handling](./errors.md) — Error types and retry behavior

@@ -18,16 +18,20 @@ Important: Project is still in early development stage. Give no consideration to
     - `message_handler.zig`: Protocol and message processing logic.
     - `uwebsockets_wrapper.zig`: Integration with the uWebSockets C library.
 - `tests/`: End-to-end and integration tests.
-- `specs/`: Architectural and implementation specifications — source of truth for design decisions.
+- `docs/`: Developer-facing documentation, guides, operations runbooks, and public API/config references (`docs.zyncbase.dev` source of truth).
+- `specs/`: Maintainer-only architectural decisions (`architecture/`) and internal engine/SDK implementation specs (`implementation/`).
 - `vendor/`: Third-party dependencies (uWebSockets, µSockets).
 - `scripts/`: Build, patch, and utility scripts.
 - `patches/`: Custom patches applied to vendor code.
-- `sdk/typescript/`: TypeScript SDK packages (`client` and `backend`)
+- `packages/zyncbase/`: Server launcher CLI (`zyncbase`, `zyncbase dev`) and `zyncbase/dev` runtime.
+- `sdk/typescript/`: TypeScript SDK packages (`client`, `backend`, `testing`).
 
 # Code Style and Conventions
 
-## Architectural Source of Truth
-- The `specs/` directory contains the authoritative architectural design decisions and implementation specs.
+## Documentation & Specs Source of Truth
+- `docs/` is the single source of truth for developer-facing documentation, operations runbooks, and public API/configuration contracts (kept self-contained with relative `.md` links and YAML frontmatter).
+- `specs/` is maintainer-only (`architecture/` and `implementation/`); `specs/implementation/` links into `docs/reference/` and `docs/operations/` for public contracts instead of duplicating them.
+- Run `bun run specs:check` to validate links, heading anchors, frontmatter, `docs/nav.json`, and boundary rules across both `specs/` and `docs/`.
 
 ## Zig Coding Style
 - Follow standard Zig conventions (CamelCase for types, snake_case for functions and variables).
@@ -70,6 +74,7 @@ Before submitting a task or notifying the user, ensure the following steps are p
 1. **Run Linter:**
    - Run `bun run lint` to ensure no new linting issues were introduced. Fix or suppress as necessary.
    - **Biome Check:** Run `bunx biome check --write --error-on-warnings` to format and lint TypeScript/JavaScript code.
+   - **Specs & Docs Check:** If `docs/` or `specs/` was touched, run `bun run specs:check`.
 
 2. **Run relevant tests:**
    - If core logic was changed, run `zig build test`.

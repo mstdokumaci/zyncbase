@@ -1,3 +1,8 @@
+---
+title: Server Configuration
+description: Reference for zyncbase-config.json properties, defaults, validation, and environment variable substitution.
+---
+
 # Server Configuration
 
 `zyncbase-config.json` controls the server, authentication, security limits, logging, performance settings, storage durability, and paths to the other JSON files.
@@ -17,7 +22,7 @@ The root must be a JSON object. Every property is optional; omitted properties u
 | `dataDir` | string | `"./data"` | Directory for persistent data. See [Relative Paths](#relative-paths). |
 | `schema` | string or object | `"./schema.json"` | Schema file path or inline schema object. An explicit path must exist. See [Schema](./schema.md). |
 | `authorization` | string | omitted | Path to `authorization.json`. See [Authorization](./authorization.md). |
-| `migrations` | object | `{}` | Migration directory and pre-migration snapshots. See [Schema Migrations](./schema-migrations.md). |
+| `migrations` | object | `{}` | Migration directory and pre-migration snapshots. See [Schema Migrations](./migrations.md). |
 
 When `zyncbase-config.json` is missing, the server uses these defaults. When `schema` is omitted and `./schema.json` does not exist, the server uses the implicit users-only schema. An omitted `authorization` property uses the public playground rules; a configured path must exist.
 
@@ -174,7 +179,7 @@ Service tokens let action workers, compactors, and simulations run next to any i
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
 | `authentication.session.claims` | object of string values | `{}` | Maps JWT claim names to names exposed under `$session`. A value of `userId`, `externalId`, `isService`, or `isAnonymous` fails startup with `ReservedSessionClaim` because those names are built in. |
-| `authentication.session.tokenGracePeriodSeconds` | integer | `30` | Refresh window after a token expires. See [Connection Management](./connection-management.md#token-refresh). |
+| `authentication.session.tokenGracePeriodSeconds` | integer | `30` | Refresh window after a token expires. See [Connection Management](./connection.md#token-refresh). |
 
 For example, `"tenant_id": "tenant_id"` makes the JWT's `tenant_id` claim available as `$session.tenant_id`. The identity subject is available as `$session.externalId`; `$session.userId` is the internal user id. Non-string entries in `claims` are ignored.
 
@@ -253,9 +258,9 @@ export SERVICE_SECRET="$(openssl rand -hex 32)" # shared with your app backend o
 
 The root must be an object. A non-null section must have the documented object shape. Unknown properties in the root and in every section are rejected. A wrong non-null field type fails configuration loading, except `schema`: a value that is neither a string nor an object leaves the default schema path in effect. `null` acts like an omitted value, except `server.tls`, where it is invalid. Non-string entries in `authentication.session.claims` are ignored; non-string `security.allowedOrigins` entries fail. `dataDir` must be creatable and writable. Invalid ports, idle timeouts, origins, TLS pairs, enum values, and required nonzero limits stop startup.
 
-## Related API Docs
+## Related Reference Docs
 
 - [Schema](./schema.md)
 - [Authorization](./authorization.md)
-- [Schema Migrations](./schema-migrations.md)
-- [Connection Management](./connection-management.md)
+- [Schema Migrations](./migrations.md)
+- [Connection Management](./connection.md)

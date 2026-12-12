@@ -17,28 +17,28 @@ Implementation specs should keep:
 Implementation specs should avoid:
 
 - Zig or TypeScript snippets that duplicate production code.
-- Public error-code tables outside [API Error Handling](../api-design/error-handling.md).
+- Public error-code tables outside [API Error Handling](../../docs/reference/errors.md).
 - Repeating grammar catalogs outside their owner files.
 - Historical compatibility notes that no longer apply to the green-field implementation.
 - Step-by-step implementation narratives that belong in code comments.
 
 Canonical catalogs:
 
-- Public error codes and retry behavior: [API Error Handling](../api-design/error-handling.md).
+- Public error codes and retry behavior: [API Error Handling](../../docs/reference/errors.md).
 - Internal error mapping and propagation: [Error Taxonomy](./error-taxonomy.md).
-- Public migration workflow: [API Schema Migrations](../api-design/schema-migrations.md). Internal execution: [Schema Migrations](./schema-migrations.md).
+- Public migration workflow: [API Schema Migrations](../../docs/reference/migrations.md). Internal execution: [Schema Migrations](./schema-migrations.md).
 - Message names, envelope shape, and server push names: [Wire Protocol](./wire-protocol.md).
-- Public schema declarations: [API Schema](../api-design/schema.md). Parser and storage mapping: [Schema Grammar](./schema-grammar.md).
-- Public query syntax: [API Query Language](../api-design/query-language.md). Wire decoding and SQL translation: [Query Grammar](./query-grammar.md).
-- Public authorization rules: [API Authorization](../api-design/authorization.md). Parsing and evaluation flow: [Auth Grammar](./auth-grammar.md) and [Auth System](./auth-system.md).
-- Public server settings: [API Configuration](../api-design/configuration.md). Parsing and validation flow: [Config Grammar](./config-grammar.md).
+- Public schema declarations: [API Schema](../../docs/reference/schema.md). Parser and storage mapping: [Schema Grammar](./schema-grammar.md).
+- Public query syntax: [API Query Language](../../docs/reference/query-language.md). Wire decoding and SQL translation: [Query Grammar](./query-grammar.md).
+- Public authorization rules: [API Authorization](../../docs/reference/authorization.md). Parsing and evaluation flow: [Auth Grammar](./auth-grammar.md) and [Auth System](./auth-system.md).
+- Public server settings: [API Configuration](../../docs/reference/configuration.md). Parsing and validation flow: [Config Grammar](./config-grammar.md).
 
 ## Keeping Specs Current
 
 - ADRs remain the source of truth for architectural decisions. When behavior changes because of a decision, update `specs/architecture/adrs.md` first, then update the affected implementation specs.
 - Every implementation spec should name the source files/types it describes. A code change that renames, removes, or changes one of those types should update the matching doc in the same change.
 - Public contracts should be documented as tables or bullets. Use code fences only for stable external examples such as JSON config, wire payload examples, SQL shape, or command lines.
-- Public error codes belong in [API Error Handling](../api-design/error-handling.md). Update `src/wire/errors.zig`, `sdk/typescript/client/src/errors.ts`, and [Error Taxonomy](./error-taxonomy.md) in the same change.
+- Public error codes belong in [API Error Handling](../../docs/reference/errors.md). Update `src/wire/errors.zig`, `sdk/typescript/client/src/errors.ts`, and [Error Taxonomy](./error-taxonomy.md) in the same change.
 
 ## Cross-Cutting Ownership
 
@@ -58,7 +58,7 @@ Each owner file documents the full flow; other files link rather than duplicate.
 ## Testing Expectations
 
 - Wire protocol changes require E2E test updates in `tests/e2e/`.
-- New error codes require updates to [API Error Handling](../api-design/error-handling.md), `src/wire/errors.zig`, `sdk/typescript/client/src/errors.ts`, and [Error Taxonomy](./error-taxonomy.md).
+- New error codes require updates to [API Error Handling](../../docs/reference/errors.md), `src/wire/errors.zig`, `sdk/typescript/client/src/errors.ts`, and [Error Taxonomy](./error-taxonomy.md).
 - Performance-sensitive changes (buffer sizes, timeouts, batch limits) should include benchmark coverage or justification.
 - Threading changes require sanitizer coverage; data-race freedom is part of the API contract. See [Sanitizers](./sanitizers.md).
 
@@ -73,7 +73,7 @@ Each owner file documents the full flow; other files link rather than duplicate.
 ## Engine Internals
 
 - [Storage](./storage.md) - SQLite WAL setup, connection roles, schema-to-SQL generation, write queue, and query execution.
-- [Schema Migrations](./schema-migrations.md) - Source files, migration planning, internal execution steps, and invariants. The public workflow is in [API Schema Migrations](../api-design/schema-migrations.md).
+- [Schema Migrations](./schema-migrations.md) - Source files, migration planning, internal execution steps, and invariants. The public workflow is in [API Schema Migrations](../../docs/reference/migrations.md).
 - [Query Engine](./query-engine.md) - Query AST, parser, SQL lowering, pagination, and subscription filtering.
 - [Presence Internals](./presence-internals.md) - Typed two-tier presence state, subscriptions, snapshots, and broadcasts.
 - [Cursor Pagination](./cursor-pagination.md) - Cursor determinism and live window behavior.
@@ -89,5 +89,5 @@ Each owner file documents the full flow; other files link rather than duplicate.
 - [Backup & Restore](./backup-restore.md) - Snapshots, restore, data-directory locking, and durability.
 - [Auth Exchange](./auth-exchange.md) - HTTP ticket exchange, WebSocket connection, and session projection.
 - [Auth System](./auth-system.md) - Declarative authorization model and presence authorization boundary.
-- [Error Taxonomy](./error-taxonomy.md) - Internal error mapping and propagation. Public codes and retry categories live in [API Error Handling](../api-design/error-handling.md).
+- [Error Taxonomy](./error-taxonomy.md) - Internal error mapping and propagation. Public codes and retry categories live in [API Error Handling](../../docs/reference/errors.md).
 - [Sanitizers](./sanitizers.md) - TSan/GPA/ASan expectations and CI pass/fail rules.

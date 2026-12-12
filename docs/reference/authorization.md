@@ -1,8 +1,13 @@
+---
+title: Authorization
+description: Declarative JSON rule grammar, context variables, and evaluation defaults for authorization.json.
+---
+
 # Authorization (`authorization.json`)
 
 This document defines the JSON rule grammar and the values available to those rules.
 
-Related contracts: [Server Configuration](./configuration.md), [Store API](./store-api.md), [Presence API](./presence-api.md), [Actions API](./actions-api.md), and [Query Language](./query-language.md).
+Related contracts: [Server Configuration](./configuration.md), [Store API](./store.md), [Presence API](./presence.md), [Actions API](./actions.md), and [Query Language](./query-language.md).
 
 ## File and Root Shape
 
@@ -130,7 +135,7 @@ A variable must name something that can resolve:
 
 A wildcard rule must satisfy these for every collection or action. Startup fails on a rule that breaks them or uses a variable outside its property's row.
 
-`$value` is not available for removals or increments. A store write rule that uses `$value` rejects increments because the result is not known when the rule is checked. Use the field's `minimum`, `maximum`, or a write precondition for increment limits; see [Schema](./schema.md) and [Store API](./store-api.md).
+`$value` is not available for removals or increments. A store write rule that uses `$value` rejects increments because the result is not known when the rule is checked. Use the field's `minimum`, `maximum`, or a write precondition for increment limits; see [Schema](./schema.md) and [Store API](./store.md).
 
 For store reads, `$doc` adds a filter to the returned rows. An absent value resolves as null: `isNull` matches it, `isNotNull` does not, and binary comparisons fail except for empty `notIn`, which matches every value. A condition that cannot be evaluated in its rule context denies the operation or excludes the row.
 

@@ -1,7 +1,7 @@
 "use client";
 
 // React bindings for @zyncbase/client. Every hook is a reactive view over an
-// existing client primitive; see specs/api-design/react-api.md for the contract.
+// existing client primitive; see docs/reference/react.md for the contract.
 
 import type { ReactNode } from "react";
 import {
@@ -321,7 +321,7 @@ export function createZyncBaseReact<
 		if (client === null) {
 			throw new Error(
 				"ZyncBase React hooks must be used inside <ZyncBaseProvider client={...}> " +
-					"from @zyncbase/client/react. See specs/api-design/react-api.md.",
+					"from @zyncbase/client/react. See https://docs.zyncbase.dev/reference/react.",
 			);
 		}
 		return client;

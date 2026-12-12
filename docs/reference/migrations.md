@@ -1,3 +1,8 @@
+---
+title: Schema Migrations
+description: Generated SQLite DDL, startup change buckets, migration folder rules, SQL helpers, and CLI commands.
+---
+
 # Schema Migrations
 
 This document describes the schema migration workflow available to ZyncBase users. ZyncBase generates managed table DDL. Migration SQL moves data between schema versions.
@@ -194,9 +199,8 @@ To throw away local development data instead of migrating it, run `zyncbase rese
 
 All commands read `zyncbase-config.json` unless `--config` names another file. `--data-dir` overrides `dataDir`, and `--db` selects a database file directly. Reports go to standard output. A command exits non-zero when it finds a blocker or fails.
 
-## Related Configuration
-
-
+## Related Documentation
 
 - [Server Configuration](./configuration.md)
 - [Schema](./schema.md)
+- [Monitoring and Upgrades](../operations/monitoring-and-upgrades.md) — Production release, dry-run, and rollback runbooks

@@ -45,7 +45,7 @@ ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The ne
 
 ### TLS Transport
 
-TLS is provided by OpenSSL through usockets when configured. Config shape is owned by [Server configuration](../api-design/configuration.md#server): when `server.tls` is set, the same listener serves WSS and HTTPS ticket exchange; when omitted, it serves plaintext WS/HTTP. Certificate loading failures stop startup rather than falling back to plaintext. Restart the server after replacing certificates.
+TLS is provided by OpenSSL through usockets when configured. Config shape is owned by [Server configuration](../../docs/reference/configuration.md#server): when `server.tls` is set, the same listener serves WSS and HTTPS ticket exchange; when omitted, it serves plaintext WS/HTTP. Certificate loading failures stop startup rather than falling back to plaintext. Restart the server after replacing certificates.
 
 ## Connection Lifecycle
 

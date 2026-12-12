@@ -1,8 +1,13 @@
+---
+title: React API
+description: React 19 hooks, ZyncBaseProvider, typed hook factories, and useYjsDocument for @zyncbase/client/react.
+---
+
 # React API (`@zyncbase/client/react`)
 
 The React entry point provides hooks for the ZyncBase client in React 19 applications. It uses the same client and data model as the regular SDK.
 
-Related contracts: [Store API](./store-api.md), [Presence API](./presence-api.md), [Actions API](./actions-api.md), [Connection Management](./connection-management.md), and [Error Handling](./error-handling.md).
+Related contracts: [Store API](./store.md), [Presence API](./presence.md), [Actions API](./actions.md), [Connection Management](./connection.md), and [Error Handling](./errors.md).
 
 ## Package
 
@@ -117,6 +122,8 @@ await client.store.create("tasks", { title: "New" });
 
 ## Yjs Hook (`@zyncbase/client/yjs/react`)
 
+For schema setup, awareness cursor presets, and server-side compaction, see [Yjs Collaboration Guide](../guides/yjs-collaboration.md).
+
 `useYjsDocument(documentId, options?)` owns the `Y.Doc` and `ZyncBaseYjsProvider` for one document:
 
 ```tsx
@@ -165,11 +172,11 @@ const join = z.useAction("player_join");
 
 The factory provides typed versions of the same provider and hooks.
 
-`zyncbase-generate --schema ... --out ... --react <path>` writes that factory call to a `"use client"` module for you. The base schema-types file stays React-free, so workers and non-React apps can import it; only the `--react` output imports `@zyncbase/client/react`. The generated module exports the hooks the schema types: the provider, client, query, listen, and sync-status hooks always, `useAction` when the schema declares actions, and `usePresence` when it declares presence.
+`zyncbase-generate --schema ... --out ... --react <path>` writes that factory call to a `"use client"` module for you. The base schema-types file stays React-free, so workers and non-React apps can import it; only the `--react` output imports `@zyncbase/client/react`. The generated module exports the hooks the schema types: the provider, client, query, listen, and sync-status hooks always, `useAction` when the schema declares actions, and `usePresence` when it declares presence. See [Type Generation Guide](../guides/type-generation.md) for the full codegen workflow.
 
 ## Loading and Errors
 
-`useQuery` and `useListen` report initial loading and subscription errors in their return values. They do not suspend or throw those errors during rendering. Action calls return promises and reject on failure. See [Error Handling](./error-handling.md) for error types and codes.
+`useQuery` and `useListen` report initial loading and subscription errors in their return values. They do not suspend or throw those errors during rendering. Action calls return promises and reject on failure. See [Error Handling](./errors.md) for error types and codes.
 
 ## Current Scope
 

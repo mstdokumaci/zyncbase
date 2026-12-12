@@ -188,7 +188,7 @@ Committed store state reaches subscriptions only through `StoreDelta` pushes; wr
 
 ## Conditional Writes and Atomic Increments
 
-`StoreSet`, `StoreRemove`, `StoreIncrement`, and each corresponding `StoreBatch` operation can carry an `if` precondition. Its public limits and behavior live in the [Store API](../api-design/store-api.md). On the wire, it is the fixed two-element tuple `[conditions, orConditions]`; an absent group is `nil` or an empty array. Each condition is `[field_index, op_code, operand?]`.
+`StoreSet`, `StoreRemove`, `StoreIncrement`, and each corresponding `StoreBatch` operation can carry an `if` precondition. Its public limits and behavior live in the [Store API](../../docs/reference/store.md). On the wire, it is the fixed two-element tuple `[conditions, orConditions]`; an absent group is `nil` or an empty array. Each condition is `[field_index, op_code, operand?]`.
 - The predicate is evaluated inside the writer transaction.
 
 `StoreBatch` operation tuples:
@@ -201,11 +201,11 @@ Committed store state reaches subscriptions only through `StoreDelta` pushes; wr
 
 Op tags `0`, `1`, and `2` are permanent protocol values; string tags are invalid.
 
-The increment tuple names one field index and carries a signed integer delta. The [Store API](../api-design/store-api.md) defines the accepted fields and failure behavior. The SQL guards integer storage, overflow, and the field's declared `minimum`/`maximum`.
+The increment tuple names one field index and carries a signed integer delta. The [Store API](../../docs/reference/store.md) defines the accepted fields and failure behavior. The SQL guards integer storage, overflow, and the field's declared `minimum`/`maximum`.
 
 A rejected conditional/increment operation is reported through `WriteError` with code `PRECONDITION_FAILED` and `batchIndex` when it belongs to a batch. A rejected operation produces no subscription delta. In an explicit batch the first rejection rolls back the transaction; in the coalesced flush path rejections are per-operation.
 
-The SDK retry policy is defined in [API Error Handling](../api-design/error-handling.md#retry-policy).
+The SDK retry policy is defined in [API Error Handling](../../docs/reference/errors.md#retry-policy).
 
 ## Server Responses
 
@@ -234,7 +234,7 @@ Public error codes and retry categories are owned by [Error Taxonomy](./error-ta
 | `StoreDelta` | Fixed tuple (below) | Committed record-level subscription change. |
 | `WriteCommitted` | `[0x19, id]` | The write with this request id committed. |
 | `WriteError` | `[0x1a, id, code, message, batchIndexOrNil]` | The write with this request id failed in the writer. |
-| `ServerDisconnect` | `code`, `message` | Best-effort reason for a classified server-initiated close; its `code` is owned by [API Error Handling](../api-design/error-handling.md#public-catalog). See [Close Codes](#close-codes) for transport mapping. |
+| `ServerDisconnect` | `code`, `message` | Best-effort reason for a classified server-initiated close; its `code` is owned by [API Error Handling](../../docs/reference/errors.md#public-catalog). See [Close Codes](#close-codes) for transport mapping. |
 | `PresenceBroadcast` | Fixed tuple (below) | User presence join/update/leave events. |
 | `SharedStateBroadcast` | Fixed tuple (below) | Shared presence patch or batch of patches. |
 
@@ -281,7 +281,7 @@ A broken network path can leave the WebSocket open. Server and client liveness u
 - `Ping` is the two-element tuple `[0x02, id]`. Only this exact tuple uses the dedicated fast path. A longer Ping array is subject to ordinary request rate limiting and is then rejected with `INVALID_MESSAGE_FORMAT`. The server normally answers a minimal Ping with correlated `ok`; a Ping rejected by its dedicated limit receives correlated `RATE_LIMITED`.
 - Any correlated `ok`, `error`, `WriteCommitted`, or `WriteError` for a client-originated request proves a round trip. Server pushes and uncorrelated errors do not.
 
-The server fast path and limiter are specified in [Message Handler](./message-handler.md). Client probe scheduling is specified in the [TypeScript SDK](./typescript-sdk.md); its developer-visible behavior is defined in [Connection Management](../api-design/connection-management.md).
+The server fast path and limiter are specified in [Message Handler](./message-handler.md). Client probe scheduling is specified in the [TypeScript SDK](./typescript-sdk.md); its developer-visible behavior is defined in [Connection Management](../../docs/reference/connection.md).
 
 ## Token Expiry Notification
 

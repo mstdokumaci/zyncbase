@@ -1,6 +1,6 @@
 # Schema Parsing and Indexing
 
-Public schema syntax and validation rules live in [API Schema](../api-design/schema.md). This document maps parsed schema data to the internal types, storage layout, and presence indexes.
+Public schema syntax and validation rules live in [API Schema](../../docs/reference/schema.md). This document maps parsed schema data to the internal types, storage layout, and presence indexes.
 
 ## Source Files
 
@@ -70,6 +70,6 @@ CREATE UNIQUE INDEX uidx__users__created_at ON users(created_at);
 
 ## Related Specifications
 
-- [API Schema](../api-design/schema.md)
+- [API Schema](../../docs/reference/schema.md)
 - [Wire Protocol](./wire-protocol.md)
 - [Schema Migrations](./schema-migrations.md)

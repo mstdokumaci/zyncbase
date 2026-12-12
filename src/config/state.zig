@@ -113,7 +113,7 @@ pub const Config = struct {
 
     pub const StorageConfig = struct {
         /// `full` fsyncs each write batch; `normal` trades power-loss
-        /// durability for throughput. See OPERATIONS.md for the RPO contract.
+        /// durability for throughput.
         synchronous: Synchronous = .full,
     };
 

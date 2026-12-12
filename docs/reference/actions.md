@@ -1,22 +1,13 @@
+---
+title: Actions API
+description: Schema-validated client RPCs and async streams routed to backend workers with typed errors and timeouts.
+---
+
 # Actions API Reference
 
 The Actions API sends schema-validated calls from clients to backend workers. Actions are private to the caller and worker, and action messages are not stored as application records.
 
 Actions are defined declaratively in `schema.json`. Whether an action is executed synchronously (as an RPC call) or asynchronously (as a fire-and-forget stream) is determined by its schema declaration: actions with a `returns` definition are synchronous; actions where `returns` is `null` or omitted are asynchronous. Each action is bound to the `store` or `presence` namespace scope (default `store`).
-
----
-
-## Table of Contents
-
-1. [Schema Definition](#schema-definition)
-2. [Execution Tiers: Inherent Sync vs. Async](#execution-tiers-inherent-sync-vs-async)
-3. [Namespace Scope](#namespace-scope)
-4. [Client API (`client.actions.call`)](#client-api-clientactionscall)
-5. [Backend Worker API (`server.actions.handle`)](#backend-worker-api-serveractionshandle)
-6. [Action Context (`ActionContext`)](#action-context-actioncontext)
-7. [Authorization](#authorization)
-8. [Error Handling & Timeouts](#error-handling--timeouts)
-9. [Limits](#limits)
 
 ---
 
@@ -39,7 +30,7 @@ An action's operational mode is determined directly by the presence or absence o
 | **Peer Visibility** | Private (Delivered to worker only) | Private (Delivered to caller only) |
 
 > [!IMPORTANT]
-An action does not create a transaction. Use [`if`](./store-api.md) or [`store.increment()`](./store-api.md#storeincrementpath-by-options) for per-document atomic operations. Multiple writes in one handler can commit separately, so await a write before returning a result that depends on its commit. A timed-out call may already have executed. See [Error Handling](./error-handling.md) for retry behavior.
+> An action does not create a transaction. Use [`if`](./store.md) or [`store.increment()`](./store.md#storeincrementpath-by-options) for per-document atomic operations. Multiple writes in one handler can commit separately, so await a write before returning a result that depends on its commit. A timed-out call may already have executed. See [Error Handling](./errors.md) for retry behavior.
 
 ---
 
@@ -55,7 +46,7 @@ Actions reuse the existing store and presence scopes; there is no separate actio
 
 ```typescript
 const client = createClient({
-  url: 'ws://localhost:4000',
+  url: 'ws://localhost:3000',
   auth: { token },
   storeNamespace: 'room:1',
   presenceNamespace: 'room:1:document:lobby',
@@ -130,7 +121,7 @@ import { createClient } from '@zyncbase/client';
 
 // authorization.json grants it: "register": { "$session.isService": { "eq": true } }
 const server = createClient({
-  url: 'ws://localhost:4000',
+  url: 'ws://localhost:3000',
   auth: serviceAuth({
     secret: process.env.ZYNCBASE_SERVICE_SECRET!,
     sub: 'service:room:1',
@@ -248,7 +239,7 @@ The action's scope determines which namespace rules apply. `invoke` rules author
 - Client-side cancellation is not supported. A pending sync call settles when the worker replies, the server deadline expires (`ACTION_TIMEOUT`), the worker disconnects (`WORKER_DISCONNECTED`), the bound scope changes (`REQUEST_SUPERSEDED`), or the connection drops (`CONNECTION_FAILED`).
 - The server owns the deadline: 10000ms default; `timeoutMs` may only shorten it. On expiry the caller rejects with `ACTION_TIMEOUT` and the pending entry is removed. The worker may still be executing; timeout means no response arrived, not that the action did not run.
 - The SDK-local `TIMEOUT` applies only when the transport stalls before any server response arrives.
-- See [Error Handling → Retry Policy](./error-handling.md#retry-policy) for action call retry behavior.
+- See [Error Handling → Retry Policy](./errors.md#retry-policy) for action call retry behavior.
 
 ### Raising Worker Errors
 
@@ -275,7 +266,7 @@ An unhandled handler exception surfaces to the caller as `INTERNAL_ERROR` with a
 
 ---
 
-React action hooks are documented in [React API](./react-api.md).
+React action hooks are documented in [React API](./react.md). For worker pools, conflict-safe batch handlers, and idempotency patterns, see [Action Workers Guide](../guides/action-workers.md) and [Backend & Dev API](./backend.md).
 
 ## Limits
 

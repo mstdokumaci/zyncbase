@@ -16,7 +16,7 @@ Documents are first-class store rows. Other collections can reference
 | `yjs_snapshots` | compactor | Chunked compacted `Y.Doc` state |
 | `yjs_updates` | providers | Chunked append-only incremental updates |
 
-These are the SDK default names. An app can map each role to another collection with `metadata.zyncbase.yjs.collections` in its schema (see [Schema](../api-design/schema.md)). The rest of this document uses the SDK default names; substitute the app's names when collections are configured.
+These are the SDK default names. An app can map each role to another collection with `metadata.zyncbase.yjs.collections` in its schema (see [Schema](../../docs/reference/schema.md)). The rest of this document uses the SDK default names; substitute the app's names when collections are configured.
 
 `yjs_documents` fields:
 
@@ -176,7 +176,7 @@ default) and, by default, copies every other local state key into
 id field plus every awareness key the app publishes (for example `cursor` and
 `user` object fields with their own sub-fields). `prosemirrorPresenceSchema`
 from `@zyncbase/client/yjs` declares the fields the cursor preset reads and
-writes; the schema-side configuration is in [Schema](../api-design/schema.md).
+writes; the schema-side configuration is in [Schema](../../docs/reference/schema.md).
 
 `toPresence` and `fromPresence` override the mapping; `toPresence` returns the
 complete desired presence state, not a partial patch. Removed keys are sent as
@@ -279,7 +279,7 @@ large chunks risk `MESSAGE_TOO_LARGE` and reduce headroom for row overhead.
 ## React binding and package split
 
 `@zyncbase/client/yjs/react` exposes `useYjsDocument(documentId, options?)`; the
-hook contract lives in [React API](../api-design/react-api.md). The bundle is
+hook contract lives in [React API](../../docs/reference/react.md). The bundle is
 built with `react`, `yjs`, `@zyncbase/client`, `@zyncbase/client/react`, and
 `@zyncbase/client/yjs` external, and its relative imports of `../../react` and
 `../index` are rewritten to those package specifiers. A single runtime copy of

@@ -1,6 +1,6 @@
 # Authorization Parsing and Evaluation
 
-Rule syntax, variables, and defaults live in [API Authorization](../api-design/authorization.md). This document maps parsing and evaluation to the implementation.
+Rule syntax, variables, and defaults live in [API Authorization](../../docs/reference/authorization.md). This document maps parsing and evaluation to the implementation.
 
 ## Source Files
 
@@ -27,6 +27,6 @@ The loader parses rule conditions into a typed predicate tree and validates vari
 
 ## Related Specifications
 
-- [API Authorization](../api-design/authorization.md)
+- [API Authorization](../../docs/reference/authorization.md)
 - [Authorization System](./auth-system.md)
 - [Security](./security.md)

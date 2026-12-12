@@ -1,0 +1,50 @@
+{
+	"sections": [
+		{
+			"title": "Getting Started",
+			"items": [
+				"index.md",
+				"getting-started/quickstart.md",
+				"getting-started/local-development.md",
+				"getting-started/going-to-production.md"
+			]
+		},
+		{
+			"title": "Guides",
+			"items": [
+				"guides/type-generation.md",
+				"guides/auth-and-multitenancy.md",
+				"guides/action-workers.md",
+				"guides/yjs-collaboration.md",
+				"guides/testing.md"
+			]
+		},
+		{
+			"title": "Operations",
+			"items": [
+				"operations/deployment.md",
+				"operations/backups-and-restore.md",
+				"operations/monitoring-and-upgrades.md"
+			]
+		},
+		{
+			"title": "Reference",
+			"items": [
+				"reference/cli.md",
+				"reference/configuration.md",
+				"reference/schema.md",
+				"reference/authorization.md",
+				"reference/migrations.md",
+				"reference/connection.md",
+				"reference/store.md",
+				"reference/query-language.md",
+				"reference/presence.md",
+				"reference/actions.md",
+				"reference/react.md",
+				"reference/backend.md",
+				"reference/testing.md",
+				"reference/errors.md"
+			]
+		}
+	]
+}

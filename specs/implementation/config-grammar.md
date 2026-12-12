@@ -2,7 +2,7 @@
 
 **Drivers**: [ADR-003](../architecture/adrs.md#adr-003-configuration-first-design-zero-zig), [Security](./security.md), [Memory Strategy](./memory-strategy.md)
 
-This document maps configuration loading and validation to the implementation. Public settings and defaults are documented in [Server Configuration](../api-design/configuration.md).
+This document maps configuration loading and validation to the implementation. Public settings and defaults are documented in [Server Configuration](../../docs/reference/configuration.md).
 
 ---
 
@@ -32,7 +32,7 @@ This document maps configuration loading and validation to the implementation. P
 
 ## Load Path
 
-With a config file present, `ConfigLoader.load` parses JSON, substitutes `${NAME}` in string values (so parse errors point at the file as written and values need no escaping), builds a `Config` from defaults and recognized sections, resolves relative paths (defaults included) against the file's directory in `resolvePaths`, then calls `validateConfig`, so validation errors name the resolved paths. A missing file returns defaults relative to the working directory. `state.zig` owns the destination types and defaults; `loader.zig` owns parsing and startup checks. Accepted keys and their behavior live in [Server Configuration](../api-design/configuration.md). `validateConfig` creates `dataDir` last, so a rejected config leaves nothing on disk.
+With a config file present, `ConfigLoader.load` parses JSON, substitutes `${NAME}` in string values (so parse errors point at the file as written and values need no escaping), builds a `Config` from defaults and recognized sections, resolves relative paths (defaults included) against the file's directory in `resolvePaths`, then calls `validateConfig`, so validation errors name the resolved paths. A missing file returns defaults relative to the working directory. `state.zig` owns the destination types and defaults; `loader.zig` owns parsing and startup checks. Accepted keys and their behavior live in [Server Configuration](../../docs/reference/configuration.md). `validateConfig` creates `dataDir` last, so a rejected config leaves nothing on disk.
 
 ## Error Reporting
 
@@ -42,7 +42,7 @@ Startup errors log as `<file>: <problem>`, or `<file>:<line>:<column>: invalid J
 
 ## Related Specifications
 
-- [Server Configuration](../api-design/configuration.md) — Public settings and defaults.
+- [Server Configuration](../../docs/reference/configuration.md) — Public settings and defaults.
 
 - [Security](./security.md)
 - [Error Taxonomy](./error-taxonomy.md)

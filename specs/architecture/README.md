@@ -24,5 +24,5 @@ Detailed technical specifications and implementation strategies for core system 
 
 ---
 
-## Related Specifications
-- **[API Design](../api-design/README.md)**: Specifications for public-facing interfaces and communication protocols.
+## Related Documentation
+- **[Developer Documentation & Public API Contracts](../../docs/index.md)**: Guides, operations, and public SDK/configuration references.

@@ -1,6 +1,6 @@
 # Authorization Runtime
 
-The public authorization rules and their meaning live in [API Authorization](../api-design/authorization.md). This document maps runtime checks to their implementation.
+The public authorization rules and their meaning live in [API Authorization](../../docs/reference/authorization.md). This document maps runtime checks to their implementation.
 
 ## Runtime Flow
 

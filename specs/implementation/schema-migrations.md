@@ -2,7 +2,7 @@
 
 **Drivers**: [ADR-024](../architecture/adrs.md#adr-024-developer-owned-schema-migrations), [ADR-021](../architecture/adrs.md#adr-021-namespace-scoped-user-unique-constraints), [ADR-005](../architecture/adrs.md#adr-005-sqlite-as-the-storage-engine), [Storage](./storage.md), [Schema Grammar](./schema-grammar.md), [Backup & Restore](./backup-restore.md)
 
-This document maps schema migration behavior to source files and internal types. The user-facing workflow and guarantees live in [API Schema Migrations](../api-design/schema-migrations.md).
+This document maps schema migration behavior to source files and internal types. The user-facing workflow and guarantees live in [API Schema Migrations](../../docs/reference/migrations.md).
 
 The implementation owns DDL generation and executes developer SQL during startup.
 
@@ -124,7 +124,7 @@ Each step then runs row validation and a catalog check against its target layout
 
 ## Diagnostics
 
-Startup diagnostics are logged one record per line. They are separate from SDK errors documented in [API Error Handling](../api-design/error-handling.md).
+Startup diagnostics are logged one record per line. They are separate from SDK errors documented in [API Error Handling](../../docs/reference/errors.md).
 
 | Error | Meaning |
 |---|---|
@@ -162,4 +162,4 @@ Startup diagnostics are logged one record per line. They are separate from SDK e
 - [Schema Grammar](./schema-grammar.md)
 - [Config Grammar](./config-grammar.md)
 - [Backup & Restore](./backup-restore.md)
-- [API Schema Migrations](../api-design/schema-migrations.md)
+- [API Schema Migrations](../../docs/reference/migrations.md)
