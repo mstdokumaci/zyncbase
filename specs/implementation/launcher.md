@@ -5,10 +5,12 @@ The `zyncbase` npm package installs and runs the server binary, and runs a local
 | File | Role |
 | --- | --- |
 | `packages/zyncbase/bin/zyncbase.js` | Command shim: picks the runtime (below) and loads `cli`. |
-| `packages/zyncbase/src/cli.ts` | Command entry: runs the binary with signal forwarding, `zyncbase dev` dispatch. |
+| `packages/zyncbase/src/cli.ts` | Command entry: runs the binary with signal forwarding, `zyncbase init` and `zyncbase dev` dispatch. |
+| `packages/zyncbase/src/init.ts` | `zyncbase init` (`initProject`, `runInitCli`): project scaffolding and version-locked `AGENTS.md`. |
 | `packages/zyncbase/src/binary.ts` | The release binary: cache lookup, download, and checksum check. |
 | `packages/zyncbase/src/resolve.ts` | Platform to release-asset mapping and the cache directory. |
 | `packages/zyncbase/src/dev.ts` | `zyncbase dev` (`runDevCli`), `startZyncBase`, and the public types of `zyncbase/dev`. |
+| `packages/zyncbase/scripts/copy-docs.ts` | Copies root `docs/` into `packages/zyncbase/docs/` during build for offline version-locked agent docs. |
 
 ## Runtimes
 
@@ -95,6 +97,14 @@ Generated secrets reach the server and every `--run` command through the environ
 - `jwtSecret` and `serviceSecret` are getters typed `string`. Reading one throws, naming the config file and field, when the config has no such secret or its placeholder is unset in this process. An app that never mints tokens never reads them.
 - With `databaseUrl` or `ZYNCBASE_URL`, nothing is spawned and no override applies. Secrets resolve from the process environment; `ephemeral` is rejected.
 - `stop()` runs `onStop` callbacks newest first, then sends SIGINT to the server, SIGKILL after 5 seconds, and removes the temporary config and an ephemeral data directory. Every call returns the same shutdown. `stopOnSignals()` stops on SIGINT or SIGTERM and exits 0, or 1 if stopping failed.
+
+## Project Init
+
+- `zyncbase init [dir] [--react] [--force]` runs purely in JS/TS (`src/init.ts`) without downloading the server binary.
+- Refuses existing non-empty directories unless `--force` is given; accepts empty directories cleanly.
+- Generates `zyncbase-config.json` (both `jwt` and `service` `${ZYNCBASE_*}` placeholders), bare `schema.json` (`{ "version": "0.1.0", "store": {} }`), fail-closed `authorization.json`, `package.json`, `.gitignore`, `.env.example`, and `AGENTS.md`.
+- Pins `@zyncbase/client` and `@zyncbase/backend` in `dependencies` and `zyncbase` and `@zyncbase/testing` in `devDependencies` to the exact lockstep package version.
+- During `bun run --filter zyncbase build`, `scripts/copy-docs.ts` copies root `docs/` into `packages/zyncbase/docs/` (gitignored, listed in `"files"`), so installed consumers and `AGENTS.md` always read version-locked docs from `node_modules/zyncbase/docs/`.
 
 ## Limits
 

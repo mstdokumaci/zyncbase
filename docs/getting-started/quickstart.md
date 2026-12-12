@@ -7,12 +7,21 @@ description: Start a local ZyncBase server and subscribe to live store queries, 
 
 This guide takes you from zero to a live filtered subscription, presence updates, and React 19 hooks running against a local ZyncBase server.
 
-## 1. Install the Packages
+## 1. Initialize or Install the Packages
 
-Install the server launcher (`zyncbase`) and client SDK (`@zyncbase/client`) at the exact same version:
+Scaffold a new project with bare config, schema, authorization, lockstep packages (`zyncbase` and `@zyncbase/testing` in `devDependencies`, with version-locked docs bundled under `node_modules/zyncbase/docs/`), and `AGENTS.md`:
 
 ```sh
-bun add --exact zyncbase @zyncbase/client
+bunx zyncbase init my-app
+cd my-app
+bun install
+```
+
+Or install into an existing project at the exact same version:
+
+```sh
+bun add --exact @zyncbase/client @zyncbase/backend
+bun add -D --exact zyncbase @zyncbase/testing
 ```
 
 ## 2. Create `zyncbase-config.json`

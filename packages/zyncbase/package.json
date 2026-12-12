@@ -11,6 +11,7 @@
 		"bin",
 		"src",
 		"dist",
+		"docs",
 		"checksums.json"
 	],
 	"exports": {
@@ -40,7 +41,7 @@
 		"access": "public"
 	},
 	"scripts": {
-		"build": "rm -rf dist && bun build --root src src/cli.ts src/dev.ts --outdir dist --format esm --target node && tsc --emitDeclarationOnly --outDir dist",
+		"build": "rm -rf dist && bun scripts/copy-docs.ts && bun build --root src src/cli.ts src/dev.ts --outdir dist --format esm --target node && tsc --emitDeclarationOnly --outDir dist",
 		"test": "bun test"
 	},
 	"devDependencies": {

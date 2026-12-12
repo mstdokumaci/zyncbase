@@ -13,6 +13,7 @@ benchmark/corpus/
 benchmark/artifacts/
 sdk/typescript/*/dist
 packages/zyncbase/dist/
+packages/zyncbase/docs/
 examples/cordon-off/dist/
 examples/quorum/dist/
 examples/verso/dist/

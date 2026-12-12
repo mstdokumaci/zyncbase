@@ -5,11 +5,11 @@ description: Server CLI commands, zyncbase dev launcher flags and environment va
 
 # CLI Reference
 
-ZyncBase ships two CLI binaries across its packages: `zyncbase` (the server launcher and native server subcommands) and `zyncbase-generate` (TypeScript schema and React bindings generator from `@zyncbase/client`).
+ZyncBase ships two CLI binaries across its packages: `zyncbase` (project scaffolding, dev launcher, and native server subcommands) and `zyncbase-generate` (TypeScript schema and React bindings generator from `@zyncbase/client`).
 
 ## Server CLI (`zyncbase`)
 
-Running `zyncbase` through `bunx zyncbase` or the `zyncbase` binary downloads and caches the matching native executable on first use (unless `ZYNCBASE_BINARY` is set) and forwards all flags except the `dev` launcher subcommand.
+Running `zyncbase` through `bunx zyncbase` or the `zyncbase` binary handles `init` and `dev` directly in JavaScript and otherwise downloads and caches the matching native executable on first use (unless `ZYNCBASE_BINARY` is set), forwarding all server flags and subcommands.
 
 ```sh
 zyncbase [--config <path>]
@@ -34,6 +34,30 @@ Starts the ZyncBase server. When `--config` is omitted, the server loads `./zync
 | `zyncbase help` / `zyncbase --help` | Print CLI usage. |
 
 See [Schema Migrations](./migrations.md) and [Backups and Restore](../operations/backups-and-restore.md) for workflows and locking rules.
+
+## Project Scaffolding (`zyncbase init`)
+
+`zyncbase init` scaffolds a new project directory in JavaScript without downloading the native binary:
+
+```sh
+bunx zyncbase init my-app [--react] [--force]
+```
+
+| Argument / Flag | Purpose |
+|---|---|
+| `[dir]` | Target directory (defaults to `.`). Fails if the directory already exists and is non-empty unless `--force` is passed. |
+| `--react` | Add `--react src/zyncbase-bindings.ts` to the generated `types` and `types:check` scripts. |
+| `--force` | Replace generated files in an existing non-empty directory. |
+
+### Files Created
+
+- `zyncbase-config.json` — server config pointing to `./data`, `./schema.json`, `./authorization.json`, and `${ZYNCBASE_JWT_SECRET}` / `${ZYNCBASE_SERVICE_SECRET}` placeholders.
+- `schema.json` — bare schema (`{ "version": "0.1.0", "store": {} }`).
+- `authorization.json` — fail-closed rule file (`namespaces: []`, `store: []`, `actions: []`).
+- `package.json` — pins `@zyncbase/client` and `@zyncbase/backend` in `dependencies`, plus `zyncbase` and `@zyncbase/testing` in `devDependencies` at the exact same version, with `dev`, `types`, `types:check`, and `migrate:check` scripts.
+- `.gitignore` — ignores `data/`, `node_modules/`, `.env`, and `.env.*` while keeping `.env.example`.
+- `.env.example` — documents optional `ZYNCBASE_JWT_SECRET` and `ZYNCBASE_SERVICE_SECRET` overrides.
+- `AGENTS.md` — concise project invariants and a version-locked documentation map pointing first to `node_modules/zyncbase/docs/` (with `https://docs.zyncbase.dev/` as secondary reference).
 
 ## Dev Launcher (`zyncbase dev`)
 
