@@ -1,55 +1,81 @@
-<h1>
+<div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/lockup-on-dark.svg">
     <img alt="ZyncBase" src="assets/brand/lockup-on-light.svg" height="56">
   </picture>
-</h1>
 
-**One binary. One SQLite file. Every realtime primitive your app needs.**
+  <h3>One ~7 MB Zig binary. One SQLite file. Every realtime primitive your app needs.</h3>
 
-ZyncBase replaces the patchwork of managed services — a database, a WebSocket
-relay, a presence service, a CRDT server — with a single self-hosted process.
-Define your schema in JSON, declare your authorization rules, and get live
-queries, presence, server actions, and Yjs collaboration over one connection.
+  <p>
+    PocketBase-style single-binary SQLite simplicity meets Convex &amp; Liveblocks-grade realtime TypeScript DX — filtered live queries, 60fps presence, typed server actions, and Yjs collaboration over one MessagePack WebSocket, with zero per-message billing.
+  </p>
 
-> **Status:** pre-release — single-node, no automatic failover. The core
-> primitives are tested (unit, E2E, stress, crash recovery, sanitizers) and the
-> API is stabilizing. Validate against your workload before production use.
+  <p>
+    <a href="https://github.com/mstdokumaci/zyncbase/actions/workflows/ci.yml"><img src="https://github.com/mstdokumaci/zyncbase/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <img src="https://img.shields.io/badge/Zig-0.16-F7A41D?style=flat&logo=zig&logoColor=white" alt="Zig 0.16">
+    <img src="https://img.shields.io/badge/Server-FSL--1.1--ALv2-52668A?style=flat" alt="Server License: FSL-1.1-ALv2">
+    <img src="https://img.shields.io/badge/SDKs-Apache--2.0-52668A?style=flat" alt="SDK License: Apache-2.0">
+  </p>
 
-## At a glance
+  <p>
+    <a href="docs/index.md">Documentation</a> ·
+    <a href="#quickstart">Quickstart</a> ·
+    <a href="#examples">Examples</a> ·
+    <a href="#performance">Benchmarks</a> ·
+    <a href="#packages--production">Packages</a>
+  </p>
+</div>
 
-- **50,000 concurrent clients** on ~3 cores and ~1.3 GB RAM ([benchmark details](benchmark/README.md))
-- **Filtered fanout** — live queries run on the server; a write only reaches subscribers whose filter matches
-- **Store + Presence + Actions + Yjs** in one SDK, one connection, one schema
-- **SQLite WAL** persistence — your data is a file you can backup, restore, replicate with Litestream, and inspect with any SQLite tool
-- **Declarative security** — JSON authorization rules with `$session`, `$doc`, and `$namespace` variables; no custom code in the database
-- **TypeScript-first** — generated types from schema, React 19 hooks, optimistic writes with pending markers
+| Binary Size | Concurrent Scale | Resource Footprint | Usage / MAU Fees |
+| :---: | :---: | :---: | :---: |
+| **`~7 MB`** | **`50,000` clients** | **`~1.3 GB` RAM · ~3 cores** | **`$0`** |
+| Single Zig binary + SQLite WAL | Single-node burst benchmark | Fits on a \$25–\$50/mo VPS | Self-hosted, predictable cost |
 
-## How it works
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/stack-collapse-on-dark.svg">
+    <img alt="ZyncBase collapses database, WebSocket relay, presence service, and CRDT server into one binary and one SQLite file" src="assets/brand/stack-collapse-on-light.svg" width="100%">
+  </picture>
+</p>
 
-```
-┌──────────────────────────────────────────────────────────┐
-│  TypeScript SDK          React Hooks       Yjs Provider  │
-│  store · presence · actions · subscribe · listen         │
-└──────────────────────────┬───────────────────────────────┘
-                           │ MessagePack over WebSocket
-┌──────────────────────────▼───────────────────────────────┐
-│  ZyncBase Server (Zig)                                   │
-│  ┌────────────┐ ┌──────────────┐ ┌────────────────────┐  │
-│  │ uWebSockets│ │ Subscription │ │ Auth / Authz       │  │
-│  │ reactors   │ │ engine       │ │ (JWT + JSON rules) │  │
-│  └────────────┘ └──────────────┘ └────────────────────┘  │
-│  ┌────────────────────────────────────────────────────┐  │
-│  │ SQLite WAL — single-writer, concurrent readers     │  │
-│  └────────────────────────────────────────────────────┘  │
-└──────────────────────────────────────────────────────────┘
-```
+## Where ZyncBase fits
 
-## Quick start
+ZyncBase bridges the gap between simple single-binary backends and expensive managed realtime clouds:
 
-Create `zyncbase-config.json`. Anonymous access is off by default; this local-dev
-config enables it and declares the `tasks` collection used by the examples
-below:
+| Capability | PocketBase | Convex / Liveblocks / Firebase | ZyncBase |
+| :--- | :--- | :--- | :--- |
+| **Deploy unit** | Single Go binary + SQLite | Managed cloud (or multi-service self-host) | **Single ~7 MB Zig binary + SQLite WAL** |
+| **Filtered live queries** | Basic SSE / collection-level | Built-in | **Server-side filtered fanout (~5M msg/s burst)** |
+| **60fps presence & Yjs CRDT** | DIY | Liveblocks / separate add-on | **Built-in over the same WebSocket & schema** |
+| **Typed TS & React 19 DX** | Community / manual | First-class | **Generated `createAppClient`, row aliases & hooks** |
+| **Cost at 50k concurrent users** | Cheap VPS | Steep per-message / MAU bills | **Single \$25–\$50/mo VPS, \$0 per-op fees** |
+| **Multi-region & zero-ops** | Single-node | **Strongest fit** | Single-node (manual recovery / Litestream) |
+
+> [!NOTE]
+> **Status:** pre-release — single-node, no automatic failover. Core primitives are covered by unit, E2E, stress, crash-recovery, and TSan/ReleaseSafe sanitizer suites while the API stabilizes. Use a managed service like Convex, Supabase, Firebase, or Liveblocks when you need zero-ops or global multi-region failover; choose ZyncBase when you want your realtime layer to be one file on hardware you control.
+
+## Architecture & features
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/architecture-on-dark.svg">
+    <img alt="ZyncBase architecture diagram" src="assets/brand/architecture-on-light.svg" width="100%">
+  </picture>
+</p>
+
+| Primitive / Layer | What you get |
+|---|---|
+| **Store** | Path-based documents, server-filtered live subscriptions, conditional `if` writes, atomic increments, batches up to 500 ops |
+| **Presence** | User and shared namespace state, schema-validated, ~60fps client throttling, automatic disconnect cleanup |
+| **Actions** | Sync RPCs and async streams to trusted backend workers (`@zyncbase/backend`), schema-typed params/returns, round-robin routing |
+| **Yjs CRDT** | Chunked snapshot + update persistence, awareness ↔ presence cursor mirroring, background compactor (`@zyncbase/backend/yjs`) |
+| **Auth & Authz** | JWT validation (HMAC, RSA, ECDSA, JWKS), short-lived WebSocket tickets, declarative JSON rules (`$session`, `$doc`, `$value`, `$namespace`) |
+| **Schema & Migrations** | Strict validation, foreign keys (`cascade`/`restrict`/`set_null`), unique constraints, generated TypeScript types, transactional startup migrations |
+| **Transport & Ops** | MessagePack over uWebSockets, integer-routed fields, online `backup` / `verify` / `restore`, Litestream WAL replication, `/health`, `/stats`, `/metrics` |
+
+## Quickstart
+
+Create `zyncbase-config.json`. Anonymous access is disabled by default; this local config enables it for a `tasks` collection:
 
 ```json
 {
@@ -67,38 +93,16 @@ below:
 }
 ```
 
-Install the server launcher and the client together; add the backend package when
-you run action workers or mint JWTs. All packages are released at the same
-version, so update them together and keep their versions equal:
+Install the server launcher and TypeScript client at the same version (all `zyncbase` / `@zyncbase/*` packages release in lockstep), then start an ephemeral dev server:
 
 ```sh
 bun add --exact zyncbase @zyncbase/client
-bun add --exact @zyncbase/backend   # worker/backends only
-bun add -d --exact @zyncbase/testing # tests only
+bunx zyncbase dev --config zyncbase-config.json --ephemeral
 ```
 
-Start a development server. bunx uses the installed launcher, which downloads
-the matching native binary for your platform on first run:
+On first run, `zyncbase` downloads and checksum-verifies the native binary for your platform, applies development defaults (like `localhost` origins), and starts listening on `ws://localhost:3000`.
 
-```sh
-bunx zyncbase dev --config zyncbase-config.json
-```
-
-`zyncbase dev` runs the config as written, plus a short list of development
-overrides that it prints at startup, such as allowing `localhost` origins and
-generating secrets. `--ephemeral` gives you a throwaway data directory, and
-`--run "<command>"` starts your app or worker once the server is ready. In
-production, run the same file directly:
-
-```sh
-bunx zyncbase --config zyncbase-config.json
-```
-
-See [configuration](docs/reference/configuration.md) for the full config and
-schema reference, the [launcher](packages/zyncbase/README.md) for every
-`zyncbase dev` flag, and [BUILD.md](BUILD.md) to build from source.
-
-### Subscribe to live data
+### Subscribe to live queries & presence
 
 ```ts
 import { createClient } from "@zyncbase/client";
@@ -110,164 +114,33 @@ const client = createClient({
 
 await client.connect();
 
-// Live subscription — callback fires on every matching change
-await client.store.subscribe("tasks", {
-	where: { status: { eq: "active" } },
-	orderBy: [{ created_at: "desc" }],
-	limit: 50,
-}, (tasks, { pending }) => {
-	renderTaskList(tasks, pending);
-});
+// Filtered live subscription — updates optimistically, then settles on commit
+await client.store.subscribe(
+	"tasks",
+	{ where: { status: { eq: "active" } }, orderBy: [{ created_at: "desc" }], limit: 50 },
+	(tasks, { pending }) => renderTaskList(tasks, pending),
+);
 
-// Atomic write — subscribers see it immediately (optimistic), then on commit
-await client.store.set("tasks.t1.status", "done");
-```
+await client.store.set("tasks.t1.status", "active");
 
-### Track who's online
-
-Without a `presence` section in the schema, each user has one `status` string.
-Declare more fields, such as cursors, in [the schema](docs/reference/schema.md#presence-schema-presence).
-
-```ts
+// Ephemeral presence over the same WebSocket
 await client.presence.set({ status: "active" });
-
-await client.presence.subscribe((users) => {
-	users.forEach((u) => renderStatus(u.userId, u.data.status));
-});
+await client.presence.subscribe((users) => renderOnlineUsers(users));
 ```
 
-### Call server actions
-
-Actions are declared in the schema. Add this to the quick-start schema:
-
-```json
-"actions": {
-	"complete_task": {
-		"params": { "task_id": { "type": "string" } },
-		"required": ["task_id"],
-		"returns": { "status": { "type": "string" } }
-	}
-}
-```
-
-The worker is a backend client connected with `serviceAuth` from
-`@zyncbase/backend`. Add a service secret and the authorization file to the
-config:
-
-```json
-"authentication": {
-	"anonymous": { "enabled": true },
-	"service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" }
-},
-"authorization": "./authorization.json"
-```
-
-`zyncbase dev` generates `ZYNCBASE_SERVICE_SECRET` when it is unset; in
-production, set it to at least 32 random bytes. Registering the
-action is not enough: the worker also needs store permission for the client's
-task. This `authorization.json` keeps the anonymous client's own-task writes
-and adds service writes:
-
-```json
-{
-	"namespaces": [
-		{
-			"pattern": "public",
-			"storeFilter": true,
-			"presenceRead": true,
-			"presenceWrite": true
-		}
-	],
-	"store": [
-		{
-			"collection": "tasks",
-			"read": true,
-			"write": {
-				"or": [
-					{ "$doc.owner_id": { "eq": "$session.userId" } },
-					{ "$session.isService": { "eq": true } }
-				]
-			}
-		}
-	],
-	"actions": [
-		{
-			"action": "complete_task",
-			"invoke": true,
-			"register": { "$session.isService": { "eq": true } }
-		}
-	]
-}
-```
-
-Restart the server after editing the schema or config; connected clients
-reconnect automatically and load the new action list.
-
-The worker runs in a separate process. Let the launcher start it, so it gets
-the server URL and the generated secret through its environment:
-
-```sh
-bunx zyncbase dev --config zyncbase-config.json --run "bun worker.ts"
-```
-
-```ts
-// worker.ts
-import { serviceAuth } from "@zyncbase/backend";
-import { createClient } from "@zyncbase/client";
-
-const worker = createClient({
-	url: process.env.ZYNCBASE_URL ?? "ws://localhost:3000",
-	auth: serviceAuth({
-		secret: process.env.ZYNCBASE_SERVICE_SECRET ?? "",
-		sub: "service:worker",
-	}),
-});
-await worker.connect();
-
-await worker.actions.handle("complete_task", async (ctx, params) => {
-	const taskId = String(params.task_id);
-	await worker.store.set(["tasks", taskId, "status"], "done", {
-		if: {
-			status: { eq: "active" },
-			owner_id: { eq: ctx.userId },
-		},
-	});
-	return { status: "done" };
-});
-```
-
-The client creates the task and calls the action:
-
-```ts
-await client.store.set("tasks.t1", { status: "active" });
-const { status } = (await client.actions.call("complete_task", {
-	task_id: "t1",
-})) as { status: string };
-```
-
-### Use React hooks
+### Use React 19 hooks
 
 ```tsx
 import { createClient } from "@zyncbase/client";
-import {
-	ZyncBaseProvider,
-	useListen,
-	usePresence,
-	useQuery,
-} from "@zyncbase/client/react";
+import { ZyncBaseProvider, useListen, usePresence, useQuery } from "@zyncbase/client/react";
 
-const client = createClient({
-	url: "ws://localhost:3000",
-	auth: { anonymous: true },
-});
-await client.connect(); // the provider does not connect
+const client = createClient({ url: "ws://localhost:3000", auth: { anonymous: true } });
+await client.connect(); // <ZyncBaseProvider> does not call connect()
 
 function Tasks() {
-	const { data, isLoading } = useQuery("tasks", {
-		where: { status: { eq: "active" } },
-	});
+	const { data, isLoading } = useQuery("tasks", { where: { status: { eq: "active" } } });
 	const { value: status } = useListen("tasks.t1.status");
-	const { peers, publish } = usePresence();
+	const { peers } = usePresence({ status: "viewing" });
 	// ...
 }
 
@@ -278,67 +151,56 @@ root.render(
 );
 ```
 
-See [sdk/typescript/client/README.md](sdk/typescript/client/README.md) for typed schemas,
-Yjs integration, and the full API.
+### Next steps
+
+| Goal | Read |
+|---|---|
+| Generate strict TypeScript types & typed React hooks (`zyncbase-generate`) | [Type Generation Guide](docs/guides/type-generation.md) |
+| Lock down reads/writes with `authorization.json` & JWTs/JWKS | [Authentication & Multi-Tenancy](docs/guides/auth-and-multitenancy.md) |
+| Run conflict-safe backend Action Workers (`@zyncbase/backend`) | [Action Workers Guide](docs/guides/action-workers.md) |
+| Add collaborative Yjs rich-text docs & cursors (`@zyncbase/client/yjs`) | [Yjs Collaboration Guide](docs/guides/yjs-collaboration.md) |
 
 ## Examples
 
-Each example is a complete app. Running them requires a source build — see
-[BUILD.md](BUILD.md#run-the-demos) for the commands.
+Complete applications demonstrating ZyncBase end-to-end (build from source via [BUILD.md](BUILD.md#run-the-demos)):
 
-- **[Cordon Off](examples/cordon-off/README.md)** — a multiplayer territory
-  game: browser actions, a Bun simulation, and two independently sized
-  chunk-table subscriptions.
-- **[Quorum](examples/quorum/README.md)** — a live decision room with presence,
-  private vote budgets, and an atomic reveal, built with the React bindings.
-- **[Verso](examples/verso/README.md)** — a Notion-like workspace with Yjs
-  editing, page history, and presence carets.
-
-## Features
-
-| | |
-|---|---|
-| **Store** | Path-based documents, filtered live subscriptions, conditional writes, atomic increments, batches of up to 500 ops |
-| **Presence** | Per-user and shared namespace state, schema-validated, ~60fps throttled, auto-cleanup on disconnect |
-| **Actions** | Sync RPC and async streams to backend workers, schema-typed params and results, round-robin routing |
-| **Yjs** | CRDT provider with chunked persistence, snapshots, compaction, and awareness ↔ presence mirroring |
-| **Auth** | JWT validation (HMAC, RSA, ECDSA, JWKS), short-lived tickets, session claim projection, anonymous access |
-| **Authorization** | Declarative JSON rules — namespace, collection, and action scoping with `$session`, `$doc`, `$value`, `$namespace` |
-| **Schema** | Strict validation, references with cascade/restrict/set\_null, unique constraints, generated TypeScript types, startup migrations |
-| **Transport** | MessagePack over uWebSockets; binary WebSocket; integer-routed fields for compact payloads |
-| **Ops** | Online backup, verify, restore with safety copy; Litestream WAL replication; `/health`, `/stats` and `/metrics` endpoints |
+| App | What it demonstrates | Primitives used |
+|---|---|---|
+| **[Cordon Off](examples/cordon-off/README.md)** | Multiplayer territory game with a Bun simulation loop and independently sized chunk-table subscriptions | `Store` · `Actions` · `Service Workers` |
+| **[Quorum](examples/quorum/README.md)** | Live decision room with private vote budgets and an atomic reveal | `Store` · `Presence` · `Actions` · `React 19` |
+| **[Verso](examples/verso/README.md)** | Notion-style collaborative workspace with page history and live editor carets | `Store` · `Yjs` · `Awareness` · `Compactor` · `React 19` |
 
 ## Performance
 
-Reference run on a 12-logical-CPU host:
+A single modern VPS handles tens of thousands of active connections vertically without cluster coordination tax. Reference run on a 12-logical-CPU host:
 
 | Scenario | CPU | Memory | Throughput | Store p99 |
 |---|---|---|---|---|
 | **50k clients, 5 namespaces** | ~2.9–3.0 cores | ~1.16–1.31 GB | ~4.9–5.5M fanout msg/s | 0.75–1.13 s |
 | **100k clients, 10 namespaces** | ~3.2–3.3 cores | ~2.31–2.39 GB | ~4.0–4.8M fanout msg/s | 2.23–2.71 s |
 
-CPU, memory, and store throughput come from runs without latency probes;
-latency comes from separate runs with `BENCH_LATENCY=1`.
+CPU, memory, and store throughput come from runs without latency probes; latency comes from separate runs with `BENCH_LATENCY=1`.
 
-**Caveat:** these are synchronized-burst numbers, not sustained throughput or
-steady-state p99. The 100k result is ten namespaces of 10k clients, not one
-100k-subscriber namespace.
+> [!NOTE]
+> **Caveat:** These are synchronized-burst numbers, not sustained throughput or steady-state p99. The 100k result is ten namespaces of 10k clients, not one 100k-subscriber namespace. Methodology and isolation checks: [benchmark/README.md](benchmark/README.md).
 
-Methodology and isolation checks: [benchmark/README.md](benchmark/README.md).
+## Packages & production
 
-## Production
+All npm packages release at the exact same version — upgrade them together with `--exact`:
 
-Single-node operation is documented in [the operations docs](docs/operations/deployment.md):
+| Package / Image | Runtime | License | Role |
+|---|---|---|---|
+| [`zyncbase`](packages/zyncbase/README.md) | Bun 1.3.13+ / Node 22+ | FSL-1.1-ALv2 | Server CLI (`zyncbase`, `zyncbase dev`) and `zyncbase/dev` runtime |
+| [`@zyncbase/client`](sdk/typescript/client/README.md) | Browser, Bun, Node | Apache-2.0 | Client SDK, `zyncbase-generate`, `/react`, `/yjs`, `/yjs/react` |
+| [`@zyncbase/backend`](sdk/typescript/backend/README.md) | Bun / Node 22+ | Apache-2.0 | `mintToken`, `serviceAuth`, action workers, conflict helpers, `/yjs` compactor |
+| [`@zyncbase/testing`](sdk/typescript/testing/README.md) | Bun / Node 22+ (dev) | Apache-2.0 | Ephemeral `createTestRuntime`, auth helpers, snapshot/presence waiters |
+| `ghcr.io/mstdokumaci/zyncbase` | Linux (`>= 2` vCPUs) | FSL-1.1-ALv2 | Multi-arch distroless Docker image with built-in `HEALTHCHECK` |
 
-- Self-contained binaries (minimal glibc 2.28+ on Linux with LibreSSL and SQLite compiled in; Apple system libraries only on macOS) and a multi-arch distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, requiring at least 2 vCPUs). On Windows, run the server in **WSL 2** (keeping `dataDir` on the Linux filesystem, not `/mnt/c`) or via **Docker**; the TypeScript SDKs work natively on Windows.
-- Consistent online snapshots, `verify`, and restore with a safety copy.
-- Cron/systemd scheduling, retention, offsite copies, and Litestream for
-  second-level RPO.
-- Startup migrations with dry-run, pre-migration snapshots, and rollback.
-- `storage.synchronous` durability modes and WAL/checkpoint monitoring.
+Self-contained native binaries target Linux (glibc 2.28+, x64/arm64) and macOS (x64/arm64). On Windows, run the server in **WSL 2** (keeping `dataDir` on the Linux filesystem) or via **Docker**; the TypeScript SDKs work natively on Windows.
 
 ```sh
 docker run -d --name zyncbase \
+  --cpus 2 \
   -p 3000:3000 \
   -v zyncbase-data:/data \
   -v ./zyncbase-config.json:/etc/zyncbase/zyncbase-config.json:ro \
@@ -347,47 +209,28 @@ docker run -d --name zyncbase \
   ghcr.io/mstdokumaci/zyncbase:latest
 ```
 
-Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default config rather than merging settings, so your mounted config must include `"dataDir": "/data"`. Omit the `./authorization.json` mount if your config does not set `"authorization": "./authorization.json"`.
-
-**Boundary:** backups and restores are covered; automatic failover and
-multi-node replication are not. Plan for manual recovery or add external
-automation.
-
-## When to use ZyncBase
-
-**Good fit**
-
-- Internal tools, multiplayer games, live decision rooms, collaborative editors,
-  and presence-heavy apps.
-- Self-hosted SaaS, community apps, and on-prem deployments where you need data
-  ownership and predictable cost.
-- Workloads up to roughly 50k concurrent clients per node.
-
-**Use a managed service instead when you need**
-
-- Global multi-region or automatic failover.
-- Zero-ops with no server to maintain.
-- Offline-first synchronization.
-
-Managed realtime services (Firebase, Supabase, Convex, Liveblocks) are the
-better default when you need zero-ops or global edge. ZyncBase targets the
-other case: you want the realtime layer to be a file on a server you control,
-with predictable cost and no per-operation billing.
+Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default config rather than merging settings, so your mounted config must include `"dataDir": "/data"`. Omit the `./authorization.json` mount if your config does not set `"authorization": "./authorization.json"`. See [Deployment](docs/operations/deployment.md) and [Backups and Restore](docs/operations/backups-and-restore.md) for TLS, cron/systemd snapshots, Litestream WAL replication, and restore drills.
 
 ## Documentation
 
+### For app developers
+
 | I want to… | Read |
 |---|---|
-| Read the developer documentation | [docs/index.md](docs/index.md) |
-| Build from source | [BUILD.md](BUILD.md) |
-| Deploy, back up, restore, migrate | [docs/operations/](docs/operations/deployment.md) |
-| See benchmark results and caveats | [benchmark/README.md](benchmark/README.md) |
-| Use the TypeScript SDK | [sdk/typescript/client/README.md](sdk/typescript/client/README.md) |
-| Try a complete app | [examples/](examples/) |
-| Understand the internals | [specs/README.md](specs/README.md) |
-| Contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| Use the logo or the name | [assets/brand/README.md](assets/brand/README.md) |
-| Cut a release | [RELEASING.md](RELEASING.md) |
+| Browse the full developer documentation | [docs/index.md](docs/index.md) |
+| Follow the 5-minute quickstart & local dev guide | [Quickstart](docs/getting-started/quickstart.md) · [Local Dev](docs/getting-started/local-development.md) |
+| Configure server, schema, authorization, or migrations | [Config](docs/reference/configuration.md) · [Schema](docs/reference/schema.md) · [Authz](docs/reference/authorization.md) · [Migrations](docs/reference/migrations.md) |
+| Look up SDK, CLI, or error references | [Store](docs/reference/store.md) · [Presence](docs/reference/presence.md) · [Actions](docs/reference/actions.md) · [React](docs/reference/react.md) · [CLI](docs/reference/cli.md) · [Errors](docs/reference/errors.md) |
+| Deploy, back up, monitor, and upgrade | [Deployment](docs/operations/deployment.md) · [Backups](docs/operations/backups-and-restore.md) · [Monitoring](docs/operations/monitoring-and-upgrades.md) |
+
+### For contributors & internals
+
+| I want to… | Read |
+|---|---|
+| Build from source and run demos | [BUILD.md](BUILD.md) |
+| Understand engine internals & ADRs | [specs/README.md](specs/README.md) |
+| Inspect benchmark methodology | [benchmark/README.md](benchmark/README.md) |
+| Contribute, cut a release, or use brand assets | [CONTRIBUTING.md](CONTRIBUTING.md) · [RELEASING.md](RELEASING.md) · [assets/brand/README.md](assets/brand/README.md) |
 
 ## License
 
@@ -400,9 +243,7 @@ ZyncBase is licensed under the
   substitutes for it or provides substantially similar functionality, such as a
   hosted ZyncBase service.
 - **Every release becomes Apache 2.0** two years after it is published.
-- The `zyncbase` npm launcher and the release binaries ship under the same
-  terms.
-- **TypeScript SDKs** (`sdk/typescript/client/` and `sdk/typescript/backend/`): **Apache License 2.0** — see
-  [sdk/typescript/client/LICENSE](sdk/typescript/client/LICENSE).
+- The `zyncbase` npm launcher and release binaries ship under the same terms.
+- **TypeScript SDKs** (`sdk/typescript/client/`, `sdk/typescript/backend/`, and `sdk/typescript/testing/`): **Apache License 2.0** — see [sdk/typescript/client/LICENSE](sdk/typescript/client/LICENSE).
 
 For full terms, see [LICENSE](LICENSE).

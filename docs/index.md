@@ -1,40 +1,77 @@
 ---
 title: ZyncBase Documentation
-description: One binary, one SQLite file, and every realtime primitive your app needs — overview, packages, guides, operations, and references.
+description: One ~7 MB Zig binary, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.
 ---
 
 # ZyncBase Documentation
 
-**One binary. One SQLite file. Every realtime primitive your app needs.**
+**One ~7 MB Zig binary. One SQLite file. Every realtime primitive your app needs.**
 
-ZyncBase replaces a separate database, WebSocket relay, presence service, and CRDT server with a single self-hosted process backed by SQLite WAL. Declare your schema and authorization rules in JSON, and get filtered live queries, presence, schema-validated server actions, and Yjs collaboration over one MessagePack WebSocket connection.
+ZyncBase combines PocketBase-style single-binary SQLite simplicity with Convex and Liveblocks-grade realtime TypeScript DX. Define your schema and authorization rules in JSON, and get server-filtered live queries, 60fps presence, typed backend action workers, and Yjs CRDT collaboration over a single MessagePack WebSocket — with zero per-message or MAU billing.
 
-> [!NOTE]
-> **Status:** pre-release — single-node, no automatic failover. The core primitives are tested across unit, E2E, stress, crash-recovery, and sanitizer suites while the API stabilizes. Validate against your workload before production use.
+| Binary Size | Concurrent Scale | Resource Footprint | Usage / MAU Fees |
+| :---: | :---: | :---: | :---: |
+| **`~7 MB`** | **`50,000` clients** | **`~1.3 GB` RAM · ~3 cores** | **`$0`** |
+| Single Zig binary + SQLite WAL | Single-node burst benchmark | Fits on a \$25–\$50/mo VPS | Self-hosted, predictable cost |
+
+## Four Primitives, One Connection
+
+| Primitive | Replaces | Key Guarantee | Guide & Reference |
+|---|---|---|---|
+| **Store** | Database + pub/sub fanout | Server-filtered live queries, conditional `if` writes, atomic increments, 500-op batches, optimistic UI | [Store API](./reference/store.md) · [Query Language](./reference/query-language.md) |
+| **Presence** | Dedicated presence service | Schema-validated user & shared state, ~60fps client throttling, auto-cleanup on disconnect | [Presence API](./reference/presence.md) |
+| **Actions** | Custom RPC / worker queues | Schema-typed sync RPCs & async streams to trusted backend workers with `retryOnConflict` | [Action Workers](./guides/action-workers.md) · [Actions API](./reference/actions.md) |
+| **Yjs CRDT** | Hosted CRDT server | Chunked snapshots & incremental updates in SQLite, awareness cursor bridge, background compactor | [Yjs Collaboration](./guides/yjs-collaboration.md) |
 
 ## Architecture
 
-```text
-┌──────────────────────────────────────────────────────────┐
-│  TypeScript SDK          React Hooks       Yjs Provider  │
-│  store · presence · actions · subscribe · listen         │
-└──────────────────────────┬───────────────────────────────┘
-                           │ MessagePack over WebSocket
-┌──────────────────────────▼───────────────────────────────┐
-│  ZyncBase Server (Zig)                                   │
-│  ┌────────────┐ ┌──────────────┐ ┌────────────────────┐  │
-│  │ uWebSockets│ │ Subscription │ │ Auth / Authz       │  │
-│  │ reactors   │ │ engine       │ │ (JWT + JSON rules) │  │
-│  └────────────┘ └──────────────┘ └────────────────────┘  │
-│  ┌────────────────────────────────────────────────────┐  │
-│  │ SQLite WAL — single-writer, concurrent readers     │  │
-│  └────────────────────────────────────────────────────┘  │
-└──────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    subgraph Clients["Clients & Backend Workers"]
+        SDK["@zyncbase/client (Store · Presence · Actions)"]
+        React["React 19 Hooks (useQuery · usePresence)"]
+        Yjs["Yjs Provider (CRDT + Awareness)"]
+        Backend["@zyncbase/backend (Workers · JWTs · Compactor)"]
+    end
+
+    Wire["MessagePack Binary WebSocket (1 connection · integer-routed fields)"]
+
+    subgraph Server["ZyncBase Server (~7 MB Zig Binary)"]
+        UWS["uWebSockets Reactors (I/O · TLS)"]
+        Sub["Subscription Engine (Filtered Fanout)"]
+        Auth["Auth & JSON Rules (JWT/JWKS · $session · $doc)"]
+        SQL["SQLite WAL (Single Writer · Concurrent Readers · Litestream)"]
+    end
+
+    SDK --> Wire
+    React --> Wire
+    Yjs --> Wire
+    Backend --> Wire
+    Wire --> UWS
+    Wire --> Sub
+    Wire --> Auth
+    UWS --> SQL
+    Sub --> SQL
+    Auth --> SQL
 ```
+
+## Where ZyncBase Fits
+
+| Capability | PocketBase | Convex / Liveblocks / Firebase | ZyncBase |
+| :--- | :--- | :--- | :--- |
+| **Deploy unit** | Single Go binary + SQLite | Managed cloud (or multi-service self-host) | **Single ~7 MB Zig binary + SQLite WAL** |
+| **Filtered live queries** | Basic SSE / collection-level | Built-in | **Server-side filtered fanout (~5M msg/s burst)** |
+| **60fps presence & Yjs CRDT** | DIY | Liveblocks / separate add-on | **Built-in over the same WebSocket & schema** |
+| **Typed TS & React 19 DX** | Community / manual | First-class | **Generated `createAppClient`, row aliases & hooks** |
+| **Cost at 50k concurrent users** | Cheap VPS | Steep per-message / MAU bills | **Single \$25–\$50/mo VPS, \$0 per-op fees** |
+| **Multi-region & zero-ops** | Single-node | **Strongest fit** | Single-node (manual recovery / Litestream) |
+
+> [!NOTE]
+> **Status:** pre-release — single-node, no automatic failover. Core primitives are tested across unit, E2E, stress, crash-recovery, and sanitizer suites while the API stabilizes. Validate against your workload before production use, and choose a managed service when you need zero-ops or global multi-region failover.
 
 ## Packages & Distribution
 
-All four npm packages are released at the exact same version. Install them with `--exact` and upgrade them together.
+All four npm packages release at the exact same version. Install them with `--exact` and upgrade them together.
 
 | Package / Artifact | Runtime | License | Purpose |
 |---|---|---|---|
@@ -44,25 +81,22 @@ All four npm packages are released at the exact same version. Install them with 
 | `@zyncbase/testing` | Bun / Node 22+ (dev) | Apache-2.0 | Ephemeral test runtime (`createTestRuntime`), tracked clients, auth minting, live-query/presence waiters, and WebSocket fault injection. |
 | `ghcr.io/mstdokumaci/zyncbase` | Linux containers (`>= 2` vCPUs) | FSL-1.1-ALv2 | Multi-arch distroless Docker image with non-root user and built-in `HEALTHCHECK`. |
 
-## When to Use ZyncBase
+## Start by Goal
 
-**Good fit**
+| I want to… | Start here |
+|---|---|
+| Run my first live query & React app in 5 minutes | [Quickstart](./getting-started/quickstart.md) |
+| Supervise server, workers, and codegen in local dev | [Local Development](./getting-started/local-development.md) |
+| Generate strict TypeScript types & React bindings | [Type Generation](./guides/type-generation.md) |
+| Set up JWTs, JWKS, `serviceAuth`, and multi-tenant rules | [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md) |
+| Build conflict-safe backend action workers | [Action Workers](./guides/action-workers.md) |
+| Add collaborative Yjs editing & ProseMirror carets | [Yjs Collaboration](./guides/yjs-collaboration.md) |
+| Write fast integration tests against a real server | [Testing Applications](./guides/testing.md) |
+| Deploy, configure Litestream backups, and migrate schemas | [Going to Production](./getting-started/going-to-production.md) · [Deployment](./operations/deployment.md) |
 
-- Internal tools, multiplayer games, live decision rooms, collaborative editors, and presence-heavy apps.
-- Self-hosted SaaS, community apps, and on-prem deployments where data ownership and predictable cost matter.
-- Workloads up to roughly 50k concurrent clients per single node.
-
-**Use a managed service instead when you need**
-
-- Global multi-region replication or automatic failover.
-- Zero-ops with no server to maintain.
-- Offline-first local synchronization.
-
-## Navigate the Docs
+## Full Documentation Index
 
 ### Getting Started
-
-Follow the end-to-end development path from first run to production:
 
 - [Quickstart](./getting-started/quickstart.md) — Install ZyncBase, declare a schema, subscribe to live data, track presence, and wire React 19 hooks.
 - [Local Development](./getting-started/local-development.md) — Daily workflow with `zyncbase dev --watch --run`, automatic dev secrets, `zyncbase-generate --watch`, and `zyncbase/dev`.

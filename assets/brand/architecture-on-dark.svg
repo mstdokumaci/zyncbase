@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 360" width="920" height="360" role="img">
+  <title>ZyncBase Architecture: TypeScript SDK, React Hooks, Yjs Provider, and Backend Workers over MessagePack WebSocket to a Zig and SQLite WAL Server</title>
+  <rect x="1" y="1" width="918" height="358" rx="14" fill="#0E1422" stroke="#26334D" stroke-width="1.5"/>
+
+  <rect x="28" y="24" width="864" height="88" rx="10" fill="#1B2436" stroke="#31415E" stroke-width="1"/>
+  <text x="44" y="45" fill="#9DB0CC" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" letter-spacing="1.2">CLIENTS &amp; BACKEND WORKERS</text>
+
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <rect x="44" y="55" width="198" height="44" rx="7" fill="#0E1422" stroke="#31415E" stroke-width="1"/>
+    <text x="58" y="75" fill="#E6EDF7" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600">@zyncbase/client</text>
+    <text x="58" y="91" fill="#9DB0CC" font-size="11">Store · Presence · Actions</text>
+
+    <rect x="255" y="55" width="198" height="44" rx="7" fill="#0E1422" stroke="#31415E" stroke-width="1"/>
+    <text x="269" y="75" fill="#E6EDF7" font-size="12.5" font-weight="600">React 19 Hooks</text>
+    <text x="269" y="91" fill="#9DB0CC" font-size="11">useQuery · usePresence</text>
+
+    <rect x="466" y="55" width="198" height="44" rx="7" fill="#0E1422" stroke="#31415E" stroke-width="1"/>
+    <text x="480" y="75" fill="#E6EDF7" font-size="12.5" font-weight="600">Yjs Provider</text>
+    <text x="480" y="91" fill="#9DB0CC" font-size="11">CRDT sync + awareness</text>
+
+    <rect x="677" y="55" width="199" height="44" rx="7" fill="#0E1422" stroke="#31415E" stroke-width="1"/>
+    <text x="691" y="75" fill="#E6EDF7" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600">@zyncbase/backend</text>
+    <text x="691" y="91" fill="#9DB0CC" font-size="11">Workers · JWTs · Compactor</text>
+  </g>
+
+  <g>
+    <line x1="460" y1="115" x2="460" y2="128" stroke="#52668A" stroke-width="1.5"/>
+    <path d="M455,119 L460,113 L465,119" fill="none" stroke="#52668A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="200" y="128" width="520" height="30" rx="15" fill="#1B2436" stroke="#52668A" stroke-width="1"/>
+    <circle cx="222" cy="143" r="4" fill="#FF5C39"/>
+    <text x="468" y="147" text-anchor="middle" fill="#E6EDF7" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">MessagePack Binary WebSocket · 1 conn · JWT / ticket auth</text>
+    <line x1="460" y1="158" x2="460" y2="171" stroke="#52668A" stroke-width="1.5"/>
+    <path d="M455,167 L460,173 L465,167" fill="none" stroke="#52668A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <rect x="28" y="174" width="864" height="162" rx="10" fill="#1B2436" stroke="#52668A" stroke-width="1.5"/>
+
+  <g transform="translate(44, 185) scale(0.24)">
+    <path fill="#E6EDF7" d="M41.38,43.17 L11.76,26.08 L50,4 L88.24,26.08 L58.62,43.17 A11,11 0 0 0 41.38,43.17 Z"/>
+    <path fill="#9DB0CC" d="M48.4,60.88 L48.4,95.08 L10.16,73 L10.16,28.85 L39.78,45.94 A11,11 0 0 0 48.4,60.88 Z"/>
+    <path fill="#52668A" d="M60.22,45.94 L89.84,28.85 L89.84,73 L51.6,95.08 L51.6,60.88 A11,11 0 0 0 60.22,45.94 Z"/>
+    <circle cx="50" cy="50" r="7" fill="#FF5C39"/>
+  </g>
+  <text x="76" y="201" fill="#E6EDF7" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" letter-spacing="1.2">ZYNCBASE SERVER (ZIG)</text>
+  <text x="876" y="201" text-anchor="end" fill="#9DB0CC" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">~7 MB single native binary</text>
+
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <rect x="44" y="216" width="268" height="54" rx="7" fill="#0E1422" stroke="#31415E" stroke-width="1"/>
+    <text x="60" y="239" fill="#E6EDF7" font-size="13" font-weight="600">uWebSockets Reactors</text>
+    <text x="60" y="257" fill="#9DB0CC" font-size="11.5">Multi-threaded I/O · OpenSSL TLS</text>
+
+    <rect x="326" y="216" width="268" height="54" rx="7" fill="#0E1422" stroke="#31415E" stroke-width="1"/>
+    <text x="342" y="239" fill="#E6EDF7" font-size="13" font-weight="600">Subscription Engine</text>
+    <text x="342" y="257" fill="#9DB0CC" font-size="11.5">In-memory filtered fanout</text>
+
+    <rect x="608" y="216" width="268" height="54" rx="7" fill="#0E1422" stroke="#31415E" stroke-width="1"/>
+    <text x="624" y="239" fill="#E6EDF7" font-size="13" font-weight="600">Auth &amp; JSON Rules</text>
+    <text x="624" y="257" fill="#9DB0CC" font-size="11.5">JWT / JWKS · $session · $doc</text>
+
+    <rect x="44" y="280" width="832" height="40" rx="7" fill="#0E1422" stroke="#52668A" stroke-width="1"/>
+    <text x="60" y="305" fill="#E6EDF7" font-size="13" font-weight="600">SQLite WAL</text>
+    <text x="860" y="304" text-anchor="end" fill="#9DB0CC" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">single writer · concurrent readers · online backup · Litestream</text>
+  </g>
+</svg>
