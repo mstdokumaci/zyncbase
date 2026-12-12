@@ -21,6 +21,7 @@
     <a href="docs/index.md">Documentation</a> ·
     <a href="#quickstart">Quickstart</a> ·
     <a href="#examples">Examples</a> ·
+    <a href="#how-it-works">How It Works</a> ·
     <a href="#performance">Benchmarks</a> ·
     <a href="#packages--production">Packages</a>
   </p>
@@ -37,41 +38,6 @@
     <img alt="ZyncBase collapses database, WebSocket relay, presence service, and CRDT server into one binary and one SQLite file" src="assets/brand/stack-collapse-on-light.svg" width="100%">
   </picture>
 </p>
-
-## Where ZyncBase fits
-
-ZyncBase bridges the gap between simple single-binary backends and expensive managed realtime clouds:
-
-| Capability | PocketBase | Convex / Liveblocks / Firebase | ZyncBase |
-| :--- | :--- | :--- | :--- |
-| **Deploy unit** | Single Go binary + SQLite | Managed cloud (or multi-service self-host) | **Single ~7 MB Zig binary + SQLite WAL** |
-| **Filtered live queries** | Basic SSE / collection-level | Built-in | **Server-side filtered fanout (~5M msg/s burst)** |
-| **60fps presence & Yjs CRDT** | DIY | Liveblocks / separate add-on | **Built-in over the same WebSocket & schema** |
-| **Typed TS & React 19 DX** | Community / manual | First-class | **Generated `createAppClient`, row aliases & hooks** |
-| **Cost at 50k concurrent users** | Cheap VPS | Steep per-message / MAU bills | **Single \$25–\$50/mo VPS, \$0 per-op fees** |
-| **Multi-region & zero-ops** | Single-node | **Strongest fit** | Single-node (manual recovery / Litestream) |
-
-> [!NOTE]
-> **Status:** pre-release — single-node, no automatic failover. Core primitives are covered by unit, E2E, stress, crash-recovery, and TSan/ReleaseSafe sanitizer suites while the API stabilizes. Use a managed service like Convex, Supabase, Firebase, or Liveblocks when you need zero-ops or global multi-region failover; choose ZyncBase when you want your realtime layer to be one file on hardware you control.
-
-## Architecture & features
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/architecture-on-dark.svg">
-    <img alt="ZyncBase architecture diagram" src="assets/brand/architecture-on-light.svg" width="100%">
-  </picture>
-</p>
-
-| Primitive / Layer | What you get |
-|---|---|
-| **Store** | Path-based documents, server-filtered live subscriptions, conditional `if` writes, atomic increments, batches up to 500 ops |
-| **Presence** | User and shared namespace state, schema-validated, ~60fps client throttling, automatic disconnect cleanup |
-| **Actions** | Sync RPCs and async streams to trusted backend workers (`@zyncbase/backend`), schema-typed params/returns, round-robin routing |
-| **Yjs CRDT** | Chunked snapshot + update persistence, awareness ↔ presence cursor mirroring, background compactor (`@zyncbase/backend/yjs`) |
-| **Auth & Authz** | JWT validation (HMAC, RSA, ECDSA, JWKS), short-lived WebSocket tickets, declarative JSON rules (`$session`, `$doc`, `$value`, `$namespace`) |
-| **Schema & Migrations** | Strict validation, foreign keys (`cascade`/`restrict`/`set_null`), unique constraints, generated TypeScript types, transactional startup migrations |
-| **Transport & Ops** | MessagePack over uWebSockets, integer-routed fields, online `backup` / `verify` / `restore`, Litestream WAL replication, `/health`, `/stats`, `/metrics` |
 
 ## Quickstart
 
@@ -169,6 +135,41 @@ Complete applications demonstrating ZyncBase end-to-end (build from source via [
 | **[Cordon Off](examples/cordon-off/README.md)** | Multiplayer territory game with a Bun simulation loop and independently sized chunk-table subscriptions | `Store` · `Actions` · `Service Workers` |
 | **[Quorum](examples/quorum/README.md)** | Live decision room with private vote budgets and an atomic reveal | `Store` · `Presence` · `Actions` · `React 19` |
 | **[Verso](examples/verso/README.md)** | Notion-style collaborative workspace with page history and live editor carets | `Store` · `Yjs` · `Awareness` · `Compactor` · `React 19` |
+
+## Where ZyncBase fits
+
+ZyncBase bridges the gap between simple single-binary backends and expensive managed realtime clouds:
+
+| Capability | PocketBase | Convex / Liveblocks / Firebase | ZyncBase |
+| :--- | :--- | :--- | :--- |
+| **Deploy unit** | Single Go binary + SQLite | Managed cloud (or multi-service self-host) | **Single ~7 MB Zig binary + SQLite WAL** |
+| **Filtered live queries** | Basic SSE / collection-level | Built-in | **Server-side filtered fanout (~5M msg/s burst)** |
+| **60fps presence & Yjs CRDT** | DIY | Liveblocks / separate add-on | **Built-in over the same WebSocket & schema** |
+| **Typed TS & React 19 DX** | Community / manual | First-class | **Generated `createAppClient`, row aliases & hooks** |
+| **Cost at 50k concurrent users** | Cheap VPS | Steep per-message / MAU bills | **Single \$25–\$50/mo VPS, \$0 per-op fees** |
+| **Multi-region & zero-ops** | Single-node | **Strongest fit** | Single-node (manual recovery / Litestream) |
+
+> [!NOTE]
+> **Status:** pre-release — single-node, no automatic failover. Core primitives are covered by unit, E2E, stress, crash-recovery, and TSan/ReleaseSafe sanitizer suites while the API stabilizes. Use a managed service like Convex, Supabase, Firebase, or Liveblocks when you need zero-ops or global multi-region failover; choose ZyncBase when you want your realtime layer to be one file on hardware you control.
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/architecture-on-dark.svg">
+    <img alt="ZyncBase 3-lane architecture diagram" src="assets/brand/architecture-on-light.svg" width="100%">
+  </picture>
+</p>
+
+| Primitive / Layer | What you get |
+|---|---|
+| **Store** | Path-based documents, server-filtered live subscriptions, conditional `if` writes, atomic increments, batches up to 500 ops |
+| **Presence** | In-memory user and shared namespace state, schema-validated, ~60fps client throttling, automatic disconnect cleanup |
+| **Actions** | In-memory sync RPCs and async streams to trusted backend workers (`@zyncbase/backend`), schema-typed params/returns, round-robin routing |
+| **Yjs CRDT** | Chunked snapshot + update persistence in SQLite, awareness ↔ presence cursor mirroring, background compactor (`@zyncbase/backend/yjs`) |
+| **Auth & Authz** | JWT validation (HMAC, RSA, ECDSA, JWKS), short-lived WebSocket tickets, declarative JSON rules (`$session`, `$doc`, `$value`, `$namespace`) |
+| **Schema & Migrations** | Strict validation, foreign keys (`cascade`/`restrict`/`set_null`), unique constraints, generated TypeScript types, transactional startup migrations |
+| **Transport & Ops** | MessagePack over uWebSockets, integer-routed fields, online `backup` / `verify` / `restore`, Litestream WAL replication, `/health`, `/stats`, `/metrics` |
 
 ## Performance
 

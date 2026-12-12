@@ -27,32 +27,25 @@ ZyncBase combines PocketBase-style single-binary SQLite simplicity with Convex a
 
 ```mermaid
 flowchart TD
-    subgraph Clients["Clients & Backend Workers"]
-        SDK["@zyncbase/client (Store · Presence · Actions)"]
-        React["React 19 Hooks (useQuery · usePresence)"]
-        Yjs["Yjs Provider (CRDT + Awareness)"]
-        Backend["@zyncbase/backend (Workers · JWTs · Compactor)"]
-    end
-
-    Wire["MessagePack Binary WebSocket (1 connection · integer-routed fields)"]
+    Clients["Browser & App Clients (@zyncbase/client · React 19 · Yjs)"]
+    Workers["Your Backend Workers (@zyncbase/backend · Actions · Yjs Compactor)"]
+    Wire["MessagePack Binary WebSocket (1 connection · JWT / service auth)"]
 
     subgraph Server["ZyncBase Server (~7 MB Zig Binary)"]
-        UWS["uWebSockets Reactors (I/O · TLS)"]
-        Sub["Subscription Engine (Filtered Fanout)"]
-        Auth["Auth & JSON Rules (JWT/JWKS · $session · $doc)"]
-        SQL["SQLite WAL (Single Writer · Concurrent Readers · Litestream)"]
+        Gate["uWebSockets Reactors (up to 4) · Auth (JWT/JWKS) · Schema & JSON Rules"]
+        Store["Store (1 Writer + N Readers · Sharded Fanout)"]
+        Presence["Presence Worker (In-Memory · ~60fps · User & Shared)"]
+        Actions["Actions Router (In-Memory · Sync RPC & Async Streams)"]
+        SQL["SQLite WAL (zyncbase.db · Online backup · Litestream)"]
     end
 
-    SDK --> Wire
-    React --> Wire
-    Yjs --> Wire
-    Backend --> Wire
-    Wire --> UWS
-    Wire --> Sub
-    Wire --> Auth
-    UWS --> SQL
-    Sub --> SQL
-    Auth --> SQL
+    Clients --> Wire
+    Workers --> Wire
+    Wire --> Gate
+    Gate --> Store
+    Gate --> Presence
+    Gate --> Actions
+    Store --> SQL
 ```
 
 ## Where ZyncBase Fits
