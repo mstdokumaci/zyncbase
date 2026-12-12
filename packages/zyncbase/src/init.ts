@@ -106,6 +106,24 @@ function formatJson(value: unknown): string {
 	return `${JSON.stringify(value, null, 2)}\n`;
 }
 
+function buildTsConfig(react: boolean): string {
+	return formatJson({
+		compilerOptions: {
+			target: "ESNext",
+			module: "Preserve",
+			moduleDetection: "force",
+			moduleResolution: "bundler",
+			lib: ["ESNext", "DOM", "DOM.Iterable"],
+			types: ["node"],
+			...(react ? { jsx: "react-jsx" } : {}),
+			noEmit: true,
+			strict: true,
+			skipLibCheck: true,
+		},
+		include: ["src/**/*", "test/**/*"],
+	});
+}
+
 function buildPackageJson(
 	appName: string,
 	version: string,
@@ -120,6 +138,8 @@ function buildPackageJson(
 			dev: "zyncbase dev --config zyncbase-config.json --watch",
 			types: `zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts${reactFlag}`,
 			"types:check": `zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts${reactFlag} --check`,
+			typecheck: "tsc --noEmit",
+			test: "bun test",
 			"migrate:check": "zyncbase migrate check --config zyncbase-config.json",
 		},
 		dependencies: {
@@ -129,6 +149,8 @@ function buildPackageJson(
 		devDependencies: {
 			zyncbase: version,
 			"@zyncbase/testing": version,
+			"@types/node": "^22.0.0",
+			typescript: "^5.9.0",
 		},
 	});
 }
@@ -171,9 +193,11 @@ function buildAgentsMd(nav: NavManifest): string {
 		"- `zyncbase-config.json` — server, auth, security, storage, and paths to `schema.json` / `authorization.json`.",
 		"- `schema.json` — collections, fields, constraints, relations, presence, and actions.",
 		"- `authorization.json` — fail-closed namespace, store, and action rules.",
+		"- `tsconfig.json` — strict TypeScript configuration for `src/` and `test/`.",
 		"- `.env.example` — optional local `.env` reference for `ZYNCBASE_*` secrets.",
 		"- `bun run dev` — start `zyncbase dev --config zyncbase-config.json --watch` (pass `--run` flags as you add workers/frontend).",
 		"- `bun run types` / `bun run types:check` — regenerate or drift-check TypeScript schema types.",
+		"- `bun run typecheck` / `bun test` — verify TypeScript compilation and run tests.",
 		"- `bun run migrate:check` — validate migration chain and SQL allowlist.",
 		"",
 		"## ZyncBase Invariants & Sharp Edges",
@@ -182,6 +206,8 @@ function buildAgentsMd(nav: NavManifest): string {
 		"- **Strict JSON & relative paths:** `zyncbase-config.json`, `schema.json`, and `authorization.json` reject unknown properties. Relative paths in `zyncbase-config.json` resolve against the config file's directory, not the shell `cwd`.",
 		"- **Fail-closed auth & authz:** Anonymous access is disabled by default. When `authorization.json` is configured, unlisted namespaces, collections, and actions are denied by default.",
 		"- **Secrets & `.env`:** Keep `${ZYNCBASE_*}` placeholders (such as `${ZYNCBASE_JWT_SECRET}` and `${ZYNCBASE_SERVICE_SECRET}`) in `zyncbase-config.json`. `zyncbase dev` generates unset values automatically; the native server never reads `.env` files, so production must inject variables via the host environment.",
+		"- **App server lifecycle (`zyncbase/dev`):** Start or attach to ZyncBase from your app server with `startZyncBase({ config })` from `zyncbase/dev`; it attaches automatically when `ZYNCBASE_URL` is set by `zyncbase dev --run` and handles graceful shutdown via `runtime.onStop(...)` and `runtime.stopOnSignals()`.",
+		"- **Auth & `/session` plumbing (`@zyncbase/backend`):** Use `mintToken` / `serviceAuth` for user and worker tokens, and `isAllowedOrigin`, `databaseUrlFor`, and `appUrl` from `@zyncbase/backend` to validate origins and derive browser-facing `ws(s)://` URLs instead of hand-rolling origin/URL logic.",
 		"- **Typegen workflow:** Run `bun run types` after every `schema.json` edit, commit the generated file, and gate CI with `bun run types:check`. Use `createAppClient`, `AppRowOf<C>`, `enums`, and `limits`.",
 		"- **React provider:** `<ZyncBaseProvider client={client}>` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap.",
 		"- **Action worker safety:** Each store call inside an action commits independently. Restrict writes with `$session.isService`, batch multi-step mutations with `if` precondition guards, and wrap retries in `retryOnConflict`.",
@@ -252,6 +278,7 @@ export function initProject(options: InitOptions = {}): InitResult {
 			}),
 		],
 		["package.json", buildPackageJson(appName, version, react)],
+		["tsconfig.json", buildTsConfig(react)],
 		[
 			".gitignore",
 			["data/", "node_modules/", ".env", ".env.*", "!.env.example", ""].join(
