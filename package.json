@@ -8,6 +8,8 @@
 	},
 	"scripts": {
 		"specs:check": "bun scripts/check-specs.js",
+		"docs:dev": "bun run --cwd site/docs dev",
+		"docs:build": "bun run --cwd site/docs build",
 		"release:check": "bun scripts/release-check.ts",
 		"release:bump": "bun scripts/bump-version.ts",
 		"build:sdk": "bun run --filter zyncbase --filter '@zyncbase/*' build",

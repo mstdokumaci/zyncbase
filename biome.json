@@ -23,7 +23,15 @@
 			"!!examples/cordon-off/land.json",
 			"!!vendor",
 			"examples/verso/**",
-			"!!examples/verso/dist"
+			"!!examples/verso/dist",
+			"site/docs/src/**",
+			"site/docs/scripts/**",
+			"site/docs/astro.config.mjs",
+			"!!site/docs/src/content/docs",
+			"!!site/docs/src/assets",
+			"!!site/docs/dist",
+			"!!site/docs/.astro",
+			"!!site/docs/public"
 		],
 		"ignoreUnknown": true
 	},
