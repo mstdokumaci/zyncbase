@@ -150,6 +150,8 @@ Restart=always
 User=zyncbase
 ```
 
+Supply S3 credentials to Litestream via a root-owned `EnvironmentFile=` or `LoadCredential=` (setting `LITESTREAM_ACCESS_KEY_ID` and `LITESTREAM_SECRET_ACCESS_KEY` or `AWS_*` variables), a credentials file readable by the `zyncbase` user (or UID `65532` in the Compose sidecar), or an IAM instance role reachable from the host or container.
+
 Restore while the server is stopped. Restore Litestream into a temporary directory first, then install it through `zyncbase restore`. `set -e` ensures the server starts only if both commands succeed; the trap removes the temporary directory on any exit.
 
 ```bash

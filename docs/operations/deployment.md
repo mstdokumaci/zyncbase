@@ -83,6 +83,8 @@ dbs:
       - url: s3://my-bucket/zyncbase
 ```
 
+Provide S3 credentials to the `litestream` container via secret-backed environment variables (such as `LITESTREAM_ACCESS_KEY_ID` and `LITESTREAM_SECRET_ACCESS_KEY` or standard `AWS_*` variables from an untracked env file or Docker secret), a read-only credentials file mounted into the container and readable by UID `65532`, or an instance/task IAM role reachable from inside the container.
+
 ## TLS & Reverse Proxying
 
 - **Direct TLS**: Set `server.tls.certFile` and `server.tls.keyFile` in [Server Configuration](../reference/configuration.md#server). The same listener serves `wss://` WebSockets and HTTPS `POST /auth/ticket` exchanges. Certificate loading errors stop startup rather than falling back to plaintext; restart the server after rotating certificates.
