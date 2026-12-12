@@ -165,7 +165,7 @@ fn linkUWS(
 
     step.root_module.linkLibrary(sqlite_lib);
 
-    const is_linux = step.root_module.resolved_target.?.result.os.tag == .linux;
+    const is_linux = target.os.tag == .linux;
 
     step.root_module.addIncludePath(b.path("vendor/uwebsockets"));
     step.root_module.addIncludePath(b.path("vendor/usockets"));
@@ -243,8 +243,4 @@ fn linkUWS(
     });
 
     step.root_module.link_libc = true;
-    if (target.os.tag == .macos) {
-        step.root_module.linkFramework("CoreFoundation", .{});
-        step.root_module.linkFramework("Security", .{});
-    }
 }

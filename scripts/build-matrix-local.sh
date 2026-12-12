@@ -27,8 +27,6 @@ TARGETS=(
     "x86_64-linux-gnu.2.28|Linux x86_64|linux-x86_64"
 )
 
-# Native builds — no sysroot needed (linkFramework finds SDK)
-
 # 2. Iterate through matrix
 for ENTRY in "${TARGETS[@]}"; do
     IFS="|" read -r TARGET NAME SUFFIX <<< "$ENTRY"
@@ -55,8 +53,6 @@ for ENTRY in "${TARGETS[@]}"; do
     elif [[ $TARGET == "aarch64"* ]]; then
         ZIG_FLAGS+=("-Dcpu=baseline")
     fi
-    
-    # Native — no sysroot
     
     zig "${ZIG_FLAGS[@]}" > build_zig_error.log 2>&1 || {
         echo -e "${YELLOW}Build failed. Error log:${NC}"
