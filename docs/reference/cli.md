@@ -57,7 +57,7 @@ bunx zyncbase init my-app [--react] [--force]
 - `package.json` — pins `@zyncbase/client` and `@zyncbase/backend` in `dependencies`, plus `zyncbase` and `@zyncbase/testing` in `devDependencies` at the exact same version, with `dev`, `types`, `types:check`, and `migrate:check` scripts.
 - `.gitignore` — ignores `data/`, `node_modules/`, `.env`, and `.env.*` while keeping `.env.example`.
 - `.env.example` — documents optional `ZYNCBASE_JWT_SECRET` and `ZYNCBASE_SERVICE_SECRET` overrides.
-- `AGENTS.md` — concise project invariants and a version-locked documentation map pointing first to `node_modules/zyncbase/docs/` (with `https://docs.zyncbase.dev/` as secondary reference).
+- `AGENTS.md` — concise project invariants and a version-locked documentation map pointing to `node_modules/zyncbase/docs/`.
 
 ## Dev Launcher (`zyncbase dev`)
 

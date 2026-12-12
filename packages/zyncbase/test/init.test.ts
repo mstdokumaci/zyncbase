@@ -194,8 +194,6 @@ describe("zyncbase init", () => {
 				expect(agents).toContain(`node_modules/zyncbase/docs/${item}`);
 			}
 		}
-		expect(agents).toContain("https://docs.zyncbase.dev/");
-		expect(agents).toContain("https://docs.zyncbase.dev/llms.txt");
 	});
 
 	test("generated schema.json works with zyncbase-generate", () => {
