@@ -79,7 +79,7 @@ To use custom table names (such as `pages`, `page_snapshots`, `page_changes`), d
 ```
 
 - Omitted roles keep the default names (`yjs_documents`, `yjs_snapshots`, `yjs_updates`), and those tables must exist.
-- `zyncbase-generate` validates every mapped table against `yjsStoreSchema` (and `presence.user` against `prosemirrorPresenceSchema` when `awarenessPreset: "prosemirror"` is set) and emits `yjsCollections` and `yjsAwarenessPreset` constants for your provider, hook, and compactor. Schema drift fails generation at build time rather than breaking at runtime.
+- `zyncbase-generate` validates every mapped table against `yjsStoreSchema` (and `presence.user` against `prosemirrorPresenceSchema` when `awarenessPreset: "prosemirror"` is set). It emits `yjsCollections` **only** when `metadata.zyncbase.yjs.collections` is declared and `yjsAwarenessPreset` **only** when `metadata.zyncbase.yjs.awarenessPreset` is declared. Omit `collections` when using the default table names, and pass `preset: "prosemirror"` directly if `awarenessPreset` is not declared in metadata.
 - Snapshot and update collections must not add required fields that the SDK does not write.
 
 ## 2. Connect the Provider (`ZyncBaseYjsProvider`)
@@ -127,15 +127,15 @@ Key provider semantics:
 
 ```tsx
 import { editorDocOf, useYjsDocument } from "@zyncbase/client/yjs/react";
-import { yjsAwarenessPreset, yjsCollections } from "./zyncbase-schema";
 
 function PageEditor({ pageId }: { pageId: string | null }) {
   const { phase, doc, provider, error } = useYjsDocument(pageId, {
-    collections: yjsCollections,
+    // Pass `collections: yjsCollections` when metadata.zyncbase.yjs.collections is declared.
     awareness: pageId
       ? {
           namespace: `page:${pageId}`,
-          preset: yjsAwarenessPreset,
+          // Or `preset: yjsAwarenessPreset` when metadata.zyncbase.yjs.awarenessPreset is declared.
+          preset: "prosemirror",
         }
       : false,
   });
@@ -236,7 +236,7 @@ Run `startYjsCompactor` in your backend process with a dedicated service client 
 import { serviceAuth } from "@zyncbase/backend";
 import { startYjsCompactor } from "@zyncbase/backend/yjs";
 import { createClient } from "@zyncbase/client";
-import { type ZyncBaseSchema, yjsCollections } from "./zyncbase-schema";
+import { type ZyncBaseSchema } from "./zyncbase-schema";
 
 const compactorClient = createClient<ZyncBaseSchema>({
   url: process.env.ZYNCBASE_URL ?? "ws://localhost:3000",
@@ -248,7 +248,7 @@ const compactorClient = createClient<ZyncBaseSchema>({
 await compactorClient.connect();
 
 const compactor = startYjsCompactor(compactorClient, {
-  collections: yjsCollections,
+  // Pass `collections: yjsCollections` when metadata.zyncbase.yjs.collections is declared.
   namespaces: () => activeNamespaces(),
   intervalMs: 30_000,
   updateRetentionMs: 24 * 60 * 60_000,

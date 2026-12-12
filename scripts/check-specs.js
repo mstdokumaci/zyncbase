@@ -25,23 +25,16 @@ function stripFrontmatter(source) {
 function parseFrontmatter(source) {
 	const match = source.match(FRONTMATTER_RE);
 	if (!match) return null;
-	const fields = new Map();
-	for (const rawLine of match[1].split(/\r?\n/)) {
-		const line = rawLine.trim();
-		if (!line || line.startsWith("#")) continue;
-		const sep = line.indexOf(":");
-		if (sep <= 0) continue;
-		const key = line.slice(0, sep).trim();
-		let value = line.slice(sep + 1).trim();
-		if (
-			(value.startsWith('"') && value.endsWith('"')) ||
-			(value.startsWith("'") && value.endsWith("'"))
-		) {
-			value = value.slice(1, -1).trim();
-		}
-		fields.set(key, value);
+	let parsed;
+	try {
+		parsed = Bun.YAML.parse(match[1]);
+	} catch {
+		return null;
 	}
-	return fields;
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return null;
+	}
+	return parsed;
 }
 
 function headingSlug(heading) {
@@ -106,6 +99,7 @@ function stripFencedCode(source) {
 				if (fence[1][0] !== "`" || !fence[2].includes("`")) {
 					fenceMarker = fence[1][0];
 					fenceLength = fence[1].length;
+					continue;
 				}
 			} else if (
 				fence[1][0] === fenceMarker &&
@@ -114,8 +108,8 @@ function stripFencedCode(source) {
 			) {
 				fenceMarker = null;
 				fenceLength = 0;
+				continue;
 			}
-			continue;
 		}
 		if (fenceMarker === null) kept.push(line);
 	}
@@ -232,9 +226,13 @@ function checkFile(file, anchorCache, errors) {
 
 	if (inDocs) {
 		const fm = parseFrontmatter(source);
-		if (!fm || !fm.get("title") || !fm.get("description")) {
+		const validTitle =
+			typeof fm?.title === "string" && fm.title.trim().length > 0;
+		const validDesc =
+			typeof fm?.description === "string" && fm.description.trim().length > 0;
+		if (!validTitle || !validDesc) {
 			errors.push(
-				`${relative}: docs pages require YAML frontmatter with non-empty title and description`,
+				`${relative}: docs pages require YAML frontmatter with non-empty string title and description`,
 			);
 		}
 	} else {
@@ -278,10 +276,27 @@ function checkFile(file, anchorCache, errors) {
 
 function selfCheck() {
 	const sample =
-		"---\ntitle: Sample\ndescription: Test frontmatter stripping.\n---\n\n# Intro\n\n## Hooks\n\n## Hooks\n\n## hooks-1\n\n```md\n## Hidden\n```\n\n~~~\n## Also Hidden\n~~~\n\n```js`bad\n## After invalid opener";
+		'---\ntitle: "Sample #1"\ndescription: Test frontmatter stripping.\n---\n\n# Intro\n\n## Hooks\n\n## Hooks\n\n## hooks-1\n\n```md\n## Hidden\n[hidden](./hidden.md)\n```\n\n~~~\n## Also Hidden\n~~~\n\n```js`bad [ok](./a.md)\n## After invalid opener';
 	const fm = parseFrontmatter(sample);
-	if (fm?.get("title") !== "Sample" || fm?.get("description") !== "Test frontmatter stripping.") {
+	if (
+		fm?.title !== "Sample #1" ||
+		fm?.description !== "Test frontmatter stripping."
+	) {
 		throw new Error("Frontmatter self-check failed");
+	}
+	for (const bad of [
+		"---\ntitle: 123\ndescription: ok\n---\n",
+		'---\ntitle: ""\ndescription: ok\n---\n',
+		"---\ntitle: # comment\ndescription: ok\n---\n",
+	]) {
+		const parsed = parseFrontmatter(bad);
+		if (typeof parsed?.title === "string" && parsed.title.trim().length > 0) {
+			throw new Error(`Invalid frontmatter accepted: ${bad}`);
+		}
+	}
+	const stripped = stripFencedCode(sample);
+	if (stripped.includes("[hidden](./hidden.md)") || !stripped.includes("[ok](./a.md)")) {
+		throw new Error("Fence stripping self-check failed");
 	}
 	const anchors = anchorsFor(sample);
 	for (const anchor of [

@@ -107,6 +107,7 @@ WantedBy=timers.target
 ```
 
 ```bash
+sudo install -d -o zyncbase -g zyncbase -m 0700 /var/backups/zyncbase
 systemctl enable --now zyncbase-backup.timer
 ```
 
@@ -180,7 +181,7 @@ Keep periodic `zyncbase backup` snapshots too. Litestream protects against host 
 5. Verify application data (sign in, query a known record).
 6. Keep `zyncbase.db.pre-restore-<timestamp>` until the restored instance is validated.
 
-If the restore itself fails, the previous database is moved back automatically. If the restored data is wrong, stop the server and roll back manually:
+If the restore fails before commit, the previous database is moved back automatically. If it fails with `RestoreCommitIndeterminate`, the replacement may already be installed (the safety copy is kept and the previous database is not automatically restored) — follow the logged recovery instructions and verify the replacement with `zyncbase verify` before starting the server, re-running `zyncbase restore` if needed. If the restored data is wrong, stop the server and roll back manually:
 
 ```bash
 rm -f /var/lib/zyncbase/zyncbase.db /var/lib/zyncbase/zyncbase.db-wal /var/lib/zyncbase/zyncbase.db-shm

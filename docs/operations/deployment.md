@@ -74,6 +74,15 @@ volumes:
   zyncbase_data:
 ```
 
+Create `./litestream.yml` next to `compose.yaml` pointing at the `/data` volume path:
+
+```yaml
+dbs:
+  - path: /data/zyncbase.db
+    replicas:
+      - url: s3://my-bucket/zyncbase
+```
+
 ## TLS & Reverse Proxying
 
 - **Direct TLS**: Set `server.tls.certFile` and `server.tls.keyFile` in [Server Configuration](../reference/configuration.md#server). The same listener serves `wss://` WebSockets and HTTPS `POST /auth/ticket` exchanges. Certificate loading errors stop startup rather than falling back to plaintext; restart the server after rotating certificates.
