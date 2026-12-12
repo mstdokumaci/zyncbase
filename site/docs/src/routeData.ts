@@ -1,13 +1,12 @@
-import { defineRouteMiddleware } from "@astrojs/starlight/route-data";
+import {
+	defineRouteMiddleware,
+	type StarlightRouteData,
+} from "@astrojs/starlight/route-data";
 
 const GITHUB_EDIT_BASE =
 	"https://github.com/mstdokumaci/zyncbase/edit/main/docs/";
 
-type SidebarEntry = ReturnType<
-	Parameters<
-		Parameters<typeof defineRouteMiddleware>[0]
-	>[0]["locals"]["starlightRoute"]["sidebar"]["slice"]
->[number];
+type SidebarEntry = StarlightRouteData["sidebar"][number];
 
 function normalizeLlmsSidebarHref(entries: SidebarEntry[]): void {
 	for (const entryItem of entries) {
@@ -25,7 +24,8 @@ function normalizeLlmsSidebarHref(entries: SidebarEntry[]): void {
  * Markdown mirror via `<link rel="alternate">`.
  */
 export const onRequest = defineRouteMiddleware((context) => {
-	const route = context.locals.starlightRoute;
+	const route = (context.locals as { starlightRoute: StarlightRouteData })
+		.starlightRoute;
 	normalizeLlmsSidebarHref(route.sidebar);
 
 	const { id, entry } = route;

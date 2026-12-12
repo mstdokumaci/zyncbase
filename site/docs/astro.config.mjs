@@ -34,9 +34,10 @@ const sidebar = [
 ];
 
 function watchRootDocs() {
+	const navPath = path.join(docsDir, "nav.json");
 	return {
 		name: "zyncbase-watch-root-docs",
-		/** @param {{ watcher: { add: (paths: string[]) => void; on: (event: string, listener: (filePath: string) => void) => void } }} server */
+		/** @param {{ watcher: { add: (paths: string[]) => void; on: (event: string, listener: (filePath: string) => void) => void }; restart: () => Promise<void> }} server */
 		configureServer(server) {
 			server.watcher.add([docsDir, brandDir]);
 			/** @param {string} changedPath */
@@ -47,6 +48,9 @@ function watchRootDocs() {
 					abs.startsWith(`${brandDir}${path.sep}`)
 				) {
 					syncDocs();
+					if (abs === navPath) {
+						void server.restart();
+					}
 				}
 			};
 			server.watcher.on("add", onFsChange);

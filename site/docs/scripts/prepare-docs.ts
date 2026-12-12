@@ -7,9 +7,13 @@ import {
 	writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
 
 const DOCS_ORIGIN = "https://docs.zyncbase.dev";
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const scriptPath = fileURLToPath(import.meta.url);
+const scriptDir = path.dirname(scriptPath);
 
 interface NavSection {
 	title: string;
@@ -31,7 +35,7 @@ function parseFrontmatter(
 	if (!match) {
 		throw new Error(`${relPath}: missing YAML frontmatter`);
 	}
-	const parsed = Bun.YAML.parse(match[1]);
+	const parsed = parseYaml(match[1]);
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 		throw new Error(`${relPath}: invalid YAML frontmatter`);
 	}
@@ -63,7 +67,7 @@ function copyChecked(src: string, dest: string): void {
  * Starlight build inputs and generates public/llms.txt + raw .md mirrors.
  */
 export function syncDocs(): void {
-	const siteDir = path.resolve(import.meta.dir, "..");
+	const siteDir = path.resolve(scriptDir, "..");
 	const repoRoot = path.resolve(siteDir, "../..");
 	const docsDir = path.join(repoRoot, "docs");
 	const brandDir = path.join(repoRoot, "assets/brand");
@@ -133,6 +137,7 @@ export function syncDocs(): void {
 	}
 }
 
-if (import.meta.main) {
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : "";
+if (invokedPath === scriptPath) {
 	syncDocs();
 }

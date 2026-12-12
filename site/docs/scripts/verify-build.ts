@@ -1,9 +1,12 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { type DefaultTreeAdapterTypes, parse as parseHtml } from "parse5";
 
 const DOCS_ORIGIN = "https://docs.zyncbase.dev";
 const GITHUB_EDIT_BASE =
 	"https://github.com/mstdokumaci/zyncbase/edit/main/docs/";
+const SCHEME_OR_SLASH_RE = /^(?:[a-z][a-z\d+.-]*:|\/\/|\/|#)/i;
 
 interface NavManifest {
 	sections: Array<{ title: string; items: string[] }>;
@@ -12,6 +15,12 @@ interface NavManifest {
 interface PageEntry {
 	docRelPath: string;
 	html: string;
+	dom: PageDom;
+}
+
+interface PageDom {
+	ids: Set<string>;
+	anchorHrefs: string[];
 }
 
 const REQUIRED_ROOT_OUTPUTS = [
@@ -30,8 +39,17 @@ function htmlRelPathForDoc(docRelPath: string): string {
 	return path.join(docRelPath.slice(0, -".md".length), "index.html");
 }
 
+function pageUrlForDoc(docRelPath: string): URL {
+	if (docRelPath === "index.md") return new URL("/", DOCS_ORIGIN);
+	return new URL(`/${docRelPath.slice(0, -".md".length)}/`, DOCS_ORIGIN);
+}
+
 function isFile(filePath: string): boolean {
 	return existsSync(filePath) && statSync(filePath).isFile();
+}
+
+function isNonEmptyFile(filePath: string): boolean {
+	return isFile(filePath) && statSync(filePath).size > 0;
 }
 
 function resolveDistFile(distDir: string, urlPath: string): string | null {
@@ -47,21 +65,51 @@ function resolveDistFile(distDir: string, urlPath: string): string | null {
 	return candidates.find(isFile) ?? null;
 }
 
-function extractIds(html: string): Set<string> {
-	const ids = new Set<string>();
-	for (const match of html.matchAll(
-		/\bid=(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi,
-	)) {
-		const id = match[1] ?? match[2] ?? match[3];
-		if (id) ids.add(id);
+function walkElements(
+	node: DefaultTreeAdapterTypes.ParentNode,
+	onElement: (el: DefaultTreeAdapterTypes.Element) => void,
+): void {
+	for (const child of node.childNodes) {
+		if ("tagName" in child) {
+			onElement(child);
+			if (child.tagName === "template" && "content" in child) {
+				walkElements(child.content, onElement);
+			}
+			walkElements(child, onElement);
+		}
 	}
-	return ids;
+}
+
+function attrValue(
+	el: DefaultTreeAdapterTypes.Element,
+	attrName: string,
+): string | null {
+	const attr = el.attrs.find((entry) => entry.name === attrName);
+	return attr ? attr.value : null;
+}
+
+function extractPageDom(html: string): PageDom {
+	const ids = new Set<string>();
+	const anchorHrefs: string[] = [];
+	const doc = parseHtml(html);
+
+	walkElements(doc, (el) => {
+		const id = attrValue(el, "id");
+		if (id) ids.add(id);
+
+		if (el.tagName === "a") {
+			const href = attrValue(el, "href");
+			if (href !== null) anchorHrefs.push(href);
+		}
+	});
+
+	return { ids, anchorHrefs };
 }
 
 function checkRootOutputs(distDir: string, errors: string[]): void {
 	for (const requiredFile of REQUIRED_ROOT_OUTPUTS) {
 		const fullPath = path.join(distDir, requiredFile);
-		if (!existsSync(fullPath) || statSync(fullPath).size === 0) {
+		if (!isNonEmptyFile(fullPath)) {
 			errors.push(
 				`Missing or empty required build output: dist/${requiredFile}`,
 			);
@@ -75,7 +123,7 @@ function checkRootOutputs(distDir: string, errors: string[]): void {
 
 function checkLlmsLinks(distDir: string, errors: string[]): void {
 	const llmsPath = path.join(distDir, "llms.txt");
-	if (!existsSync(llmsPath)) return;
+	if (!isNonEmptyFile(llmsPath)) return;
 
 	const llmsText = readFileSync(llmsPath, "utf8");
 	for (const match of llmsText.matchAll(
@@ -101,37 +149,29 @@ function collectPages(
 
 	for (const docRelPath of docItems) {
 		const mdMirror = path.join(distDir, docRelPath);
-		if (!existsSync(mdMirror) || statSync(mdMirror).size === 0) {
+		if (!isNonEmptyFile(mdMirror)) {
 			errors.push(`Missing raw markdown mirror: dist/${docRelPath}`);
 		}
 
 		const htmlRel = htmlRelPathForDoc(docRelPath);
 		const htmlAbs = path.join(distDir, htmlRel);
-		if (!existsSync(htmlAbs) || statSync(htmlAbs).size === 0) {
+		if (!isNonEmptyFile(htmlAbs)) {
 			errors.push(`Missing rendered HTML page: dist/${htmlRel}`);
 			continue;
 		}
 		const html = readFileSync(htmlAbs, "utf8");
-		pageHtml.set(htmlAbs, { docRelPath, html });
-		idsByHtmlFile.set(htmlAbs, extractIds(html));
+		const dom = extractPageDom(html);
+		pageHtml.set(htmlAbs, { docRelPath, html, dom });
+		idsByHtmlFile.set(htmlAbs, dom.ids);
 	}
 
 	return { pageHtml, idsByHtmlFile };
 }
 
-function resolveLinkTarget(
-	distDir: string,
-	htmlAbs: string,
-	rawPath: string,
-): string | null {
-	if (!rawPath) return htmlAbs;
-	if (rawPath.startsWith("/")) return resolveDistFile(distDir, rawPath);
-
-	const resolved = path.resolve(path.dirname(htmlAbs), rawPath);
-	if (!existsSync(resolved)) return null;
-	return statSync(resolved).isDirectory()
-		? path.join(resolved, "index.html")
-		: resolved;
+function isPathRelativeMdLink(href: string): boolean {
+	if (SCHEME_OR_SLASH_RE.test(href)) return false;
+	const rawPath = href.split(/[?#]/, 1)[0] ?? "";
+	return rawPath.toLowerCase().endsWith(".md");
 }
 
 function verifyTargetFragment(
@@ -144,12 +184,19 @@ function verifyTargetFragment(
 ): void {
 	if (!rawFragment || !targetFile.endsWith(".html")) return;
 
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(rawFragment);
+	} catch {
+		errors.push(`${relHtml}: malformed fragment #${rawFragment} for ${href}`);
+		return;
+	}
+
 	let ids = idsByHtmlFile.get(targetFile);
 	if (!ids) {
-		ids = extractIds(readFileSync(targetFile, "utf8"));
+		ids = extractPageDom(readFileSync(targetFile, "utf8")).ids;
 		idsByHtmlFile.set(targetFile, ids);
 	}
-	const decoded = decodeURIComponent(rawFragment);
 	if (!ids.has(decoded)) {
 		errors.push(`${relHtml}: missing target #${decoded} for link ${href}`);
 	}
@@ -157,39 +204,37 @@ function verifyTargetFragment(
 
 function verifyLinkHref(
 	href: string,
+	pageUrl: URL,
 	distDir: string,
-	htmlAbs: string,
 	relHtml: string,
 	idsByHtmlFile: Map<string, Set<string>>,
 	errors: string[],
 ): void {
 	if (!href) return;
-	if (/^\.\.?\/.*\.md(?:$|[?#])/i.test(href)) {
+	if (isPathRelativeMdLink(href)) {
 		errors.push(`${relHtml}: leaked relative .md link ${href}`);
 		return;
 	}
-	if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href)) {
-		if (
-			href.startsWith(DOCS_ORIGIN) &&
-			!resolveDistFile(distDir, new URL(href).pathname)
-		) {
-			errors.push(`${relHtml}: broken absolute docs link ${href}`);
-		}
+
+	let resolved: URL;
+	try {
+		resolved = new URL(href, pageUrl);
+	} catch {
+		errors.push(`${relHtml}: invalid link URL ${href}`);
 		return;
 	}
 
-	const hashIdx = href.indexOf("#");
-	const rawPath = hashIdx === -1 ? href : href.slice(0, hashIdx);
-	const rawFragment = hashIdx === -1 ? "" : href.slice(hashIdx + 1);
+	if (resolved.origin !== DOCS_ORIGIN) return;
 
-	const targetFile = resolveLinkTarget(distDir, htmlAbs, rawPath);
-	if (!targetFile || !existsSync(targetFile)) {
+	const targetFile = resolveDistFile(distDir, resolved.pathname);
+	if (!targetFile) {
 		errors.push(`${relHtml}: broken internal link ${href}`);
 		return;
 	}
+
 	verifyTargetFragment(
 		targetFile,
-		rawFragment,
+		resolved.hash.slice(1),
 		href,
 		relHtml,
 		idsByHtmlFile,
@@ -204,8 +249,9 @@ function verifyPage(
 	idsByHtmlFile: Map<string, Set<string>>,
 	errors: string[],
 ): number {
-	const { docRelPath, html } = entry;
+	const { docRelPath, html, dom } = entry;
 	const relHtml = path.relative(distDir, htmlAbs);
+	const pageUrl = pageUrlForDoc(docRelPath);
 
 	const h1Count = (html.match(/<h1\b/gi) ?? []).length;
 	if (h1Count !== 1) {
@@ -236,18 +282,21 @@ function verifyPage(
 		errors.push(`${relHtml}: missing expected editUrl ${expectedEditUrl}`);
 	}
 
-	for (const anchorTag of html.matchAll(
-		/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')/gi,
-	)) {
-		const href = anchorTag[1] ?? anchorTag[2] ?? "";
-		verifyLinkHref(href, distDir, htmlAbs, relHtml, idsByHtmlFile, errors);
+	for (const href of dom.anchorHrefs) {
+		verifyLinkHref(href, pageUrl, distDir, relHtml, idsByHtmlFile, errors);
 	}
 
 	return (html.match(/class="[^"]*\bstarlight-aside\b/gi) ?? []).length;
 }
 
-function checkMermaid(distDir: string, errors: string[]): void {
-	const indexHtml = readFileSync(path.join(distDir, "index.html"), "utf8");
+function checkMermaid(
+	pageHtml: Map<string, PageEntry>,
+	distDir: string,
+	errors: string[],
+): void {
+	const indexHtml = pageHtml.get(path.join(distDir, "index.html"))?.html;
+	if (!indexHtml) return;
+
 	if (indexHtml.includes('data-language="mermaid"')) {
 		errors.push(
 			"dist/index.html: Mermaid block was swallowed by Expressive Code",
@@ -261,7 +310,10 @@ function checkMermaid(distDir: string, errors: string[]): void {
 }
 
 function main(): void {
-	const siteDir = path.resolve(import.meta.dir, "..");
+	const siteDir = path.resolve(
+		path.dirname(fileURLToPath(import.meta.url)),
+		"..",
+	);
 	const repoRoot = path.resolve(siteDir, "../..");
 	const docsDir = path.join(repoRoot, "docs");
 	const distDir = path.join(siteDir, "dist");
@@ -287,7 +339,7 @@ function main(): void {
 		);
 	}
 
-	checkMermaid(distDir, errors);
+	checkMermaid(pageHtml, distDir, errors);
 
 	if (errors.length > 0) {
 		console.error(errors.join("\n"));

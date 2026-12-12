@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { Link, Root } from "mdast";
+import type { Definition, Link, Root } from "mdast";
 import { visit } from "unist-util-visit";
 
 const SKIP_SCHEME_RE = /^(?:[a-z][a-z\d+.-]*:|\/\/|\/|#)/i;
@@ -41,11 +41,14 @@ export function remarkRelativeMdLinks(contentDocsDir: string) {
 		if (!file.path) return;
 		const fileDir = path.dirname(file.path);
 
-		visit(tree, "link", (node: Link) => {
+		const rewrite = (node: Link | Definition) => {
 			const rewritten = resolveMdHref(node.url, fileDir, docsRoot);
 			if (rewritten) {
 				node.url = rewritten;
 			}
-		});
+		};
+
+		visit(tree, "link", rewrite);
+		visit(tree, "definition", rewrite);
 	};
 }

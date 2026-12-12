@@ -11,7 +11,7 @@
 		"prebuild": "bun scripts/prepare-docs.ts",
 		"build": "astro build && bun scripts/verify-build.ts",
 		"preview": "astro preview",
-		"deploy": "wrangler deploy"
+		"deploy": "bun run build && wrangler deploy"
 	},
 	"dependencies": {
 		"@astrojs/markdown-remark": "^7.4.0",
@@ -24,8 +24,10 @@
 	"devDependencies": {
 		"@types/mdast": "^4.0.4",
 		"@types/node": "^26.6.12",
+		"parse5": "^8.1.1",
 		"typescript": "^7.0.2",
 		"unist-util-visit": "^5.2.0",
-		"wrangler": "^4.173.1"
+		"wrangler": "^4.173.1",
+		"yaml": "^2.9.1"
 	}
 }
