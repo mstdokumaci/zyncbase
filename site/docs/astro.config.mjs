@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import { unified } from "@astrojs/markdown-remark";
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
-import mermaid from "astro-mermaid";
 import starlightGithubAlerts from "starlight-github-alerts";
 import { syncDocs } from "./scripts/prepare-docs.ts";
+import { remarkArchitectureDiagram } from "./src/plugins/remark-architecture-diagram.ts";
 import { remarkRelativeMdLinks } from "./src/plugins/remark-relative-md-links.ts";
 import { remarkStripLeadingH1 } from "./src/plugins/remark-strip-leading-h1.ts";
 
@@ -67,13 +67,12 @@ export default defineConfig({
 		processor: unified({
 			remarkPlugins: [
 				remarkStripLeadingH1,
+				[remarkArchitectureDiagram, contentDocsDir],
 				[remarkRelativeMdLinks, contentDocsDir],
 			],
 		}),
 	},
 	integrations: [
-		// mermaid must precede starlight so Expressive Code does not consume ```mermaid blocks.
-		mermaid({ autoTheme: true }),
 		starlight({
 			title: "ZyncBase",
 			description:

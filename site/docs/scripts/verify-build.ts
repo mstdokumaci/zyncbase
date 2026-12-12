@@ -21,6 +21,7 @@ interface PageEntry {
 interface PageDom {
 	ids: Set<string>;
 	anchorHrefs: string[];
+	imgSrcs: string[];
 }
 
 const REQUIRED_ROOT_OUTPUTS = [
@@ -31,6 +32,8 @@ const REQUIRED_ROOT_OUTPUTS = [
 	"favicon.svg",
 	"favicon.ico",
 	"social-preview.png",
+	"architecture-on-dark.svg",
+	"architecture-on-light.svg",
 	"pagefind/pagefind.js",
 ];
 
@@ -91,6 +94,7 @@ function attrValue(
 function extractPageDom(html: string): PageDom {
 	const ids = new Set<string>();
 	const anchorHrefs: string[] = [];
+	const imgSrcs: string[] = [];
 	const doc = parseHtml(html);
 
 	walkElements(doc, (el) => {
@@ -100,10 +104,13 @@ function extractPageDom(html: string): PageDom {
 		if (el.tagName === "a") {
 			const href = attrValue(el, "href");
 			if (href !== null) anchorHrefs.push(href);
+		} else if (el.tagName === "img") {
+			const src = attrValue(el, "src");
+			if (src !== null) imgSrcs.push(src);
 		}
 	});
 
-	return { ids, anchorHrefs };
+	return { ids, anchorHrefs, imgSrcs };
 }
 
 function checkRootOutputs(distDir: string, errors: string[]): void {
@@ -289,23 +296,39 @@ function verifyPage(
 	return (html.match(/class="[^"]*\bstarlight-aside\b/gi) ?? []).length;
 }
 
-function checkMermaid(
+function checkArchitectureDiagram(
 	pageHtml: Map<string, PageEntry>,
 	distDir: string,
 	errors: string[],
 ): void {
-	const indexHtml = pageHtml.get(path.join(distDir, "index.html"))?.html;
-	if (!indexHtml) return;
+	const indexEntry = pageHtml.get(path.join(distDir, "index.html"));
+	if (!indexEntry) return;
 
-	if (indexHtml.includes('data-language="mermaid"')) {
+	if (
+		indexEntry.html.includes('data-language="mermaid"') ||
+		/<pre\b[^>]*class="[^"]*\bmermaid\b/i.test(indexEntry.html)
+	) {
 		errors.push(
-			"dist/index.html: Mermaid block was swallowed by Expressive Code",
+			"dist/index.html: expected brand architecture SVGs instead of Mermaid block",
 		);
 	}
-	if (!/<pre\b[^>]*class="[^"]*\bmermaid\b/i.test(indexHtml)) {
-		errors.push(
-			'dist/index.html: missing rendered <pre class="mermaid"> container',
-		);
+	for (const expectedSrc of [
+		"/architecture-on-dark.svg",
+		"/architecture-on-light.svg",
+	]) {
+		if (!indexEntry.dom.imgSrcs.includes(expectedSrc)) {
+			errors.push(`dist/index.html: missing architecture SVG ${expectedSrc}`);
+		}
+	}
+
+	const rawIndexMd = path.join(distDir, "index.md");
+	if (isNonEmptyFile(rawIndexMd)) {
+		const rawMd = readFileSync(rawIndexMd, "utf8");
+		if (!rawMd.includes("```mermaid")) {
+			errors.push(
+				"dist/index.md: expected raw Markdown mirror to retain Mermaid block",
+			);
+		}
 	}
 }
 
@@ -339,7 +362,7 @@ function main(): void {
 		);
 	}
 
-	checkMermaid(pageHtml, distDir, errors);
+	checkArchitectureDiagram(pageHtml, distDir, errors);
 
 	if (errors.length > 0) {
 		console.error(errors.join("\n"));
@@ -348,7 +371,7 @@ function main(): void {
 	}
 
 	console.log(
-		`Verified ${docItems.length} doc pages, ${totalAsides} asides, llms.txt, raw .md mirrors, internal anchors, and Mermaid output.`,
+		`Verified ${docItems.length} doc pages, ${totalAsides} asides, llms.txt, raw .md mirrors, internal anchors, and architecture SVGs.`,
 	);
 }
 
