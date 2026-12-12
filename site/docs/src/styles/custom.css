@@ -31,8 +31,26 @@
 	--sl-color-black: #ffffff;
 }
 
-.mermaid {
+.zb-diagram {
 	margin: 1.5rem auto;
 	overflow-x: auto;
 	text-align: center;
+}
+
+.zb-diagram img {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+
+.zb-diagram .zb-diagram-light {
+	display: none;
+}
+
+:root[data-theme="light"] .zb-diagram .zb-diagram-dark {
+	display: none;
+}
+
+:root[data-theme="light"] .zb-diagram .zb-diagram-light {
+	display: block;
 }

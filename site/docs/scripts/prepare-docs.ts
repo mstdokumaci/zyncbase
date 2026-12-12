@@ -124,6 +124,8 @@ export function syncDocs(): void {
 		"favicon.ico",
 		"favicon-32.png",
 		"social-preview.png",
+		"architecture-on-dark.svg",
+		"architecture-on-light.svg",
 	]) {
 		copyChecked(path.join(brandDir, file), path.join(publicDir, file));
 	}
