@@ -14,8 +14,9 @@ only the response helpers and the edge's static serving.
 
 | File | Purpose |
 |---|---|
+| `deploy.ts` | Hash-gated Cloudflare Workers Static Assets publisher (`publishAssets`, `deployIfChanged`, `startAssetDeployer`). |
 | `http.ts` | `Request`/`Response` helpers for the examples' `Bun.serve` app servers: JSON responses and request bodies, request paths, and TLS options. |
-| `static.ts` | Serves prebuilt browser assets to the node-based local edge (cordon-off) with an optional SPA fallback. |
+| `static.ts` | Serves prebuilt browser assets to the node-based local edge (annex) with an optional SPA fallback. |
 
 A typical app boot uses the launcher and backend packages:
 
@@ -54,7 +55,7 @@ unchanged.
 See the `zyncbase` launcher README for the shared environment contract
 (`PORT`, `HOST`, `ORIGINS`, `ZYNCBASE_*`).
 
-Cordon-off keeps a local edge because it mirrors the Cloudflare production
+Annex keeps a local edge because it mirrors the Cloudflare production
 routing and is exercised by the TLS smoke test. That proxy is intentionally not
 part of the shared layer, which is why `static.ts` still speaks `node:http` for
 it while the app servers use `Bun.serve`.

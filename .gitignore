@@ -14,10 +14,12 @@ benchmark/artifacts/
 sdk/typescript/*/dist
 packages/zyncbase/dist/
 packages/zyncbase/docs/
-examples/cordon-off/dist/
+examples/annex/dist/
 examples/quorum/dist/
 examples/verso/dist/
-examples/cordon-off/.wrangler/
+examples/annex/.wrangler/
+examples/quorum/.wrangler/
+examples/verso/.wrangler/
 site/docs/.astro/
 site/docs/dist/
 site/docs/.wrangler/

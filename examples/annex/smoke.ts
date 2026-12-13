@@ -43,7 +43,7 @@ async function eventually<T>(
 	return value;
 }
 
-const dataDir = await mkdtemp(join(tmpdir(), "cordon-off-smoke-"));
+const dataDir = await mkdtemp(join(tmpdir(), "annex-smoke-"));
 // The dev edge binds port 0 and reports its assigned port, so it cannot lose
 // a selection race. The game's two ports are selected while every reservation
 // listener is open (the OS cannot hand the same port to both), and are
@@ -103,12 +103,12 @@ function spawnGame(reset: boolean, env: Record<string, string>) {
 		["bun", join(import.meta.dir, "server.ts"), ...(reset ? ["--reset"] : [])],
 		{
 			env: isolatedRuntimeEnv({
-				GAME_DEPLOY: "0",
+				ANNEX_DEPLOY: "0",
 				GAME_IDLE_WIPE_MS: "0",
 				// The SDK polls faster than the old local loop; keep /session out of
 				// the 120/minute demo budget while the smoke waits on leases.
 				GAME_SESSION_BUDGET: "100000",
-				GAME_ASSETS_DIR: assets,
+				ANNEX_ASSETS_DIR: assets,
 				...env,
 				PORT: String(authPort),
 				ZYNCBASE_PORT: String(databasePort),

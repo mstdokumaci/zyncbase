@@ -93,10 +93,11 @@ function WorkspaceView({
 	}, []);
 
 	useEffect(() => {
-		if (pageId) return;
+		if (pagesQuery.isLoading) return;
+		if (pageId && byId.has(pageId)) return;
 		const first = tree[0]?.page.id;
 		if (first) navigate(first);
-	}, [pageId, tree, navigate]);
+	}, [pagesQuery.isLoading, pageId, byId, tree, navigate]);
 
 	const addPage = useCallback(
 		async (parentId?: string) => {
@@ -204,6 +205,34 @@ function WorkspaceView({
 							/>
 						))
 					)}
+				</div>
+				<div className="sidebar__meta">
+					<span>Public sandbox · resets daily 04:00 UTC</span>
+					<span className="sidebar__links">
+						<a
+							href="https://zyncbase.dev"
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							ZyncBase
+						</a>
+						{" · "}
+						<a
+							href="https://docs.zyncbase.dev"
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							Docs
+						</a>
+						{" · "}
+						<a
+							href="https://github.com/mstdokumaci/zyncbase/tree/main/examples/verso"
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							Source
+						</a>
+					</span>
 				</div>
 				<footer className="sidebar__foot">
 					<span className="whoami">

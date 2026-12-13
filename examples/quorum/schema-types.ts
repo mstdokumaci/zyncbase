@@ -9,7 +9,7 @@ import {
 } from "@zyncbase/client";
 
 /** The schema `version` these types describe. Compare it with `client.schemaVersion`. */
-export const schemaVersion = "0.8.0";
+export const schemaVersion = "0.8.1";
 
 export type ZyncBaseSchema = {
 	rooms: {
@@ -34,6 +34,7 @@ export type ZyncBaseSchema = {
 		vote_closed_at?: number;
 		focus_card_id?: string;
 		demo?: boolean;
+		expires_at: number;
 	};
 	members: {
 		room_code: string;
@@ -101,6 +102,7 @@ export type ZyncBaseActions = {
 			vote_budget?: number;
 			max_per_card?: number;
 			demo?: boolean;
+			expires_at?: number;
 		};
 		returns: {
 			room_id: string;
@@ -254,6 +256,7 @@ export const limits = {
 			vote_ends_at: { minimum: 0 },
 			vote_closed_at: { minimum: 0 },
 			focus_card_id: { maxLength: 36 },
+			expires_at: { minimum: 0 },
 		},
 		members: {
 			room_code: { minLength: 6, maxLength: 12 },
@@ -304,6 +307,7 @@ export const limits = {
 				title: { minLength: 1, maxLength: 80 },
 				vote_budget: { minimum: 1, maximum: 20 },
 				max_per_card: { minimum: 1, maximum: 20 },
+				expires_at: { minimum: 0 },
 			},
 		},
 		join_room: { params: { name: { minLength: 1, maxLength: 24 } } },

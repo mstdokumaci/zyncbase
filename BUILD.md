@@ -49,7 +49,7 @@ zig build
 
 ```bash
 bun install
-bun run demo:game         # multiplayer territory game
+bun run demo:annex        # multiplayer territory game
 bun run demo:quorum       # live decision room
 bun run demo:verso        # collaborative editor
 ```

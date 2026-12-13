@@ -135,7 +135,7 @@ test "canonical: every checked-in schema survives minify and reparse" {
         "tests/e2e/schema-persistence.json",
         "tests/e2e/schema-presence.json",
         "tests/e2e/schema-sync.json",
-        "examples/cordon-off/schema.json",
+        "examples/annex/schema.json",
         "examples/quorum/schema.json",
     };
     for (paths) |path| {

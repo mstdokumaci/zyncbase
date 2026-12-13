@@ -5,28 +5,28 @@
 	<meta charset="utf-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1" />
 	<meta name="theme-color" content="#101b28" />
-	<title>Past rounds · Cordon Off</title>
+	<title>Past rounds · Annex</title>
 	<meta name="description"
-		content="Final standings and maps from every finished Cordon Off round. New rounds end every hour." />
-	<link rel="canonical" href="https://game.ulkeler.com/history.html" />
+		content="Final standings and maps from every finished Annex round. New rounds end every hour." />
+	<link rel="canonical" href="https://annex.zyncbase.dev/history.html" />
 	<meta property="og:type" content="website" />
-	<meta property="og:site_name" content="Cordon Off" />
-	<meta property="og:title" content="Cordon Off: past rounds" />
+	<meta property="og:site_name" content="Annex" />
+	<meta property="og:title" content="Annex: past rounds" />
 	<meta property="og:description"
-		content="Final standings and maps from every finished Cordon Off round. New rounds end every hour." />
-	<meta property="og:url" content="https://game.ulkeler.com/history.html" />
-	<meta property="og:image" content="https://game.ulkeler.com/og.png" />
+		content="Final standings and maps from every finished Annex round. New rounds end every hour." />
+	<meta property="og:url" content="https://annex.zyncbase.dev/history.html" />
+	<meta property="og:image" content="https://annex.zyncbase.dev/og.png" />
 	<meta property="og:image:width" content="2000" />
 	<meta property="og:image:height" content="1000" />
 	<meta property="og:image:alt"
-		content="Pixel-art world map from Cordon Off, a multiplayer territory game" />
+		content="Pixel-art world map from Annex, a multiplayer territory game" />
 	<meta name="twitter:card" content="summary_large_image" />
-	<meta name="twitter:title" content="Cordon Off: past rounds" />
+	<meta name="twitter:title" content="Annex: past rounds" />
 	<meta name="twitter:description"
-		content="Final standings and maps from every finished Cordon Off round. New rounds end every hour." />
-	<meta name="twitter:image" content="https://game.ulkeler.com/og.png" />
+		content="Final standings and maps from every finished Annex round. New rounds end every hour." />
+	<meta name="twitter:image" content="https://annex.zyncbase.dev/og.png" />
 	<meta name="twitter:image:alt"
-		content="Pixel-art world map from Cordon Off, a multiplayer territory game" />
+		content="Pixel-art world map from Annex, a multiplayer territory game" />
 	<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 	<link rel="preconnect" href="https://fonts.googleapis.com" />
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -270,14 +270,21 @@
 
 <body>
 	<header>
-		<a class="brand" href="/" aria-label="Cordon Off home"><span class="mark" aria-hidden="true"></span><span
-				class="brand-text">Cordon <strong>Off</strong></span></a>
+		<a class="brand" href="/" aria-label="Annex home"><span class="mark" aria-hidden="true"></span><span
+				class="brand-text"><strong>Annex</strong></span></a>
 		<a class="nav" href="/">Back to the game</a>
 	</header>
 	<main>
 		<p class="status" id="status">Loading…</p>
 		<section id="list" hidden></section>
 		<section id="detail" hidden></section>
+		<footer class="demo-credit">
+			<span>Built with <a href="https://zyncbase.dev" target="_blank" rel="noopener noreferrer">ZyncBase</a></span>
+			<span aria-hidden="true">·</span>
+			<a href="https://docs.zyncbase.dev" target="_blank" rel="noopener noreferrer">Docs</a>
+			<span aria-hidden="true">·</span>
+			<a href="https://github.com/mstdokumaci/zyncbase/tree/main/examples/annex" target="_blank" rel="noopener noreferrer">Source</a>
+		</footer>
 	</main>
 	<script type="module">
 		const status = document.getElementById("status");
@@ -393,7 +400,7 @@
 			all.href = "/history.html";
 			actions.append(again, all);
 			detail.append(actions);
-			document.title = `Round ${result.number} · Cordon Off`;
+			document.title = `Round ${result.number} · Annex`;
 			show(detail);
 		}
 

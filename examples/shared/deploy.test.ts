@@ -137,7 +137,7 @@ test("publishAssets runs session, upload, and script calls", async () => {
 			configPath,
 			`{
 	// Worker identity lives here.
-	"name": "cordon-off",
+	"name": "annex",
 	"compatibility_date": "2026-09-08", // inline comments are JSONC too
 	"assets": { "directory": "./dist" }
 }`,
@@ -170,7 +170,7 @@ test("publishAssets runs session, upload, and script calls", async () => {
 					{ status: 201 },
 				);
 			}
-			if (url.endsWith("/workers/scripts/cordon-off")) {
+			if (url.endsWith("/workers/scripts/annex")) {
 				return new Response(JSON.stringify({ success: true, result: {} }), {
 					status: 200,
 				});
@@ -187,7 +187,7 @@ test("publishAssets runs session, upload, and script calls", async () => {
 		expect(calls).toHaveLength(3);
 
 		expect(calls[0]?.url).toBe(
-			"https://api.cloudflare.com/client/v4/accounts/acct/workers/scripts/cordon-off/assets-upload-session",
+			"https://api.cloudflare.com/client/v4/accounts/acct/workers/scripts/annex/assets-upload-session",
 		);
 		expect(calls[0]?.init.method).toBe("POST");
 		expect(new Headers(calls[0]?.init.headers).get("Authorization")).toBe(
@@ -214,7 +214,7 @@ test("publishAssets runs session, upload, and script calls", async () => {
 		expect((uploadForm.get(pngHash) as Blob).type).toStartWith("image/png");
 
 		expect(calls[2]?.url).toBe(
-			"https://api.cloudflare.com/client/v4/accounts/acct/workers/scripts/cordon-off",
+			"https://api.cloudflare.com/client/v4/accounts/acct/workers/scripts/annex",
 		);
 		expect(calls[2]?.init.method).toBe("PUT");
 		expect(new Headers(calls[2]?.init.headers).get("Authorization")).toBe(
@@ -299,6 +299,77 @@ test("publishAssets surfaces API error messages", async () => {
 		).rejects.toThrow(
 			"Failed to start the asset upload session: Authentication error",
 		);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("control files change the deploy hash, stay out of the manifest, and forward SPA config", async () => {
+	const { root, assets } = await setup();
+	try {
+		const initialHash = await computeAssetsHash(assets);
+		const headersContent =
+			"/*\n  X-Content-Type-Options: nosniff\n  Cache-Control: public, max-age=0, must-revalidate\n";
+		await writeFile(join(assets, "_headers"), headersContent);
+		await writeFile(join(assets, "_redirects"), "/old /new 301\n");
+		await writeFile(join(assets, ".assetsignore"), "source-map\n");
+
+		expect(await computeAssetsHash(assets)).not.toBe(initialHash);
+		expect(Object.keys(await buildAssetManifest(assets))).toEqual([
+			"/index.html",
+		]);
+
+		const configPath = join(root, "wrangler.jsonc");
+		await writeFile(
+			configPath,
+			JSON.stringify({
+				name: "quorum",
+				compatibility_date: "2026-09-08",
+				assets: {
+					directory: "./dist",
+					not_found_handling: "single-page-application",
+				},
+			}),
+		);
+		const calls: { url: string; init: RequestInit }[] = [];
+		const fetchImpl = (async (
+			input: string | URL | Request,
+			init?: RequestInit,
+		) => {
+			const url = String(input);
+			calls.push({ url, init: init ?? {} });
+			if (url.endsWith("/assets-upload-session")) {
+				return new Response(
+					JSON.stringify({
+						success: true,
+						result: { buckets: [], jwt: "completion-token" },
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(JSON.stringify({ success: true, result: {} }), {
+				status: 200,
+			});
+		}) as typeof fetch;
+
+		await publishAssets(assets, {
+			accountId: "acct",
+			apiToken: "token",
+			configPath,
+			fetch: fetchImpl,
+		});
+
+		const metadata = JSON.parse(
+			await ((calls[1]?.init.body as FormData).get("metadata") as Blob).text(),
+		);
+		expect(metadata.assets).toEqual({
+			jwt: "completion-token",
+			config: {
+				not_found_handling: "single-page-application",
+				_headers: headersContent,
+				_redirects: "/old /new 301\n",
+			},
+		});
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

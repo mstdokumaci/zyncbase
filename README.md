@@ -132,7 +132,7 @@ Complete applications demonstrating ZyncBase end-to-end (build from source via [
 
 | App | What it demonstrates | Primitives used |
 |---|---|---|
-| **[Cordon Off](examples/cordon-off/README.md)** | Multiplayer territory game with a Bun simulation loop and independently sized chunk-table subscriptions | `Store` · `Actions` · `Service Workers` |
+| **[Annex](examples/annex/README.md)** | Multiplayer territory game with a Bun simulation loop and independently sized chunk-table subscriptions | `Store` · `Actions` · `Service Workers` |
 | **[Quorum](examples/quorum/README.md)** | Live decision room with private vote budgets and an atomic reveal | `Store` · `Presence` · `Actions` · `React 19` |
 | **[Verso](examples/verso/README.md)** | Notion-style collaborative workspace with page history and live editor carets | `Store` · `Yjs` · `Awareness` · `Compactor` · `React 19` |
 

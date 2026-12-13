@@ -1,4 +1,4 @@
-# Cordon Off profiling
+# Annex profiling
 
 **Current state (2026-11-30):** Bun 1.4.3, Linux x86_64, AMD Ryzen 5 3600; last A/B baseline `5da7414` (18 core commits after `bb5149a`: four reactors, SQLite statement cache, batched session resolution). Numbers in this file are session snapshots; re-baseline at the start of every session and do not compare across machines.
 
@@ -6,7 +6,7 @@
 
 ## Iteration loop
 
-1. **Preflight:** clean tree; record `git rev-parse HEAD`, `bun --version`, `uname -sm`, and the CPU model. Run `bun install`, `bun test examples/cordon-off`, `bun run typecheck:examples`, and `bun run lint`.
+1. **Preflight:** clean tree; record `git rev-parse HEAD`, `bun --version`, `uname -sm`, and the CPU model. Run `bun install`, `bun test examples/annex`, `bun run typecheck:examples`, and `bun run lint`.
 2. **Baseline:** three repeats per workload at interval 1 and 3; one 12,000-tick run. Same machine, no concurrent work, alternating baseline and candidate.
 3. **Attribute first:** phase-split a `bun --cpu-prof` run and confirm sampled time covers the harness's phase totals. For live stages, sample the ZyncBase process natively and read `server.json`/`results.json`. Rank by absolute cost (ms/tick or cores), not by share of a small total.
 4. **One target:** pick a change reachable from the profile; do not bundle unrelated wins.
@@ -18,7 +18,7 @@
 ### Preflight
 
 - Start from a clean tree and record `git rev-parse HEAD`, `git status --short`, `bun --version`, `uname -sm`, and the CPU model.
-- Run `bun install`, `bun test examples/cordon-off`, and `bun run typecheck:examples`; run `bun run lint` when the project tooling is installed.
+- Run `bun install`, `bun test examples/annex`, and `bun run typecheck:examples`; run `bun run lint` when the project tooling is installed.
 - Close other builds/workloads. Use the same machine, Bun version, and power profile for baseline and candidate; never run them concurrently.
 - For A/B, create a baseline worktree with `git worktree add ../zyncbase-baseline <sha>` and run `bun install` there. Keep the harness and fixture identical on both sides.
 
@@ -35,9 +35,9 @@ for r in 1 2 3; do
     else
       root="$repo"
     fi
-    (cd "$root" && bun examples/cordon-off/profile.ts --mode scripted --shape fragmented --output "$repo/test-artifacts/cordon-off-profile/$tree-repeat-$r")
-    (cd "$root" && bun examples/cordon-off/profile.ts --mode bots --shape fragmented --output "$repo/test-artifacts/cordon-off-profile/$tree-repeat-$r")
-    (cd "$root" && bun examples/cordon-off/profile.ts --mode bots --shape compact --output "$repo/test-artifacts/cordon-off-profile/$tree-repeat-$r")
+    (cd "$root" && bun examples/annex/profile.ts --mode scripted --shape fragmented --output "$repo/test-artifacts/annex-profile/$tree-repeat-$r")
+    (cd "$root" && bun examples/annex/profile.ts --mode bots --shape fragmented --output "$repo/test-artifacts/annex-profile/$tree-repeat-$r")
+    (cd "$root" && bun examples/annex/profile.ts --mode bots --shape compact --output "$repo/test-artifacts/annex-profile/$tree-repeat-$r")
   done
 done
 ```
@@ -49,9 +49,9 @@ Report medians and ranges; do not claim a win when ranges overlap. Use `--ticks 
 Run sampling separately; profiler timings are not comparable.
 
 ```sh
-bun examples/cordon-off/profile.ts --mode bots --shape fragmented --profile --ticks 12000 --output test-artifacts/cordon-off-profile/sample-fragmented-bots
-bun examples/cordon-off/profile.ts --mode bots --shape compact --profile --ticks 12000 --output test-artifacts/cordon-off-profile/sample-compact-bots
-bun examples/cordon-off/profile.ts --mode scripted --shape fragmented --profile --ticks 12000 --output test-artifacts/cordon-off-profile/sample-scripted-fragmented
+bun examples/annex/profile.ts --mode bots --shape fragmented --profile --ticks 12000 --output test-artifacts/annex-profile/sample-fragmented-bots
+bun examples/annex/profile.ts --mode bots --shape compact --profile --ticks 12000 --output test-artifacts/annex-profile/sample-compact-bots
+bun examples/annex/profile.ts --mode scripted --shape fragmented --profile --ticks 12000 --output test-artifacts/annex-profile/sample-scripted-fragmented
 ```
 
 `functions`/`bytecodes` are formatted text; `stackTraces` contains `{ interval, traces }` with leaf-first frames. Counts are self samples; `#<nil>` and JIT inlining limit attribution. Use `--trace` on one run for spike indices (`spikes.topTotal`/`topSim`/`topCommit`), not for timing.
@@ -61,11 +61,11 @@ bun examples/cordon-off/profile.ts --mode scripted --shape fragmented --profile 
 `--profile` reports JSC self samples and cannot split phases or resolve native frames. Prefer Bun's CPU profiler and phase-split the result:
 
 ```sh
-bun --cpu-prof --cpu-prof-interval=250 --cpu-prof-dir test-artifacts/cordon-off-profile/attrib \
-  --cpu-prof-name p.cpuprofile examples/cordon-off/profile.ts --mode bots --shape fragmented \
-  --ticks 12000 --chunk-interval 3 --output test-artifacts/cordon-off-profile/attrib/out
-bun examples/cordon-off/profile-attribute.ts test-artifacts/cordon-off-profile/attrib/p.cpuprofile \
-  --json test-artifacts/cordon-off-profile/attrib/attribution.json
+bun --cpu-prof --cpu-prof-interval=250 --cpu-prof-dir test-artifacts/annex-profile/attrib \
+  --cpu-prof-name p.cpuprofile examples/annex/profile.ts --mode bots --shape fragmented \
+  --ticks 12000 --chunk-interval 3 --output test-artifacts/annex-profile/attrib/out
+bun examples/annex/profile-attribute.ts test-artifacts/annex-profile/attrib/p.cpuprofile \
+  --json test-artifacts/annex-profile/attrib/attribution.json
 ```
 
 The report buckets samples by the harness frame (`World.tick`, `changes`, `steer`, fixture, verify) and prints self and inclusive time, plus the harness's reported phase totals for a coverage check. Coverage outside 97–105% means work is missing (blocked I/O, other threads). `--cpu-prof` profiles the main thread only; worker threads and the database process need counters or `ps`. Allocation and collector time stay attributed to the allocating function, so use a `--smol` A/B to bound GC.
@@ -73,7 +73,7 @@ The report buckets samples by the harness frame (`World.tick`, `changes`, `steer
 ### Publish/database
 
 ```sh
-bun examples/cordon-off/profile.ts --publish --unpaced --chunk-interval 3 --mode bots --shape fragmented --ticks 1200
+bun examples/annex/profile.ts --publish --unpaced --chunk-interval 3 --mode bots --shape fragmented --ticks 1200
 ```
 
 `--publish` starts an isolated real server/database, builds it if needed, and is not comparable to local simulation. Omit `--unpaced` for the 20 Hz cadence. No browser subscribers, presence traffic, TLS, or fan-out are simulated.
@@ -81,7 +81,7 @@ bun examples/cordon-off/profile.ts --publish --unpaced --chunk-interval 3 --mode
 ### Browser and peers
 
 ```sh
-bun examples/cordon-off/profile-browser.ts --players 512,1024 --seconds 30 --countries 32 --port 19183 --output test-artifacts/cordon-off-profile/browser-run
+bun examples/annex/profile-browser.ts --players 512,1024 --seconds 30 --countries 32 --port 19183 --output test-artifacts/annex-profile/browser-run
 ```
 
 This starts the real server, an observer Chromium page, and SDK peer workers. Use a direct interval-1 versus interval-3 A/B for coalescing changes. `--profile` records the observer page; `--server-profile` records the game server. The 1,024 stage measures the peer farm when it nears CPU saturation. Pin `GAME_ROUND_MS` (for example `86400000`) for A/B runs: the default one-hour boundary lands on the top of the hour and can archive/restart the world mid-stage.
@@ -103,7 +103,7 @@ For the live path, `server.json` has tick/tickIntervals/waits/commits and per-se
 
 ### Validation
 
-`bun test examples/cordon-off` covers masks, bounds, budget, batching, captures, restart, and gates. `bun run test:game` is the real-server smoke suite (plaintext and IPv6/TLS). Timing thresholds are not test assertions.
+`bun test examples/annex` covers masks, bounds, budget, batching, captures, restart, and gates. `bun run test:annex` is the real-server smoke suite (plaintext and IPv6/TLS). Timing thresholds are not test assertions.
 
 ## Algorithm in brief
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
 	appUrl,
 	databaseUrlFor,
@@ -12,6 +12,7 @@ import { isUniqueViolation } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import * as Y from "yjs";
 import { startZyncBase, type ZyncBaseRuntimeOptions } from "zyncbase/dev";
+import { startAssetDeployer } from "../shared/deploy";
 import {
 	json,
 	readJsonObject,
@@ -104,7 +105,9 @@ export async function startVersoServer(
 	options: VersoServerOptions = {},
 ): Promise<VersoServerHandle> {
 	const {
-		assetsDir = join(import.meta.dir, "dist"),
+		assetsDir = resolve(
+			process.env.VERSO_ASSETS_DIR ?? join(import.meta.dir, "dist"),
+		),
 		compactorIntervalMs = 20_000,
 		...runtimeOptions
 	} = options;
@@ -195,11 +198,16 @@ export async function startVersoServer(
 					if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
 						return json({ error: "That is not an email address" }, 400);
 					}
+					const origin = req.headers.get("origin");
+					const browserDatabaseUrl =
+						process.env.VERSO_SAME_ORIGIN_WS === "1" && origin !== null
+							? `${origin.replace(/^http/, "ws")}/ws`
+							: runtime.external
+								? runtime.databaseUrl
+								: databaseUrlFor(req, runtime.databasePort);
 					return json({
 						token: mint(subjectForEmail(email)),
-						database_url: runtime.external
-							? runtime.databaseUrl
-							: databaseUrlFor(req, runtime.databasePort),
+						database_url: browserDatabaseUrl,
 						email,
 					});
 				}
@@ -222,6 +230,17 @@ export async function startVersoServer(
 		stopping = true;
 		ready = false;
 	});
+
+	const deployer = startAssetDeployer({
+		assetsDir,
+		stateDir: runtime.dataDir,
+		configPath: join(import.meta.dir, "wrangler.jsonc"),
+		enabled: options.test !== true && process.env.VERSO_DEPLOY !== "0",
+		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
+		apiToken: process.env.CLOUDFLARE_API_TOKEN,
+		log: (message) => console.log(`Verso: ${message}`),
+	});
+	runtime.onStop(() => deployer.stop());
 
 	void runtime.exited.then((code) => {
 		if (stopping) return;

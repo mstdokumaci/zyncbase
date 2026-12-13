@@ -28,8 +28,10 @@ import {
 	clampTitle,
 	colorForIndex,
 	DEFAULT_MAX_PER_CARD,
+	DEFAULT_ROOM_TTL_MS,
 	DEFAULT_VOTE_BUDGET,
 	isReadOnlyPhase,
+	isRoomExpired,
 	isTemplate,
 	lanesFor,
 	MAX_CARDS,
@@ -60,6 +62,16 @@ const CARD_COLLECTION = "cards" as const;
 const BALLOT_COLLECTION = "ballots" as const;
 const RESULT_COLLECTION = "results" as const;
 const DECISION_COLLECTION = "decisions" as const;
+const ROOM_COLLECTIONS = [
+	BALLOT_COLLECTION,
+	RESULT_COLLECTION,
+	DECISION_COLLECTION,
+	CARD_COLLECTION,
+	BUDGET_COLLECTION,
+	MEMBER_COLLECTION,
+	ROOM_COLLECTION,
+] as const;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 const DEMO_NAMES = ["Ana", "Ben", "Cy", "Dee"];
 const DEMO_TEXTS = [
@@ -146,8 +158,13 @@ export async function startWorker(options: {
 	code: string;
 	url: string;
 	auth: AuthConfig;
+	roomTtlMs?: number;
 }): Promise<WorkerHandle> {
 	const code = options.code;
+	const roomTtlMs = options.roomTtlMs ?? DEFAULT_ROOM_TTL_MS;
+	if (!Number.isSafeInteger(roomTtlMs) || roomTtlMs <= 0) {
+		throw new Error("roomTtlMs must be a positive integer");
+	}
 	// connect() retries with the client's backoff until the server is reachable.
 	const worker = await createActionWorker<
 		ZyncBaseSchema,
@@ -159,11 +176,99 @@ export async function startWorker(options: {
 		storeNamespace: roomNamespace(options.code),
 	});
 	const client = worker.client;
+	let stopped = false;
+	let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+	let purging: Promise<void> | null = null;
+
+	function clearExpiryTimer(): void {
+		if (expiryTimer !== undefined) {
+			clearTimeout(expiryTimer);
+			expiryTimer = undefined;
+		}
+	}
 
 	async function roomByCode(code: string): Promise<RoomRow | null> {
 		return client.store.queryOne(ROOM_COLLECTION, {
 			where: { room_code: code },
 		});
+	}
+
+	async function purgeRoom(targetCode: string): Promise<void> {
+		if (purging) return purging;
+		purging = (async () => {
+			clearExpiryTimer();
+			const rows = await Promise.all(
+				ROOM_COLLECTIONS.map(async (collection) => ({
+					collection,
+					docs: await client.store.queryAll(collection, {
+						where: { room_code: targetCode },
+						pageSize: 200,
+					}),
+				})),
+			);
+			const operations: AppBatchOperation[] = [];
+			for (const entry of rows) {
+				for (const doc of entry.docs) {
+					operations.push({
+						op: "remove",
+						path: `${entry.collection}.${doc.id}`,
+					} as AppBatchOperation);
+				}
+			}
+			for (let index = 0; index < operations.length; index += 400) {
+				await client.store.batch(operations.slice(index, index + 400));
+			}
+		})().finally(() => {
+			purging = null;
+		});
+		return purging;
+	}
+
+	async function purgeIfExpired(targetCode: string): Promise<void> {
+		if (stopped) return;
+		try {
+			const room = await roomByCode(targetCode);
+			if (room && isRoomExpired(room)) {
+				await purgeRoom(targetCode);
+			}
+		} catch (error) {
+			if (!stopped) {
+				console.error(`Quorum expiry sweep for ${targetCode} failed:`, error);
+			}
+		}
+	}
+
+	function armExpiryTimer(expiresAt: number): void {
+		clearExpiryTimer();
+		if (stopped || expiresAt <= 0) return;
+		const remaining = expiresAt - Date.now();
+		if (remaining <= 0) {
+			void purgeIfExpired(code);
+			return;
+		}
+		const delay = Math.min(remaining, MAX_TIMEOUT_MS);
+		expiryTimer = setTimeout(() => {
+			expiryTimer = undefined;
+			if (stopped) return;
+			if (Date.now() < expiresAt) {
+				armExpiryTimer(expiresAt);
+				return;
+			}
+			void purgeIfExpired(code);
+		}, delay);
+		expiryTimer.unref();
+	}
+
+	async function ensureLiveRoom(targetCode: string): Promise<RoomRow> {
+		const room = await roomByCode(targetCode);
+		if (!room) {
+			throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+		}
+		if (isRoomExpired(room)) {
+			await purgeRoom(targetCode);
+			throw new ActionError("ROOM_EXPIRED", "This room expired after 7 days");
+		}
+		return room;
 	}
 
 	async function memberByUser(
@@ -380,12 +485,26 @@ export async function startWorker(options: {
 		};
 	}
 
+	try {
+		const existingOnBoot = await roomByCode(code);
+		if (existingOnBoot) {
+			if (isRoomExpired(existingOnBoot)) await purgeRoom(code);
+			else armExpiryTimer(existingOnBoot.expires_at);
+		}
+	} catch (error) {
+		clearExpiryTimer();
+		await worker.stop().catch(() => {});
+		throw error;
+	}
+
 	// register() disconnects the worker if any handler is rejected.
 	await worker.register({
 		create_room: async (ctx, params) => {
 			const existing = await roomByCode(code);
-			if (existing)
-				throw new ActionError("ROOM_EXISTS", "That room code is taken");
+			if (existing) {
+				if (isRoomExpired(existing)) await purgeRoom(code);
+				else throw new ActionError("ROOM_EXISTS", "That room code is taken");
+			}
 
 			const actor = actorId(ctx);
 			const presence = ctx.userId;
@@ -396,6 +515,7 @@ export async function startWorker(options: {
 			const maxPerCard = clampPerCard(params.max_per_card, voteBudget);
 			const lanes = lanesFor(template);
 			const demo = params.demo === true;
+			const expiresAt = Date.now() + roomTtlMs;
 			const roomId = client.utils.id();
 			const memberId = client.utils.id();
 			const demoData = demo
@@ -428,6 +548,7 @@ export async function startWorker(options: {
 						vote_closed_at: 0,
 						focus_card_id: "",
 						demo,
+						expires_at: expiresAt,
 					},
 				},
 				{
@@ -467,6 +588,7 @@ export async function startWorker(options: {
 				);
 				throw error;
 			}
+			armExpiryTimer(expiresAt);
 
 			return {
 				room_id: roomId,
@@ -477,9 +599,7 @@ export async function startWorker(options: {
 		},
 
 		join_room: async (ctx, params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 
 			const actor = actorId(ctx);
 			const presence = ctx.userId;
@@ -590,9 +710,7 @@ export async function startWorker(options: {
 		},
 
 		add_card: async (ctx, params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 			requirePhase(room, "collect");
 			const member = await memberByUser(code, actorId(ctx));
 			if (!member) throw new ActionError("NOT_A_MEMBER", "Join the room first");
@@ -632,9 +750,7 @@ export async function startWorker(options: {
 		},
 
 		remove_card: async (ctx, params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 			requireHost(room, ctx);
 			requirePhase(room, "collect");
 			const card = await cardFor(code, String(params.card_id));
@@ -677,9 +793,7 @@ export async function startWorker(options: {
 		},
 
 		start_vote: async (ctx, params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 			requireHost(room, ctx);
 			requirePhase(room, "collect");
 			if (room.cards_count < 1) {
@@ -729,9 +843,7 @@ export async function startWorker(options: {
 		extend_vote: async (ctx, params) => {
 			try {
 				return await retryOnConflict(async () => {
-					const room = await roomByCode(code);
-					if (!room)
-						throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+					const room = await ensureLiveRoom(code);
 					requireHost(room, ctx);
 					if (room.phase !== "vote") throw phaseError(room);
 					const observed = room.vote_ends_at ?? 0;
@@ -756,9 +868,7 @@ export async function startWorker(options: {
 		},
 
 		cast_vote: async (ctx, params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 			requirePhase(room, "vote");
 			const actor = actorId(ctx);
 			const cardId = String(params.card_id);
@@ -864,9 +974,7 @@ export async function startWorker(options: {
 		},
 
 		retract_vote: async (ctx, params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 			requirePhase(room, "vote");
 			const cardId = String(params.card_id);
 			const budget = await budgetFor(code, actorId(ctx));
@@ -923,9 +1031,7 @@ export async function startWorker(options: {
 		},
 
 		close_vote: async (ctx, _params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 			requireHost(room, ctx);
 			if (room.phase === "results") {
 				return { closed: true, results_count: room.results_count };
@@ -1025,9 +1131,7 @@ export async function startWorker(options: {
 		},
 
 		start_discussion: async (ctx, _params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 			requireHost(room, ctx);
 			requirePhase(room, "results");
 			const results = await allResults(code, room.round);
@@ -1057,9 +1161,7 @@ export async function startWorker(options: {
 		},
 
 		focus_topic: async (ctx, params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 			requireHost(room, ctx);
 			requirePhase(room, "discuss");
 			const cardId = String(params.card_id);
@@ -1089,9 +1191,7 @@ export async function startWorker(options: {
 		},
 
 		add_decision: async (ctx, params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 			requirePhase(room, "discuss");
 			const member = await memberByUser(code, actorId(ctx));
 			if (!member) throw new ActionError("NOT_A_MEMBER", "Join the room first");
@@ -1128,9 +1228,7 @@ export async function startWorker(options: {
 		},
 
 		close_room: async (ctx, _params) => {
-			const room = await roomByCode(code);
-			if (!room)
-				throw new ActionError("ROOM_NOT_FOUND", "That room does not exist");
+			const room = await ensureLiveRoom(code);
 			requireHost(room, ctx);
 			try {
 				await client.store.set([ROOM_COLLECTION, room.id, "phase"], "closed", {
@@ -1150,6 +1248,9 @@ export async function startWorker(options: {
 	return {
 		client,
 		stop: async () => {
+			stopped = true;
+			clearExpiryTimer();
+			await purging?.catch(() => {});
 			await worker.stop();
 		},
 	};

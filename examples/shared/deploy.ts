@@ -9,16 +9,24 @@ export type Publish = (assetsDir: string) => Promise<void>;
 const HASH_FILE = "deploy-hash";
 const API = "https://api.cloudflare.com/client/v4";
 const API_TIMEOUT_MS = 120_000;
+const CONTROL_FILES = new Set(["/_headers", "/_redirects", "/.assetsignore"]);
 // Assets-only Workers still carry a module so misses have a defined response.
 const NOOP_MODULE =
 	'export default { fetch() { return new Response("Not found", { status: 404 }); } };\n';
 const MIME_TYPES: Record<string, string> = {
 	html: "text/html",
 	js: "text/javascript",
+	mjs: "text/javascript",
 	css: "text/css",
 	json: "application/json",
 	png: "image/png",
 	svg: "image/svg+xml",
+	ico: "image/x-icon",
+	woff2: "font/woff2",
+	webp: "image/webp",
+	txt: "text/plain",
+	webmanifest: "application/manifest+json",
+	map: "application/json",
 };
 
 /** sha256 over sorted relative paths and contents of every asset file. */
@@ -83,8 +91,9 @@ export async function buildAssetManifest(
 			if (entry.isDirectory()) {
 				await walk(path);
 			} else if (entry.isFile()) {
-				const content = await readFile(path);
 				const relativePath = `/${relative(assetsDir, path).split(sep).join("/")}`;
+				if (CONTROL_FILES.has(relativePath)) continue;
+				const content = await readFile(path);
 				const extension = extname(relativePath).slice(1);
 				manifest[relativePath] = {
 					hash: createHash("sha256")
@@ -176,6 +185,17 @@ export async function publishAssets(
 		if (typeof uploaded.jwt === "string") completionToken = uploaded.jwt;
 	}
 
+	const [_headers, _redirects] = await Promise.all([
+		readOptionalText(join(assetsDir, "_headers")),
+		readOptionalText(join(assetsDir, "_redirects")),
+	]);
+	const assetConfig: Record<string, string> = {};
+	if (config.htmlHandling) assetConfig.html_handling = config.htmlHandling;
+	if (config.notFoundHandling)
+		assetConfig.not_found_handling = config.notFoundHandling;
+	if (_headers !== undefined) assetConfig._headers = _headers;
+	if (_redirects !== undefined) assetConfig._redirects = _redirects;
+
 	const form = new FormData();
 	form.append(
 		"metadata",
@@ -183,7 +203,12 @@ export async function publishAssets(
 			[
 				JSON.stringify({
 					main_module: "noop.js",
-					assets: { jwt: completionToken },
+					assets: {
+						jwt: completionToken,
+						...(Object.keys(assetConfig).length > 0
+							? { config: assetConfig }
+							: {}),
+					},
 					compatibility_date: config.compatibilityDate,
 				}),
 			],
@@ -237,11 +262,91 @@ async function apiCall(
 	>;
 }
 
+export interface AssetDeployerHandle {
+	stop: () => void;
+}
+
+/** Runs non-blocking hash-gated asset deploys on boot with bounded retries. */
+export function startAssetDeployer(options: {
+	assetsDir: string;
+	stateDir: string;
+	configPath: string;
+	enabled: boolean;
+	accountId?: string;
+	apiToken?: string;
+	maxAttempts?: number;
+	retryDelayMs?: number;
+	log?: (message: string) => void;
+}): AssetDeployerHandle {
+	const {
+		assetsDir,
+		stateDir,
+		configPath,
+		enabled,
+		accountId,
+		apiToken,
+		maxAttempts = 6,
+		retryDelayMs = 300_000,
+		log = () => {},
+	} = options;
+	if (!enabled || !accountId || !apiToken) {
+		return { stop: () => {} };
+	}
+
+	let stopped = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	const schedule = (attempt: number) => {
+		if (stopped) return;
+		timer = setTimeout(() => void run(attempt), retryDelayMs);
+		timer.unref();
+	};
+
+	const run = async (attempt: number) => {
+		if (stopped) return;
+		try {
+			const result = await deployIfChanged({
+				assetsDir,
+				stateDir,
+				publish: (dir) =>
+					publishAssets(dir, {
+						accountId,
+						apiToken,
+						configPath,
+						log,
+					}),
+				log,
+			});
+			if (result === "deployed") log("Cloudflare assets deployed.");
+			else if (result === "failed" && attempt < maxAttempts) {
+				schedule(attempt + 1);
+			}
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			log(`Deploy failed: ${message}`);
+			if (attempt < maxAttempts) schedule(attempt + 1);
+		}
+	};
+
+	void run(0);
+
+	return {
+		stop: () => {
+			stopped = true;
+			clearTimeout(timer);
+		},
+	};
+}
+
 async function readWorkerConfig(configPath: string) {
 	const source = await readFile(configPath, "utf8");
 	const parsed = Bun.JSONC.parse(source) as {
 		name?: unknown;
 		compatibility_date?: unknown;
+		assets?: {
+			not_found_handling?: unknown;
+			html_handling?: unknown;
+		};
 	};
 	if (typeof parsed.name !== "string" || !parsed.name)
 		throw new Error("wrangler.jsonc is missing a Worker name");
@@ -250,7 +355,30 @@ async function readWorkerConfig(configPath: string) {
 		!parsed.compatibility_date
 	)
 		throw new Error("wrangler.jsonc is missing compatibility_date");
-	return { name: parsed.name, compatibilityDate: parsed.compatibility_date };
+	const notFoundHandling =
+		typeof parsed.assets?.not_found_handling === "string" &&
+		parsed.assets.not_found_handling
+			? parsed.assets.not_found_handling
+			: undefined;
+	const htmlHandling =
+		typeof parsed.assets?.html_handling === "string" &&
+		parsed.assets.html_handling
+			? parsed.assets.html_handling
+			: undefined;
+	return {
+		name: parsed.name,
+		compatibilityDate: parsed.compatibility_date,
+		notFoundHandling,
+		htmlHandling,
+	};
+}
+
+async function readOptionalText(path: string): Promise<string | undefined> {
+	try {
+		return await readFile(path, "utf8");
+	} catch {
+		return undefined;
+	}
 }
 
 function mimeType(path: string) {

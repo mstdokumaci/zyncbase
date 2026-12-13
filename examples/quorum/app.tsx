@@ -342,8 +342,33 @@ function Landing({
 				</div>
 			</section>
 			<footer className="landing-footer">
-				<span>Quorum · an example built on ZyncBase</span>
-				<span>No accounts. One link. One decision.</span>
+				<span>
+					Quorum · built with{" "}
+					<a
+						href="https://zyncbase.dev"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						ZyncBase
+					</a>
+					{" · "}
+					<a
+						href="https://docs.zyncbase.dev"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						Docs
+					</a>
+					{" · "}
+					<a
+						href="https://github.com/mstdokumaci/zyncbase/tree/main/examples/quorum"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						Source
+					</a>
+				</span>
+				<span>No accounts. One link. Rooms expire after 7 days.</span>
 			</footer>
 		</main>
 	);
@@ -439,6 +464,7 @@ function JoinGate({
 				</div>
 				<p className="fine-print">
 					Your votes are private. The room sees the total, never your picks.
+					Rooms auto-delete 7 days after creation.
 				</p>
 			</div>
 		</main>

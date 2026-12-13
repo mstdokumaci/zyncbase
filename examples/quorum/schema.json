@@ -1,5 +1,5 @@
 {
-	"version": "0.8.0",
+	"version": "0.8.1",
 	"store": {
 		"rooms": {
 			"required": [
@@ -18,7 +18,8 @@
 				"votes_cast",
 				"votes_version",
 				"results_count",
-				"decisions_count"
+				"decisions_count",
+				"expires_at"
 			],
 			"unique": [["room_code"]],
 			"fields": {
@@ -111,6 +112,10 @@
 				},
 				"demo": {
 					"type": "boolean"
+				},
+				"expires_at": {
+					"type": "integer",
+					"minimum": 0
 				}
 			}
 		},
@@ -334,6 +339,10 @@
 				},
 				"demo": {
 					"type": "boolean"
+				},
+				"expires_at": {
+					"type": "integer",
+					"minimum": 0
 				}
 			},
 			"required": ["name", "title", "template"],
