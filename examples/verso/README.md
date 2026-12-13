@@ -41,8 +41,8 @@ ZyncBase runs [`zyncbase-config.json`](./zyncbase-config.json); data lives in
 For production deployment with Cloudflare Workers Static Assets + Nginx and
 the scheduled daily reset, follow [the shared deployment guide](../DEPLOYMENT.md):
 build static assets with `bun run demo:verso:build` and run `bun run demo:verso:start`
-with `VERSO_SAME_ORIGIN_WS=1` (plus optional `VERSO_ASSETS_DIR`, `VERSO_DEPLOY`,
-and `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN`).
+with `VERSO_SAME_ORIGIN_WS=1` and `VERSO_DAILY_RESET_UTC_HOUR=4` (plus optional
+`VERSO_ASSETS_DIR`, `VERSO_DEPLOY`, and `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN`).
 
 The demo uses one workspace (`verso:main`) and one claimed identity per browser
 tab: open a second window, enter a different email, and you are a second person

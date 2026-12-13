@@ -7,7 +7,7 @@ import {
 	recordWebSockets,
 	type WebSocketRecorder,
 } from "@zyncbase/testing";
-import { startVersoServer } from "./server";
+import { nextUtcHourMs, startVersoServer } from "./server";
 
 setDefaultTimeout(120_000);
 
@@ -65,6 +65,59 @@ test("same-origin mode hands the browser its own origin for /ws", async () => {
 		expect((await session()).database_url).toBe("ws://localhost:5173/ws");
 	} finally {
 		delete process.env.VERSO_SAME_ORIGIN_WS;
+		await runtime.stop();
+	}
+});
+
+test("nextUtcHourMs schedules the next UTC hour boundary strictly ahead", () => {
+	expect(nextUtcHourMs(Date.UTC(2026, 0, 1, 3, 59, 59), 4)).toBe(1000);
+	expect(nextUtcHourMs(Date.UTC(2026, 0, 1, 4, 0, 0), 4)).toBe(86_400_000);
+	expect(nextUtcHourMs(Date.UTC(2026, 0, 1, 15, 30, 0), 4)).toBe(
+		12.5 * 3_600_000,
+	);
+});
+
+test("scheduled reset wipes user pages and re-seeds Welcome", async () => {
+	const port = await freePort();
+	const runtime = await startVersoServer({
+		port,
+		test: true,
+		dailyResetDelayMs: 250,
+	});
+	try {
+		const initialWelcome = await runtime.client.store.queryOne("pages", {
+			where: { slug: "welcome" },
+		});
+		expect(initialWelcome).not.toBeNull();
+		const rootId = await runtime.client.store.create("pages", {
+			title: "Scratchpad",
+			icon: "📝",
+			position: 2000,
+			compaction_version: 0,
+		});
+		await runtime.client.store.create("pages", {
+			title: "Nested note",
+			icon: "📄",
+			parent_id: rootId,
+			position: 1000,
+			compaction_version: 0,
+		});
+
+		await eventually(
+			"workspace reset re-seeds welcome and removes user pages",
+			async () => {
+				const pages = await runtime.client.store.queryAll("pages", {
+					pageSize: 200,
+				});
+				return (
+					pages.length === 1 &&
+					pages[0]?.slug === "welcome" &&
+					pages[0]?.id !== initialWelcome?.id
+				);
+			},
+			10_000,
+		);
+	} finally {
 		await runtime.stop();
 	}
 });

@@ -34,6 +34,10 @@ export type VersoServerOptions = Omit<ZyncBaseRuntimeOptions, "config"> & {
 	assetsDir?: string;
 	/** Compactor pass interval; tests shorten it. */
 	compactorIntervalMs?: number;
+	/** UTC hour (0-23) for scheduled daily workspace reset; unset disables. */
+	dailyResetUtcHour?: number;
+	/** One-shot reset delay in milliseconds; tests shorten it. */
+	dailyResetDelayMs?: number;
 };
 
 export interface VersoServerHandle {
@@ -69,6 +73,57 @@ export function subjectForEmail(email: string): string {
 
 export function normalizeEmail(value: string): string {
 	return value.trim().toLowerCase();
+}
+
+/** Milliseconds until the next `HH:00:00.000 UTC` strictly after `now`. */
+export function nextUtcHourMs(now: number, utcHour: number): number {
+	const target = new Date(now);
+	target.setUTCHours(utcHour, 0, 0, 0);
+	if (target.getTime() <= now) {
+		target.setUTCDate(target.getUTCDate() + 1);
+	}
+	return target.getTime() - now;
+}
+
+/** Deletes all pages (cascading changes and snapshots) and re-seeds Welcome. */
+export async function resetWorkspace(client: AppClient): Promise<void> {
+	for (let pass = 0; pass < 10; pass++) {
+		const pages = await client.store.queryAll("pages", { pageSize: 200 });
+		if (pages.length === 0) break;
+		const roots = pages.filter((page) => !page.parent_id);
+		const targets = roots.length > 0 ? roots : pages;
+		for (let index = 0; index < targets.length; index += 400) {
+			await client.store.batch(
+				targets.slice(index, index + 400).map((page) => ({
+					op: "remove" as const,
+					path: ["pages", page.id] as const,
+				})),
+			);
+		}
+	}
+	await ensureWelcome(client);
+}
+
+function resolveDailyResetHour(
+	option: number | undefined,
+	isTest: boolean | undefined,
+): number | undefined {
+	if (option !== undefined) {
+		if (!Number.isInteger(option) || option < 0 || option > 23) {
+			throw new Error("dailyResetUtcHour must be an integer from 0 to 23");
+		}
+		return option;
+	}
+	if (isTest === true) return undefined;
+	const raw = process.env.VERSO_DAILY_RESET_UTC_HOUR;
+	if (raw === undefined || raw === "") return undefined;
+	const hour = Number(raw);
+	if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
+		throw new Error(
+			"VERSO_DAILY_RESET_UTC_HOUR must be an integer from 0 to 23",
+		);
+	}
+	return hour;
 }
 
 async function ensureWelcome(client: AppClient): Promise<void> {
@@ -109,8 +164,20 @@ export async function startVersoServer(
 			process.env.VERSO_ASSETS_DIR ?? join(import.meta.dir, "dist"),
 		),
 		compactorIntervalMs = 20_000,
+		dailyResetUtcHour: dailyResetUtcHourOption,
+		dailyResetDelayMs,
 		...runtimeOptions
 	} = options;
+	const dailyResetUtcHour = resolveDailyResetHour(
+		dailyResetUtcHourOption,
+		options.test,
+	);
+	if (
+		dailyResetDelayMs !== undefined &&
+		(!Number.isSafeInteger(dailyResetDelayMs) || dailyResetDelayMs <= 0)
+	) {
+		throw new Error("dailyResetDelayMs must be a positive integer");
+	}
 	const runtime = await startZyncBase({
 		...runtimeOptions,
 		config: join(import.meta.dir, "zyncbase-config.json"),
@@ -229,6 +296,45 @@ export async function startVersoServer(
 	runtime.onStop(() => {
 		stopping = true;
 		ready = false;
+	});
+
+	let resetTimer: ReturnType<typeof setTimeout> | undefined;
+	const runReset = async () => {
+		if (stopping) return;
+		try {
+			await resetWorkspace(appClient);
+			if (!quiet) console.log("Verso daily reset complete.");
+		} catch (error) {
+			if (!stopping) console.error("Verso daily reset failed:", error);
+		}
+	};
+	const armDailyReset = (utcHour: number) => {
+		if (stopping) return;
+		const delay = nextUtcHourMs(Date.now(), utcHour);
+		const target = Date.now() + delay;
+		resetTimer = setTimeout(() => {
+			resetTimer = undefined;
+			if (stopping) return;
+			if (Date.now() < target) {
+				armDailyReset(utcHour);
+				return;
+			}
+			void runReset().finally(() => armDailyReset(utcHour));
+		}, delay);
+		resetTimer.unref();
+	};
+	if (dailyResetDelayMs !== undefined) {
+		resetTimer = setTimeout(() => {
+			resetTimer = undefined;
+			void runReset();
+		}, dailyResetDelayMs);
+		resetTimer.unref();
+	} else if (dailyResetUtcHour !== undefined) {
+		armDailyReset(dailyResetUtcHour);
+	}
+	runtime.onStop(() => {
+		clearTimeout(resetTimer);
+		resetTimer = undefined;
 	});
 
 	const deployer = startAssetDeployer({

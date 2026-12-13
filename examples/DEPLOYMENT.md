@@ -242,82 +242,19 @@ daemon -f -r -R 2 -P /home/freebsd/run/quorum-sup.pid -p /home/freebsd/run/quoru
   -o /home/freebsd/logs/quorum.log \
   /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://quorum.zyncbase.dev QUORUM_SAME_ORIGIN_WS=1 PORT=8102 ZYNCBASE_PORT=3102 ZYNCBASE_DATA_DIR=/home/freebsd/data/quorum exec bun examples/quorum/server.ts'
 
-# 3. Verso (Bun :8103, ZyncBase :3103)
+# 3. Verso (Bun :8103, ZyncBase :3103, daily reset at 04:00 UTC)
 daemon -f -r -R 2 -P /home/freebsd/run/verso-sup.pid -p /home/freebsd/run/verso.pid \
   -o /home/freebsd/logs/verso.log \
-  /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://verso.zyncbase.dev VERSO_SAME_ORIGIN_WS=1 PORT=8103 ZYNCBASE_PORT=3103 ZYNCBASE_DATA_DIR=/home/freebsd/data/verso exec bun examples/verso/server.ts'
+  /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://verso.zyncbase.dev VERSO_SAME_ORIGIN_WS=1 VERSO_DAILY_RESET_UTC_HOUR=4 PORT=8103 ZYNCBASE_PORT=3103 ZYNCBASE_DATA_DIR=/home/freebsd/data/verso exec bun examples/verso/server.ts'
 ```
 
 On first start, each server hashes its `dist/` directory, uploads its static assets (including `_headers` and Quorum's `not_found_handling: "single-page-application"`) to Cloudflare, and writes `deploy-hash` into `ZYNCBASE_DATA_DIR`. Subsequent restarts skip re-uploading unless the built assets (or Annex round history) changed.
 
----
-
-## 5. Verso Scheduled Daily Reset (`04:00 UTC`)
-
-FreeBSD `cron(8)` schedules jobs using the host's system timezone (it does not honor `CRON_TZ=UTC`). Configure the VM timezone to UTC and restart `cron` first (`sudo tzsetup UTC && sudo service cron restart`, confirmed with `date +%Z`), or translate `04:00 UTC` to your host timezone in the crontab entry.
-
-Add `/home/freebsd/bin/reset-verso.sh` (`chmod +x`):
-
-```sh
-#!/bin/sh
-set -eu
-
-export PATH="/home/freebsd/.bun/bin:/usr/local/bin:/usr/bin:/bin"
-
-SUP_PID_FILE="/home/freebsd/run/verso-sup.pid"
-CHILD_PID_FILE="/home/freebsd/run/verso.pid"
-DATA_DIR="/home/freebsd/data/verso"
-
-status=0
-if [ -f "$SUP_PID_FILE" ] && pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1; then
-  pkill -TERM -F "$SUP_PID_FILE" -L 2>/dev/null || true
-  for _ in $(seq 1 120); do
-    pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1 || break
-    sleep 0.25
-  done
-  if pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1; then
-    echo "Warning: Verso supervisor did not exit within 30s; sending SIGKILL." >&2
-    status=1
-    pkill -KILL -F "$CHILD_PID_FILE" -L 2>/dev/null || true
-    pkill -KILL -F "$SUP_PID_FILE" -L 2>/dev/null || true
-    for _ in $(seq 1 20); do
-      pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1 || break
-      sleep 0.25
-    done
-    if pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1; then
-      echo "Error: Verso supervisor still holds $SUP_PID_FILE after SIGKILL; aborting reset." >&2
-      exit 1
-    fi
-  fi
-fi
-
-if /home/freebsd/zyncbase/zig-out/bin/zyncbase reset --yes --no-safety-copy --data-dir "$DATA_DIR"; then
-  :
-else
-  reset_status=$?
-  status=$reset_status
-  echo "Warning: zyncbase reset failed with status $reset_status; restarting Verso anyway." >&2
-fi
-
-cd /home/freebsd/zyncbase
-daemon -f -r -R 2 -P "$SUP_PID_FILE" -p "$CHILD_PID_FILE" \
-  -o /home/freebsd/logs/verso.log \
-  /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://verso.zyncbase.dev VERSO_SAME_ORIGIN_WS=1 PORT=8103 ZYNCBASE_PORT=3103 ZYNCBASE_DATA_DIR=/home/freebsd/data/verso exec /home/freebsd/.bun/bin/bun examples/verso/server.ts'
-
-exit "$status"
-```
-
-Passing `--no-safety-copy` deletes the SQLite database and WAL/SHM sidecar files in place instead of keeping daily rollback copies in `$DATA_DIR`, while leaving `$DATA_DIR/deploy-hash` untouched so rebooting Verso re-seeds the Welcome workspace without re-uploading unchanged static assets to Cloudflare every morning. Note that if `zyncbase reset` fails, the script still restarts Verso before exiting non-zero so cron logs the reset failure without leaving the demo down.
-
-Schedule it in `crontab -e`:
-
-```cron
-0 4 * * * /home/freebsd/bin/reset-verso.sh >> /home/freebsd/logs/verso-reset.log 2>&1
-```
+Verso's `VERSO_DAILY_RESET_UTC_HOUR=4` handles the `04:00 UTC` daily sandbox reset in-process (clearing pages and re-seeding Welcome with zero downtime and no cron job required).
 
 ---
 
-## 6. Verification Checklist
+## 5. Verification Checklist
 
 Run from outside the VM once DNS and Worker Routes are active:
 
