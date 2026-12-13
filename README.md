@@ -45,17 +45,17 @@ Create `zyncbase-config.json`. Anonymous access is disabled by default; this loc
 
 ```json
 {
-	"authentication": { "anonymous": { "enabled": true } },
-	"schema": {
-		"version": "0.1.0",
-		"store": {
-			"tasks": {
-				"fields": {
-					"status": { "type": "string" }
-				}
-			}
-		}
-	}
+  "authentication": { "anonymous": { "enabled": true } },
+  "schema": {
+    "version": "0.1.0",
+    "store": {
+      "tasks": {
+        "fields": {
+          "status": { "type": "string" }
+        }
+      }
+    }
+  }
 }
 ```
 
@@ -74,17 +74,17 @@ On first run, `zyncbase` downloads and checksum-verifies the native binary for y
 import { createClient } from "@zyncbase/client";
 
 const client = createClient({
-	url: "ws://localhost:3000",
-	auth: { anonymous: true },
+  url: "ws://localhost:3000",
+  auth: { anonymous: true },
 });
 
 await client.connect();
 
 // Filtered live subscription — updates optimistically, then settles on commit
 await client.store.subscribe(
-	"tasks",
-	{ where: { status: { eq: "active" } }, orderBy: [{ created_at: "desc" }], limit: 50 },
-	(tasks, { pending }) => renderTaskList(tasks, pending),
+  "tasks",
+  { where: { status: { eq: "active" } }, orderBy: [{ created_at: "desc" }], limit: 50 },
+  (tasks, { pending }) => renderTaskList(tasks, pending),
 );
 
 await client.store.set("tasks.t1.status", "active");
@@ -104,16 +104,16 @@ const client = createClient({ url: "ws://localhost:3000", auth: { anonymous: tru
 await client.connect(); // <ZyncBaseProvider> does not call connect()
 
 function Tasks() {
-	const { data, isLoading } = useQuery("tasks", { where: { status: { eq: "active" } } });
-	const { value: status } = useListen("tasks.t1.status");
-	const { peers } = usePresence({ status: "viewing" });
-	// ...
+  const { data, isLoading } = useQuery("tasks", { where: { status: { eq: "active" } } });
+  const { value: status } = useListen("tasks.t1.status");
+  const { peers } = usePresence({ status: "viewing" });
+  // ...
 }
 
 root.render(
-	<ZyncBaseProvider client={client}>
-		<Tasks />
-	</ZyncBaseProvider>,
+  <ZyncBaseProvider client={client}>
+    <Tasks />
+  </ZyncBaseProvider>,
 );
 ```
 

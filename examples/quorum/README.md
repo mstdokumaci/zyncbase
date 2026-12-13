@@ -145,15 +145,15 @@ This checks generated types, runs the unit/integration/UI tests, and runs the tw
 
 ```ts
 const db = await startZyncBase({
-	config: join(import.meta.dir, "zyncbase-config.json"),
-	test: true,
+  config: join(import.meta.dir, "zyncbase-config.json"),
+  test: true,
 });
 afterAll(() => db.stop());
 
 const member = createAppClient({
-	url: db.databaseUrl,
-	auth: { token: mintToken({ secret: db.jwtSecret, sub, claims: { role: "member", room } }) },
-	storeNamespace: roomNamespace(room),
+  url: db.databaseUrl,
+  auth: { token: mintToken({ secret: db.jwtSecret, sub, claims: { role: "member", room } }) },
+  storeNamespace: roomNamespace(room),
 });
 db.onStop(() => member.disconnect());
 ```

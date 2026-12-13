@@ -77,11 +77,11 @@ for the server to resolve; the generated values reach the server and every
 
 ```json
 {
-	"schema": "./schema.json",
-	"authentication": {
-		"jwt": { "secret": "${ZYNCBASE_JWT_SECRET}" },
-		"service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" }
-	}
+  "schema": "./schema.json",
+  "authentication": {
+    "jwt": { "secret": "${ZYNCBASE_JWT_SECRET}" },
+    "service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" }
+  }
 }
 ```
 
@@ -103,10 +103,10 @@ const runtime = await startZyncBase({ config: "./zyncbase-config.json" });
 // resource closes asynchronously; shutdown awaits it.
 runtime.onStop(() => workers.stop());
 runtime.onStop(
-	() =>
-		new Promise((resolve) => {
-			httpServer.close(() => resolve());
-		}),
+  () =>
+    new Promise((resolve) => {
+      httpServer.close(() => resolve());
+    }),
 );
 // Ctrl+C runs the same stop() and exits 0, or 1 if stopping failed.
 runtime.stopOnSignals();
@@ -130,12 +130,12 @@ const db = await startZyncBase({ config: "./zyncbase-config.json", test: true })
 afterAll(() => db.stop());
 
 function clientAs(sub: string, claims?: Record<string, unknown>) {
-	const client = createClient({
-		url: db.databaseUrl,
-		auth: { token: mintToken({ secret: db.jwtSecret, sub, claims }) },
-	});
-	db.onStop(() => client.disconnect()); // before the database stops
-	return client;
+  const client = createClient({
+    url: db.databaseUrl,
+    auth: { token: mintToken({ secret: db.jwtSecret, sub, claims }) },
+  });
+  db.onStop(() => client.disconnect()); // before the database stops
+  return client;
 }
 ```
 
