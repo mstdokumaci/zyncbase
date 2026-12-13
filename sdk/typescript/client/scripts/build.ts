@@ -9,7 +9,7 @@ await rm("dist", { recursive: true, force: true });
 
 // Declarations for every entry, including the ones Bun bundles below.
 const tsc = Bun.spawn(
-	["bunx", "tsc", "--emitDeclarationOnly", "--outDir", "dist"],
+	[process.execPath, "x", "tsc", "--emitDeclarationOnly", "--outDir", "dist"],
 	{
 		stdout: "inherit",
 		stderr: "inherit",
