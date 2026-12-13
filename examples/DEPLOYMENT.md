@@ -268,23 +268,34 @@ SUP_PID_FILE="/home/freebsd/run/verso-sup.pid"
 CHILD_PID_FILE="/home/freebsd/run/verso.pid"
 DATA_DIR="/home/freebsd/data/verso"
 
+status=0
 if [ -f "$SUP_PID_FILE" ] && pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1; then
   pkill -TERM -F "$SUP_PID_FILE" -L 2>/dev/null || true
-  for _ in $(seq 1 40); do
+  for _ in $(seq 1 120); do
     pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1 || break
     sleep 0.25
   done
   if pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1; then
-    echo "Error: Verso supervisor did not exit in time; aborting reset." >&2
-    exit 1
+    echo "Warning: Verso supervisor did not exit within 30s; sending SIGKILL." >&2
+    status=1
+    pkill -KILL -F "$CHILD_PID_FILE" -L 2>/dev/null || true
+    pkill -KILL -F "$SUP_PID_FILE" -L 2>/dev/null || true
+    for _ in $(seq 1 20); do
+      pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1 || break
+      sleep 0.25
+    done
+    if pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1; then
+      echo "Error: Verso supervisor still holds $SUP_PID_FILE after SIGKILL; aborting reset." >&2
+      exit 1
+    fi
   fi
 fi
 
-reset_status=0
 if /home/freebsd/zyncbase/zig-out/bin/zyncbase reset --yes --no-safety-copy --data-dir "$DATA_DIR"; then
   :
 else
   reset_status=$?
+  status=$reset_status
   echo "Warning: zyncbase reset failed with status $reset_status; restarting Verso anyway." >&2
 fi
 
@@ -293,7 +304,7 @@ daemon -f -r -R 2 -P "$SUP_PID_FILE" -p "$CHILD_PID_FILE" \
   -o /home/freebsd/logs/verso.log \
   /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://verso.zyncbase.dev VERSO_SAME_ORIGIN_WS=1 PORT=8103 ZYNCBASE_PORT=3103 ZYNCBASE_DATA_DIR=/home/freebsd/data/verso exec /home/freebsd/.bun/bin/bun examples/verso/server.ts'
 
-exit "$reset_status"
+exit "$status"
 ```
 
 Passing `--no-safety-copy` deletes the SQLite database and WAL/SHM sidecar files in place instead of keeping daily rollback copies in `$DATA_DIR`, while leaving `$DATA_DIR/deploy-hash` untouched so rebooting Verso re-seeds the Welcome workspace without re-uploading unchanged static assets to Cloudflare every morning. Note that if `zyncbase reset` fails, the script still restarts Verso before exiting non-zero so cron logs the reset failure without leaving the demo down.
