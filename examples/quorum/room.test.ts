@@ -6,7 +6,10 @@ import {
 	setDefaultTimeout,
 	test,
 } from "bun:test";
-import { freePort } from "@zyncbase/testing";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { eventually, freePort } from "@zyncbase/testing";
 import { type AppClient, createAppClient } from "./schema-types";
 import { startQuorumServer } from "./server";
 import { generateRoomCode, roomNamespace } from "./shared";
@@ -391,5 +394,157 @@ describe("quorum voting", () => {
 			where: { room_code: room, round: 1 },
 		});
 		expect(ballots).toHaveLength(8);
+	});
+
+	test("rooms expire after their TTL and purge all data", async () => {
+		const ttlPort = await freePort();
+		const ttlServer = await startQuorumServer({
+			test: true,
+			port: ttlPort,
+			origins: [`http://127.0.0.1:${ttlPort}`],
+			roomTtlMs: 1_000,
+		});
+		const localClients: AppClient[] = [];
+		const openTtlClient = async (room: string) => {
+			const res = await fetch(`http://127.0.0.1:${ttlPort}/session`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ room }),
+			});
+			expect(res.status).toBe(200);
+			const { token } = (await res.json()) as { token: string };
+			const client = createAppClient({
+				url: ttlServer.databaseUrl,
+				auth: { token },
+				storeNamespace: roomNamespace(room),
+				reconnect: false,
+			});
+			await client.connect();
+			localClients.push(client);
+			return client;
+		};
+
+		try {
+			const room = generateRoomCode();
+			const host = await openTtlClient(room);
+			const created = await host.actions.call("create_room", {
+				name: "Host",
+				title: "Ephemeral",
+				template: "retro",
+				demo: true,
+			});
+			const row = await host.store.get(["rooms", created.room_id]);
+			expect(row?.expires_at).toBeGreaterThan(Date.now() - 1000);
+
+			await eventually(
+				"expired room purged",
+				async () => {
+					const remainingRooms = await host.store.query("rooms", {
+						where: { room_code: room },
+					});
+					const remainingCards = await host.store.query("cards", {
+						where: { room_code: room },
+					});
+					const remainingMembers = await host.store.query("members", {
+						where: { room_code: room },
+					});
+					return (
+						remainingRooms.length === 0 &&
+						remainingCards.length === 0 &&
+						remainingMembers.length === 0
+					);
+				},
+				5_000,
+			);
+
+			const joiner = await openTtlClient(room);
+			await expect(
+				joiner.actions.call("join_room", { name: "Latecomer" }),
+			).rejects.toMatchObject({ code: "ROOM_NOT_FOUND" });
+		} finally {
+			for (const client of localClients) client.disconnect();
+			await ttlServer.stop();
+		}
+	});
+
+	test("restarting a worker for an expired room purges leftover rows on boot", async () => {
+		const dataDir = await mkdtemp(join(tmpdir(), "quorum-ttl-restart-"));
+		const room = generateRoomCode();
+		const portA = await freePort();
+		const serverA = await startQuorumServer({
+			test: true,
+			port: portA,
+			origins: [`http://127.0.0.1:${portA}`],
+			overrides: { dataDir },
+			roomTtlMs: 300,
+		});
+		let host: AppClient | undefined;
+		try {
+			const res = await fetch(`http://127.0.0.1:${portA}/session`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ room }),
+			});
+			expect(res.status).toBe(200);
+			const { token } = (await res.json()) as { token: string };
+			host = createAppClient({
+				url: serverA.databaseUrl,
+				auth: { token },
+				storeNamespace: roomNamespace(room),
+				reconnect: false,
+			});
+			await host.connect();
+			await host.actions.call("create_room", {
+				name: "Host",
+				title: "Stale on boot",
+				template: "list",
+				demo: true,
+			});
+			host.disconnect();
+			host = undefined;
+		} finally {
+			host?.disconnect();
+			await serverA.stop();
+		}
+
+		await new Promise((resolve) => setTimeout(resolve, 350));
+
+		const portB = await freePort();
+		const serverB = await startQuorumServer({
+			test: true,
+			port: portB,
+			origins: [`http://127.0.0.1:${portB}`],
+			overrides: { dataDir },
+		});
+		let late: AppClient | undefined;
+		try {
+			const res = await fetch(`http://127.0.0.1:${portB}/session`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ room }),
+			});
+			expect(res.status).toBe(200);
+			const { token } = (await res.json()) as { token: string };
+			late = createAppClient({
+				url: serverB.databaseUrl,
+				auth: { token },
+				storeNamespace: roomNamespace(room),
+				reconnect: false,
+			});
+			await late.connect();
+			expect(
+				await late.store.query("rooms", { where: { room_code: room } }),
+			).toHaveLength(0);
+			expect(
+				await late.store.query("cards", { where: { room_code: room } }),
+			).toHaveLength(0);
+			await expect(
+				late.actions.call("join_room", { name: "AfterExpiry" }),
+			).rejects.toMatchObject({ code: "ROOM_NOT_FOUND" });
+		} finally {
+			late?.disconnect();
+			await serverB.stop();
+			await rm(dataDir, { recursive: true, force: true });
+		}
 	});
 });

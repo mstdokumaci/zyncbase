@@ -466,6 +466,27 @@ textarea {
 	font-size: 0.78rem;
 }
 
+.landing-footer a,
+.room-footer a {
+	color: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.landing-footer a:hover,
+.room-footer a:hover {
+	color: var(--ink);
+}
+
+.room-footer {
+	margin-top: 32px;
+	padding-top: 14px;
+	border-top: 1px solid rgba(30, 27, 22, 0.08);
+	color: var(--muted);
+	font-size: 0.75rem;
+	text-align: center;
+}
+
 /* ─── Join gate ─────────────────────────────────────────────────────────── */
 
 .join-gate {
@@ -589,6 +610,15 @@ textarea {
 .host-chip {
 	background: rgba(217, 93, 57, 0.1);
 	color: var(--accent-dark);
+}
+
+.ttl-chip {
+	padding: 3px 8px;
+	border-radius: 999px;
+	background: rgba(30, 27, 22, 0.06);
+	color: var(--muted);
+	font-size: 0.68rem;
+	font-weight: 600;
 }
 
 .room-toolbar {

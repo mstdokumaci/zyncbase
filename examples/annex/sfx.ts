@@ -3,7 +3,7 @@
 // No assets and no dependencies: the whole soundtrack is waveform envelopes.
 // Shared by effects (sfx) and the adaptive loop (music).
 
-const MUTE_KEY = "cordon-off:muted";
+const MUTE_KEY = "annex:muted";
 
 let context: AudioContext | undefined;
 let master: GainNode | undefined;

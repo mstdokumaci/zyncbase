@@ -120,10 +120,36 @@ function Join({ onJoined }: { onJoined: (session: VersoSession) => void }) {
 					{busy ? "Opening…" : "Enter workspace"}
 				</button>
 				<p className="fineprint">
-					Identity here is claimed, not verified: any email opens the same
-					workspace under that name. Two tabs with two emails are two people. A
-					real app swaps this one endpoint for passwordless login.
+					Public sandbox · resets daily at 04:00 UTC. Identity here is claimed,
+					not verified: any email opens the same workspace under that name. Two
+					tabs with two emails are two people.
 				</p>
+				<footer className="demo-credit">
+					Built with{" "}
+					<a
+						href="https://zyncbase.dev"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						ZyncBase
+					</a>
+					{" · "}
+					<a
+						href="https://docs.zyncbase.dev"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						Docs
+					</a>
+					{" · "}
+					<a
+						href="https://github.com/mstdokumaci/zyncbase/tree/main/examples/verso"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						Source
+					</a>
+				</footer>
 			</form>
 		</div>
 	);

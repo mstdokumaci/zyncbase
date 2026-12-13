@@ -108,4 +108,4 @@ Public flags and scaffolded files are defined in [CLI Reference](../../docs/refe
 
 ## Limits
 
-- TLS cannot be optional inside one config: an unset placeholder stays literal, so a `server.tls` block always loads its files. A deployment that toggles TLS keeps a second config; Cordon Off selects `zyncbase-config.tls.json` when `TLS_CERT` is set.
+- TLS cannot be optional inside one config: an unset placeholder stays literal, so a `server.tls` block always loads its files. A deployment that toggles TLS keeps a second config; Annex selects `zyncbase-config.tls.json` when `TLS_CERT` is set.

@@ -1,5 +1,5 @@
 // Micro-benchmark for the shared viewport data plane. Run:
-//   bun examples/cordon-off/viewport.perf.ts
+//   bun examples/annex/viewport.perf.ts
 // Report-only; no assertions. Simulates one farm worker's worth of peers and
 // isolates the hot paths the farm amplifies (frames, own-dot receives,
 // direction rotations, and the shared decode paths).

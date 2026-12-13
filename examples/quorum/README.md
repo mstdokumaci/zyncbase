@@ -38,18 +38,7 @@ ZyncBase runs [`zyncbase-config.json`](./zyncbase-config.json); data lives in
 `ORIGINS`, and `ZYNCBASE_*` variables; see [the shared README](../shared/README.md).
 
 The browser talks to one origin: Vite proxies `/session` to the app server and
-`/ws` plus `/auth` to ZyncBase (see [`vite.config.mts`](./vite.config.mts)). For
-production, `bun run demo:quorum:build` writes the browser assets to
-`examples/quorum/dist`; upload that directory to a CDN or static host. Rewrite
-client routes such as `/r/abc` to `index.html` so direct opens and refreshes
-work (the Vite dev and preview servers do this automatically), and serve the API
-under the same origin with a reverse proxy for `/session`, `/ws`, and `/auth`.
-Run the app server with `QUORUM_SAME_ORIGIN_WS=1` so `/session`
-advertises the public `/ws` route instead of the database port, and make sure
-the proxy forwards the browser's `Origin` header (the origin must be allowed by
-`ORIGINS`). The UI fetches those paths relatively and there is no API-origin
-setting yet, so separate static and API hosts are not supported without that
-proxy. The Vite proxy is development-only.
+`/ws` plus `/auth` to ZyncBase (see [`vite.config.mts`](./vite.config.mts)). For production deployment on Cloudflare Workers Static Assets + FreeBSD Nginx, follow [the shared deployment guide](../DEPLOYMENT.md) and build with `bun run demo:quorum:build`. The server accepts `QUORUM_SAME_ORIGIN_WS=1`, `QUORUM_ROOM_TTL_MS` (defaults to `604800000`, 7 days from creation), `QUORUM_ASSETS_DIR`, `QUORUM_DEPLOY` (`0` disables boot publishing), plus `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The UI fetches `/session`, `/ws`, and `/auth` relatively, so Vite dev/preview or Nginx must route those paths to Bun and ZyncBase on the same origin.
 
 ### The 60-second demo
 
@@ -156,15 +145,15 @@ This checks generated types, runs the unit/integration/UI tests, and runs the tw
 
 ```ts
 const db = await startZyncBase({
-	config: join(import.meta.dir, "zyncbase-config.json"),
-	test: true,
+  config: join(import.meta.dir, "zyncbase-config.json"),
+  test: true,
 });
 afterAll(() => db.stop());
 
 const member = createAppClient({
-	url: db.databaseUrl,
-	auth: { token: mintToken({ secret: db.jwtSecret, sub, claims: { role: "member", room } }) },
-	storeNamespace: roomNamespace(room),
+  url: db.databaseUrl,
+  auth: { token: mintToken({ secret: db.jwtSecret, sub, claims: { role: "member", room } }) },
+  storeNamespace: roomNamespace(room),
 });
 db.onStop(() => member.disconnect());
 ```
@@ -176,11 +165,12 @@ bunx biome check examples/quorum
 
 ## Limits
 
+- Rooms auto-delete 7 days after creation (`QUORUM_ROOM_TTL_MS`), enforced lazily when each room's worker runs or boots.
 - Open by link: anyone with the code can join, and a single person can open multiple browser profiles. The budget is enforced per identity, not per human.
 - The facilitator must stay connected to advance phases; there is no host transfer in this version.
 - The voting timer is advisory; only the facilitator's close makes the result final.
 - No accounts, teams, billing, integrations, attachments, grouping, or multi-round runoff.
-- Local-first: no deployment scripts or CDN story. The app server and ZyncBase run as one local stack.
+- Static assets ship with `wrangler.jsonc` (`single-page-application` fallback); see [the shared deployment guide](../DEPLOYMENT.md).
 
 ## Next
 

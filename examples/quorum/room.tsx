@@ -14,6 +14,7 @@ import {
 	type CardRow,
 	COLORS,
 	type DecisionRow,
+	formatRoomExpiry,
 	initials,
 	isHost,
 	lanesFor,
@@ -73,6 +74,12 @@ function RoomView({
 	});
 	const sync = useSyncStatus();
 	const [toast, setToast] = useState<string | null>(null);
+	const [now, setNow] = useState(() => Date.now());
+
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 60_000);
+		return () => clearInterval(timer);
+	}, []);
 
 	const me = members.data.find((member) => member.user_id === session.userId);
 	const myName = me?.name ?? session.name;
@@ -110,6 +117,17 @@ function RoomView({
 			</main>
 		);
 	}
+	if (!roomState.isLoading && !room) {
+		return (
+			<main className="fatal">
+				<h1>This room expired</h1>
+				<p>Expired rooms are automatically deleted.</p>
+				<button type="button" className="primary" onClick={onLeave}>
+					Back to the lobby
+				</button>
+			</main>
+		);
+	}
 	if (!room) {
 		return (
 			<main className="loading-screen">
@@ -125,6 +143,8 @@ function RoomView({
 
 	const host = isHost(room, session.userId);
 	const readOnly = session.readOnly || !session.memberId;
+	const expiryLabel = formatRoomExpiry(room.expires_at, now);
+	const expiryTitle = `Auto-deleted on ${new Date(room.expires_at).toUTCString()}`;
 
 	return (
 		<main className="room">
@@ -138,6 +158,9 @@ function RoomView({
 						<h1>{room.title}</h1>
 						<div className="room-meta">
 							<span className="room-code-chip">{room.room_code}</span>
+							<span className="ttl-chip" title={expiryTitle}>
+								{expiryLabel}
+							</span>
 							{room.demo ? <span className="demo-chip">Demo room</span> : null}
 							{host ? <span className="host-chip">You facilitate</span> : null}
 							{readOnly ? <span className="host-chip">Viewing</span> : null}
@@ -225,6 +248,35 @@ function RoomView({
 					/>
 				) : null}
 			</div>
+
+			<footer className="room-footer">
+				<span>
+					Built with{" "}
+					<a
+						href="https://zyncbase.dev"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						ZyncBase
+					</a>
+					{" · "}
+					<a
+						href="https://docs.zyncbase.dev"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						Docs
+					</a>
+					{" · "}
+					<a
+						href="https://github.com/mstdokumaci/zyncbase/tree/main/examples/quorum"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						Source
+					</a>
+				</span>
+			</footer>
 
 			{toast ? <div className="toast">{toast}</div> : null}
 		</main>

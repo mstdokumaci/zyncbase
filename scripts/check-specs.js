@@ -96,18 +96,19 @@ function anchorsFor(source) {
 	return anchors;
 }
 
-function stripFencedCode(source) {
-	const kept = [];
+function fenceScan(source, visit) {
+	const lines = stripFrontmatter(source).split(/\r?\n/);
+	const offset = source.split(/\r?\n/).length - lines.length;
 	let fenceMarker = null;
 	let fenceLength = 0;
-	for (const line of stripFrontmatter(source).split(/\r?\n/)) {
+	lines.forEach((line, index) => {
 		const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
 		if (fence) {
 			if (fenceMarker === null) {
 				if (fence[1][0] !== "`" || !fence[2].includes("`")) {
 					fenceMarker = fence[1][0];
 					fenceLength = fence[1].length;
-					continue;
+					return;
 				}
 			} else if (
 				fence[1][0] === fenceMarker &&
@@ -116,12 +117,30 @@ function stripFencedCode(source) {
 			) {
 				fenceMarker = null;
 				fenceLength = 0;
-				continue;
+				return;
 			}
 		}
-		if (fenceMarker === null) kept.push(line);
-	}
+		visit(line, fenceMarker !== null, offset + index + 1);
+	});
+}
+
+function stripFencedCode(source) {
+	const kept = [];
+	fenceScan(source, (line, inFence) => {
+		if (!inFence) kept.push(line);
+	});
 	return kept.join("\n");
+}
+
+function checkMarkdownIndent(file, errors) {
+	const relative = path.relative(root, file);
+	fenceScan(readFileSync(file, "utf8"), (line, inFence, lineNumber) => {
+		if (inFence && /^[ \t]*\t/.test(line)) {
+			errors.push(
+				`${relative}:${lineNumber}: tab-indented code in a fenced block; use 2 spaces`,
+			);
+		}
+	});
 }
 
 function isInside(parentDir, targetPath) {
@@ -400,6 +419,13 @@ function selfCheck() {
 	if (stripped.includes("[hidden](./hidden.md)") || !stripped.includes("[ok](./a.md)")) {
 		throw new Error("Fence stripping self-check failed");
 	}
+	const fencedLineNumbers = [];
+	fenceScan(sample, (line, inFence, lineNumber) => {
+		if (inFence) fencedLineNumbers.push(lineNumber);
+	});
+	if (fencedLineNumbers.join(",") !== "15,16,20") {
+		throw new Error("Fence line-number self-check failed");
+	}
 	const anchors = anchorsFor(sample);
 	for (const anchor of [
 		"intro",
@@ -436,6 +462,13 @@ const anchorCache = new Map();
 const navItems = validateNav(docFiles, errors);
 for (const file of [...specFiles, ...docFiles]) {
 	checkFile(file, anchorCache, errors);
+}
+for (const file of [
+	...specFiles,
+	...docFiles,
+	...PUBLIC_READMES.map((relative) => path.join(root, relative)),
+]) {
+	checkMarkdownIndent(file, errors);
 }
 if (navItems) {
 	checkPublicDocsUrls(navItems, anchorCache, errors);

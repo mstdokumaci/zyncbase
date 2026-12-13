@@ -8,8 +8,8 @@ import {
 } from "@zyncbase/backend";
 import { ActionError, type CollectionsOf } from "@zyncbase/client";
 import { startZyncBase } from "zyncbase/dev";
+import { deployCredentials, startAssetDeployer } from "../shared/deploy";
 import { json, readJsonObject, requestPath, serveTls } from "../shared/http";
-import { deployIfChanged, publishAssets } from "./deploy";
 import {
 	archiveRound,
 	maxHistoryNumber,
@@ -75,15 +75,9 @@ if (!Number.isSafeInteger(idleWipeMs) || idleWipeMs < 0)
 	throw new Error("GAME_IDLE_WIPE_MS must be a non-negative integer");
 // History is generated into the assets directory so the Worker deploy ships it.
 const assetsDir = resolve(
-	process.env.GAME_ASSETS_DIR ?? join(directory, "dist"),
+	process.env.ANNEX_ASSETS_DIR ?? join(directory, "dist"),
 );
 const historyDir = join(assetsDir, "history");
-const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-const cloudflareApiToken = process.env.CLOUDFLARE_API_TOKEN;
-const deployEnabled =
-	process.env.GAME_DEPLOY !== "0" &&
-	Boolean(cloudflareApiToken) &&
-	Boolean(cloudflareAccountId);
 // A disconnected player's session and saved cell share one reconnect window.
 const sessionLeaseMs = Number(
 	process.env.GAME_SESSION_LEASE_MS ?? PLAYER_RESUME_GRACE_MS,
@@ -100,7 +94,7 @@ let round: RoundCursor = {
 let ending = false;
 let roundActive = false;
 let emptySince = 0;
-let deployTimer: ReturnType<typeof setTimeout> | undefined;
+let deployer = { stop: () => {} };
 let ready = false;
 let stopping = false;
 let inFlight: Promise<void> | null = null;
@@ -645,41 +639,13 @@ async function endRound(now: number, reason: "boundary" | "idle") {
 	void stop(0);
 }
 
-/** Hash-gated Worker publish; failures retry a few times and never stop the game. */
-async function runDeploy(attempt: number) {
-	if (!cloudflareAccountId || !cloudflareApiToken) return;
-	try {
-		const result = await deployIfChanged({
-			assetsDir,
-			stateDir: dataDir,
-			publish: (dir) =>
-				publishAssets(dir, {
-					accountId: cloudflareAccountId,
-					apiToken: cloudflareApiToken,
-					configPath: join(directory, "wrangler.jsonc"),
-					log: (message) => console.log(message),
-				}),
-			log: (message) => console.log(message),
-		});
-		if (result === "deployed") console.log("Cloudflare assets deployed.");
-		else if (result === "failed" && attempt < 6) scheduleDeploy(attempt + 1);
-	} catch (error) {
-		console.error("Deploy failed:", error);
-		if (attempt < 6) scheduleDeploy(attempt + 1);
-	}
-}
-
-function scheduleDeploy(attempt: number) {
-	deployTimer = setTimeout(() => void runDeploy(attempt), 300_000);
-	deployTimer.unref();
-}
 async function stop(code = 0) {
 	if (stopping) return;
 	stopping = true;
 	ready = false;
 	clearInterval(tick);
 	clearInterval(statistics);
-	clearTimeout(deployTimer);
+	deployer.stop();
 	void front.stop(true);
 	try {
 		// A round end already archived the world; the next boot wipes it.
@@ -860,7 +826,13 @@ try {
 	});
 	await presenceSnapshot;
 	ready = true;
-	if (deployEnabled) void runDeploy(0);
+	deployer = startAssetDeployer({
+		assetsDir,
+		stateDir: dataDir,
+		configPath: join(directory, "wrangler.jsonc"),
+		credentials: deployCredentials(process.env.ANNEX_DEPLOY !== "0"),
+		log: (message) => console.log(message),
+	});
 	// One tick: advance the world on the tick clock even while a commit is in
 	// flight; the next publish drains whatever accumulated meanwhile. At most
 	// one commit is in flight, so published lag stays bounded.
@@ -915,7 +887,7 @@ try {
 		10000,
 	);
 	console.log(
-		`\nCordon Off: ${origin}\nData: ${dataDir}\nAssets: ${assetsDir}\nStop with Ctrl+C.\n`,
+		`\nAnnex: ${origin}\nData: ${dataDir}\nAssets: ${assetsDir}\nStop with Ctrl+C.\n`,
 	);
 } catch (error) {
 	failed(error);

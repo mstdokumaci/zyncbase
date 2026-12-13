@@ -39,7 +39,7 @@ const { values } = parseArgs({
 		"chunk-interval": { type: "string", default: "1" },
 		output: {
 			type: "string",
-			default: "test-artifacts/cordon-off-profile",
+			default: "test-artifacts/annex-profile",
 		},
 	},
 });
@@ -441,7 +441,7 @@ async function run(client?: AppClient) {
 
 if (values.publish) {
 	buildServerIfNeeded();
-	const ctx = await createE2ETestContext("cordon-off-profile");
+	const ctx = await createE2ETestContext("annex-profile");
 	await withServer(
 		ctx,
 		{

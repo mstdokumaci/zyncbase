@@ -32,6 +32,7 @@ Important: Project is still in early development stage. Give no consideration to
 - `docs/` is the single source of truth for developer-facing documentation, operations runbooks, and public API/configuration contracts (kept self-contained with relative `.md` links and YAML frontmatter).
 - `specs/` is maintainer-only (`architecture/` and `implementation/`); `specs/implementation/` links into `docs/reference/` and `docs/operations/` for public contracts instead of duplicating them.
 - Run `bun run specs:check` to validate links, heading anchors, frontmatter, `docs/nav.json`, and boundary rules across both `specs/` and `docs/`.
+- Markdown code blocks use 2-space indentation, never tabs (GitHub renders a tab as 8 columns); `bun run specs:check` enforces this.
 
 ## Zig Coding Style
 - Follow standard Zig conventions (CamelCase for types, snake_case for functions and variables).

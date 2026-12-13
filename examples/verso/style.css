@@ -205,6 +205,23 @@ button {
 	color: var(--ink-faint);
 }
 
+.demo-credit {
+	font-size: 11px;
+	color: var(--ink-faint);
+}
+
+.demo-credit a,
+.sidebar__meta a {
+	color: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.demo-credit a:hover,
+.sidebar__meta a:hover {
+	color: var(--ink-soft);
+}
+
 /* ---------- shell ---------- */
 
 .shell {
@@ -236,6 +253,17 @@ button {
 	flex: 1;
 	overflow-y: auto;
 	padding: 4px 8px 12px;
+}
+
+.sidebar__meta {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	border-top: 1px solid var(--line);
+	padding: 8px 14px;
+	font-size: 11px;
+	line-height: 1.4;
+	color: var(--ink-faint);
 }
 
 .sidebar__foot {

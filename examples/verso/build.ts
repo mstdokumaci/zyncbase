@@ -1,4 +1,4 @@
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export async function buildBrowser(
@@ -19,6 +19,10 @@ export async function buildBrowser(
 		["index.html", "style.css", "favicon.svg"].map((name) =>
 			copyFile(join(import.meta.dir, name), join(outdir, name)),
 		),
+	);
+	await writeFile(
+		join(outdir, "_headers"),
+		"/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cache-Control: public, max-age=0, must-revalidate\n",
 	);
 	return outdir;
 }

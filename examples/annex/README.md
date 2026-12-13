@@ -1,4 +1,4 @@
-# Cordon Off
+# Annex
 
 A small multiplayer territory game using ZyncBase's real actions → store path. The browser joins and sends direction input through actions; a Bun simulation determines movement and ownership. Browsers receive territory and player coordinates through two independently sized chunk-table subscriptions.
 
@@ -14,7 +14,7 @@ From the repository root, with Zig 0.16, Bun, OpenSSL, and the repository's nati
 
 ```sh
 bun install
-bun run demo:game
+bun run demo:annex
 ```
 
 Open **http://localhost:8080**. Enter a player name (1–16 characters), then choose an existing country to team up or select **Create a country** while slots remain. Anyone with the URL can join; no invite code or account is needed. The picker previews the selected country's color and territory; the slot count refreshes every five seconds. Each human's name appears above their dot: yours is bold gold, others are muted off-white, with dark outlines for readability. Bots have no name labels. WASD, arrow keys, or the on-screen buttons move in four directions. Releasing keys or switching away stops input. The world wraps horizontally: walking off one side continues on the other, so the Pacific seam connects Russia and Canada. Players can pass through one another; spawning avoids occupied cells.
@@ -24,33 +24,33 @@ Each spawn point has its own bot country, named after where it spawns. The point
 The launch command builds the SDK and a ReleaseFast ZyncBase executable, then starts both the database and game. For subsequent starts without rebuilding:
 
 ```sh
-bun run demo:game:dev
+bun run demo:annex:dev
 ```
 
-Stop with Ctrl+C. Territory is stored in `examples/cordon-off/data/`; generated history and assets live in `examples/cordon-off/dist/history/`. The world resets on its own every round; to force a fresh world at the next start, run `bun run demo:game:dev --reset`. The reset removes game chunks and countries and starts a fresh round. It does not touch other ZyncBase data directories or the history archive. Schema 0.8.1 changes the country-chunk RLE encoding, so a data directory written by an earlier version must be discarded (or started once with `--reset`) before 0.8.1 can run. A data directory written by a ZyncBase build from before schema migrations is refused at startup with `UnrecognizedDatabase`; discard its database once with `zig-out/bin/zyncbase reset --yes --data-dir examples/cordon-off/data`, then start with `--reset` for a fresh round.
+Stop with Ctrl+C. Territory is stored in `examples/annex/data/`; generated history and assets live in `examples/annex/dist/history/`. The world resets on its own every round; to force a fresh world at the next start, run `bun run demo:annex:dev --reset`. The reset removes game chunks and countries and starts a fresh round. It does not touch other ZyncBase data directories or the history archive. Schema 0.8.1 changes the country-chunk RLE encoding, so a data directory written by an earlier version must be discarded (or started once with `--reset`) before 0.8.1 can run. A data directory written by a ZyncBase build from before schema migrations is refused at startup with `UnrecognizedDatabase`; discard its database once with `zig-out/bin/zyncbase reset --yes --data-dir examples/annex/data`, then start with `--reset` for a fresh round.
 
 ## Cloudflare and VPS
 
-Follow [the Debian + Cloudflare setup](./DEPLOYMENT.md). One public origin serves browser assets from Cloudflare, sends `/session` and `/health` to Bun, and sends `/auth/ticket` and `/ws` directly to ZyncBase over IPv6/TLS. The production Bun process runs the simulation and token issuer; it does not relay database connections or serve browser files.
+Follow [the shared deployment guide](../DEPLOYMENT.md) to run all three demos behind Nginx on `:443` with Cloudflare Workers Static Assets. The production Bun process runs the simulation, token issuer, and hash-gated static asset publisher; it does not relay database connections or serve browser files.
 
-Build an uploadable browser directory with `bun run demo:game:build`. Its output is `examples/cordon-off/dist/`. Start the VM processes with `bun run demo:game:start`. The development command `demo:game:dev` supplies local routing on port 8080 and is not used on the VM.
+Build an uploadable browser directory with `bun run demo:annex:build`. Its output is `examples/annex/dist/`. Start the VM processes with `bun run demo:annex:start`. The development command `demo:annex:dev` supplies local routing on port 8080 and is not used on the VM.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ORIGINS` | `http://localhost:8080` | Exact browser origin; use `https://game.example.com` in deployment. |
-| `HOST` | `127.0.0.1` | Bind address for both VM listeners. Use `::` for IPv6 deployment. |
-| `PORT` | `8081` | Bun login/health port. Deployment example: `8444`. |
-| `ZYNCBASE_PORT` | `3001` | ZyncBase ticket/WebSocket port. Deployment example: `8443`. |
-| `TLS_CERT`, `TLS_KEY` | Unset | PEM certificate and key for both listeners. `TLS_CERT` selects `zyncbase-config.tls.json`; set both. |
-| `NODE_EXTRA_CA_CERTS` | Unset | CA PEM trusted by the simulation's HTTPS/WSS client. |
-| `ZYNCBASE_DATA_DIR` | `examples/cordon-off/data` | Persistent game data. Run one simulation against a data directory. |
+| `ORIGINS` | `http://localhost:8080` | Exact browser origin; use `https://annex.zyncbase.dev` in deployment. |
+| `HOST` | `127.0.0.1` | Bind address for both VM listeners. |
+| `PORT` | `8081` | Bun login/health port (`8101` behind Nginx in production). |
+| `ZYNCBASE_PORT` | `3001` | ZyncBase ticket/WebSocket port (`3101` behind Nginx in production). |
+| `TLS_CERT`, `TLS_KEY` | Unset | Optional PEM certificate and key for direct-TLS deployments. `TLS_CERT` selects `zyncbase-config.tls.json`; set both. |
+| `NODE_EXTRA_CA_CERTS` | Unset | CA PEM trusted by the simulation's HTTPS/WSS client when `TLS_CERT` is enabled. |
+| `ZYNCBASE_DATA_DIR` | `examples/annex/data` | Persistent game data. Run one simulation against a data directory. |
 | `ZYNCBASE_SERVER_BIN` | `<repo>/zig-out/bin/zyncbase` | Prebuilt ZyncBase executable. |
 | `GAME_ROUND_MS` | `3600000` | Round boundary period; the default aligns with the top of each UTC hour. |
 | `GAME_IDLE_WIPE_MS` | `600000` | Restart a quiet world after this long with no players; `0` disables. |
-| `GAME_ASSETS_DIR` | `examples/cordon-off/dist` | Browser assets plus generated history; the Worker publish directory. |
-| `GAME_DEPLOY` | Unset | `0` disables the hash-gated Worker publish. |
+| `ANNEX_ASSETS_DIR` | `examples/annex/dist` | Browser assets plus generated history; the Worker publish directory. |
+| `ANNEX_DEPLOY` | Unset | `0` disables the hash-gated Worker publish. |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Unset | Set both to deploy changed assets at boot (see below). |
-| `DEV_PORT` | `8080` | Development router port, used only by `demo:game:dev`. |
+| `DEV_PORT` | `8080` | Development router port, used only by `demo:annex:dev`. |
 
 ZyncBase runs [`zyncbase-config.json`](./zyncbase-config.json), or
 [`zyncbase-config.tls.json`](./zyncbase-config.tls.json) when `TLS_CERT` is
@@ -88,20 +88,20 @@ The terminal logs cumulative inputs, ticks, committed flushes, country-chunk and
 
 ## Checks
 
-Build once with `bun run demo:game`, then stop it. Run:
+Build once with `bun run demo:annex`, then stop it. Run:
 
 ```sh
-bun run test:game
+bun run test:annex
 bunx biome check --write --error-on-warnings
 bun run lint
 ```
 
-`test:game` checks movement costs, visual sub-steps and corrections, stop/resume behavior, chunk boundaries, input expiry, map data, player-name validation, bot teams and replacement counts, restart reconciliation, round-boundary math, snapshot PNG encoding, archive pruning, and the deploy hash gate. Its real-server smoke checks use isolated temporary databases and a development router mirroring Cloudflare. They exercise plaintext and IPv6/TLS origins (with a temporary trusted certificate generated by OpenSSL), and SDK clients to check open admission, named dots, subscriptions, write restrictions, disconnect cleanup, bot retirement and return, persistence, and manual reset. The plaintext run also drives the round lifecycle: a scheduled boundary with a human archives a round and wipes on boot, a played round still archives after its humans leave, an idle reset restarts without history or a new number, and a quiet boundary writes nothing.
+`test:annex` checks movement costs, visual sub-steps and corrections, stop/resume behavior, chunk boundaries, input expiry, map data, player-name validation, bot teams and replacement counts, restart reconciliation, round-boundary math, snapshot PNG encoding, archive pruning, and the deploy hash gate. Its real-server smoke checks use isolated temporary databases and a development router mirroring Cloudflare. They exercise plaintext and IPv6/TLS origins (with a temporary trusted certificate generated by OpenSSL), and SDK clients to check open admission, named dots, subscriptions, write restrictions, disconnect cleanup, bot retirement and return, persistence, and manual reset. The plaintext run also drives the round lifecycle: a scheduled boundary with a human archives a round and wipes on boot, a played round still archives after its humans leave, an idle reset restarts without history or a new number, and a quiet boundary writes nothing.
 
 The enclosure tests exhaust all 4 × 4 ownership masks against an independent eight-neighbour boundary flood and check capture, defense, water, restart, and tick batching. Performance checks verify that ordinary extensions skip scans, local searches share a 16,384-cell flood budget per country, and large closures use one fallback scan, each against a per-tick budget. To print the measured step times as well:
 
 ```sh
-GAME_BENCH=1 bun test examples/cordon-off/enclosure.perf.test.ts
+GAME_BENCH=1 bun test examples/annex/enclosure.perf.test.ts
 ```
 
 Fixtures cover small and large U-shaped countries, a rotated U, a solid square, and a large loop closure. Timings exclude fixture setup and call-count instrumentation, use two warmups and seven samples, and measure simulation only. [PROFILING.md](./PROFILING.md) records the profiling protocol and the 20-country, 40-mover comparisons; full-world scans have predictable linear work but their cost still grows with the number of affected countries.
