@@ -193,6 +193,9 @@ export async function startWorker(options: {
 		});
 	}
 
+	// Best-effort demo TTL cleanup: timers are in-memory and failed sweeps are
+	// not retried in the background; any subsequent room action or worker boot
+	// re-checks expires_at and purges leftover rows.
 	async function purgeRoom(targetCode: string): Promise<void> {
 		if (purging) return purging;
 		purging = (async () => {
@@ -234,7 +237,6 @@ export async function startWorker(options: {
 		} catch (error) {
 			if (!stopped) {
 				console.error(`Quorum expiry sweep for ${targetCode} failed:`, error);
-				if (expiryTimer === undefined) armExpiryTimer(Date.now() + 60_000);
 			}
 		}
 	}
@@ -484,18 +486,6 @@ export async function startWorker(options: {
 			cards,
 			votes: ballots.reduce((sum, ballot) => sum + ballot.count, 0),
 		};
-	}
-
-	try {
-		const existingOnBoot = await roomByCode(code);
-		if (existingOnBoot) {
-			if (isRoomExpired(existingOnBoot)) await purgeRoom(code);
-			else armExpiryTimer(existingOnBoot.expires_at);
-		}
-	} catch (error) {
-		clearExpiryTimer();
-		await worker.stop().catch(() => {});
-		throw error;
 	}
 
 	// register() disconnects the worker if any handler is rejected.
@@ -1245,6 +1235,18 @@ export async function startWorker(options: {
 			return { ok: true };
 		},
 	});
+	try {
+		const existingOnBoot = await roomByCode(code);
+		if (existingOnBoot) {
+			if (isRoomExpired(existingOnBoot)) await purgeRoom(code);
+			else armExpiryTimer(existingOnBoot.expires_at);
+		}
+	} catch (error) {
+		stopped = true;
+		clearExpiryTimer();
+		await worker.stop().catch(() => {});
+		throw error;
+	}
 
 	return {
 		client,

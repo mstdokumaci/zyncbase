@@ -52,7 +52,7 @@ sudo chmod 600 /usr/local/etc/ssl/zyncbase/origin-key.pem
 
 ### API Token for Static Asset Deploys
 
-Create a Cloudflare API token scoped to that single account with **only** **Workers Scripts: Edit** permission (optionally restrict **Client IP Address Filtering** to the VM's public IPv6 address) and note your **Account ID** (`CLOUDFLARE_ACCOUNT_ID`). All three demo servers publish their own `dist/` directory on boot (and Annex re-publishes whenever `dist/history/` updates) directly via the Cloudflare API when its content hash changes — Wrangler and Node do not need to run on the VM.
+Create a Cloudflare API token scoped to that single account with **only** **Workers Scripts: Edit** permission (optionally restrict **Client IP Address Filtering** to the VM's outbound IP address(es)) and note your **Account ID** (`CLOUDFLARE_ACCOUNT_ID`). All three demo servers publish their own `dist/` directory on boot (and Annex re-publishes whenever `dist/history/` updates) directly via the Cloudflare API when its content hash changes — Wrangler and Node do not need to run on the VM.
 
 ### Worker Routes
 

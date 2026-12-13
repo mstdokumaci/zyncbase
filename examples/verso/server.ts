@@ -298,6 +298,8 @@ export async function startVersoServer(
 		ready = false;
 	});
 
+	// Best-effort daily sandbox wipe: in-memory schedule only, no catch-up across
+	// restarts and no retries on failure (waits for the next scheduled boundary).
 	let resetTimer: ReturnType<typeof setTimeout> | undefined;
 	const runReset = async () => {
 		if (stopping) return;
@@ -310,8 +312,9 @@ export async function startVersoServer(
 	};
 	const armDailyReset = (utcHour: number) => {
 		if (stopping) return;
-		const delay = nextUtcHourMs(Date.now(), utcHour);
-		const target = Date.now() + delay;
+		const now = Date.now();
+		const delay = nextUtcHourMs(now, utcHour);
+		const target = now + delay;
 		resetTimer = setTimeout(() => {
 			resetTimer = undefined;
 			if (stopping) return;
