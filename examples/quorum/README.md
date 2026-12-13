@@ -124,6 +124,7 @@ This is the part a whiteboard sticker vote cannot guarantee: the reveal is a tra
 | `worker.ts` | Action handlers, ballot ledger, close/reveal, demo seed |
 | `server.ts` | ZyncBase runtime, room worker pool, `/session`, `/health` |
 | `vite.config.mts` | Vite React plugin and the dev/preview proxy |
+| `build.ts` | Production browser bundle via `Bun.build` |
 | `app.tsx` | Landing, create/join, session gate |
 | `room.tsx` | Phase UI: collect, vote, results, discuss, summary |
 | `session.ts` | Server-issued identity credential, token exchange, client creation |
