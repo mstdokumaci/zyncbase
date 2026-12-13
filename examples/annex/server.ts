@@ -8,7 +8,7 @@ import {
 } from "@zyncbase/backend";
 import { ActionError, type CollectionsOf } from "@zyncbase/client";
 import { startZyncBase } from "zyncbase/dev";
-import { startAssetDeployer } from "../shared/deploy";
+import { deployCredentials, startAssetDeployer } from "../shared/deploy";
 import { json, readJsonObject, requestPath, serveTls } from "../shared/http";
 import {
 	archiveRound,
@@ -78,9 +78,6 @@ const assetsDir = resolve(
 	process.env.ANNEX_ASSETS_DIR ?? join(directory, "dist"),
 );
 const historyDir = join(assetsDir, "history");
-const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-const cloudflareApiToken = process.env.CLOUDFLARE_API_TOKEN;
-const deployEnabled = process.env.ANNEX_DEPLOY !== "0";
 // A disconnected player's session and saved cell share one reconnect window.
 const sessionLeaseMs = Number(
 	process.env.GAME_SESSION_LEASE_MS ?? PLAYER_RESUME_GRACE_MS,
@@ -833,9 +830,7 @@ try {
 		assetsDir,
 		stateDir: dataDir,
 		configPath: join(directory, "wrangler.jsonc"),
-		enabled: deployEnabled,
-		accountId: cloudflareAccountId,
-		apiToken: cloudflareApiToken,
+		credentials: deployCredentials(process.env.ANNEX_DEPLOY !== "0"),
 		log: (message) => console.log(message),
 	});
 	// One tick: advance the world on the tick clock even while a commit is in

@@ -10,6 +10,8 @@ const HASH_FILE = "deploy-hash";
 const API = "https://api.cloudflare.com/client/v4";
 const API_TIMEOUT_MS = 120_000;
 const CONTROL_FILES = new Set(["/_headers", "/_redirects"]);
+const DEPLOY_MAX_ATTEMPTS = 6;
+const DEPLOY_RETRY_DELAY_MS = 300_000;
 // Assets-only Workers still carry a module so misses have a defined response.
 const NOOP_MODULE =
 	'export default { fetch() { return new Response("Not found", { status: 404 }); } };\n';
@@ -29,11 +31,12 @@ const MIME_TYPES: Record<string, string> = {
 	map: "application/json",
 };
 
-/** sha256 over sorted relative paths and contents of every asset file. */
-export async function computeAssetsHash(assetsDir: string): Promise<string> {
+/** Sorted asset file paths under `assetsDir`, skipping dotfiles/dotdirs. */
+async function walkAssetFiles(assetsDir: string): Promise<string[]> {
 	const files: string[] = [];
 	const walk = async (dir: string) => {
 		for (const entry of await readdir(dir, { withFileTypes: true })) {
+			if (entry.name.startsWith(".")) continue;
 			const path = join(dir, entry.name);
 			if (entry.isDirectory()) await walk(path);
 			else if (entry.isFile()) files.push(path);
@@ -41,6 +44,12 @@ export async function computeAssetsHash(assetsDir: string): Promise<string> {
 	};
 	await walk(assetsDir);
 	files.sort();
+	return files;
+}
+
+/** sha256 over sorted relative paths and contents of every asset file. */
+export async function computeAssetsHash(assetsDir: string): Promise<string> {
+	const files = await walkAssetFiles(assetsDir);
 	const hash = createHash("sha256");
 	for (const file of files) {
 		hash.update(relative(assetsDir, file));
@@ -114,28 +123,20 @@ export async function buildAssetManifest(
 	assetsDir: string,
 ): Promise<AssetManifest> {
 	const manifest: AssetManifest = {};
-	const walk = async (dir: string) => {
-		for (const entry of await readdir(dir, { withFileTypes: true })) {
-			const path = join(dir, entry.name);
-			if (entry.isDirectory()) {
-				await walk(path);
-			} else if (entry.isFile()) {
-				const relativePath = `/${relative(assetsDir, path).split(sep).join("/")}`;
-				if (CONTROL_FILES.has(relativePath)) continue;
-				const content = await readFile(path);
-				const extension = extname(relativePath).slice(1);
-				manifest[relativePath] = {
-					hash: createHash("sha256")
-						.update(content.toString("base64"))
-						.update(extension)
-						.digest("hex")
-						.slice(0, 32),
-					size: content.byteLength,
-				};
-			}
-		}
-	};
-	await walk(assetsDir);
+	for (const path of await walkAssetFiles(assetsDir)) {
+		const relativePath = `/${relative(assetsDir, path).split(sep).join("/")}`;
+		if (CONTROL_FILES.has(relativePath)) continue;
+		const content = await readFile(path);
+		const extension = extname(relativePath).slice(1);
+		manifest[relativePath] = {
+			hash: createHash("sha256")
+				.update(content.toString("base64"))
+				.update(extension)
+				.digest("hex")
+				.slice(0, 32),
+			size: content.byteLength,
+		};
+	}
 	return manifest;
 }
 
@@ -291,8 +292,24 @@ async function apiCall(
 	>;
 }
 
+export interface DeployCredentials {
+	accountId: string;
+	apiToken: string;
+}
+
 export interface AssetDeployerHandle {
 	stop: () => void;
+}
+
+/** Reads Cloudflare credentials when `enabled` and both env vars are set. */
+export function deployCredentials(
+	enabled: boolean,
+): DeployCredentials | undefined {
+	if (!enabled) return undefined;
+	const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+	const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+	if (!accountId || !apiToken) return undefined;
+	return { accountId, apiToken };
 }
 
 /** Runs non-blocking hash-gated asset deploys on boot with bounded retries. */
@@ -300,25 +317,17 @@ export function startAssetDeployer(options: {
 	assetsDir: string;
 	stateDir: string;
 	configPath: string;
-	enabled: boolean;
-	accountId?: string;
-	apiToken?: string;
-	maxAttempts?: number;
-	retryDelayMs?: number;
+	credentials?: DeployCredentials;
 	log?: (message: string) => void;
 }): AssetDeployerHandle {
 	const {
 		assetsDir,
 		stateDir,
 		configPath,
-		enabled,
-		accountId,
-		apiToken,
-		maxAttempts = 6,
-		retryDelayMs = 300_000,
+		credentials,
 		log = () => {},
 	} = options;
-	if (!enabled || !accountId || !apiToken) {
+	if (!credentials) {
 		return { stop: () => {} };
 	}
 
@@ -327,7 +336,7 @@ export function startAssetDeployer(options: {
 
 	const schedule = (attempt: number) => {
 		if (stopped) return;
-		timer = setTimeout(() => void run(attempt), retryDelayMs);
+		timer = setTimeout(() => void run(attempt), DEPLOY_RETRY_DELAY_MS);
 		timer.unref();
 	};
 
@@ -340,21 +349,21 @@ export function startAssetDeployer(options: {
 				configPath,
 				publish: (dir) =>
 					publishAssets(dir, {
-						accountId,
-						apiToken,
+						accountId: credentials.accountId,
+						apiToken: credentials.apiToken,
 						configPath,
 						log,
 					}),
 				log,
 			});
 			if (result === "deployed") log("Cloudflare assets deployed.");
-			else if (result === "failed" && attempt < maxAttempts) {
+			else if (result === "failed" && attempt < DEPLOY_MAX_ATTEMPTS) {
 				schedule(attempt + 1);
 			}
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			log(`Deploy failed: ${message}`);
-			if (attempt < maxAttempts) schedule(attempt + 1);
+			if (attempt < DEPLOY_MAX_ATTEMPTS) schedule(attempt + 1);
 		}
 	};
 

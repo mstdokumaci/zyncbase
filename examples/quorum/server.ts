@@ -15,7 +15,7 @@ import {
 	serviceAuth,
 } from "@zyncbase/backend";
 import { startZyncBase, type ZyncBaseRuntimeOptions } from "zyncbase/dev";
-import { startAssetDeployer } from "../shared/deploy";
+import { deployCredentials, startAssetDeployer } from "../shared/deploy";
 import { json, readJsonObject, requestPath, serveTls } from "../shared/http";
 import { DEFAULT_ROOM_TTL_MS, isRoomExpired } from "./shared";
 import { startWorker, type WorkerHandle } from "./worker";
@@ -221,9 +221,9 @@ export async function startQuorumServer(
 		),
 		stateDir: runtime.dataDir,
 		configPath: join(import.meta.dir, "wrangler.jsonc"),
-		enabled: options.test !== true && process.env.QUORUM_DEPLOY !== "0",
-		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
-		apiToken: process.env.CLOUDFLARE_API_TOKEN,
+		credentials: deployCredentials(
+			options.test !== true && process.env.QUORUM_DEPLOY !== "0",
+		),
 		log: (message) => console.log(`Quorum: ${message}`),
 	});
 	runtime.onStop(() => deployer.stop());

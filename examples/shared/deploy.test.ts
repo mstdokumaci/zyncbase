@@ -457,3 +457,20 @@ test("deployIfChanged returns failed when fingerprinting throws", async () => {
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("dotfiles and dot-directories are ignored in both hash and manifest", async () => {
+	const { root, assets } = await setup();
+	try {
+		const initialHash = await computeAssetsHash(assets);
+		await writeFile(join(assets, ".DS_Store"), "finder-junk");
+		await mkdir(join(assets, ".hidden"), { recursive: true });
+		await writeFile(join(assets, ".hidden", "secret.txt"), "private");
+
+		expect(await computeAssetsHash(assets)).toBe(initialHash);
+		expect(Object.keys(await buildAssetManifest(assets))).toEqual([
+			"/index.html",
+		]);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

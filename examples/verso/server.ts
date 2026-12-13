@@ -12,7 +12,7 @@ import { isUniqueViolation } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import * as Y from "yjs";
 import { startZyncBase, type ZyncBaseRuntimeOptions } from "zyncbase/dev";
-import { startAssetDeployer } from "../shared/deploy";
+import { deployCredentials, startAssetDeployer } from "../shared/deploy";
 import {
 	json,
 	readJsonObject,
@@ -341,9 +341,9 @@ export async function startVersoServer(
 		assetsDir,
 		stateDir: runtime.dataDir,
 		configPath: join(import.meta.dir, "wrangler.jsonc"),
-		enabled: options.test !== true && process.env.VERSO_DEPLOY !== "0",
-		accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
-		apiToken: process.env.CLOUDFLARE_API_TOKEN,
+		credentials: deployCredentials(
+			options.test !== true && process.env.VERSO_DEPLOY !== "0",
+		),
 		log: (message) => console.log(`Verso: ${message}`),
 	});
 	runtime.onStop(() => deployer.stop());
