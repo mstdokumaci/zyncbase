@@ -4,10 +4,12 @@ import {
 	clampName,
 	clampTitle,
 	colorForIndex,
+	formatRoomExpiry,
 	generateRoomCode,
 	initials,
 	isHost,
 	isRoomCode,
+	isRoomExpired,
 	lanesFor,
 	normalizeRoomCode,
 	possibleVotes,
@@ -69,5 +71,28 @@ describe("templates and limits", () => {
 		expect(initials("Ada")).toBe("AD");
 		expect(initials("")).toBe("?");
 		expect(colorForIndex(0)).toBe(colorForIndex(12));
+	});
+
+	test("checks and formats room expiry", () => {
+		const now = 1_700_000_000_000;
+		expect(isRoomExpired({ expires_at: 0 }, now)).toBe(false);
+		expect(isRoomExpired({ expires_at: now + 1 }, now)).toBe(false);
+		expect(isRoomExpired({ expires_at: now }, now)).toBe(true);
+		expect(isRoomExpired({ expires_at: now - 1 }, now)).toBe(true);
+
+		expect(formatRoomExpiry(now, now)).toBe("Expired");
+		expect(formatRoomExpiry(now + 10 * 60_000, now)).toBe(
+			"Expires in < 1 hour",
+		);
+		expect(formatRoomExpiry(now + 60 * 60_000, now)).toBe("Expires in 1 hour");
+		expect(formatRoomExpiry(now + 5 * 3_600_000, now)).toBe(
+			"Expires in 5 hours",
+		);
+		expect(formatRoomExpiry(now + 24 * 3_600_000, now)).toBe(
+			"Expires in 1 day",
+		);
+		expect(formatRoomExpiry(now + 7 * 24 * 3_600_000, now)).toBe(
+			"Expires in 7 days",
+		);
 	});
 });

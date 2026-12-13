@@ -26,6 +26,7 @@ export const MAX_MEMBERS = limits.store.rooms.max_members.maximum;
 export const DEFAULT_VOTE_BUDGET = 5;
 export const DEFAULT_MAX_PER_CARD = 3;
 export const DEFAULT_VOTE_DURATION_MS = 5 * 60_000;
+export const DEFAULT_ROOM_TTL_MS = 7 * 24 * 60 * 60_000;
 export const MIN_VOTE_DURATION_MS =
 	limits.actions.start_vote.params.duration_ms.minimum;
 export const MAX_VOTE_DURATION_MS =
@@ -135,4 +136,25 @@ export function isHost(room: RoomRow, userId: string | null): boolean {
 
 export function isReadOnlyPhase(phase: RoomRow["phase"]): boolean {
 	return phase === "results" || phase === "discuss" || phase === "closed";
+}
+
+export function isRoomExpired(
+	room: Pick<RoomRow, "expires_at">,
+	now = Date.now(),
+): boolean {
+	return room.expires_at > 0 && now >= room.expires_at;
+}
+
+export function formatRoomExpiry(expiresAt: number, now = Date.now()): string {
+	const remaining = expiresAt - now;
+	if (remaining <= 0) return "Expired";
+	const hourMs = 60 * 60_000;
+	const dayMs = 24 * hourMs;
+	if (remaining < hourMs) return "Expires in < 1 hour";
+	if (remaining < dayMs) {
+		const hours = Math.ceil(remaining / hourMs);
+		return hours === 1 ? "Expires in 1 hour" : `Expires in ${hours} hours`;
+	}
+	const days = Math.ceil(remaining / dayMs);
+	return days === 1 ? "Expires in 1 day" : `Expires in ${days} days`;
 }

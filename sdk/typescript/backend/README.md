@@ -21,14 +21,14 @@ import { serviceAuth } from "@zyncbase/backend";
 import { createClient } from "@zyncbase/client";
 
 const client = createClient({
-	url,
-	// A fresh token for every connection and refresh.
-	auth: serviceAuth({
-		secret: process.env.ZYNCBASE_SERVICE_SECRET!,
-		sub: "service:room-1",
-		claims: { room: "room-1" },
-	}),
-	storeNamespace: "room:1",
+  url,
+  // A fresh token for every connection and refresh.
+  auth: serviceAuth({
+    secret: process.env.ZYNCBASE_SERVICE_SECRET!,
+    sub: "service:room-1",
+    claims: { room: "room-1" },
+  }),
+  storeNamespace: "room:1",
 });
 ```
 
@@ -51,10 +51,10 @@ your login has verified the user.
 import { mintToken } from "@zyncbase/backend";
 
 const token = mintToken({
-	secret: process.env.ZYNCBASE_JWT_SECRET!,
-	sub: user.id,
-	claims: { role: "member" },
-	ttlSeconds: 3600,
+  secret: process.env.ZYNCBASE_JWT_SECRET!,
+  sub: user.id,
+  claims: { role: "member" },
+  ttlSeconds: 3600,
 });
 ```
 
@@ -76,20 +76,20 @@ also limits reconnects after the worker is running.
 import { createActionWorker } from "@zyncbase/backend";
 
 const worker = await createActionWorker({
-	url: "ws://localhost:3000",
-	auth: serviceAuth({ secret, sub: "service:room-1" }),
-	storeNamespace: "room:1",
+  url: "ws://localhost:3000",
+  auth: serviceAuth({ secret, sub: "service:room-1" }),
+  storeNamespace: "room:1",
 });
 
 await worker.register({
-	checkout: async (ctx, params) => {
-		await worker.client.store.increment(
-			["users", ctx.userId, "coins"],
-			-100,
-			{ if: { coins: { gte: 100 } } },
-		);
-		return { order_id: worker.client.utils.id(), remaining_coins: 900 };
-	},
+  checkout: async (ctx, params) => {
+    await worker.client.store.increment(
+      ["users", ctx.userId, "coins"],
+      -100,
+      { if: { coins: { gte: 100 } } },
+    );
+    return { order_id: worker.client.utils.id(), remaining_coins: 900 };
+  },
 });
 
 await worker.stop();
@@ -102,7 +102,7 @@ client and only needs the handler map:
 import { registerActionHandlers } from "@zyncbase/backend";
 
 await registerActionHandlers(worker.client, {
-	checkout: async (ctx, params) => { ... },
+  checkout: async (ctx, params) => { ... },
 });
 ```
 
@@ -112,21 +112,21 @@ Use `createActionWorkerPool` when one process serves many namespaces:
 import { createActionWorkerPool } from "@zyncbase/backend";
 
 const pool = createActionWorkerPool({
-	start: async (namespace) => {
-		const worker = await createActionWorker({
-			url,
-			auth: serviceAuth({ secret, sub: `service:${namespace}` }),
-			storeNamespace: namespace,
-		});
-		await worker.register(handlers);
-		return worker;
-	},
-	maxWorkers: 100,
-	idleMs: 10 * 60_000,
-	canEvict: async (namespace, worker) => {
-		// Keep active rooms; stop closed or missing ones.
-		return true;
-	},
+  start: async (namespace) => {
+    const worker = await createActionWorker({
+      url,
+      auth: serviceAuth({ secret, sub: `service:${namespace}` }),
+      storeNamespace: namespace,
+    });
+    await worker.register(handlers);
+    return worker;
+  },
+  maxWorkers: 100,
+  idleMs: 10 * 60_000,
+  canEvict: async (namespace, worker) => {
+    // Keep active rooms; stop closed or missing ones.
+    return true;
+  },
 });
 
 await pool.acquire("room:1");
@@ -151,17 +151,17 @@ import { startYjsCompactor } from "@zyncbase/backend/yjs";
 import { createClient } from "@zyncbase/client";
 
 const compactorClient = createClient<ZyncBaseSchema>({
-	url: "ws://localhost:3000",
-	auth: serviceAuth({ secret, sub: "service:compactor" }),
+  url: "ws://localhost:3000",
+  auth: serviceAuth({ secret, sub: "service:compactor" }),
 });
 await compactorClient.connect();
 
 const compactor = startYjsCompactor(compactorClient, {
-	// Omit to use the client's current store namespace.
-	namespaces: () => activeNamespaces(),
-	intervalMs: 30_000,
-	updateRetentionMs: 24 * 60 * 60_000,
-	snapshotRetentionMs: 60 * 60_000,
+  // Omit to use the client's current store namespace.
+  namespaces: () => activeNamespaces(),
+  intervalMs: 30_000,
+  updateRetentionMs: 24 * 60 * 60_000,
+  snapshotRetentionMs: 60 * 60_000,
 });
 
 // shutdown
@@ -214,27 +214,27 @@ own, and two calls can interleave. These rules keep handlers correct anyway:
 import { ActionError, isConflict, retryOnConflict } from "@zyncbase/backend";
 
 await worker.register({
-	extend_vote: async (ctx, params) => {
-		try {
-			return await retryOnConflict(async () => {
-				const room = await worker.client.store.get(["rooms", params.room_id]);
-				if (!room) throw new ActionError("ROOM_NOT_FOUND", "No such room");
-				const endsAt = Math.max(room.vote_ends_at, Date.now()) + params.duration_ms;
-				await worker.client.store.batch([
-					{
-						op: "set",
-						path: ["rooms", params.room_id, "vote_ends_at"],
-						value: endsAt,
-						if: { phase: { eq: "vote" }, vote_ends_at: { eq: room.vote_ends_at } },
-					},
-				]);
-				return { vote_ends_at: endsAt };
-			});
-		} catch (error) {
-			if (isConflict(error)) throw new ActionError("BUSY", "Try again");
-			throw error;
-		}
-	},
+  extend_vote: async (ctx, params) => {
+    try {
+      return await retryOnConflict(async () => {
+        const room = await worker.client.store.get(["rooms", params.room_id]);
+        if (!room) throw new ActionError("ROOM_NOT_FOUND", "No such room");
+        const endsAt = Math.max(room.vote_ends_at, Date.now()) + params.duration_ms;
+        await worker.client.store.batch([
+          {
+            op: "set",
+            path: ["rooms", params.room_id, "vote_ends_at"],
+            value: endsAt,
+            if: { phase: { eq: "vote" }, vote_ends_at: { eq: room.vote_ends_at } },
+          },
+        ]);
+        return { vote_ends_at: endsAt };
+      });
+    } catch (error) {
+      if (isConflict(error)) throw new ActionError("BUSY", "Try again");
+      throw error;
+    }
+  },
 });
 ```
 

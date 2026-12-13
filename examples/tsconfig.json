@@ -21,7 +21,7 @@
 	},
 	"include": [
 		"shared/**/*.ts",
-		"cordon-off/**/*.ts",
+		"annex/**/*.ts",
 		"quorum/**/*.ts",
 		"quorum/**/*.mts",
 		"quorum/**/*.tsx",

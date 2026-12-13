@@ -23,17 +23,17 @@ const rt = await createTestRuntime({ config: "./zyncbase-config.json" });
 afterAll(() => rt.stop());
 
 test("a write reaches the subscriber", async () => {
-	const writer = await rt.connect({ auth: rt.anonymousAuth() });
-	const reader = await rt.connect({ auth: rt.anonymousAuth() });
+  const writer = await rt.connect({ auth: rt.anonymousAuth() });
+  const reader = await rt.connect({ auth: rt.anonymousAuth() });
 
-	const rows = await subscribeRows(reader, "tasks", {
-		where: { status: { eq: "active" } },
-	});
-	await writer.store.create("tasks", { status: "active" });
+  const rows = await subscribeRows(reader, "tasks", {
+    where: { status: { eq: "active" } },
+  });
+  await writer.store.create("tasks", { status: "active" });
 
-	const active = await rows.next((current) => current.length === 1);
-	expect(active[0]).toMatchObject({ status: "active" });
-	await rows.unsubscribe();
+  const active = await rows.next((current) => current.length === 1);
+  expect(active[0]).toMatchObject({ status: "active" });
+  await rows.unsubscribe();
 });
 ```
 
@@ -77,16 +77,16 @@ defaults to 30 seconds and takes `{ timeoutMs, intervalMs }`.
 
 ```ts
 const member = await rt.connect({
-	auth: rt.userAuth({ sub: "u:alice", claims: { room: "A", role: "member" } }),
-	storeNamespace: "room:A",
+  auth: rt.userAuth({ sub: "u:alice", claims: { room: "A", role: "member" } }),
+  storeNamespace: "room:A",
 });
 const worker = await rt.connect({
-	auth: rt.serviceAuth({ sub: "service:A", claims: { room: "A" } }),
-	storeNamespace: "room:A",
+  auth: rt.serviceAuth({ sub: "service:A", claims: { room: "A" } }),
+  storeNamespace: "room:A",
 });
 
 await expect(member.store.create("cards", card)).rejects.toMatchObject({
-	code: "PERMISSION_DENIED",
+  code: "PERMISSION_DENIED",
 });
 const id = await worker.store.create("cards", card);
 expect(await member.store.get(["cards", id])).toMatchObject(card);
@@ -100,8 +100,8 @@ const bob = await rt.connect({ auth: rt.userAuth({ sub: "u:bob" }) });
 await alice.presence.set({ status: "online" });
 
 const users = await nextPresence(
-	bob,
-	(current) => current.some((entry) => entry.data.status === "online"),
+  bob,
+  (current) => current.some((entry) => entry.data.status === "online"),
 );
 ```
 
@@ -110,8 +110,8 @@ const users = await nextPresence(
 ```ts
 const worker = await rt.connect({ auth: rt.serviceAuth({ sub: "service:worker" }) });
 await worker.actions.handle("complete_task", (_ctx, params) => ({
-	status: "done",
-	params,
+  status: "done",
+  params,
 }));
 
 const user = await rt.connect({ auth: rt.userAuth({ sub: "u:alice" }) });
@@ -123,13 +123,13 @@ const result = await user.actions.call("complete_task", { task_id: "t1" });
 ```ts
 const recorder = recordWebSockets();
 try {
-	const client = await rt.connect({ auth: rt.anonymousAuth(), reconnectDelay: 50 });
-	const disconnected = once(client, "disconnected");
-	dropSockets(recorder);
-	await disconnected;
-	await eventually("reconnected", () => client.status === "connected");
+  const client = await rt.connect({ auth: rt.anonymousAuth(), reconnectDelay: 50 });
+  const disconnected = once(client, "disconnected");
+  dropSockets(recorder);
+  await disconnected;
+  await eventually("reconnected", () => client.status === "connected");
 } finally {
-	recorder.restore();
+  recorder.restore();
 }
 ```
 
@@ -140,7 +140,7 @@ import { renderHook } from "@testing-library/react";
 
 const client = await rt.connect({ auth: rt.anonymousAuth() });
 const wrapper = ({ children }: { children: React.ReactNode }) => (
-	<ZyncBaseProvider client={client}>{children}</ZyncBaseProvider>
+  <ZyncBaseProvider client={client}>{children}</ZyncBaseProvider>
 );
 const { result } = renderHook(() => useQuery("tasks", {}), { wrapper });
 ```

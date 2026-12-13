@@ -156,7 +156,7 @@ async function serveHistory(
 
 if (import.meta.main) {
 	if (process.env.TLS_CERT || process.env.TLS_KEY)
-		throw new Error("Use demo:game:start for deployment with TLS");
+		throw new Error("Use demo:annex:start for deployment with TLS");
 	const authPort = Number(process.env.PORT ?? 8081);
 	const databasePort = Number(process.env.ZYNCBASE_PORT ?? 3001);
 	const edge = await startLocalEdge({

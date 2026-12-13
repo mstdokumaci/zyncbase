@@ -5,7 +5,7 @@ import {
 	timingSafeEqual,
 } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
 	appUrl,
 	createActionWorkerPool,
@@ -15,11 +15,16 @@ import {
 	serviceAuth,
 } from "@zyncbase/backend";
 import { startZyncBase, type ZyncBaseRuntimeOptions } from "zyncbase/dev";
+import { deployCredentials, startAssetDeployer } from "../shared/deploy";
 import { json, readJsonObject, requestPath, serveTls } from "../shared/http";
+import { DEFAULT_ROOM_TTL_MS, isRoomExpired } from "./shared";
 import { startWorker, type WorkerHandle } from "./worker";
 
 /** Runtime options pass through to `startZyncBase`; the app fixes the config. */
-export type QuorumServerOptions = Omit<ZyncBaseRuntimeOptions, "config">;
+export type QuorumServerOptions = Omit<ZyncBaseRuntimeOptions, "config"> & {
+	/** Room lifetime from creation before automatic deletion; tests shorten it. */
+	roomTtlMs?: number;
+};
 
 export interface QuorumServerHandle {
 	port: number;
@@ -42,8 +47,15 @@ function validRoom(value: unknown): value is string {
 export async function startQuorumServer(
 	options: QuorumServerOptions = {},
 ): Promise<QuorumServerHandle> {
+	const { roomTtlMs: roomTtlMsOption, ...runtimeOptions } = options;
+	const roomTtlMs =
+		roomTtlMsOption ??
+		Number(process.env.QUORUM_ROOM_TTL_MS ?? DEFAULT_ROOM_TTL_MS);
+	if (!Number.isSafeInteger(roomTtlMs) || roomTtlMs <= 0) {
+		throw new Error("QUORUM_ROOM_TTL_MS must be a positive integer");
+	}
 	const runtime = await startZyncBase({
-		...options,
+		...runtimeOptions,
 		config: join(import.meta.dir, "zyncbase-config.json"),
 	});
 	let ready = true;
@@ -90,6 +102,7 @@ export async function startQuorumServer(
 			startWorker({
 				code,
 				url: runtime.databaseUrl,
+				roomTtlMs,
 				auth: serviceAuth({
 					secret: runtime.serviceSecret,
 					sub: `service:${code}`,
@@ -102,7 +115,7 @@ export async function startQuorumServer(
 				.queryOne("rooms", { where: { room_code: code } })
 				.catch(() => undefined);
 			if (room === undefined) return false;
-			return room === null || room.phase === "closed";
+			return room === null || room.phase === "closed" || isRoomExpired(room);
 		},
 		onError: (error, code) => {
 			console.error(`Quorum worker ${code}:`, error);
@@ -201,6 +214,19 @@ export async function startQuorumServer(
 		stopping = true;
 		ready = false;
 	});
+
+	const deployer = startAssetDeployer({
+		assetsDir: resolve(
+			process.env.QUORUM_ASSETS_DIR ?? join(import.meta.dir, "dist"),
+		),
+		stateDir: runtime.dataDir,
+		configPath: join(import.meta.dir, "wrangler.jsonc"),
+		credentials: deployCredentials(
+			options.test !== true && process.env.QUORUM_DEPLOY !== "0",
+		),
+		log: (message) => console.log(`Quorum: ${message}`),
+	});
+	runtime.onStop(() => deployer.stop());
 
 	void runtime.exited.then((code) => {
 		if (stopping) return;

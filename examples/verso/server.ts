@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
 	appUrl,
 	databaseUrlFor,
@@ -12,6 +12,7 @@ import { isUniqueViolation } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
 import * as Y from "yjs";
 import { startZyncBase, type ZyncBaseRuntimeOptions } from "zyncbase/dev";
+import { deployCredentials, startAssetDeployer } from "../shared/deploy";
 import {
 	json,
 	readJsonObject,
@@ -33,6 +34,10 @@ export type VersoServerOptions = Omit<ZyncBaseRuntimeOptions, "config"> & {
 	assetsDir?: string;
 	/** Compactor pass interval; tests shorten it. */
 	compactorIntervalMs?: number;
+	/** UTC hour (0-23) for scheduled daily workspace reset; unset disables. */
+	dailyResetUtcHour?: number;
+	/** One-shot reset delay in milliseconds; tests shorten it. */
+	dailyResetDelayMs?: number;
 };
 
 export interface VersoServerHandle {
@@ -70,6 +75,57 @@ export function normalizeEmail(value: string): string {
 	return value.trim().toLowerCase();
 }
 
+/** Milliseconds until the next `HH:00:00.000 UTC` strictly after `now`. */
+export function nextUtcHourMs(now: number, utcHour: number): number {
+	const target = new Date(now);
+	target.setUTCHours(utcHour, 0, 0, 0);
+	if (target.getTime() <= now) {
+		target.setUTCDate(target.getUTCDate() + 1);
+	}
+	return target.getTime() - now;
+}
+
+/** Deletes all pages (cascading changes and snapshots) and re-seeds Welcome. */
+export async function resetWorkspace(client: AppClient): Promise<void> {
+	for (let pass = 0; pass < 10; pass++) {
+		const pages = await client.store.queryAll("pages", { pageSize: 200 });
+		if (pages.length === 0) break;
+		const roots = pages.filter((page) => !page.parent_id);
+		const targets = roots.length > 0 ? roots : pages;
+		for (let index = 0; index < targets.length; index += 400) {
+			await client.store.batch(
+				targets.slice(index, index + 400).map((page) => ({
+					op: "remove" as const,
+					path: ["pages", page.id] as const,
+				})),
+			);
+		}
+	}
+	await ensureWelcome(client);
+}
+
+function resolveDailyResetHour(
+	option: number | undefined,
+	isTest: boolean | undefined,
+): number | undefined {
+	if (option !== undefined) {
+		if (!Number.isInteger(option) || option < 0 || option > 23) {
+			throw new Error("dailyResetUtcHour must be an integer from 0 to 23");
+		}
+		return option;
+	}
+	if (isTest === true) return undefined;
+	const raw = process.env.VERSO_DAILY_RESET_UTC_HOUR;
+	if (raw === undefined || raw === "") return undefined;
+	const hour = Number(raw);
+	if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
+		throw new Error(
+			"VERSO_DAILY_RESET_UTC_HOUR must be an integer from 0 to 23",
+		);
+	}
+	return hour;
+}
+
 async function ensureWelcome(client: AppClient): Promise<void> {
 	const existing = await client.store.queryOne("pages", {
 		where: { slug: WELCOME_SLUG },
@@ -104,10 +160,24 @@ export async function startVersoServer(
 	options: VersoServerOptions = {},
 ): Promise<VersoServerHandle> {
 	const {
-		assetsDir = join(import.meta.dir, "dist"),
+		assetsDir = resolve(
+			process.env.VERSO_ASSETS_DIR ?? join(import.meta.dir, "dist"),
+		),
 		compactorIntervalMs = 20_000,
+		dailyResetUtcHour: dailyResetUtcHourOption,
+		dailyResetDelayMs,
 		...runtimeOptions
 	} = options;
+	const dailyResetUtcHour = resolveDailyResetHour(
+		dailyResetUtcHourOption,
+		options.test,
+	);
+	if (
+		dailyResetDelayMs !== undefined &&
+		(!Number.isSafeInteger(dailyResetDelayMs) || dailyResetDelayMs <= 0)
+	) {
+		throw new Error("dailyResetDelayMs must be a positive integer");
+	}
 	const runtime = await startZyncBase({
 		...runtimeOptions,
 		config: join(import.meta.dir, "zyncbase-config.json"),
@@ -195,11 +265,16 @@ export async function startVersoServer(
 					if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
 						return json({ error: "That is not an email address" }, 400);
 					}
+					const origin = req.headers.get("origin");
+					const browserDatabaseUrl =
+						process.env.VERSO_SAME_ORIGIN_WS === "1" && origin !== null
+							? `${origin.replace(/^http/, "ws")}/ws`
+							: runtime.external
+								? runtime.databaseUrl
+								: databaseUrlFor(req, runtime.databasePort);
 					return json({
 						token: mint(subjectForEmail(email)),
-						database_url: runtime.external
-							? runtime.databaseUrl
-							: databaseUrlFor(req, runtime.databasePort),
+						database_url: browserDatabaseUrl,
 						email,
 					});
 				}
@@ -222,6 +297,59 @@ export async function startVersoServer(
 		stopping = true;
 		ready = false;
 	});
+
+	// Best-effort daily sandbox wipe: in-memory schedule only, no catch-up across
+	// restarts and no retries on failure (waits for the next scheduled boundary).
+	let resetTimer: ReturnType<typeof setTimeout> | undefined;
+	const runReset = async () => {
+		if (stopping) return;
+		try {
+			await resetWorkspace(appClient);
+			if (!quiet) console.log("Verso daily reset complete.");
+		} catch (error) {
+			if (!stopping) console.error("Verso daily reset failed:", error);
+		}
+	};
+	const armDailyReset = (utcHour: number) => {
+		if (stopping) return;
+		const now = Date.now();
+		const delay = nextUtcHourMs(now, utcHour);
+		const target = now + delay;
+		resetTimer = setTimeout(() => {
+			resetTimer = undefined;
+			if (stopping) return;
+			if (Date.now() < target) {
+				armDailyReset(utcHour);
+				return;
+			}
+			void runReset().finally(() => armDailyReset(utcHour));
+		}, delay);
+		resetTimer.unref();
+	};
+	if (dailyResetDelayMs !== undefined) {
+		resetTimer = setTimeout(() => {
+			resetTimer = undefined;
+			void runReset();
+		}, dailyResetDelayMs);
+		resetTimer.unref();
+	} else if (dailyResetUtcHour !== undefined) {
+		armDailyReset(dailyResetUtcHour);
+	}
+	runtime.onStop(() => {
+		clearTimeout(resetTimer);
+		resetTimer = undefined;
+	});
+
+	const deployer = startAssetDeployer({
+		assetsDir,
+		stateDir: runtime.dataDir,
+		configPath: join(import.meta.dir, "wrangler.jsonc"),
+		credentials: deployCredentials(
+			options.test !== true && process.env.VERSO_DEPLOY !== "0",
+		),
+		log: (message) => console.log(`Verso: ${message}`),
+	});
+	runtime.onStop(() => deployer.stop());
 
 	void runtime.exited.then((code) => {
 		if (stopping) return;

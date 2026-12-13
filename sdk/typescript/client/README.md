@@ -17,8 +17,8 @@ together.
 import { createClient } from "@zyncbase/client";
 
 const client = createClient({
-	url: "ws://localhost:3000",
-	auth: { anonymous: true },
+  url: "ws://localhost:3000",
+  auth: { anonymous: true },
 });
 
 await client.connect();
@@ -54,9 +54,9 @@ types match the SDK you ship. In `package.json` scripts, call the
 
 ```json
 {
-	"scripts": {
-		"types": "zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts"
-	}
+  "scripts": {
+    "types": "zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts"
+  }
 }
 ```
 
@@ -74,25 +74,25 @@ The file also exports `AppClient`, the client type bound to your schema, and
 import { type AppClient, createAppClient } from "./zyncbase-schema";
 
 const client: AppClient = createAppClient({
-	url: "ws://localhost:3000",
+  url: "ws://localhost:3000",
 });
 
 await client.store.set("users.alice.age", 30); // value type checked
 await client.store.get("users.alice.age");      // Promise<number | undefined>
 await client.store.query("countries", {
-	where: { count: { gte: 10 } },
-	orderBy: [{ count: "desc" }],
+  where: { count: { gte: 10 } },
+  orderBy: [{ count: "desc" }],
 });                                              // rows include id: string
 await client.store.queryOne("countries", { where: { count: { gte: 10 } } }); // one row or null
 await client.store.queryAll("countries", {       // every page, all rows
-	where: { count: { gte: 10 } },
-	pageSize: 500,
+  where: { count: { gte: 10 } },
+  pageSize: 500,
 });
 
 const joined = await client.actions.call("player_join", {
-	name: "Alice",
-	country_id: 1,
-	session_id: "...",
+  name: "Alice",
+  country_id: 1,
+  session_id: "...",
 });                                              // joined.user_id is string
 await client.presence.set({ status: "active" }); // enum checked (when declared)
 ```
@@ -105,10 +105,10 @@ The generated module also exports `AppRowOf<C>`, one `<Collection>Row` alias per
 
 ```ts
 import {
-	enums,
-	limits,
-	type AppRowOf,
-	type RoomsRow,
+  enums,
+  limits,
+  type AppRowOf,
+  type RoomsRow,
 } from "./zyncbase-schema";
 
 const row: AppRowOf<"rooms"> = /* a stored row */;
@@ -145,27 +145,27 @@ React 19 bindings ship in the same package under the `/react` subpath:
 ```tsx
 import { createClient } from "@zyncbase/client";
 import {
-	ZyncBaseProvider,
-	useQuery,
-	useListen,
-	useSyncStatus,
+  ZyncBaseProvider,
+  useQuery,
+  useListen,
+  useSyncStatus,
 } from "@zyncbase/client/react";
 
 const client = createClient({ url: "ws://localhost:3000" });
 
 function Tasks() {
-	const { data, isLoading, error } = useQuery("tasks", {
-		where: { done: false },
-	});
-	const title = useListen("projects.p1.name");
-	const sync = useSyncStatus();
-	// ...
+  const { data, isLoading, error } = useQuery("tasks", {
+    where: { done: false },
+  });
+  const title = useListen("projects.p1.name");
+  const sync = useSyncStatus();
+  // ...
 }
 
 root.render(
-	<ZyncBaseProvider client={client}>
-		<Tasks />
-	</ZyncBaseProvider>,
+  <ZyncBaseProvider client={client}>
+    <Tasks />
+  </ZyncBaseProvider>,
 );
 ```
 
@@ -197,41 +197,41 @@ the package, or copy this JSON:
 
 ```json
 {
-	"yjs_documents": {
-		"required": ["compaction_version"],
-		"unique": [["slug"]],
-		"fields": {
-			"slug": { "type": "string", "minLength": 1, "maxLength": 120 },
-			"current_snapshot_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-			"compacted_through": { "type": "integer", "minimum": 0 },
-			"compaction_version": { "type": "integer", "minimum": 0 }
-		}
-	},
-	"yjs_snapshots": {
-		"required": ["document_id", "snapshot_id", "compaction_version", "part", "parts"],
-		"unique": [["snapshot_id", "part"]],
-		"fields": {
-			"document_id": { "type": "string", "references": "yjs_documents", "onDelete": "cascade", "indexed": true },
-			"snapshot_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-			"compaction_version": { "type": "integer", "minimum": 0 },
-			"part": { "type": "integer", "minimum": 0 },
-			"parts": { "type": "integer", "minimum": 1 },
-			"committed": { "type": "boolean" },
-			"data": { "type": "bytes" }
-		}
-	},
-	"yjs_updates": {
-		"required": ["document_id", "update_id", "part", "parts"],
-		"unique": [["update_id", "part"]],
-		"fields": {
-			"document_id": { "type": "string", "references": "yjs_documents", "onDelete": "cascade", "indexed": true },
-			"update_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-			"part": { "type": "integer", "minimum": 0 },
-			"parts": { "type": "integer", "minimum": 1 },
-			"committed": { "type": "boolean" },
-			"data": { "type": "bytes" }
-		}
-	}
+  "yjs_documents": {
+    "required": ["compaction_version"],
+    "unique": [["slug"]],
+    "fields": {
+      "slug": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "current_snapshot_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "compacted_through": { "type": "integer", "minimum": 0 },
+      "compaction_version": { "type": "integer", "minimum": 0 }
+    }
+  },
+  "yjs_snapshots": {
+    "required": ["document_id", "snapshot_id", "compaction_version", "part", "parts"],
+    "unique": [["snapshot_id", "part"]],
+    "fields": {
+      "document_id": { "type": "string", "references": "yjs_documents", "onDelete": "cascade", "indexed": true },
+      "snapshot_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "compaction_version": { "type": "integer", "minimum": 0 },
+      "part": { "type": "integer", "minimum": 0 },
+      "parts": { "type": "integer", "minimum": 1 },
+      "committed": { "type": "boolean" },
+      "data": { "type": "bytes" }
+    }
+  },
+  "yjs_updates": {
+    "required": ["document_id", "update_id", "part", "parts"],
+    "unique": [["update_id", "part"]],
+    "fields": {
+      "document_id": { "type": "string", "references": "yjs_documents", "onDelete": "cascade", "indexed": true },
+      "update_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "part": { "type": "integer", "minimum": 0 },
+      "parts": { "type": "integer", "minimum": 1 },
+      "committed": { "type": "boolean" },
+      "data": { "type": "bytes" }
+    }
+  }
 }
 ```
 
@@ -239,15 +239,15 @@ To rename the collections, configure them at the schema root:
 
 ```json
 "metadata": {
-	"zyncbase": {
-		"yjs": {
-			"collections": {
-				"documents": "pages",
-				"snapshots": "page_snapshots",
-				"updates": "page_changes"
-			}
-		}
-	}
+  "zyncbase": {
+    "yjs": {
+      "collections": {
+        "documents": "pages",
+        "snapshots": "page_snapshots",
+        "updates": "page_changes"
+      }
+    }
+  }
 }
 ```
 
@@ -281,17 +281,17 @@ const client = createClient<ZyncBaseSchema>({ url: "ws://localhost:3000" });
 await client.connect();
 
 const documentId = await client.store.create("yjs_documents", {
-	slug: "notes-demo",
-	compaction_version: 0,
+  slug: "notes-demo",
+  compaction_version: 0,
 });
 
 const doc = new Y.Doc();
 const provider = new ZyncBaseYjsProvider(client, documentId, doc, {
-	chunkSize: 32 * 1024,
+  chunkSize: 32 * 1024,
 });
 
 provider.on("sync", (synced) => {
-	if (synced) bindEditor(doc);
+  if (synced) bindEditor(doc);
 });
 provider.on("error", (error) => console.error(error));
 
@@ -319,15 +319,15 @@ In React, `@zyncbase/client/yjs/react` owns the `Y.Doc` and provider for one doc
 import { useYjsDocument } from "@zyncbase/client/yjs/react";
 
 const { phase, doc, provider, error } = useYjsDocument(
-	pageId || null,
-	{
-		collections: {
-			documents: "pages",
-			snapshots: "page_snapshots",
-			updates: "page_changes",
-		},
-		awareness: { namespace: pageNamespace(pageId), preset: "prosemirror" },
-	},
+  pageId || null,
+  {
+    collections: {
+      documents: "pages",
+      snapshots: "page_snapshots",
+      updates: "page_changes",
+    },
+    awareness: { namespace: pageNamespace(pageId), preset: "prosemirror" },
+  },
 );
 ```
 
@@ -358,57 +358,57 @@ bridge on the provider; `connect()` switches the client's presence namespace to
 
 ```ts
 const client = createClient({
-	url: "ws://localhost:3000",
-	presenceNamespace: "doc:" + documentId,
+  url: "ws://localhost:3000",
+  presenceNamespace: "doc:" + documentId,
 });
 
 const provider = new ZyncBaseYjsProvider(client, documentId, doc, {
-	awareness: { namespace: "doc:" + documentId },
+  awareness: { namespace: "doc:" + documentId },
 });
 
 provider.awareness?.setLocalStateField("user", { name: "Ada", color: "#3366ff" });
 const at = Y.createRelativePositionFromTypeIndex(
-	doc.getXmlFragment("default"),
-	3,
+  doc.getXmlFragment("default"),
+  3,
 );
 provider.awareness?.setLocalStateField("cursor", { anchor: at, head: at });
 ```
 
 ```json
 "presence": {
-	"user": {
-		"yjsClientId": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
-		"cursor": {
-			"type": "object",
-			"fields": {
-				"anchor": {
-					"type": "object",
-					"fields": {
-						"type": { "type": "object", "fields": { "client": { "type": "integer" }, "clock": { "type": "integer" } } },
-						"tname": { "type": "string" },
-						"item": { "type": "object", "fields": { "client": { "type": "integer" }, "clock": { "type": "integer" } } },
-						"assoc": { "type": "integer" }
-					}
-				},
-				"head": {
-					"type": "object",
-					"fields": {
-						"type": { "type": "object", "fields": { "client": { "type": "integer" }, "clock": { "type": "integer" } } },
-						"tname": { "type": "string" },
-						"item": { "type": "object", "fields": { "client": { "type": "integer" }, "clock": { "type": "integer" } } },
-						"assoc": { "type": "integer" }
-					}
-				}
-			}
-		},
-		"user": {
-			"type": "object",
-			"fields": {
-				"name": { "type": "string", "maxLength": 64 },
-				"color": { "type": "string", "maxLength": 32 }
-			}
-		}
-	}
+  "user": {
+    "yjsClientId": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "cursor": {
+      "type": "object",
+      "fields": {
+        "anchor": {
+          "type": "object",
+          "fields": {
+            "type": { "type": "object", "fields": { "client": { "type": "integer" }, "clock": { "type": "integer" } } },
+            "tname": { "type": "string" },
+            "item": { "type": "object", "fields": { "client": { "type": "integer" }, "clock": { "type": "integer" } } },
+            "assoc": { "type": "integer" }
+          }
+        },
+        "head": {
+          "type": "object",
+          "fields": {
+            "type": { "type": "object", "fields": { "client": { "type": "integer" }, "clock": { "type": "integer" } } },
+            "tname": { "type": "string" },
+            "item": { "type": "object", "fields": { "client": { "type": "integer" }, "clock": { "type": "integer" } } },
+            "assoc": { "type": "integer" }
+          }
+        }
+      }
+    },
+    "user": {
+      "type": "object",
+      "fields": {
+        "name": { "type": "string", "maxLength": 64 },
+        "color": { "type": "string", "maxLength": 32 }
+      }
+    }
+  }
 }
 ```
 

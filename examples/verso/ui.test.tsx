@@ -144,3 +144,22 @@ test("a reconnecting browser client asks the app for a fresh token", async () =>
 		leaveWorkspace(session);
 	}
 });
+
+test("opening with a missing page hash falls back to the seeded welcome page", async () => {
+	localStorage.clear();
+	location.hash = "#/missing-after-reset";
+	render(createElement(App));
+	fireEvent.change(screen.getByPlaceholderText("you@example.com"), {
+		target: { value: "reset-check@verso.test" },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Enter workspace" }));
+
+	await waitFor(
+		() => expect(screen.getByDisplayValue("Welcome")).toBeTruthy(),
+		{ timeout: 30_000 },
+	);
+	await waitFor(() => expect(location.hash).not.toBe("#/missing-after-reset"), {
+		timeout: 10_000,
+	});
+	cleanup();
+});

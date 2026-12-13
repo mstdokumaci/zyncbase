@@ -43,7 +43,11 @@ async function eventually<T>(
 	return value;
 }
 
-const dataDir = await mkdtemp(join(tmpdir(), "cordon-off-smoke-"));
+const dataDir = await mkdtemp(join(tmpdir(), "annex-smoke-"));
+// Pick a round period aligned to UTC hours whose next boundary is 1–2 hours
+// ahead, so non-lifecycle checks never cross a top-of-the-hour restart in CI.
+const HOUR_MS = 3_600_000;
+const DEFAULT_ROUND_MS = (Math.floor(Date.now() / HOUR_MS) + 2) * HOUR_MS;
 // The dev edge binds port 0 and reports its assigned port, so it cannot lose
 // a selection race. The game's two ports are selected while every reservation
 // listener is open (the OS cannot hand the same port to both), and are
@@ -103,12 +107,13 @@ function spawnGame(reset: boolean, env: Record<string, string>) {
 		["bun", join(import.meta.dir, "server.ts"), ...(reset ? ["--reset"] : [])],
 		{
 			env: isolatedRuntimeEnv({
-				GAME_DEPLOY: "0",
+				ANNEX_DEPLOY: "0",
+				GAME_ROUND_MS: String(DEFAULT_ROUND_MS),
 				GAME_IDLE_WIPE_MS: "0",
 				// The SDK polls faster than the old local loop; keep /session out of
 				// the 120/minute demo budget while the smoke waits on leases.
 				GAME_SESSION_BUDGET: "100000",
-				GAME_ASSETS_DIR: assets,
+				ANNEX_ASSETS_DIR: assets,
 				...env,
 				PORT: String(authPort),
 				ZYNCBASE_PORT: String(databasePort),
@@ -204,7 +209,7 @@ async function startWithRunway(
 	reset = false,
 ): Promise<{ number: number; startedAt: number; endsAt: number }> {
 	// Mirrors the server's default round period.
-	const roundMs = Number(env.GAME_ROUND_MS ?? 3_600_000);
+	const roundMs = Number(env.GAME_ROUND_MS ?? DEFAULT_ROUND_MS);
 	for (let attempt = 0; attempt < 6; attempt++) {
 		// Booting into a round too short for startup plus the runway would only
 		// cost a wasted boot: wait for the boundary and boot into a full round.

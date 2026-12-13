@@ -206,6 +206,9 @@ jobs:
       - name: Check specs
         run: bun run specs:check
 
+      - name: Test Shared Examples
+        run: bun run test:shared
+
       - name: Test Quorum
         run: bun run test:quorum
 
@@ -213,8 +216,8 @@ jobs:
         run: bun run test:verso
 
       # The --tls smoke signs a throwaway certificate with the runner's openssl.
-      - name: Test Cordon Off
-        run: bun run test:game
+      - name: Test Annex
+        run: bun run test:annex
 
   docker:
     name: Docker (distroless)
