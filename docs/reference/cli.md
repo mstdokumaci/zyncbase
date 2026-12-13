@@ -46,7 +46,7 @@ bunx zyncbase init my-app [--react] [--force]
 | Argument / Flag | Purpose |
 |---|---|
 | `[dir]` | Target directory (defaults to `.`). Fails if the directory already exists and is non-empty unless `--force` is passed. |
-| `--react` | Add `--react src/zyncbase-bindings.ts` to the generated `types` and `types:check` scripts. |
+| `--react` | Add `--react src/zyncbase-bindings.ts` to the generated `types` and `types:check` scripts, and set `"jsx": "react-jsx"` in `tsconfig.json`. |
 | `--force` | Replace generated files in an existing non-empty directory. `package.json` and `.gitignore` are overwritten entirely, so their existing dependencies, scripts, and ignore rules are lost; commit or back up existing files first. |
 
 ### Files Created
@@ -54,7 +54,8 @@ bunx zyncbase init my-app [--react] [--force]
 - `zyncbase-config.json` — server config pointing to `./data`, `./schema.json`, `./authorization.json`, and `${ZYNCBASE_JWT_SECRET}` / `${ZYNCBASE_SERVICE_SECRET}` placeholders.
 - `schema.json` — bare schema (`{ "version": "0.1.0", "store": {} }`).
 - `authorization.json` — fail-closed rule file (`namespaces: []`, `store: []`, `actions: []`).
-- `package.json` — pins `@zyncbase/client` and `@zyncbase/backend` in `dependencies`, plus `zyncbase` and `@zyncbase/testing` in `devDependencies` at the exact same version, with `dev`, `types`, `types:check`, and `migrate:check` scripts.
+- `package.json` — pins `@zyncbase/client` and `@zyncbase/backend` in `dependencies`, plus `zyncbase` and `@zyncbase/testing` in `devDependencies` at the exact same version (alongside `typescript`, `@types/bun`, and `@types/node`), with `dev`, `types`, `types:check`, `typecheck`, `test`, and `migrate:check` scripts.
+- `tsconfig.json` — strict TypeScript configuration covering `src/` and `test/`.
 - `.gitignore` — ignores `data/`, `node_modules/`, `.env`, and `.env.*` while keeping `.env.example`.
 - `.env.example` — documents optional `ZYNCBASE_JWT_SECRET` and `ZYNCBASE_SERVICE_SECRET` overrides.
 - `AGENTS.md` — concise project invariants and a version-locked documentation map pointing to `node_modules/zyncbase/docs/`.
