@@ -84,6 +84,7 @@ describe("zyncbase init", () => {
 		expect(pkg.devDependencies).toEqual({
 			zyncbase: pkgVersion,
 			"@zyncbase/testing": pkgVersion,
+			"@types/bun": "^1.3.11",
 			"@types/node": "^22.0.0",
 			typescript: "^5.9.0",
 		});
@@ -102,6 +103,7 @@ describe("zyncbase init", () => {
 			readFileSync(join(target, "tsconfig.json"), "utf8"),
 		) as { compilerOptions: Record<string, unknown>; include: string[] };
 		expect(tsconfig.compilerOptions.strict).toBe(true);
+		expect(tsconfig.compilerOptions.types).toEqual(["bun", "node"]);
 		expect(tsconfig.compilerOptions.noEmit).toBe(true);
 		expect(tsconfig.compilerOptions.jsx).toBeUndefined();
 		expect(tsconfig.include).toEqual(["src/**/*", "test/**/*"]);
@@ -238,6 +240,7 @@ describe("zyncbase init", () => {
 		expect(agents).toContain("databaseUrlFor");
 		expect(agents).toContain("isAllowedOrigin");
 		expect(agents).toContain("appUrl");
+		expect(agents).toContain("bun run types` first");
 	});
 
 	test("generated schema.json works with zyncbase-generate", () => {

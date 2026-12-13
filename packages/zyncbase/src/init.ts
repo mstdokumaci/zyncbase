@@ -114,7 +114,7 @@ function buildTsConfig(react: boolean): string {
 			moduleDetection: "force",
 			moduleResolution: "bundler",
 			lib: ["ESNext", "DOM", "DOM.Iterable"],
-			types: ["node"],
+			types: ["bun", "node"],
 			...(react ? { jsx: "react-jsx" } : {}),
 			noEmit: true,
 			strict: true,
@@ -149,6 +149,7 @@ function buildPackageJson(
 		devDependencies: {
 			zyncbase: version,
 			"@zyncbase/testing": version,
+			"@types/bun": "^1.3.11",
 			"@types/node": "^22.0.0",
 			typescript: "^5.9.0",
 		},
@@ -196,8 +197,8 @@ function buildAgentsMd(nav: NavManifest): string {
 		"- `tsconfig.json` — strict TypeScript configuration for `src/` and `test/`.",
 		"- `.env.example` — optional local `.env` reference for `ZYNCBASE_*` secrets.",
 		"- `bun run dev` — start `zyncbase dev --config zyncbase-config.json --watch` (pass `--run` flags as you add workers/frontend).",
-		"- `bun run types` / `bun run types:check` — regenerate or drift-check TypeScript schema types.",
-		"- `bun run typecheck` / `bun test` — verify TypeScript compilation and run tests.",
+		"- `bun run types` / `bun run types:check` — regenerate or drift-check TypeScript schema types (run `bun run types` first so `src/zyncbase-schema.ts` exists before running `bun run typecheck`).",
+		"- `bun run typecheck` / `bun test` — verify TypeScript compilation (requires at least one `.ts` input under `src/` or `test/`, such as generated types from `bun run types`) and run tests.",
 		"- `bun run migrate:check` — validate migration chain and SQL allowlist.",
 		"",
 		"## ZyncBase Invariants & Sharp Edges",
@@ -333,5 +334,6 @@ export async function runInitCli(
 		console.log(`  cd ${shellQuote(parsed.dir)}`);
 	}
 	console.log("  bun install");
+	console.log("  bun run types");
 	console.log("  bun run dev");
 }
