@@ -82,7 +82,7 @@ test("scheduled reset wipes user pages and re-seeds Welcome", async () => {
 	const runtime = await startVersoServer({
 		port,
 		test: true,
-		dailyResetDelayMs: 250,
+		dailyResetDelayMs: 1_500,
 	});
 	try {
 		const initialWelcome = await runtime.client.store.queryOne("pages", {
@@ -102,6 +102,9 @@ test("scheduled reset wipes user pages and re-seeds Welcome", async () => {
 			position: 1000,
 			compaction_version: 0,
 		});
+		expect(
+			await runtime.client.store.queryAll("pages", { pageSize: 200 }),
+		).toHaveLength(3);
 
 		await eventually(
 			"workspace reset re-seeds welcome and removes user pages",
