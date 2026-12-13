@@ -15,6 +15,7 @@
         .libressl = .{
             .url = "git+https://github.com/allyourcodebase/libressl#8c63fadf71925d74942a847b9a6b3a28930792a3",
             .hash = "libressl-4.0.0--kqV4FHUAABdqKrbT3i3K-m1m7s_HyZZMMoBpbHjCiNQ",
+            .lazy = true,
         },
         .sqlite_amalgamation = .{
             .url = "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip",
