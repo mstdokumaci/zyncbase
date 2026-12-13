@@ -83,7 +83,14 @@ export async function deployIfChanged(options: {
 		log("Deploy skipped: assets directory has no index.html");
 		return "skipped";
 	}
-	const hash = await computeDeployFingerprint(assetsDir, configPath);
+	let hash: string;
+	try {
+		hash = await computeDeployFingerprint(assetsDir, configPath);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		log(`Deploy failed: ${message}`);
+		return "failed";
+	}
 	const stateFile = join(stateDir, HASH_FILE);
 	const previous = await readFile(stateFile, "utf8").catch(() => "");
 	if (previous.trim() === hash) return "unchanged";

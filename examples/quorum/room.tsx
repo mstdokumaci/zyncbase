@@ -74,6 +74,12 @@ function RoomView({
 	});
 	const sync = useSyncStatus();
 	const [toast, setToast] = useState<string | null>(null);
+	const [now, setNow] = useState(() => Date.now());
+
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 60_000);
+		return () => clearInterval(timer);
+	}, []);
 
 	const me = members.data.find((member) => member.user_id === session.userId);
 	const myName = me?.name ?? session.name;
@@ -137,7 +143,7 @@ function RoomView({
 
 	const host = isHost(room, session.userId);
 	const readOnly = session.readOnly || !session.memberId;
-	const expiryLabel = formatRoomExpiry(room.expires_at);
+	const expiryLabel = formatRoomExpiry(room.expires_at, now);
 	const expiryTitle = `Auto-deleted on ${new Date(room.expires_at).toUTCString()}`;
 
 	return (

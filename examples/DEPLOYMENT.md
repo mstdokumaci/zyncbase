@@ -269,17 +269,19 @@ CHILD_PID_FILE="/home/freebsd/run/verso.pid"
 DATA_DIR="/home/freebsd/data/verso"
 
 if [ -f "$SUP_PID_FILE" ]; then
-    kill -TERM "$(cat "$SUP_PID_FILE")" 2>/dev/null || true
-    for _ in $(seq 1 20); do
-        [ ! -f "$CHILD_PID_FILE" ] && break
-        sleep 0.25
-    done
+  kill -TERM "$(cat "$SUP_PID_FILE")" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    [ ! -f "$CHILD_PID_FILE" ] && break
+    sleep 0.25
+  done
 fi
 
 reset_status=0
-if ! /home/freebsd/zyncbase/zig-out/bin/zyncbase reset --yes --no-safety-copy --data-dir "$DATA_DIR"; then
-    reset_status=$?
-    echo "Warning: zyncbase reset failed with status $reset_status; restarting Verso anyway." >&2
+if /home/freebsd/zyncbase/zig-out/bin/zyncbase reset --yes --no-safety-copy --data-dir "$DATA_DIR"; then
+  :
+else
+  reset_status=$?
+  echo "Warning: zyncbase reset failed with status $reset_status; restarting Verso anyway." >&2
 fi
 
 cd /home/freebsd/zyncbase

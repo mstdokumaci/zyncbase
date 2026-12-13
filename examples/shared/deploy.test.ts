@@ -418,3 +418,25 @@ test("deployIfChanged detects html_handling and not_found_handling changes", asy
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("deployIfChanged returns failed when fingerprinting throws", async () => {
+	const { root, assets, state } = await setup();
+	try {
+		const logs: string[] = [];
+		const result = await deployIfChanged({
+			assetsDir: assets,
+			stateDir: state,
+			configPath: join(root, "missing-wrangler.jsonc"),
+			publish: async () => {
+				throw new Error("should not publish");
+			},
+			log: (message) => logs.push(message),
+		});
+		expect(result).toBe("failed");
+		expect(logs.some((entry) => entry.startsWith("Deploy failed:"))).toBe(true);
+		const stateExists = await Bun.file(join(state, "deploy-hash")).exists();
+		expect(stateExists).toBe(false);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
