@@ -171,14 +171,21 @@ fn linkUWS(
     step.root_module.addIncludePath(b.path("vendor/usockets"));
     step.root_module.addIncludePath(b.path("src"));
 
-    // Static LibreSSL (compiled from source; no host OpenSSL/dl dependency)
-    const libressl_dep = b.dependency("libressl", .{
-        .target = step.root_module.resolved_target.?,
-        .optimize = step.root_module.optimize.?,
-        .@"enable-asm" = (sanitize == null),
-    });
-    step.root_module.linkLibrary(libressl_dep.artifact("ssl"));
-    step.root_module.linkLibrary(libressl_dep.artifact("crypto"));
+    // Static LibreSSL on platforms allyourcodebase/libressl supports;
+    // system OpenSSL on FreeBSD (shipped in base) and other Unix targets.
+    if (target.os.tag == .linux or target.os.tag == .macos or target.os.tag == .windows) {
+        if (b.lazyDependency("libressl", .{
+            .target = step.root_module.resolved_target.?,
+            .optimize = step.root_module.optimize.?,
+            .@"enable-asm" = (sanitize == null),
+        })) |libressl_dep| {
+            step.root_module.linkLibrary(libressl_dep.artifact("ssl"));
+            step.root_module.linkLibrary(libressl_dep.artifact("crypto"));
+        }
+    } else {
+        step.root_module.linkSystemLibrary("ssl", .{});
+        step.root_module.linkSystemLibrary("crypto", .{});
+    }
 
     const linux_flags: []const []const u8 = if (is_linux) &.{
         "-D_GNU_SOURCE",
