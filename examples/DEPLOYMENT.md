@@ -254,11 +254,15 @@ On first start, each server hashes its `dist/` directory, uploads its static ass
 
 ## 5. Verso Scheduled Daily Reset (`04:00 UTC`)
 
-Ensure the VM timezone (or `CRON_TZ=UTC`) is UTC, then add a small helper script `/home/freebsd/bin/reset-verso.sh` (`chmod +x`):
+FreeBSD `cron(8)` schedules jobs using the host's system timezone (it does not honor `CRON_TZ=UTC`). Configure the VM timezone to UTC and restart `cron` first (`sudo tzsetup UTC && sudo service cron restart`, confirmed with `date +%Z`), or translate `04:00 UTC` to your host timezone in the crontab entry.
+
+Add `/home/freebsd/bin/reset-verso.sh` (`chmod +x`):
 
 ```sh
 #!/bin/sh
 set -eu
+
+export PATH="/home/freebsd/.bun/bin:/usr/local/bin:/usr/bin:/bin"
 
 SUP_PID_FILE="/home/freebsd/run/verso-sup.pid"
 CHILD_PID_FILE="/home/freebsd/run/verso.pid"
@@ -272,20 +276,25 @@ if [ -f "$SUP_PID_FILE" ]; then
     done
 fi
 
-/home/freebsd/zyncbase/zig-out/bin/zyncbase reset --yes --data-dir "$DATA_DIR"
+reset_status=0
+if ! /home/freebsd/zyncbase/zig-out/bin/zyncbase reset --yes --no-safety-copy --data-dir "$DATA_DIR"; then
+    reset_status=$?
+    echo "Warning: zyncbase reset failed with status $reset_status; restarting Verso anyway." >&2
+fi
 
 cd /home/freebsd/zyncbase
 daemon -f -r -R 2 -P "$SUP_PID_FILE" -p "$CHILD_PID_FILE" \
   -o /home/freebsd/logs/verso.log \
-  /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://verso.zyncbase.dev VERSO_SAME_ORIGIN_WS=1 PORT=8103 ZYNCBASE_PORT=3103 ZYNCBASE_DATA_DIR=/home/freebsd/data/verso exec bun examples/verso/server.ts'
+  /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://verso.zyncbase.dev VERSO_SAME_ORIGIN_WS=1 PORT=8103 ZYNCBASE_PORT=3103 ZYNCBASE_DATA_DIR=/home/freebsd/data/verso exec /home/freebsd/.bun/bin/bun examples/verso/server.ts'
+
+exit "$reset_status"
 ```
 
-Using `zyncbase reset --yes --data-dir "$DATA_DIR"` wipes only SQLite database files while preserving `$DATA_DIR/deploy-hash`, so rebooting Verso re-seeds the Welcome workspace without unnecessarily re-uploading static assets to Cloudflare every morning.
+Passing `--no-safety-copy` deletes the SQLite database and WAL/SHM sidecar files in place instead of keeping daily rollback copies in `$DATA_DIR`, while leaving `$DATA_DIR/deploy-hash` untouched so rebooting Verso re-seeds the Welcome workspace without re-uploading unchanged static assets to Cloudflare every morning. Note that if `zyncbase reset` fails, the script still restarts Verso before exiting non-zero so cron logs the reset failure without leaving the demo down.
 
 Schedule it in `crontab -e`:
 
 ```cron
-CRON_TZ=UTC
 0 4 * * * /home/freebsd/bin/reset-verso.sh >> /home/freebsd/logs/verso-reset.log 2>&1
 ```
 

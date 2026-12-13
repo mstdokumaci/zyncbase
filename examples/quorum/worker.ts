@@ -266,7 +266,7 @@ export async function startWorker(options: {
 		}
 		if (isRoomExpired(room)) {
 			await purgeRoom(targetCode);
-			throw new ActionError("ROOM_EXPIRED", "This room expired after 7 days");
+			throw new ActionError("ROOM_EXPIRED", "This room has expired");
 		}
 		return room;
 	}

@@ -374,3 +374,47 @@ test("control files change the deploy hash, stay out of the manifest, and forwar
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("deployIfChanged detects html_handling and not_found_handling changes", async () => {
+	const { root, assets, state } = await setup();
+	try {
+		const configPath = join(root, "wrangler.jsonc");
+		const writeConfig = (assetsConfig: Record<string, string>) =>
+			writeFile(
+				configPath,
+				JSON.stringify({
+					name: "quorum",
+					compatibility_date: "2026-09-08",
+					assets: { directory: "./dist", ...assetsConfig },
+				}),
+			);
+
+		await writeConfig({ not_found_handling: "single-page-application" });
+		let calls = 0;
+		const options = {
+			assetsDir: assets,
+			stateDir: state,
+			configPath,
+			publish: async () => {
+				calls += 1;
+			},
+		};
+		expect(await deployIfChanged(options)).toBe("deployed");
+		expect(await deployIfChanged(options)).toBe("unchanged");
+		expect(calls).toBe(1);
+
+		await writeConfig({
+			not_found_handling: "single-page-application",
+			html_handling: "drop-trailing-slash",
+		});
+		expect(await deployIfChanged(options)).toBe("deployed");
+		expect(await deployIfChanged(options)).toBe("unchanged");
+		expect(calls).toBe(2);
+
+		await writeConfig({ html_handling: "drop-trailing-slash" });
+		expect(await deployIfChanged(options)).toBe("deployed");
+		expect(calls).toBe(3);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

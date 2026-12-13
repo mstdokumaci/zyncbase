@@ -49,6 +49,24 @@ export async function computeAssetsHash(assetsDir: string): Promise<string> {
 	return hash.digest("hex");
 }
 
+async function computeDeployFingerprint(
+	assetsDir: string,
+	configPath?: string,
+): Promise<string> {
+	const assetsHash = await computeAssetsHash(assetsDir);
+	if (!configPath) return assetsHash;
+	const { htmlHandling, notFoundHandling } = await readWorkerConfig(configPath);
+	const hash = createHash("sha256");
+	hash.update(assetsHash);
+	hash.update(
+		JSON.stringify({
+			htmlHandling: htmlHandling ?? null,
+			notFoundHandling: notFoundHandling ?? null,
+		}),
+	);
+	return hash.digest("hex");
+}
+
 /**
  * Deploys the asset directory only when its content hash changed since the
  * last successful deploy. Failures never throw; the caller may retry.
@@ -56,15 +74,16 @@ export async function computeAssetsHash(assetsDir: string): Promise<string> {
 export async function deployIfChanged(options: {
 	assetsDir: string;
 	stateDir: string;
+	configPath?: string;
 	publish: Publish;
 	log?: (message: string) => void;
 }): Promise<DeployResult> {
-	const { assetsDir, stateDir, publish, log = () => {} } = options;
+	const { assetsDir, stateDir, configPath, publish, log = () => {} } = options;
 	if (!(await exists(join(assetsDir, "index.html")))) {
 		log("Deploy skipped: assets directory has no index.html");
 		return "skipped";
 	}
-	const hash = await computeAssetsHash(assetsDir);
+	const hash = await computeDeployFingerprint(assetsDir, configPath);
 	const stateFile = join(stateDir, HASH_FILE);
 	const previous = await readFile(stateFile, "utf8").catch(() => "");
 	if (previous.trim() === hash) return "unchanged";
@@ -308,6 +327,7 @@ export function startAssetDeployer(options: {
 			const result = await deployIfChanged({
 				assetsDir,
 				stateDir,
+				configPath,
 				publish: (dir) =>
 					publishAssets(dir, {
 						accountId,

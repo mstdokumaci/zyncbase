@@ -102,7 +102,6 @@ export type ZyncBaseActions = {
 			vote_budget?: number;
 			max_per_card?: number;
 			demo?: boolean;
-			expires_at?: number;
 		};
 		returns: {
 			room_id: string;
@@ -307,7 +306,6 @@ export const limits = {
 				title: { minLength: 1, maxLength: 80 },
 				vote_budget: { minimum: 1, maximum: 20 },
 				max_per_card: { minimum: 1, maximum: 20 },
-				expires_at: { minimum: 0 },
 			},
 		},
 		join_room: { params: { name: { minLength: 1, maxLength: 24 } } },

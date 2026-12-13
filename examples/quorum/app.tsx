@@ -368,7 +368,7 @@ function Landing({
 						Source
 					</a>
 				</span>
-				<span>No accounts. One link. Rooms expire after 7 days.</span>
+				<span>No accounts. One link. Temporary rooms (7 days by default).</span>
 			</footer>
 		</main>
 	);
@@ -464,7 +464,7 @@ function JoinGate({
 				</div>
 				<p className="fine-print">
 					Your votes are private. The room sees the total, never your picks.
-					Rooms auto-delete 7 days after creation.
+					Rooms expire automatically (7 days by default).
 				</p>
 			</div>
 		</main>

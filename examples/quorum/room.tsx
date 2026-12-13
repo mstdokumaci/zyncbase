@@ -17,7 +17,6 @@ import {
 	formatRoomExpiry,
 	initials,
 	isHost,
-	isRoomExpired,
 	lanesFor,
 	MAX_CARD_LENGTH,
 	type MemberRow,
@@ -116,7 +115,7 @@ function RoomView({
 		return (
 			<main className="fatal">
 				<h1>This room expired</h1>
-				<p>Rooms are automatically deleted 7 days after creation.</p>
+				<p>Expired rooms are automatically deleted.</p>
 				<button type="button" className="primary" onClick={onLeave}>
 					Back to the lobby
 				</button>
@@ -135,22 +134,11 @@ function RoomView({
 			</main>
 		);
 	}
-	if (isRoomExpired(room)) {
-		return (
-			<main className="fatal">
-				<h1>This room expired</h1>
-				<p>Rooms are automatically deleted 7 days after creation.</p>
-				<button type="button" className="primary" onClick={onLeave}>
-					Back to the lobby
-				</button>
-			</main>
-		);
-	}
 
 	const host = isHost(room, session.userId);
 	const readOnly = session.readOnly || !session.memberId;
 	const expiryLabel = formatRoomExpiry(room.expires_at);
-	const expiryTitle = `${new Date(room.expires_at).toUTCString()} — rooms are automatically deleted 7 days after creation`;
+	const expiryTitle = `Auto-deleted on ${new Date(room.expires_at).toUTCString()}`;
 
 	return (
 		<main className="room">
