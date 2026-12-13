@@ -140,6 +140,7 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: zyncbase-*
           path: artifacts
           merge-multiple: true
 
@@ -193,6 +194,7 @@ jobs:
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: zyncbase-*
           path: artifacts
           merge-multiple: true
 
