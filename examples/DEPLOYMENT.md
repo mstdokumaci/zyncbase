@@ -268,12 +268,16 @@ SUP_PID_FILE="/home/freebsd/run/verso-sup.pid"
 CHILD_PID_FILE="/home/freebsd/run/verso.pid"
 DATA_DIR="/home/freebsd/data/verso"
 
-if [ -f "$SUP_PID_FILE" ]; then
-  kill -TERM "$(cat "$SUP_PID_FILE")" 2>/dev/null || true
-  for _ in $(seq 1 20); do
-    [ ! -f "$CHILD_PID_FILE" ] && break
+if [ -f "$SUP_PID_FILE" ] && pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1; then
+  pkill -TERM -F "$SUP_PID_FILE" -L 2>/dev/null || true
+  for _ in $(seq 1 40); do
+    pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1 || break
     sleep 0.25
   done
+  if pgrep -F "$SUP_PID_FILE" -L >/dev/null 2>&1; then
+    echo "Error: Verso supervisor did not exit in time; aborting reset." >&2
+    exit 1
+  fi
 fi
 
 reset_status=0
