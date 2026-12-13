@@ -58,6 +58,7 @@ describe("zyncbase init", () => {
 			"schema.json",
 			"authorization.json",
 			"package.json",
+			"tsconfig.json",
 			".gitignore",
 			".env.example",
 			"AGENTS.md",
@@ -83,6 +84,9 @@ describe("zyncbase init", () => {
 		expect(pkg.devDependencies).toEqual({
 			zyncbase: pkgVersion,
 			"@zyncbase/testing": pkgVersion,
+			"@types/bun": "^1.3.11",
+			"@types/node": "^22.0.0",
+			typescript: "^5.9.0",
 		});
 		expect(pkg.scripts).toEqual({
 			dev: "zyncbase dev --config zyncbase-config.json --watch",
@@ -90,8 +94,19 @@ describe("zyncbase init", () => {
 				"zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts",
 			"types:check":
 				"zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts --check",
+			typecheck: "tsc --noEmit",
+			test: "bun test",
 			"migrate:check": "zyncbase migrate check --config zyncbase-config.json",
 		});
+
+		const tsconfig = JSON.parse(
+			readFileSync(join(target, "tsconfig.json"), "utf8"),
+		) as { compilerOptions: Record<string, unknown>; include: string[] };
+		expect(tsconfig.compilerOptions.strict).toBe(true);
+		expect(tsconfig.compilerOptions.types).toEqual(["bun", "node"]);
+		expect(tsconfig.compilerOptions.noEmit).toBe(true);
+		expect(tsconfig.compilerOptions.jsx).toBeUndefined();
+		expect(tsconfig.include).toEqual(["src/**/*", "test/**/*"]);
 
 		const config = JSON.parse(
 			readFileSync(join(target, "zyncbase-config.json"), "utf8"),
@@ -127,7 +142,7 @@ describe("zyncbase init", () => {
 		const target = nextDir("empty-dir");
 		mkdirSync(target, { recursive: true });
 		const result = initProject({ dir: ".", cwd: target });
-		expect(result.files).toHaveLength(7);
+		expect(result.files).toHaveLength(8);
 		expect(existsSync(join(target, "AGENTS.md"))).toBe(true);
 	});
 
@@ -144,6 +159,11 @@ describe("zyncbase init", () => {
 		expect(pkg.scripts["types:check"]).toBe(
 			"zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts --react src/zyncbase-bindings.ts --check",
 		);
+
+		const tsconfig = JSON.parse(
+			readFileSync(join(target, "tsconfig.json"), "utf8"),
+		) as { compilerOptions: Record<string, unknown> };
+		expect(tsconfig.compilerOptions.jsx).toBe("react-jsx");
 	});
 
 	test("refuses non-empty directory without --force and overwrites with --force", () => {
@@ -216,6 +236,11 @@ describe("zyncbase init", () => {
 				expect(agents).toContain(`node_modules/zyncbase/docs/${item}`);
 			}
 		}
+		expect(agents).toContain("startZyncBase");
+		expect(agents).toContain("databaseUrlFor");
+		expect(agents).toContain("isAllowedOrigin");
+		expect(agents).toContain("appUrl");
+		expect(agents).toContain("bun run types` first");
 	});
 
 	test("generated schema.json works with zyncbase-generate", () => {
