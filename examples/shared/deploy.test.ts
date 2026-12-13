@@ -312,7 +312,6 @@ test("control files change the deploy hash, stay out of the manifest, and forwar
 			"/*\n  X-Content-Type-Options: nosniff\n  Cache-Control: public, max-age=0, must-revalidate\n";
 		await writeFile(join(assets, "_headers"), headersContent);
 		await writeFile(join(assets, "_redirects"), "/old /new 301\n");
-		await writeFile(join(assets, ".assetsignore"), "source-map\n");
 
 		expect(await computeAssetsHash(assets)).not.toBe(initialHash);
 		expect(Object.keys(await buildAssetManifest(assets))).toEqual([
@@ -375,16 +374,19 @@ test("control files change the deploy hash, stay out of the manifest, and forwar
 	}
 });
 
-test("deployIfChanged detects html_handling and not_found_handling changes", async () => {
+test("deployIfChanged detects Worker config changes", async () => {
 	const { root, assets, state } = await setup();
 	try {
 		const configPath = join(root, "wrangler.jsonc");
-		const writeConfig = (assetsConfig: Record<string, string>) =>
+		const writeConfig = (
+			assetsConfig: Record<string, string>,
+			overrides: { name?: string; compatibility_date?: string } = {},
+		) =>
 			writeFile(
 				configPath,
 				JSON.stringify({
-					name: "quorum",
-					compatibility_date: "2026-09-08",
+					name: overrides.name ?? "quorum",
+					compatibility_date: overrides.compatibility_date ?? "2026-09-08",
 					assets: { directory: "./dist", ...assetsConfig },
 				}),
 			);
@@ -414,6 +416,21 @@ test("deployIfChanged detects html_handling and not_found_handling changes", asy
 		await writeConfig({ html_handling: "drop-trailing-slash" });
 		expect(await deployIfChanged(options)).toBe("deployed");
 		expect(calls).toBe(3);
+
+		await writeConfig(
+			{ html_handling: "drop-trailing-slash" },
+			{ name: "quorum2" },
+		);
+		expect(await deployIfChanged(options)).toBe("deployed");
+		expect(await deployIfChanged(options)).toBe("unchanged");
+		expect(calls).toBe(4);
+
+		await writeConfig(
+			{ html_handling: "drop-trailing-slash" },
+			{ name: "quorum2", compatibility_date: "2026-10-01" },
+		);
+		expect(await deployIfChanged(options)).toBe("deployed");
+		expect(calls).toBe(5);
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

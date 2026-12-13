@@ -9,7 +9,7 @@ export type Publish = (assetsDir: string) => Promise<void>;
 const HASH_FILE = "deploy-hash";
 const API = "https://api.cloudflare.com/client/v4";
 const API_TIMEOUT_MS = 120_000;
-const CONTROL_FILES = new Set(["/_headers", "/_redirects", "/.assetsignore"]);
+const CONTROL_FILES = new Set(["/_headers", "/_redirects"]);
 // Assets-only Workers still carry a module so misses have a defined response.
 const NOOP_MODULE =
 	'export default { fetch() { return new Response("Not found", { status: 404 }); } };\n';
@@ -55,11 +55,14 @@ async function computeDeployFingerprint(
 ): Promise<string> {
 	const assetsHash = await computeAssetsHash(assetsDir);
 	if (!configPath) return assetsHash;
-	const { htmlHandling, notFoundHandling } = await readWorkerConfig(configPath);
+	const { name, compatibilityDate, htmlHandling, notFoundHandling } =
+		await readWorkerConfig(configPath);
 	const hash = createHash("sha256");
 	hash.update(assetsHash);
 	hash.update(
 		JSON.stringify({
+			name,
+			compatibilityDate,
 			htmlHandling: htmlHandling ?? null,
 			notFoundHandling: notFoundHandling ?? null,
 		}),

@@ -234,6 +234,7 @@ export async function startWorker(options: {
 		} catch (error) {
 			if (!stopped) {
 				console.error(`Quorum expiry sweep for ${targetCode} failed:`, error);
+				armExpiryTimer(Date.now() + 60_000);
 			}
 		}
 	}

@@ -402,7 +402,7 @@ describe("quorum voting", () => {
 			test: true,
 			port: ttlPort,
 			origins: [`http://127.0.0.1:${ttlPort}`],
-			roomTtlMs: 250,
+			roomTtlMs: 1_000,
 		});
 		const localClients: AppClient[] = [];
 		const openTtlClient = async (room: string) => {
