@@ -3,7 +3,12 @@ import * as Y from "yjs";
 import { useQuery } from "./bindings";
 import { DocEditor } from "./editor/DocEditor";
 import { assembleChanges } from "./history-data";
-import { type Identity, type PageRow, type People, userOf } from "./shared";
+import {
+	type CaretIdentity,
+	type PageRow,
+	type People,
+	userOf,
+} from "./shared";
 
 const HISTORY_LIMIT = 200;
 /** Five seconds in microseconds: a gap means the page is older than this log. */
@@ -21,7 +26,7 @@ export interface HistoryPanelProps {
 	page: PageRow;
 	pages: Map<string, PageRow>;
 	people: People;
-	identity: Identity;
+	identity: CaretIdentity;
 	onClose: () => void;
 	onNavigate: (pageId: string) => void;
 	onError: (error: unknown) => void;

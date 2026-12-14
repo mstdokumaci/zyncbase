@@ -31,11 +31,21 @@ export interface PageScreenProps {
 	pages: readonly PageRow[];
 	byId: Map<string, PageRow>;
 	people: People;
+	/** Ephemeral presence-dealt colors, keyed by user id. */
+	colorOf: Map<string, string>;
 	onNavigate: (pageId: string | null) => void;
 }
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+/** The color dealt to a user id, or neutral grey before assignment lands. */
+function dealtColor(
+	colorOf: Map<string, string>,
+	userId: string | null | undefined,
+): string {
+	return colorOf.get(userId ?? "") ?? "#999999";
 }
 
 export function PageScreen({
@@ -44,6 +54,7 @@ export function PageScreen({
 	pages,
 	byId,
 	people,
+	colorOf,
 	onNavigate,
 }: PageScreenProps) {
 	const client = useClient();
@@ -137,12 +148,15 @@ export function PageScreen({
 							{
 								userId,
 								name: data.user.name,
-								color: data.user.color ?? "#999999",
+								color: dealtColor(colorOf, userId),
 							},
 						]
 					: [],
 			)
 		: [];
+	const localUserId = client.presence.localUserId;
+	const myColor = dealtColor(colorOf, localUserId);
+	const caret = { name: session.identity.name, color: myColor };
 
 	// The nearest existing ancestor, so deleting the open page lands somewhere.
 	const fallback = useMemo(() => {
@@ -184,7 +198,7 @@ export function PageScreen({
 							))}
 							<span
 								className="avatar avatar--you"
-								style={{ backgroundColor: session.identity.color }}
+								style={{ backgroundColor: myColor }}
 								title={`${session.identity.name} (you)`}
 							>
 								{initials(session.identity.name)}
@@ -229,7 +243,12 @@ export function PageScreen({
 					/>
 				</div>
 				<div className="page__meta">
-					<MetaItem at={page.created_at} verb="Created" user={creator} />
+					<MetaItem
+						at={page.created_at}
+						verb="Created"
+						user={creator}
+						colorOf={colorOf}
+					/>
 					{lastChange?.created_at ? (
 						<>
 							<span className="page__meta__sep">·</span>
@@ -237,6 +256,7 @@ export function PageScreen({
 								at={lastChange.created_at}
 								verb="Edited"
 								user={editor}
+								colorOf={colorOf}
 							/>
 						</>
 					) : null}
@@ -271,7 +291,7 @@ export function PageScreen({
 						doc={editorDoc}
 						provider={yjs.provider}
 						pages={byId}
-						identity={session.identity}
+						identity={caret}
 						onNavigate={onNavigate}
 						createSubPage={createSubPage}
 						onError={onError}
@@ -286,7 +306,7 @@ export function PageScreen({
 					page={page}
 					pages={byId}
 					people={people}
-					identity={session.identity}
+					identity={caret}
 					onClose={() => setHistoryOpen(false)}
 					onNavigate={onNavigate}
 					onError={onError}
@@ -310,13 +330,17 @@ function MetaItem({
 	at,
 	verb,
 	user,
+	colorOf,
 }: {
 	at: number | undefined;
 	verb: "Created" | "Edited";
 	user: UserRow | undefined;
+	/** Presence-dealt colors; offline people fall back to neutral grey. */
+	colorOf: Map<string, string>;
 }) {
 	useIdleClock();
 	if (!at) return null;
+	const color = user ? colorOf.get(user.id) : undefined;
 	const who = user?.name
 		? `${verb === "Created" ? `${user.name} created` : `Edited by ${user.name}`} `
 		: `${verb} `;
@@ -325,7 +349,7 @@ function MetaItem({
 			{user?.name ? (
 				<span
 					className="avatar"
-					style={{ backgroundColor: user.color ?? "#999999" }}
+					style={{ backgroundColor: color ?? "#999999" }}
 					title={user.name}
 				>
 					{initials(user.name)}

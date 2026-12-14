@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { relativeTime, type UserRow, userOf } from "./shared";
+import {
+	assignColors,
+	COLORS,
+	relativeTime,
+	type UserRow,
+	userOf,
+} from "./shared";
 
 function user(id: string, name: string): UserRow {
 	return {
@@ -8,9 +14,35 @@ function user(id: string, name: string): UserRow {
 		created_at: 1,
 		updated_at: 1,
 		name,
-		color: "#c96a4b",
 	};
 }
+
+describe("presence colors", () => {
+	test("sorted ids are dealt distinct palette colors in order", () => {
+		const dealt = assignColors(["u2", "u1"]);
+		expect(dealt.get("u1")).toBe(COLORS[0]);
+		expect(dealt.get("u2")).toBe(COLORS[1]);
+	});
+
+	test("a leaver's color is freed for whoever remains", () => {
+		expect(assignColors(["u2", "u1"]).get("u2")).toBe(COLORS[1]);
+		expect(assignColors(["u2"]).get("u2")).toBe(COLORS[0]);
+	});
+
+	test("duplicates and blanks are ignored, palette wraps past sixteen", () => {
+		// Zero-padded so lexicographic sort matches numeric order.
+		const ids = [
+			"",
+			...Array.from({ length: 17 }, (_, i) => `u${String(i).padStart(2, "0")}`),
+			"u00",
+			"u00",
+		];
+		const dealt = assignColors(ids);
+		expect(dealt.size).toBe(17);
+		expect(dealt.get("u16")).toBe(COLORS[0]);
+		expect(new Set(COLORS).size).toBe(16);
+	});
+});
 
 describe("people lookup", () => {
 	const people = new Map([["u1", user("u1", "Ada")]]);

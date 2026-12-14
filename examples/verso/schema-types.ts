@@ -14,7 +14,6 @@ export const schemaVersion = "0.1.1";
 export type ZyncBaseSchema = {
 	users: {
 		name?: string;
-		color?: string;
 	};
 	pages: {
 		slug?: string;
@@ -95,7 +94,7 @@ export type ZyncBasePresence = {
 /** Field validation constraints declared in `schema.json`. */
 export const limits = {
 	store: {
-		users: { name: { maxLength: 64 }, color: { maxLength: 32 } },
+		users: { name: { maxLength: 64 } },
 		pages: {
 			slug: { minLength: 1, maxLength: 120 },
 			compaction_version: { minimum: 0 },
