@@ -1,6 +1,6 @@
 # Yjs Provider
 
-**Source files**: `sdk/typescript/client/src/yjs/{provider,storage,awareness,prosemirror,index}.ts` and `sdk/typescript/client/src/yjs/react/index.ts`
+**Source files**: `sdk/typescript/client/src/yjs/{provider,storage,awareness,prosemirror,document_watch,index}.ts` and `sdk/typescript/client/src/yjs/react/index.ts`
 
 The Yjs provider persists a `Y.Doc` in ZyncBase. Yjs updates are stored as
 append-only rows, and a separate compactor folds them into chunked snapshots.
@@ -264,10 +264,15 @@ large chunks risk `MESSAGE_TOO_LARGE` and reduce headroom for row overhead.
 - `sdk/typescript/client/src/yjs/awareness.test.ts`: local mapping and leaf clearing,
   remote state application and removal, timeout refresh, namespace pause/resume,
   ProseMirror preset normalization and round-trip, and one-bridge-per-client.
-- `sdk/typescript/client/src/yjs/react/hooks.test.ts`: `useYjsDocument` context and
-  explicit-client resolution, idle/null/disabled documents, option stability across
-  renders, document replacement on id change, error propagation, and StrictMode
-  remount.
+- `sdk/typescript/client/src/yjs/document_watch.test.ts`: `watchYjsDocument` phases
+  (loading, ready, reconnecting, failed, idle), notifications only on change and
+  superseded by a nested change, load errors vs. errors while synced, pause/resume
+  keeping the document, buffered edits, and a retryable error non-terminal,
+  disabled creation, dispose, and `editorDocOf`.
+- `sdk/typescript/client/src/yjs/react/hooks.test.ts`: `useYjsDocument` wiring only:
+  context and explicit-client resolution, idle/null/disabled documents, option
+  stability, no previous document after an id or option change, resuming without
+  an idle render, the latest `onError`, unmount, and StrictMode remount.
 - `tests/e2e/src/test-yjs.ts`: real-server cross-client sync, forced chunking,
   seeded snapshot recovery, slug lookup, system fields, and cascade delete.
   It also imports the emitted package and checks shared `ZyncBaseError`
@@ -278,8 +283,11 @@ large chunks risk `MESSAGE_TOO_LARGE` and reduce headroom for row overhead.
 
 ## React binding and package split
 
-`@zyncbase/client/yjs/react` exposes `useYjsDocument(documentId, options?)`; the
-hook contract lives in [React API](../../docs/reference/react.md). The bundle is
+`watchYjsDocument` (`document_watch.ts`, exported from `@zyncbase/client/yjs`)
+owns the `Y.Doc`, the provider, and the phase derivation.
+`@zyncbase/client/yjs/react` exposes `useYjsDocument(documentId, options?)`, an
+adapter that creates and disposes one watch per option identity; the hook
+contract lives in [React API](../../docs/reference/react.md). The bundle is
 built with `react`, `yjs`, `@zyncbase/client`, `@zyncbase/client/react`, and
 `@zyncbase/client/yjs` external, and its relative imports of `../../react` and
 `../index` are rewritten to those package specifiers. A single runtime copy of

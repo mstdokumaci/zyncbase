@@ -100,7 +100,7 @@ All four npm packages release at the exact same version. Install them with `--ex
 - [Type Generation](./guides/type-generation.md) — `zyncbase-generate`, `createAppClient`, row aliases, UI `enums`/`limits`, and `schemaVersion` checks.
 - [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md) — External JWKS/JWT vs. `mintToken`, `tokenProvider`, `serviceAuth`, and `$namespace` isolation.
 - [Action Workers](./guides/action-workers.md) — `createActionWorker`, pools, guarded `store.batch`, `retryOnConflict`, and idempotency ledgers.
-- [Yjs Collaboration](./guides/yjs-collaboration.md) — `yjsStoreSchema`, `ZyncBaseYjsProvider`, React `useYjsDocument`, ProseMirror/Tiptap awareness, and `startYjsCompactor`.
+- [Yjs Collaboration](./guides/yjs-collaboration.md) — `yjsStoreSchema`, `ZyncBaseYjsProvider`, `watchYjsDocument` and React `useYjsDocument`, ProseMirror/Tiptap awareness, and `startYjsCompactor`.
 - [Testing Applications](./guides/testing.md) — Real-server integration tests with `@zyncbase/testing`.
 
 ### Operations

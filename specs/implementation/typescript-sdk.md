@@ -30,8 +30,9 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/src/react/index.ts` | React provider (one shared context across factories, optional `onError`), hook factory, query/listen hooks over synchronous store handles, action binding, `usePresence` over `presence.subscribe` and `presence.layer`, and `useSyncStatus` over `syncStatus`. Public hook behavior is defined in [React API](../../docs/reference/react.md). |
 | `sdk/typescript/client/src/react/hooks.test.ts` | React provider and hook-to-client wiring tests. |
 | `sdk/typescript/client/src/yjs/prosemirror.ts` | Tiptap/ProseMirror cursor mapping (`preset: "prosemirror"`), `cursorToPresence`/`cursorFromPresence`, and the `prosemirrorPresenceSchema` fragment. |
-| `sdk/typescript/client/src/yjs/react/index.ts` | `useYjsDocument` hook: owns the `Y.Doc` and provider for one document, resolves the client from options or context, and compares option fields so inline objects do not recreate the document. |
-| `sdk/typescript/client/src/yjs/react/hooks.test.ts` | Yjs hook lifecycle, option stability, StrictMode, and error tests. |
+| `sdk/typescript/client/src/yjs/document_watch.ts` | `watchYjsDocument`: owns the `Y.Doc` and provider for one document, derives its phase, and routes load errors to state and errors while synced to `onError`; `editorDocOf`. |
+| `sdk/typescript/client/src/yjs/react/index.ts` | `useYjsDocument` adapter: resolves the client from options or context, creates and disposes one `watchYjsDocument` per option identity (compared field by field), and tags its state with that identity. |
+| `sdk/typescript/client/src/yjs/react/hooks.test.ts` | Yjs hook-to-watch wiring tests; document lifecycle is tested in `yjs/document_watch.test.ts`. |
 | `sdk/typescript/client/scripts/build.ts` | Package build: `tsc` declarations, split core/Yjs bundles, React entry with `"use client"`, the `yjs/react` bundle with package-entry imports externalized, and the CLI. |
 | `sdk/typescript/client/src/types.ts` | Public SDK types and interfaces. |
 | `sdk/typescript/client/src/index.ts` | Public export barrel. |

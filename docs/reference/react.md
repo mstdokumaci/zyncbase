@@ -5,7 +5,7 @@ description: React 19 hooks, ZyncBaseProvider, typed hook factories, and useYjsD
 
 # React API (`@zyncbase/client/react`)
 
-The React entry point provides hooks for the ZyncBase client in React 19 applications. It uses the same client and data model as the regular SDK.
+The React entry point provides hooks for the ZyncBase client in React 19 applications. Each hook is a view over a core SDK primitive, whose reference defines its behavior; this page covers what the hooks add.
 
 Related contracts: [Store API](./store.md), [Presence API](./presence.md), [Actions API](./actions.md), [Connection Management](./connection.md), and [Error Handling](./errors.md).
 
@@ -116,11 +116,10 @@ await client.store.create("tasks", { title: "New" });
 
 ## Yjs Hook (`@zyncbase/client/yjs/react`)
 
-For schema setup, awareness cursor presets, and server-side compaction, see [Yjs Collaboration Guide](../guides/yjs-collaboration.md).
-
-`useYjsDocument(documentId, options?)` owns the `Y.Doc` and `ZyncBaseYjsProvider` for one document:
+`useYjsDocument(documentId, options?)` runs a [`watchYjsDocument`](../guides/yjs-collaboration.md#3-document-lifecycle-watchyjsdocument) for the mounted component and returns its state. Phases, pausing, error routing, and `editorDocOf` are defined there; schema setup, awareness, and compaction are in the rest of that guide.
 
 ```tsx
+import { editorDocOf } from "@zyncbase/client/yjs";
 import { useYjsDocument } from "@zyncbase/client/yjs/react";
 
 const { phase, doc, provider, error } = useYjsDocument(
@@ -134,20 +133,14 @@ const { phase, doc, provider, error } = useYjsDocument(
     awareness: { namespace: pageNamespace(pageId), preset: "prosemirror" },
   },
 );
+const editorDoc = editorDocOf(phase, doc);
 ```
 
-- Returned state is `{ phase, doc, provider, error }`. `phase` is the request lifecycle: `idle` (no id, paused, or not started), `loading` (the first load of this document is pending), `ready` (synced), `reconnecting` (synced before; the connection dropped or is resyncing), or `failed` (a load failure that cannot retry; `error` is set). `doc` and `provider` are `null` while idle or failed and in the pending commit before handles exist; they stay non-null through reconnects. `phase === "ready"` means synced; `phase === "loading"` is initial loading only: a reconnect is `reconnecting`, not loading. The raw connection status is `provider?.status`. A dropped connection leaves the provider active, so the document stays usable and resyncs on reconnect.
-- The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`.
-- `enabled` defaults to `true`. A `null`, empty, or missing `documentId` keeps the hook idle and requires no provider. `enabled: false` pauses: it disconnects the provider, keeps buffered edits, and reuses the same document when re-enabled. A hook mounted disabled never connects, and stays idle when no client is available.
-- Passing `enabled: true` with a document id outside a provider throws the same error as the other hooks.
-- `error` reports document load and sync failures. A later successful sync clears it. Write and subscription failures while synced go to `options.onError` when set; they also surface through the provider's `error` event and `flush()`.
-- `onError` is held in a ref, so changing its identity does not recreate the document.
-- `editorDocOf(phase, doc)`, exported next to the hook, returns `doc` for `ready` and `reconnecting` and `null` otherwise: the editor gate that stays mounted through reconnects.
-- Options are compared field by field. Inline `collections` and `awareness` objects do not recreate the document; changing the document id, a collection name, a numeric option, the awareness namespace or preset, or the awareness instance does.
-- `toPresence` and `fromPresence` are held in refs, so changing the callback identity does not recreate the document. `preset` and custom transforms remain mutually exclusive.
-- The hook connects the provider, forwards `status`, `sync`, and `error` events, and destroys the provider and the document on unmount or when the options change. Apps must not destroy the returned provider or document themselves; the hook owns their lifetime.
-
-Awareness requires the document namespace to be the connection's presence namespace. `awareness.namespace` must be a non-empty string. `connect()` calls `client.setPresenceNamespace(awareness.namespace)` before the bridge starts.
+- The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`. A `null`, empty, or missing `documentId` keeps the hook idle and requires no provider; an id with `enabled` on outside a provider throws the same error as the other hooks.
+- `enabled: false` returns `idle` and pauses the document; turning it back on resumes the same document from the first render.
+- Options are compared field by field, so inline `collections` and `awareness` objects do not recreate the document. Changing the id, a collection name, a numeric option, or the awareness namespace, preset, client id field, or instance does, and the previous document is never returned after that change.
+- `onError`, `toPresence`, and `fromPresence` are held in refs: changing their identity does not recreate the document.
+- The document is destroyed on unmount and when it is recreated.
 
 ## Generated Types
 

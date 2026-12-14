@@ -1,4 +1,5 @@
-import { editorDocOf, useYjsDocument } from "@zyncbase/client/yjs/react";
+import { editorDocOf } from "@zyncbase/client/yjs";
+import { useYjsDocument } from "@zyncbase/client/yjs/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useClient, usePresence, useQuery } from "./bindings";
 import { DocEditor } from "./editor/DocEditor";
