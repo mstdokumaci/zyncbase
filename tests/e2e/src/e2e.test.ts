@@ -35,6 +35,7 @@ import {
 } from "./test-observability";
 import { run as runPersistence } from "./test-persistence";
 import { run as runPresence } from "./test-presence";
+import { run as runPresenceLayers } from "./test-presence-layers";
 import { run as runPresenceStress } from "./test-presence-stress";
 import { run as runResponseLimit } from "./test-response-limit";
 import { run as runServiceAuth } from "./test-service-auth";
@@ -253,6 +254,24 @@ describe("ZyncBase E2E", () => {
 				},
 				async ({ port }) => {
 					await runPresence(port, PRESENCE_E2E_JWT_SECRET);
+				},
+			);
+		});
+	});
+
+	test("syncStatus and declarative presence layers on a layer-only client", async () => {
+		await runE2ETest("Sync status and presence layers", async (ctx) => {
+			await withServer(
+				ctx,
+				{
+					schemaPath: ctx.schemaPath("schema-presence.json"),
+					dataDir: ctx.dataPath("presence-layers"),
+					configName: "zyncbase-config-presence-layers.json",
+					authPath: ctx.schemaPath("auth-allow-all.json"),
+					jwtSecret: PRESENCE_E2E_JWT_SECRET,
+				},
+				async ({ port }) => {
+					await runPresenceLayers(port, PRESENCE_E2E_JWT_SECRET);
 				},
 			);
 		});

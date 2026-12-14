@@ -291,6 +291,7 @@ client.on('tokenExpired', async () => {
 | `connected` | `() => void` | WebSocket established and initial required scopes are ready |
 | `reconnected` | `() => void` | The same, after a previous connection in this process. Does not fire on a first connect |
 | `synced` | `() => void` | Subscriptions and action registrations fully replayed; the client is safe to use |
+| `syncStatus` | `(status: SyncStatus) => void` | `{ status, synced }` changed: the values of `client.status` and `client.synced`, one listener for both. A reconnect emits `{ status: 'connected', synced: false }`, then `synced: true` at [Recovery Complete](#recovery-complete) |
 | `disconnected` | `(detail: DisconnectDetail) => void` | Connection closed. `detail` says why and whether reconnecting is worthwhile |
 | `reconnecting` | `(attempt: number, delayMs: number) => void` | Attempting to reconnect after unexpected disconnect |
 | `schemaChange` | `(detail: SchemaChangeDetail) => void` | The server schema changed while the client was connected. Subscriptions and requests continue with the new schema. `detail` is `{ previousVersion, version }`; reload the app when the major version changes. |

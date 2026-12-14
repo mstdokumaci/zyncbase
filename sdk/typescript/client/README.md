@@ -171,8 +171,9 @@ root.render(
 
 - Hooks: `useQuery`, `useListen`, `useAction`, `usePresence`, `useSyncStatus`,
   and `useClient` — writes go through `useClient()` directly.
-- `usePresence(state?)` merges one declarative layer per mounted component and
-  clears removed keys on unmount; `publish` updates immediately and never
+- `usePresence(state?)` owns one `client.presence.layer()` per mounted
+  component (later mounts win per key) and clears its keys on unmount; outside
+  React, use `presence.layer()` directly. `publish` updates immediately and never
   rejects (failures arrive on the client's `error` event).
 - `@zyncbase/client/yjs/react` adds `useYjsDocument(documentId, options?)`, which
   owns the `Y.Doc` and provider for one document and reads the client from the

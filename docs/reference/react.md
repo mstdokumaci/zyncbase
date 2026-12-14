@@ -92,11 +92,9 @@ const { mine, peers, publish } = usePresence({ status: "typing" });
 
 - `mine` is the current user's `PresenceEntry`, or `undefined` before presence is available.
 - `peers` contains other users' presence entries.
-- `state` is declarative. Each mounted component owns one layer; layers merge with later-mounted components winning. Removed keys are cleared leaf by leaf, and updates are coalesced in a microtask so StrictMode's mount/unmount/remount sends nothing extra. Layers re-apply after a reconnect and after `setPresenceNamespace`.
-- Declarative writes are serialized: a change during an in-flight write is reconciled after it settles, so an older retry cannot overwrite newer state. Removed fields stay pending until their clear is delivered.
+- `state` is declarative: each mounted component owns one [`presence.layer()`](./presence.md#presencelayerinitial), so later-mounted components win per key and unmounting clears what the component declared. Changing `state` keeps the component's precedence.
 - A self-only presence broadcast also refreshes the hook, so `mine` updates without an unrelated render.
-- A failed presence write is not retried on its own; the next flush (a change, reconnect, or forced reapply) reconciles it.
-- `publish(data)` updates the current user's presence immediately using the merge behavior of `presence.set`. It resolves even when the write fails; the failure is reported through the client's `error` event, except a `REQUEST_SUPERSEDED` cancellation, which rejects. A published value can be overwritten when a declarative value changes or when a forced reapply occurs (reconnect or namespace switch); an idle flush leaves it alone. `publish` and `presence.remove()` bypass the declarative queue.
+- `publish(data)` updates the current user's presence immediately using the merge behavior of `presence.set`. It resolves even when the write fails; the failure is reported through the client's `error` event, except a `REQUEST_SUPERSEDED` cancellation, which rejects.
 
 ### `useSyncStatus()`
 
@@ -106,7 +104,7 @@ Returns the client's connection state and whether the session has synchronized.
 const { status, synced } = useSyncStatus();
 ```
 
-`status` is one of `"connecting"`, `"connected"`, `"reconnecting"`, or `"disconnected"`. `synced` becomes true after synchronization and returns to false when the connection leaves the connected state. For disconnect details, listen to the client's `disconnected` event.
+The hook follows the client's [`syncStatus`](./connection.md#events) event. `status` is one of `"connecting"`, `"connected"`, `"reconnecting"`, or `"disconnected"`. `synced` becomes true after synchronization and returns to false when the connection leaves the connected state. For disconnect details, listen to the client's `disconnected` event.
 
 ### `useClient()`
 

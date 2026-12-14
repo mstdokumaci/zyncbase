@@ -241,11 +241,20 @@ export interface DisconnectDetail {
 	attempt: number;
 }
 
+/** Connection state plus restore completion, emitted as `syncStatus`. */
+export interface SyncStatus {
+	status: ConnectionStatus;
+	/** Restored and current; implies `status === "connected"`. */
+	synced: boolean;
+}
+
 /** Typed event map — `client.on` and `client.off` are keyed by this. */
 export interface ClientEvents {
 	connected: () => void;
 	reconnected: () => void;
 	synced: () => void;
+	/** Fires when `status` or `synced` changes; never twice with the same value. */
+	syncStatus: (status: SyncStatus) => void;
 	disconnected: (detail: DisconnectDetail) => void;
 	reconnecting: (attempt: number, delayMs: number) => void;
 	schemaChange: (detail: SchemaChangeDetail) => void;
@@ -1097,6 +1106,14 @@ export interface PresenceGetAllOptions {
 	includeSelf?: boolean;
 }
 
+/** Handle for a declarative presence layer owned by one component or module. */
+export interface PresenceLayer<P = never> {
+	/** Replace this layer's data without changing its precedence; `undefined` clears its keys. */
+	set(data: PresenceUserOf<P> | undefined): void;
+	/** Remove this layer; keys no other layer still declares are cleared. Idempotent. */
+	dispose(): void;
+}
+
 /** Public Presence API interface. */
 export interface Presence<P = never> {
 	/** Set your user presence data. Resolves when the server accepts it; throttled to ~60fps. */
@@ -1128,6 +1145,12 @@ export interface Presence<P = never> {
 	 * The user leaves only when the last connection for that user in the namespace removes it.
 	 */
 	remove(): Promise<void>;
+	/**
+	 * Declare part of your presence. Layers merge per top-level key, later layers
+	 * winning; the merged state is kept in sync with the server, including after
+	 * reconnects and presence namespace switches.
+	 */
+	layer(initial?: PresenceUserOf<P>): PresenceLayer<P>;
 }
 
 // ─── Actions interface ────────────────────────────────────────────────────────

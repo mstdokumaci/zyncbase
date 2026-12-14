@@ -197,6 +197,49 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("syncStatus follows status and restore completion without repeats", async () => {
+		installMockWebSocket();
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 10,
+		});
+		const seen: string[] = [];
+		client.on("syncStatus", ({ status, synced }) =>
+			seen.push(`${status}${synced ? "+synced" : ""}`),
+		);
+
+		const p = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await p;
+		expect(seen).toEqual(["connecting", "connected", "connected+synced"]);
+
+		mockWs.triggerClose(1006, "Abnormal closure");
+		await waitFor(() => client.status === "connecting");
+		await new Promise((r) => setTimeout(r, 10));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await waitFor(() => seen.at(-1) === "connected+synced" && seen.length > 3);
+
+		client.disconnect();
+		expect(seen).toEqual([
+			"connecting",
+			"connected",
+			"connected+synced",
+			"disconnected",
+			"reconnecting",
+			"connecting",
+			"connected",
+			"connected+synced",
+			"disconnected",
+		]);
+		restoreWebSocket();
+	});
+
 	test("a non-retryable replay failure drops only that subscription", async () => {
 		installMockWebSocket();
 		const client = createClient(defaultOptions);
@@ -2057,6 +2100,91 @@ describe("ZyncBaseClient", () => {
 		mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: setMessage.id }));
 		await setting;
 		expect(scopeRequestCount()).toBe(beforeSet);
+		client.disconnect();
+		restoreWebSocket();
+	});
+
+	test("presence layers are resent after a reconnect and a namespace switch, not after a denied one", async () => {
+		installMockWebSocket();
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 10,
+		});
+		const syncSchema = () =>
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "SchemaSync",
+					version: "1.0.0",
+					tables: ["users"],
+					fields: [["id", "namespace_id", "name", "created_at", "updated_at"]],
+					fieldFlags: [[0b11, 0b01, 0b00, 0b01, 0b01]],
+					presenceUserFields: ["status"],
+				}),
+			);
+		// Answers presence scope and writes; `denyScope` rejects the next switch.
+		let denyScope = false;
+		const answered = new Set<number>();
+		const presenceSets = () =>
+			mockWs.sentMessages.filter(
+				(raw) =>
+					(decodeSent(raw) as { type: number }).type ===
+					WireMessageType.PresenceSet,
+			).length;
+		const replyTo = (msg: { id: number; type: number }) => {
+			if (msg.type === WireMessageType.PresenceSet) {
+				return { type: "ok", id: msg.id };
+			}
+			if (msg.type !== WireMessageType.PresenceSetNamespace) return null;
+			return denyScope
+				? { type: "error", id: msg.id, code: "PERMISSION_DENIED", message: "" }
+				: { type: "ok", id: msg.id, userId: packDocId(TEST_USER_ID) };
+		};
+		const pump = (until: () => boolean) =>
+			waitFor(() => {
+				for (const raw of mockWs.sentMessages) {
+					const msg = decodeSent(raw) as { id: number; type: number };
+					const reply = answered.has(msg.id) ? null : replyTo(msg);
+					if (reply === null) continue;
+					answered.add(msg.id);
+					mockWs.triggerMessage(encodeToBuffer(reply));
+				}
+				return until();
+			});
+
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		syncSchema();
+		await connected;
+
+		// A layer-only client: no presence.subscribe() anywhere.
+		client.presence.layer({ status: "here" });
+		await pump(() => presenceSets() === 1);
+
+		mockWs.triggerClose(1006, "Abnormal closure");
+		await waitFor(() => client.status === "connecting");
+		await new Promise((r) => setTimeout(r, 10));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		syncSchema();
+		await pump(() => presenceSets() === 2);
+
+		const switching = client.setPresenceNamespace("room");
+		await pump(() => presenceSets() === 3);
+		await switching;
+
+		denyScope = true;
+		let deniedWith: unknown;
+		client.setPresenceNamespace("forbidden").catch((err: unknown) => {
+			deniedWith = err;
+		});
+		await pump(() => deniedWith !== undefined);
+		expect(deniedWith).toMatchObject({ code: "PERMISSION_DENIED" });
+		await new Promise((r) => setTimeout(r, 50));
+		expect(presenceSets()).toBe(3);
+
 		client.disconnect();
 		restoreWebSocket();
 	});

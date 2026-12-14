@@ -44,6 +44,31 @@ Calling `presence.set({})` creates an empty user presence record and broadcasts 
 
 ---
 
+### `presence.layer(initial?)`
+
+Declare part of your presence instead of writing it step by step. Each layer holds a partial user record. The SDK merges all layers per top-level key, later layers winning, and keeps the server in sync with the result.
+
+```typescript
+const status = client.presence.layer({ status: 'active' })
+const cursor = client.presence.layer()
+
+editor.onCursor((x, y) => cursor.set({ cursor: { x, y } }))
+editor.onBlur(() => cursor.set(undefined)) // clears cursor.x and cursor.y
+
+status.dispose() // clears status unless another layer still declares it
+```
+
+**Returns** a `PresenceLayer`:
+
+- `set(data | undefined): void` — replaces this layer's data. The layer keeps the precedence it was created with. `undefined`, as the whole value or as a field, means absent.
+- `dispose(): void` — removes the layer.
+
+Removed keys are cleared leaf by leaf: going from `{ cursor: { x, y } }` to `{ cursor: { x } }` sends `{ cursor: { y: null } }`. Changes within one tick become one write, and a change made while a write is pending is sent after it settles. Layers are resent after a reconnect and after `setPresenceNamespace`, on clients that never call `presence.subscribe()` too. A failed write is not retried on its own; the next change, reconnect, or namespace switch reconciles it.
+
+`presence.set()` and `presence.remove()` write directly. For the keys layers declare, the next layer write can overwrite what they set.
+
+---
+
 ### `presence.subscribe(callback)`
 
 Subscribe to real-time user presence changes in the namespace. The initial response includes the current snapshot of all users in the namespace. Pushes a fresh snapshot when another user joins, updates, or leaves. A broadcast containing only your own changes also fires the callback, so consumers reading `presence.get(localUserId)` refresh; the payload still excludes self. Reconnects and namespace switches emit a complete replacement snapshot.
