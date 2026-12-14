@@ -204,37 +204,42 @@ pub const ConnectionManager = struct {
             return error.MissingSession;
         }
 
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
+        // The mutex covers only the map check/insert below. It must be
+        // released before any socket send/end: µWS fires the close handler
+        // synchronously from end(), and onClose re-locks this mutex, so
+        // sending under it self-deadlocks the event loop thread.
+        const conn = blk: {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
 
-        if (self.map.count() >= self.max_connections) {
+            if (self.map.count() >= self.max_connections) break :blk null;
+
+            const acquired = try self.memory_strategy.acquireConnection();
+            errdefer if (acquired.release()) {
+                self.memory_strategy.releaseConnection(acquired);
+            };
+
+            acquired.activate(self.io, conn_id, ws.*);
+            acquired.setSession(sess);
+            sess_transferred = true;
+
+            try self.map.put(self.allocator, conn_id, acquired);
+            _ = self.active_connection_count.fetchAdd(1, .acq_rel);
+            break :blk acquired;
+        };
+
+        const live_conn = conn orelse {
             std.log.warn("Rejecting connection {}: limit reached", .{conn_id});
             sess.deinit(self.allocator);
             sendDisconnectAndEnd(ws, self.allocator, "MAX_CONNECTIONS", "Server connection limit reached.", 4005, self.metrics);
             return;
-        }
-
-        const conn = try self.memory_strategy.acquireConnection();
-        var inserted = false;
-        errdefer if (!inserted) {
-            if (conn.release()) {
-                self.memory_strategy.releaseConnection(conn);
-            }
         };
-
-        conn.activate(self.io, conn_id, ws.*);
-        conn.setSession(sess);
-        sess_transferred = true;
-
-        try self.map.put(self.allocator, conn_id, conn);
-        inserted = true;
-        _ = self.active_connection_count.fetchAdd(1, .acq_rel);
         if (self.metrics) |m| m.recordConnectionOpen();
         std.log.info("Client connected: id={}", .{conn_id});
 
-        conn.send(self.schema_sync_msg) catch {
+        live_conn.send(self.schema_sync_msg) catch {
             std.log.warn("Connection {}: dropped on schema_sync message, closing", .{conn_id});
-            self.message_handler.sendServerDisconnectAndClose(conn, "BACKPRESSURE_LIMIT", "Outbound buffer limit exceeded.", 4004);
+            self.message_handler.sendServerDisconnectAndClose(live_conn, "BACKPRESSURE_LIMIT", "Outbound buffer limit exceeded.", 4004);
             return;
         };
         if (self.metrics) |m| m.recordMessageSent();
