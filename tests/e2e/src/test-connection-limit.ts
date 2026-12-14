@@ -12,7 +12,9 @@ import { createTestJwt, type E2ETestContext, SERVER_BIN } from "./harness";
 const JWT_SECRET = "e2e-connection-limit-secret-32bytes";
 const LIMIT = 2;
 const READY_MARKER = "Server started successfully";
-const SETTLE_MS = 5_000;
+// Generous vs. the 90 s bun test timeout: on EDR-loaded machines a ticket
+// fetch + session resolution after a load test can take seconds.
+const SETTLE_MS = 10_000;
 
 type Outcome<T> =
 	| { kind: "ok"; value: T }
@@ -137,7 +139,6 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 
 		const health = await settle(
 			fetch(`http://127.0.0.1:${ctx.port}/health`).then((r) => r.status),
-			3_000,
 		);
 		assert(
 			health.kind === "ok" && health.value === 200,
