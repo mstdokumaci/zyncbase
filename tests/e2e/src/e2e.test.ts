@@ -21,6 +21,7 @@ import { run as runBackup } from "./test-backup";
 import { run as runBatch } from "./test-batch";
 import { run as runComboStress } from "./test-combo-stress";
 import { run as runConditional } from "./test-conditional";
+import { run as runConnectionLimit } from "./test-connection-limit";
 import { run as runCrash } from "./test-crash";
 import { run as runErrors } from "./test-errors";
 import { run as runFilterConformance } from "./test-filter-conformance";
@@ -414,6 +415,12 @@ describe("ZyncBase E2E", () => {
 	test("SIGTERM/SIGINT shut down gracefully", async () => {
 		await runE2ETest("Graceful shutdown signals", async (ctx) => {
 			await runShutdown(ctx);
+		});
+	});
+
+	test("connection limit rejects without wedging the server", async () => {
+		await runE2ETest("Connection limit", async (ctx) => {
+			await runConnectionLimit(ctx);
 		});
 	});
 
