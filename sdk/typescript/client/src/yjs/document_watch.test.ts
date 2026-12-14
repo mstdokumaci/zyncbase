@@ -39,6 +39,8 @@ describe("watchYjsDocument", () => {
 		expect(state.error).toBeInstanceOf(YjsDocumentNotFoundError);
 		expect(state.doc).toBeNull();
 		expect(errors).toEqual([]);
+		watch.setEnabled(false);
+		expect(watch.getSnapshot().phase).toBe("failed");
 		watch.dispose();
 	});
 
@@ -79,6 +81,11 @@ describe("watchYjsDocument", () => {
 		client.store.releaseSets();
 		await waitFor(() => watch.getSnapshot().error !== null);
 		expect(watch.getSnapshot().doc).toBe(doc);
+
+		// Pausing is not a failure: the retained error keeps the document.
+		watch.setEnabled(false);
+		expect(watch.getSnapshot()).toMatchObject({ phase: "reconnecting", doc });
+		watch.setEnabled(true);
 
 		await client.connect();
 		await waitFor(
@@ -140,6 +147,19 @@ describe("watchYjsDocument", () => {
 
 		watch.setEnabled(true);
 		await waitFor(() => watch.getSnapshot().phase === "ready");
+		watch.dispose();
+	});
+
+	test("a subscriber that pauses supersedes the state it was handed", async () => {
+		const watch = watchYjsDocument(asClient(seededClient()), DOC_ID);
+		watch.subscribe(({ phase }) => {
+			if (phase === "ready") watch.setEnabled(false);
+		});
+		const later: string[] = [];
+		watch.subscribe(({ phase }) => later.push(phase));
+
+		await waitFor(() => watch.getSnapshot().phase === "reconnecting");
+		expect(later.at(-1)).toBe("reconnecting");
 		watch.dispose();
 	});
 

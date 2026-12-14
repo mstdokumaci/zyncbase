@@ -72,14 +72,14 @@ export interface YjsDocumentWatch<
 > {
 	/** Current state; the same object until it changes. */
 	getSnapshot(): YjsDocumentState<S, A, P>;
-	/** Calls `callback` with every new state; returns the unsubscribe function. */
+	/** Calls `callback` with every new state until `dispose()`; returns the unsubscribe function. */
 	subscribe(callback: (state: YjsDocumentState<S, A, P>) => void): () => void;
 	/**
 	 * Pauses (disconnects; the document and buffered edits stay, reported like
 	 * a dropped connection) or resumes the same document.
 	 */
 	setEnabled(enabled: boolean): void;
-	/** Destroys the provider and the document. Idempotent. */
+	/** Destroys the provider and the document without notifying subscribers. Idempotent. */
 	dispose(): void;
 }
 
@@ -110,6 +110,8 @@ export function watchYjsDocument<
 	let disposed = false;
 	let failure: unknown = null;
 	let everSynced = false;
+	// Pausing stops the provider too; only a stop before the pause is terminal.
+	let stoppedAtPause = false;
 
 	// Paused reads like a dropped connection: the document stays, so an
 	// editor gated on it survives pause and resume.
@@ -117,7 +119,8 @@ export function watchYjsDocument<
 		if (disposed) return idle;
 		// A provider that stopped is terminal. A dropped connection stays active
 		// and resyncs, so its document remains usable.
-		if (failure !== null && !provider.active) {
+		const stopped = enabled ? !provider.active : stoppedAtPause;
+		if (failure !== null && stopped) {
 			return { phase: "failed", doc: null, provider: null, error: failure };
 		}
 		if (provider.synced) return { phase: "ready", doc, provider, error: null };
@@ -137,7 +140,11 @@ export function watchYjsDocument<
 			return;
 		}
 		snapshot = next;
-		for (const callback of [...callbacks]) callback(next);
+		for (const callback of [...callbacks]) {
+			// A callback that changed the state already delivered the newer one.
+			if (snapshot !== next) return;
+			callback(next);
+		}
 	};
 	// The provider reports connect failures through its error event.
 	const connect = () => void provider.connect().catch(() => {});
@@ -171,6 +178,7 @@ export function watchYjsDocument<
 		},
 		setEnabled(next) {
 			if (disposed || next === enabled) return;
+			if (!next) stoppedAtPause = !provider.active;
 			enabled = next;
 			if (enabled) connect();
 			else provider.disconnect();

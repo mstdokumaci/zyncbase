@@ -142,12 +142,16 @@ watch.subscribe(({ phase, doc }) => {
   renderEditor(editorDocOf(phase, doc));
 });
 
-watch.dispose(); // destroys the provider and the document
+// When the page closes: tear down the editor, then the provider and document.
+function closePage() {
+  renderEditor(null);
+  watch.dispose();
+}
 ```
 
-- `getSnapshot()` returns `{ phase, doc, provider, error }`; `subscribe(callback)` delivers every change and returns its unsubscribe function.
+- `getSnapshot()` returns `{ phase, doc, provider, error }`; `subscribe(callback)` delivers every change until `dispose()`, which notifies no one, and returns its unsubscribe function.
 - `phase` is `loading` (first load pending), `ready` (synced), `reconnecting` (synced before; the connection dropped or is resyncing), `failed` (a load failure that cannot retry; `error` is set), or `idle` (disposed). `doc` and `provider` are `null` while idle or failed and stay the same objects through reconnects. The raw connection status is `provider.status`.
-- `error` holds load and sync failures, and a later successful sync clears it. Failures while synced (writes, subscriptions, awareness) go to `options.onError`; they also surface through the provider's `error` event and `flush()`.
+- `error` holds load and sync failures, and a later successful sync clears it. Failures while synced (writes, subscriptions, awareness) go to `options.onError` and the provider's `error` event; `flush()`, which retries pending document writes, also rejects with write failures.
 - `setEnabled(false)` pauses: it disconnects the provider and keeps the document and buffered edits, reported like a dropped connection; `setEnabled(true)` resumes the same document. Created with `enabled: false`, the watch never connects until enabled.
 - `editorDocOf(phase, doc)` returns `doc` for `ready` and `reconnecting` and `null` otherwise: the editor gate that stays mounted through reconnects.
 - The watch owns the provider and the document; do not destroy them yourself.
