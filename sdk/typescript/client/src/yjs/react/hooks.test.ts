@@ -10,9 +10,8 @@ import { act, createElement, StrictMode } from "react";
 import * as Y from "yjs";
 
 import { createZyncBaseReact } from "../../react/index.js";
-import { YjsDocumentNotFoundError } from "../provider.js";
 import { asClient, FakeClient } from "../test-helpers.js";
-import { editorDocOf, useYjsDocument } from "./index.js";
+import { useYjsDocument } from "./index.js";
 
 // Dynamic imports run after happy-dom globals exist.
 const { cleanup, renderHook, waitFor } = await import("@testing-library/react");
@@ -95,36 +94,31 @@ describe("useYjsDocument", () => {
 		);
 	});
 
-	test("disabling pauses and flushes buffered edits on re-enable", async () => {
+	test("enabled pauses and resumes the same document", async () => {
 		const client = seededClient();
+		const seen: Array<Y.Doc | null> = [];
 		const { result, rerender } = renderHook(
-			({ enabled }: { enabled: boolean }) =>
-				useYjsDocument(DOC_ID, {
+			({ enabled }: { enabled: boolean }) => {
+				const state = useYjsDocument(DOC_ID, {
 					client: asClient(client),
 					enabled,
-					writeDebounceMs: 10_000,
-				}),
+				});
+				seen.push(state.doc);
+				return state;
+			},
 			{ initialProps: { enabled: true } },
 		);
-
 		await waitForResult(() => result.current.phase === "ready");
 		const doc = result.current.doc;
-		expect(doc).toBeInstanceOf(Y.Doc);
-		doc?.getText("scratch").insert(0, "buffered");
 
 		rerender({ enabled: false });
-		expect(result.current.doc).toBeNull();
-		expect(result.current.provider).toBeNull();
-		expect(await client.store.query("yjs_updates")).toHaveLength(0);
+		expect(result.current).toMatchObject({ phase: "idle", doc: null });
 
+		// Resuming keeps the editor's document from the first render on.
+		seen.length = 0;
 		rerender({ enabled: true });
-		await waitFor(async () => {
-			expect((await client.store.query("yjs_updates")).length).toBeGreaterThan(
-				0,
-			);
-		});
 		await waitForResult(() => result.current.phase === "ready");
-		expect(result.current.doc).toBe(doc);
+		expect(seen.every((each) => each === doc)).toBe(true);
 	});
 
 	test("inline options keep the same document across re-renders", async () => {
@@ -160,29 +154,6 @@ describe("useYjsDocument", () => {
 		expect(client.setPresenceNamespaceCalls).toBe(1);
 	});
 
-	test("a new document id replaces the document", async () => {
-		const client = seededClient([DOC_ID, "doc-2"]);
-		let documentId = DOC_ID;
-		const { result, rerender } = renderHook(
-			() =>
-				useYjsDocument(documentId, {
-					client: asClient(client),
-					collections: { documents: "yjs_documents" },
-				}),
-			{ initialProps: {} },
-		);
-
-		await waitForResult(() => result.current.phase === "ready");
-		const first = result.current.doc;
-
-		documentId = "doc-2";
-		rerender({});
-
-		await waitForResult(() => result.current.phase === "ready");
-		expect(result.current.doc).not.toBe(first);
-		expect(result.current.provider?.documentId).toBe("doc-2");
-	});
-
 	test("a document id change never exposes the previous document", async () => {
 		const client = seededClient([DOC_ID, "doc-2"]);
 		let documentId = DOC_ID;
@@ -211,75 +182,27 @@ describe("useYjsDocument", () => {
 		expect(result.current.provider?.documentId).toBe("doc-2");
 	});
 
-	test("surfaces provider errors", async () => {
-		const client = new FakeClient();
-		const { result } = renderHook(() =>
-			useYjsDocument(DOC_ID, { client: asClient(client) }),
-		);
-
-		await waitForResult(() => result.current.error !== null);
-		expect(result.current.error).toBeInstanceOf(YjsDocumentNotFoundError);
-		expect(result.current.phase).toBe("failed");
-		expect(result.current.doc).toBeNull();
-		expect(result.current.provider).toBeNull();
-	});
-
-	test("keeps the document when a retryable error lands while disconnected", async () => {
+	test("an option change never exposes the previous document", async () => {
 		const client = seededClient();
-		const { result } = renderHook(() =>
-			useYjsDocument(DOC_ID, { client: asClient(client) }),
-		);
-
-		await waitForResult(() => result.current.phase === "ready");
-		const doc = result.current.doc;
-
-		// Hold a write in flight, drop the client, then fail that write. The
-		// provider retries it, so the local doc must stay usable.
-		client.store.pauseNextSet = true;
-		client.store.failPausedSet = "CONNECTION_FAILED";
-		doc?.getText("offline").insert(0, "buffered");
-		await waitForResult(() => client.store.pausedSetCount === 1);
-
-		await act(async () => {
-			client.disconnect();
-		});
-		await waitForResult(() => result.current.phase === "reconnecting");
-		await act(async () => {
-			client.store.releaseSets();
-		});
-
-		await waitForResult(() => result.current.error !== null);
-		expect(result.current.doc).toBe(doc);
-
-		await act(async () => {
-			await client.connect();
-		});
-		await waitForResult(
-			() => result.current.phase === "ready" && result.current.error === null,
-		);
-		expect(result.current.doc).toBe(doc);
-	});
-
-	test("a dropped connection reports reconnecting, not loading", async () => {
-		const client = seededClient();
-		const { result } = renderHook(() =>
-			useYjsDocument(DOC_ID, { client: asClient(client) }),
-		);
-
-		await waitForResult(() => result.current.phase === "ready");
-		const doc = result.current.doc;
-
-		await act(async () => {
-			client.disconnect();
-		});
-		await waitForResult(() => result.current.phase === "reconnecting");
-		expect(result.current.doc).toBe(doc);
-
-		await act(async () => {
-			await client.connect();
+		let writeDebounceMs = 10;
+		const seen: Array<Y.Doc | null> = [];
+		const { result, rerender } = renderHook(() => {
+			const state = useYjsDocument(DOC_ID, {
+				client: asClient(client),
+				writeDebounceMs,
+			});
+			seen.push(state.doc);
+			return state;
 		});
 		await waitForResult(() => result.current.phase === "ready");
-		expect(result.current.doc).toBe(doc);
+		const first = result.current.doc;
+		seen.length = 0;
+
+		writeDebounceMs = 20;
+		rerender({});
+		expect(seen).not.toContain(first);
+		await waitForResult(() => result.current.phase === "ready");
+		expect(result.current.doc).not.toBe(first);
 	});
 
 	test("unmount destroys the document", async () => {
@@ -315,19 +238,20 @@ describe("useYjsDocument", () => {
 		expect(result.current.provider?.status).toBe("connected");
 	});
 
-	test("forwards provider errors while synced to onError", async () => {
+	test("the latest onError receives errors while synced", async () => {
 		const client = seededClient();
-		const errors: unknown[] = [];
-		const { result } = renderHook(() =>
-			useYjsDocument(DOC_ID, {
-				client: asClient(client),
-				onError: (error) => errors.push(error),
-			}),
+		const errors: string[] = [];
+		const { result, rerender } = renderHook(
+			({ tag }: { tag: string }) =>
+				useYjsDocument(DOC_ID, {
+					client: asClient(client),
+					onError: () => errors.push(tag),
+				}),
+			{ initialProps: { tag: "first" } },
 		);
 		await waitForResult(() => result.current.phase === "ready");
+		rerender({ tag: "latest" });
 
-		// A non-retryable write failure surfaces through the provider's error
-		// event while the document stays synced.
 		client.store.pauseNextSet = true;
 		client.store.failPausedSet = "PERMISSION_DENIED";
 		result.current.doc?.getText("errors").insert(0, "x");
@@ -335,33 +259,7 @@ describe("useYjsDocument", () => {
 		await act(async () => {
 			client.store.releaseSets();
 		});
-
 		await waitForResult(() => errors.length === 1);
-		// Forwarded write errors are not document state.
-		expect(result.current.error).toBeNull();
-	});
-
-	test("does not forward load errors to onError", async () => {
-		const client = new FakeClient();
-		const errors: unknown[] = [];
-		const { result } = renderHook(() =>
-			useYjsDocument(DOC_ID, {
-				client: asClient(client),
-				onError: (error) => errors.push(error),
-			}),
-		);
-
-		await waitForResult(() => result.current.error !== null);
-		expect(result.current.phase).toBe("failed");
-		expect(errors).toEqual([]);
-	});
-
-	test("editorDocOf keeps the document through reconnects", () => {
-		const doc = new Y.Doc();
-		expect(editorDocOf("ready", doc)).toBe(doc);
-		expect(editorDocOf("reconnecting", doc)).toBe(doc);
-		expect(editorDocOf("loading", doc)).toBeNull();
-		expect(editorDocOf("failed", doc)).toBeNull();
-		expect(editorDocOf("idle", null)).toBeNull();
+		expect(errors).toEqual(["latest"]);
 	});
 });

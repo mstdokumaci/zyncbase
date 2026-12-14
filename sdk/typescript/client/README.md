@@ -165,8 +165,8 @@ root.render(
   component (later mounts win per key) and clears its keys on unmount; outside
   React, use `presence.layer()` directly.
 - `@zyncbase/client/yjs/react` adds `useYjsDocument(documentId, options?)`, which
-  owns the `Y.Doc` and provider for one document and reads the client from the
-  same `<ZyncBaseProvider>`.
+  runs `watchYjsDocument` for a component and reads the client from the same
+  `<ZyncBaseProvider>`.
 - Pass `onError` to the provider to subscribe to client errors:
   `<ZyncBaseProvider client={client} onError={report}>`.
 - The provider never connects; call `await client.connect()` yourself.
@@ -301,44 +301,14 @@ await provider.connect();
   writes and keeps the failed payload queued. Fix the cause and call
   `flush()` to retry; transient failures retry automatically with backoff.
 
-### React hook
+### Document lifecycle
 
-In React, `@zyncbase/client/yjs/react` owns the `Y.Doc` and provider for one document:
-
-```tsx
-import { useYjsDocument } from "@zyncbase/client/yjs/react";
-
-const { phase, doc, provider, error } = useYjsDocument(
-  pageId || null,
-  {
-    collections: {
-      documents: "pages",
-      snapshots: "page_snapshots",
-      updates: "page_changes",
-    },
-    awareness: { namespace: pageNamespace(pageId), preset: "prosemirror" },
-  },
-);
-```
-
-`phase` is the request lifecycle: `"idle"` (no id, paused, or not started),
-`"loading"` (first sync pending), `"ready"` (synced), `"reconnecting"` (synced
-before, now waiting for a resync after a drop), or `"failed"` (terminal load
-failure; `error` is set). `phase === "ready"` means synced;
-`phase === "loading"` is initial loading only - a reconnect is `"reconnecting"`,
-so an editor gated on `"loading"` stays mounted through a network blip. The raw
-connection status is `provider?.status`. `editorDocOf(phase, doc)` applies that
-rule: it returns the document for `"ready"` and `"reconnecting"` and `null`
-otherwise. Pass `onError` to receive provider errors while the document is
-synced (writes, subscriptions, awareness) instead of wiring the provider's
-`error` event yourself; errors during reconnect stay in `error`.
-
-The client comes from `<ZyncBaseProvider>` unless you pass `client`. Inline
-`collections`/`awareness` objects do not recreate the document; changing the id,
-a collection, a numeric option, or the awareness namespace/preset does. A `null`
-or empty id keeps the hook idle without a provider. Pass `enabled: false` to
-pause: it disconnects the provider, returns `null` handles, and keeps buffered
-edits so re-enabling reuses the same document.
+`watchYjsDocument(client, documentId, options?)` owns the `Y.Doc` and provider
+for one document and reports its phase (`loading`, `ready`, `reconnecting`,
+`failed`, `idle`); `editorDocOf(phase, doc)` gives the document an editor should
+hold. In React, `useYjsDocument` from `@zyncbase/client/yjs/react` runs it for a
+component. See the
+[Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/#3-document-lifecycle-watchyjsdocument).
 
 ### Awareness
 
