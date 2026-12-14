@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { ZyncBaseClient } from "./client";
+import { createClient } from "@zyncbase/client";
 import {
 	type E2ETestContext,
 	expectOk,
@@ -74,7 +74,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 
 	writeSchema(v1);
 	await withServer(ctx, serverOptions, async ({ port }) => {
-		const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+		const client = createClient({ url: `ws://127.0.0.1:${port}` });
 		await client.connect();
 		try {
 			if (client.schemaVersion !== "1.0.0") {
@@ -93,7 +93,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 				});
 			}
 		} finally {
-			client.close();
+			client.disconnect();
 		}
 	});
 
@@ -147,7 +147,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 
 	// The next start applies the migration.
 	await withServer(ctx, serverOptions, async ({ port }) => {
-		const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+		const client = createClient({ url: `ws://127.0.0.1:${port}` });
 		await client.connect();
 		try {
 			if (client.schemaVersion !== "2.0.0") {
@@ -159,7 +159,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 				c: "high",
 			};
 			for (const [id, priority] of Object.entries(expected)) {
-				const task = (await client.get("public", ["tasks", id])) as Task | null;
+				const task = (await client.store.get(["tasks", id])) as Task | null;
 				if (task?.priority !== priority || task.title !== `task ${id}`) {
 					throw new Error(
 						`task ${id} after migration: ${JSON.stringify(task)}`,
@@ -170,7 +170,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 				}
 			}
 		} finally {
-			client.close();
+			client.disconnect();
 		}
 	});
 

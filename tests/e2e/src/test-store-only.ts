@@ -1,11 +1,11 @@
-import { ZyncBaseClient } from "./client";
+import { createClient } from "@zyncbase/client";
 
 /**
  * A store-only app connects and writes without presence authorization; only
  * a presence call needs it, and only that call fails.
  */
 export async function run(port: number): Promise<void> {
-	const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+	const client = createClient({ url: `ws://127.0.0.1:${port}` });
 	try {
 		await client.connect();
 		await client.store.set(["tasks", "store-only"], { title: "no presence" });
@@ -28,6 +28,6 @@ export async function run(port: number): Promise<void> {
 		}
 		console.log("E2E store-only session passed.");
 	} finally {
-		client.close();
+		client.disconnect();
 	}
 }

@@ -1,5 +1,10 @@
-import type { JsonValue, QueryOptions } from "@zyncbase/client";
-import { ZyncBaseClient } from "./client";
+import {
+	createClient,
+	type JsonValue,
+	type QueryOptions,
+	type ZyncBaseClient,
+} from "@zyncbase/client";
+import { eventually } from "@zyncbase/testing";
 
 function envInt(name: string, fallback: number, min = 0): number {
 	const raw = process.env[name];
@@ -38,9 +43,6 @@ interface ClientState {
 	itemsMapRevision: number;
 	eventsMapRevision: number;
 	isReadWrite: boolean;
-	itemsFired: boolean;
-	eventsFired: boolean;
-	ready: boolean;
 	debugId: number;
 	subscribeStartedAt: number;
 	firstFiredAt: number;
@@ -298,28 +300,7 @@ function buildExpectedRecords(readWriteCount: number): ExpectedRecords {
 	};
 }
 
-type ReadyTracker = {
-	target: number;
-	count: number;
-	waiters: Array<{
-		resolve: () => void;
-		reject: (error: Error) => void;
-	}>;
-};
-
-function markFiredReady(tracker: ReadyTracker, state: ClientState): void {
-	if (state.ready || !state.itemsFired || !state.eventsFired) return;
-	state.ready = true;
-	tracker.count++;
-	if (tracker.count >= tracker.target) {
-		for (const waiter of tracker.waiters.splice(0)) waiter.resolve();
-	}
-}
-
-async function subscribeClient(
-	state: ClientState,
-	readiness: ReadyTracker,
-): Promise<void> {
+async function subscribeClient(state: ClientState): Promise<void> {
 	const itemsFilter = state.filterSet === "A" ? ITEMS_FILTER_A : ITEMS_FILTER_B;
 	const eventsFilter =
 		state.filterSet === "A" ? EVENTS_FILTER_A : EVENTS_FILTER_B;
@@ -332,10 +313,8 @@ async function subscribeClient(
 		(items: JsonValue[]) => {
 			if (state.firstFiredAt === 0) state.firstFiredAt = Date.now();
 			state.itemsSnapshot = items as unknown as ItemRecord[];
-			state.itemsFired = true;
 			state.itemsRevision++;
 			globalGeneration++;
-			markFiredReady(readiness, state);
 		},
 	);
 
@@ -345,10 +324,8 @@ async function subscribeClient(
 		(events: JsonValue[]) => {
 			if (state.firstFiredAt === 0) state.firstFiredAt = Date.now();
 			state.eventsSnapshot = events as unknown as EventRecord[];
-			state.eventsFired = true;
 			state.eventsRevision++;
 			globalGeneration++;
-			markFiredReady(readiness, state);
 		},
 	);
 	await Promise.all([itemsSub.ready, eventsSub.ready]);
@@ -658,82 +635,44 @@ function convergenceErrors(
 	];
 }
 
-async function waitForFired(
-	readiness: ReadyTracker,
-	clients: ClientState[],
-	deadline: number,
-): Promise<number> {
-	if (readiness.count >= readiness.target) return 0;
-	await new Promise<void>((resolve, reject) => {
-		const timer = setTimeout(
-			() => {
-				const notFired = clients
-					.filter((c) => !c.itemsFired || !c.eventsFired)
-					.map((c) => c.debugId);
-				reject(
-					new Error(
-						`Timeout: ${notFired.length} clients never fired: ${notFired.join(",")}`,
-					),
-				);
-			},
-			Math.max(0, deadline - Date.now()),
-		);
-		readiness.waiters.push({
-			resolve: () => {
-				clearTimeout(timer);
-				resolve();
-			},
-			reject: (error) => {
-				clearTimeout(timer);
-				reject(error);
-			},
-		});
-	});
-	return 0;
-}
-
-async function waitForAllFiredAndConverged(
-	readiness: ReadyTracker,
+async function waitForConverged(
 	clients: ClientState[],
 	expected: ExpectedRecords,
 	timeoutMs = 15000,
 ): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
-	const polls = await waitForFired(readiness, clients, deadline);
-
 	let verifyPasses = 0;
-	// skip heavy verify when no deltas arrived since last check
-	let lastGen = -1;
-	while (true) {
-		if (Date.now() > deadline)
-			throw new Error(
-				`Timeout: not converged — ${convergenceErrors(clients, expected).slice(0, 6).join("; ")}`,
-			);
-		if (globalGeneration === lastGen) {
-			await new Promise((resolve) => setTimeout(resolve, 50));
-			continue;
-		}
-		const gen = globalGeneration;
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		if (globalGeneration !== gen) continue;
-		lastGen = gen;
-		const errors = convergenceErrors(clients, expected);
-		verifyPasses++;
-		if (errors.length === 0) {
-			console.log(
-				`[converge] fired after ${polls} polls, verified on pass ${verifyPasses} (gen=${globalGeneration})`,
-			);
-			return;
-		}
-		await new Promise((resolve) =>
-			setTimeout(resolve, Math.min(100, Math.max(0, deadline - Date.now()))),
+	let seenGen = -1;
+	let verifiedGen = -1;
+	try {
+		await eventually(
+			"filter convergence",
+			() => {
+				// Heavy verify only once deltas pause for a poll, at most once per generation.
+				const gen = globalGeneration;
+				if (gen !== seenGen) {
+					seenGen = gen;
+					return false;
+				}
+				if (gen === verifiedGen) return false;
+				verifiedGen = gen;
+				verifyPasses++;
+				return convergenceErrors(clients, expected).length === 0;
+			},
+			timeoutMs,
+		);
+	} catch {
+		throw new Error(
+			`Timeout: not converged — ${convergenceErrors(clients, expected).slice(0, 6).join("; ")}`,
 		);
 	}
+	console.log(
+		`[converge] verified on pass ${verifyPasses} (gen=${globalGeneration})`,
+	);
 }
 
 function closeAllClients(clients: ClientState[]) {
 	const t0 = Date.now();
-	for (const state of clients) state.client.close();
+	for (const state of clients) state.client.disconnect();
 	console.log(`[close] ${clients.length} clients: total=${Date.now() - t0}ms`);
 }
 
@@ -771,10 +710,7 @@ async function createClients(
 		totalClients,
 		CONNECT_CONCURRENCY,
 		async (i): Promise<ClientState> => {
-			const client = new ZyncBaseClient({
-				url: `ws://127.0.0.1:${port}`,
-				debug: false,
-			});
+			const client = createClient({ url: `ws://127.0.0.1:${port}` });
 			await client.connect();
 			return {
 				client,
@@ -788,9 +724,6 @@ async function createClients(
 				itemsMapRevision: -1,
 				eventsMapRevision: -1,
 				isReadWrite: i % step === 0,
-				itemsFired: false,
-				eventsFired: false,
-				ready: false,
 				debugId: i,
 				subscribeStartedAt: 0,
 				firstFiredAt: 0,
@@ -934,16 +867,11 @@ async function runHalf(
 	phase("All clients connected.");
 
 	const readWriteClients = clients.filter((c) => c.isReadWrite);
-	const readiness: ReadyTracker = {
-		target: clients.length,
-		count: 0,
-		waiters: [],
-	};
 
 	const subT0 = Date.now();
-	await Promise.all(clients.map((state) => subscribeClient(state, readiness)));
+	await Promise.all(clients.map(subscribeClient));
 	const subMs = Date.now() - subT0;
-	// subscribe() resolves at the server ack, so all registrations are live.
+	// ready resolves at the server ack, after the first snapshot: all registrations are live.
 	phase(`Subscribed ${clients.length} clients (${subMs}ms).`);
 	await readyForWrites();
 
@@ -981,7 +909,7 @@ async function runHalf(
 
 	const expectedRecords = buildExpectedRecords(readWriteClients.length);
 	console.log("Waiting for all clients to converge...");
-	await waitForAllFiredAndConverged(readiness, clients, expectedRecords);
+	await waitForConverged(clients, expectedRecords);
 	phase("All clients converged — filter state is consistent.");
 	reportRtts(
 		"subscribe→first-delta",

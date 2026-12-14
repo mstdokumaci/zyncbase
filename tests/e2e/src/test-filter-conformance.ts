@@ -1,9 +1,12 @@
-import type { JsonValue, SubscriptionHandle } from "@zyncbase/client";
+import {
+	createClient,
+	type JsonValue,
+	type SubscriptionHandle,
+} from "@zyncbase/client";
 import {
 	FILTER_VECTOR_RECORDS,
 	FILTER_VECTORS,
 } from "../../../sdk/typescript/client/src/filter_eval.vectors";
-import { ZyncBaseClient } from "./client";
 
 const COLLECTION = "vectors";
 
@@ -30,7 +33,7 @@ function mismatch(
  * (SQL) for queries issued after them.
  */
 export async function run(port: number): Promise<void> {
-	const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+	const client = createClient({ url: `ws://127.0.0.1:${port}` });
 	const handles: SubscriptionHandle[] = [];
 	try {
 		await client.connect();
@@ -65,6 +68,6 @@ export async function run(port: number): Promise<void> {
 		);
 	} finally {
 		for (const handle of handles) handle.unsubscribe();
-		client.close();
+		client.disconnect();
 	}
 }

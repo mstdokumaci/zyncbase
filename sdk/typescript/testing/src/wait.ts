@@ -71,8 +71,6 @@ export async function subscribeRows<
 ): Promise<RowsHandle<DocumentRowOf<S, C>>> {
 	type Row = DocumentRowOf<S, C>;
 	const defaultTimeout = wait.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-	let rows: readonly Row[] = [];
-	let closed = false;
 
 	interface Waiter {
 		predicate: (rows: readonly Row[]) => boolean;
@@ -82,7 +80,7 @@ export async function subscribeRows<
 	}
 	const waiters = new Set<Waiter>();
 
-	const settle = (): void => {
+	const settle = (rows: readonly Row[]): void => {
 		for (const waiter of [...waiters]) {
 			let matches: boolean;
 			try {
@@ -100,22 +98,25 @@ export async function subscribeRows<
 		}
 	};
 
-	const handle = client.store.subscribe(collection, options, (next) => {
-		rows = next as Row[];
-		settle();
-	});
+	const handle = client.store.subscribe(collection, options, (rows) =>
+		settle(rows as Row[]),
+	);
 	await handle.ready;
-	rows = handle.getSnapshot() as Row[];
+	const current = () => handle.getSnapshot() as Row[];
 
 	return {
 		get rows() {
-			return rows;
+			return current();
 		},
 		// async: a closed handle or a throwing predicate rejects instead of throwing.
 		async next(predicate = () => true, nextOptions: WaitOptions = {}) {
-			if (closed) {
-				throw new Error(`subscribeRows("${collection}"): unsubscribed`);
+			if (handle.disposed) {
+				throw (
+					handle.error ??
+					new Error(`subscribeRows("${collection}"): unsubscribed`)
+				);
 			}
+			const rows = current();
 			if (predicate(rows)) return rows;
 			const timeout = nextOptions.timeoutMs ?? defaultTimeout;
 			return new Promise<readonly Row[]>((resolve, reject) => {
@@ -127,7 +128,7 @@ export async function subscribeRows<
 						waiters.delete(waiter);
 						reject(
 							new Error(
-								`Timed out after ${timeout}ms waiting for rows in "${collection}" (last: ${rows.length} rows)`,
+								`Timed out after ${timeout}ms waiting for rows in "${collection}" (last: ${current().length} rows)`,
 							),
 						);
 					}, timeout),
@@ -136,7 +137,6 @@ export async function subscribeRows<
 			});
 		},
 		unsubscribe() {
-			closed = true;
 			for (const waiter of waiters) {
 				clearTimeout(waiter.timer);
 				waiter.reject(

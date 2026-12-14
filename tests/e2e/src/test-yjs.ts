@@ -9,6 +9,7 @@ import {
 	ZyncBaseError,
 } from "@zyncbase/client";
 import { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
+import { eventually } from "@zyncbase/testing";
 import * as Y from "yjs";
 
 import { FakeClient } from "../../../sdk/typescript/client/src/yjs/test-helpers.js";
@@ -19,55 +20,27 @@ type ProviderClient = ConstructorParameters<typeof ZyncBaseYjsProvider>[0];
 
 const AWARENESS_NAMESPACE = "yjs-awareness-room";
 
-async function waitFor(predicate: () => boolean, timeoutMs = 10_000) {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (predicate()) return;
-		await Bun.sleep(10);
-	}
-	throw new Error("Yjs e2e waitFor timed out");
-}
-
-async function waitForCompaction(
+/** Resolves once the header points at a snapshot of at least `minVersion`. */
+function waitForCompaction(
 	client: ZyncBaseClient<SchemaLike>,
 	documentId: string,
-	timeoutMs = 15_000,
-	minVersion = 1,
-): Promise<Row> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const header = (await client.store.get([
-			"yjs_documents",
-			documentId,
-		])) as Row | null;
-		if (
-			header !== null &&
-			typeof header.current_snapshot_id === "string" &&
-			typeof header.compaction_version === "number" &&
-			header.compaction_version >= minVersion
-		) {
-			return header;
-		}
-		await Bun.sleep(20);
-	}
-	throw new Error("Yjs compaction timed out");
-}
-
-async function waitForNoUpdates(
-	client: ZyncBaseClient<SchemaLike>,
-	documentId: string,
-	timeoutMs = 10_000,
-): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const rows = await client.store.query("yjs_updates", {
-			where: { document_id: documentId },
-			limit: 50,
-		});
-		if (rows.length === 0) return;
-		await Bun.sleep(20);
-	}
-	throw new Error("Yjs update cleanup timed out");
+	minVersion: number,
+): Promise<boolean> {
+	return eventually(
+		`Yjs compaction to version ${minVersion}`,
+		async () => {
+			const header = (await client.store.get([
+				"yjs_documents",
+				documentId,
+			])) as Row | null;
+			return (
+				typeof header?.current_snapshot_id === "string" &&
+				typeof header.compaction_version === "number" &&
+				header.compaction_version >= minVersion
+			);
+		},
+		15_000,
+	);
 }
 
 function split(bytes: Uint8Array, chunkSize: number): Uint8Array[] {
@@ -138,7 +111,10 @@ async function runPackageChecks(): Promise<void> {
 		retryClient.store.writeFailures.push("CONNECTION_FAILED");
 		retryDoc.getText("content").insert(0, "retry");
 		await expect(retryProvider.flush()).rejects.toBeTruthy();
-		await waitFor(() => retryClient.store.collection("yjs_updates").size === 1);
+		await eventually(
+			"the retried update write",
+			() => retryClient.store.collection("yjs_updates").size === 1,
+		);
 	} finally {
 		retryProvider.destroy();
 		retryDoc.destroy();
@@ -195,17 +171,20 @@ async function runAwarenessChecks(
 	};
 
 	providerA.awareness?.setLocalStateField("cursor", { x: 1, y: 2 });
-	await waitFor(() => cursorOf(providerB)?.x === 1);
+	await eventually("awareness cursor x=1", () => cursorOf(providerB)?.x === 1);
 	expect(cursorOf(providerB)).toEqual({ x: 1, y: 2 });
 
 	providerA.awareness?.setLocalStateField("cursor", { x: 3, y: 4 });
-	await waitFor(() => cursorOf(providerB)?.x === 3);
+	await eventually("awareness cursor x=3", () => cursorOf(providerB)?.x === 3);
 
 	providerA.awareness?.setLocalState(null);
-	await waitFor(() => !providerB.awareness?.getStates().has(clientId));
+	await eventually(
+		"awareness state removal",
+		() => !providerB.awareness?.getStates().has(clientId),
+	);
 
 	providerA.awareness?.setLocalState({ cursor: { x: 5, y: 6 } });
-	await waitFor(() => cursorOf(providerB)?.x === 5);
+	await eventually("awareness cursor x=5", () => cursorOf(providerB)?.x === 5);
 }
 
 export async function run(port: number, jwtSecret: string): Promise<void> {
@@ -280,7 +259,10 @@ export async function run(port: number, jwtSecret: string): Promise<void> {
 		const text = "hello ".repeat(400);
 		docA.getText("content").insert(0, text);
 		await providerA.flush();
-		await waitFor(() => docB.getText("content").toString() === text);
+		await eventually(
+			"doc B to sync the text",
+			() => docB.getText("content").toString() === text,
+		);
 
 		const headers = (await clientB.store.query("yjs_documents", {
 			where: { slug },
@@ -329,21 +311,19 @@ export async function run(port: number, jwtSecret: string): Promise<void> {
 			pageSize: 2,
 			onError: (error) => compactorErrors.push(error),
 		});
-		const compactedHeader = await waitForCompaction(clientA, documentId);
-		expect(compactedHeader.compaction_version as number).toBeGreaterThanOrEqual(
-			1,
-		);
-		await waitForNoUpdates(clientA, documentId);
+		await waitForCompaction(clientA, documentId, 1);
+		await eventually("Yjs update cleanup", async () => {
+			const rows = await clientA.store.query("yjs_updates", {
+				where: { document_id: documentId },
+				limit: 50,
+			});
+			return rows.length === 0;
+		});
 		const compactedSnapshots = await clientA.store.query("yjs_snapshots", {
 			where: { document_id: documentId },
 			limit: 500,
 		});
 		expect(compactedSnapshots.length).toBeGreaterThan(0);
-		const compactedUpdates = await clientA.store.query("yjs_updates", {
-			where: { document_id: documentId },
-			limit: 50,
-		});
-		expect(compactedUpdates.length).toBe(0);
 
 		const providerD = new ZyncBaseYjsProvider(clientC, documentId, docD, {
 			connect: false,
@@ -360,8 +340,11 @@ export async function run(port: number, jwtSecret: string): Promise<void> {
 		const postText = `${text} post-compaction`;
 		docA.getText("content").insert(text.length, " post-compaction");
 		await providerA.flush();
-		await waitFor(() => docB.getText("content").toString() === postText);
-		await waitForCompaction(clientA, documentId, 15_000, 2);
+		await eventually(
+			"doc B to sync the post-compaction text",
+			() => docB.getText("content").toString() === postText,
+		);
+		await waitForCompaction(clientA, documentId, 2);
 
 		secondDocumentId = await clientA.store.create("yjs_documents", {
 			slug: `${slug}-snapshot`,

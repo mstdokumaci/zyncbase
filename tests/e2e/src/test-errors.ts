@@ -1,20 +1,18 @@
-import { ZyncBaseClient } from "./client";
+import { createClient, type ZyncBaseClient } from "@zyncbase/client";
 
 export async function run(port: number = 3000) {
-	const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+	const client = createClient({ url: `ws://127.0.0.1:${port}` });
 
 	try {
 		console.log("Connecting client...");
 		await client.connect();
 		console.log("Client connected.");
 
-		const namespace = "public";
-
-		await testCollectionNotFound(client, namespace);
-		await testFieldNotFound(client, namespace);
-		await testSchemaValidationFailed(client, namespace);
-		await testInvalidArrayElement(client, namespace);
-		await testForeignKeys(client, namespace);
+		await testCollectionNotFound(client);
+		await testFieldNotFound(client);
+		await testSchemaValidationFailed(client);
+		await testInvalidArrayElement(client);
+		await testForeignKeys(client);
 		await testUniqueConstraints(client);
 
 		console.log("All error reporting tests passed!");
@@ -22,13 +20,13 @@ export async function run(port: number = 3000) {
 		console.error("Test failed:", err);
 		throw err;
 	} finally {
-		client.close();
+		client.disconnect();
 	}
 }
 
-async function testForeignKeys(client: ZyncBaseClient, ns: string) {
+async function testForeignKeys(client: ZyncBaseClient) {
 	console.log("Testing foreign-key enforcement and delete actions...");
-	await client.setNamespace(ns);
+	await client.setStoreNamespace("public");
 	let orphanError: { code?: string } | undefined;
 	try {
 		await client.store.set(["fk_restrict_children", "orphan"], {
@@ -95,7 +93,7 @@ async function testForeignKeys(client: ZyncBaseClient, ns: string) {
 
 async function testUniqueConstraints(client: ZyncBaseClient) {
 	console.log("Testing user-defined unique constraints...");
-	await client.setNamespace("public");
+	await client.setStoreNamespace("public");
 	// Single-field constraint: same slug in one namespace rejects.
 	await client.store.set(["unique_projects", "proj-1"], {
 		slug: "e2e-taken",
@@ -124,13 +122,13 @@ async function testUniqueConstraints(client: ZyncBaseClient) {
 	}
 
 	// Same key in another namespace commits.
-	await client.setNamespace("unique-alt");
+	await client.setStoreNamespace("unique-alt");
 	await client.store.set(["unique_projects", "proj-3"], {
 		slug: "e2e-taken",
 		provider: "github",
 		externalId: "1001",
 	});
-	await client.setNamespace("public");
+	await client.setStoreNamespace("public");
 
 	// Compound collision rejects.
 	let compoundError: { code?: string } | undefined;
@@ -224,10 +222,10 @@ async function testUniqueConstraints(client: ZyncBaseClient) {
 	console.log("Unique constraint enforcement verified.");
 }
 
-async function testCollectionNotFound(client: ZyncBaseClient, ns: string) {
+async function testCollectionNotFound(client: ZyncBaseClient) {
 	console.log("Testing COLLECTION_NOT_FOUND...");
 	try {
-		await client.get(ns, ["non_existent_table", "1"]);
+		await client.store.get(["non_existent_table", "1"]);
 		throw new Error("Expected COLLECTION_NOT_FOUND but got success");
 	} catch (err: unknown) {
 		const error = err as { code: string };
@@ -238,10 +236,10 @@ async function testCollectionNotFound(client: ZyncBaseClient, ns: string) {
 	}
 }
 
-async function testFieldNotFound(client: ZyncBaseClient, ns: string) {
+async function testFieldNotFound(client: ZyncBaseClient) {
 	console.log("Testing FIELD_NOT_FOUND...");
 	try {
-		await client.get(ns, ["tasks", "1", "non_existent_field"]);
+		await client.store.get(["tasks", "1", "non_existent_field"]);
 		throw new Error("Expected FIELD_NOT_FOUND but got success");
 	} catch (err: unknown) {
 		const error = err as { code: string };
@@ -252,10 +250,10 @@ async function testFieldNotFound(client: ZyncBaseClient, ns: string) {
 	}
 }
 
-async function testSchemaValidationFailed(client: ZyncBaseClient, ns: string) {
+async function testSchemaValidationFailed(client: ZyncBaseClient) {
 	console.log("Testing SCHEMA_VALIDATION_FAILED (Type Mismatch)...");
 	try {
-		await client.set(ns, ["tasks", "1", "title"], 12345);
+		await client.store.set(["tasks", "1", "title"], 12345);
 		throw new Error("Expected SCHEMA_VALIDATION_FAILED but got success");
 	} catch (err: unknown) {
 		const error = err as { code: string };
@@ -268,10 +266,10 @@ async function testSchemaValidationFailed(client: ZyncBaseClient, ns: string) {
 	}
 }
 
-async function testInvalidArrayElement(client: ZyncBaseClient, ns: string) {
+async function testInvalidArrayElement(client: ZyncBaseClient) {
 	console.log("Testing INVALID_ARRAY_ELEMENT...");
 	try {
-		await client.set(ns, ["tasks", "1", "tags"], ["tag1", { nested: "map" }]);
+		await client.store.set(["tasks", "1", "tags"], ["tag1", { nested: "map" }]);
 		throw new Error("Expected INVALID_ARRAY_ELEMENT but got success");
 	} catch (err: unknown) {
 		const error = err as { code: string };

@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { connect } from "node:net";
-import { ZyncBaseClient } from "./client";
+import { createClient } from "@zyncbase/client";
 
 const MAX_TICKET_BODY_BYTES = 4 * 1024;
 /** Must match the server's `security.allowedOrigins` in e2e.test.ts. */
@@ -133,10 +133,10 @@ export async function run(port: number): Promise<void> {
 	await checkOrigins(port, endpoint);
 
 	// The SDK sends no Origin, so it still connects.
-	const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+	const client = createClient({ url: `ws://127.0.0.1:${port}` });
 	try {
 		await client.connect();
 	} finally {
-		client.close();
+		client.disconnect();
 	}
 }

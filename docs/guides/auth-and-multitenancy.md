@@ -69,7 +69,7 @@ const client = createClient({
 });
 ```
 
-When a token expires, the server emits `tokenExpired` and holds the connection open for `tokenGracePeriodSeconds`. The SDK calls `tokenProvider` and sends `authRefresh()` in-place. If the refreshed token carries unchanged claims, the socket stays open uninterrupted; if claims changed, the server sends `SESSION_CLAIMS_CHANGED` (`4007`) and the SDK automatically reconnects and replays subscriptions against the new rules. See [Connection Management → Token Refresh](../reference/connection.md#token-refresh).
+The SDK calls `tokenProvider` again when the token expires and refreshes the session in place. See [Connection Management → Token Refresh](../reference/connection.md#token-refresh).
 
 ## Backend Service Identities (`serviceAuth`)
 
