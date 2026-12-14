@@ -96,9 +96,16 @@ describe("useYjsDocument", () => {
 
 	test("enabled pauses and resumes the same document", async () => {
 		const client = seededClient();
+		const seen: Array<Y.Doc | null> = [];
 		const { result, rerender } = renderHook(
-			({ enabled }: { enabled: boolean }) =>
-				useYjsDocument(DOC_ID, { client: asClient(client), enabled }),
+			({ enabled }: { enabled: boolean }) => {
+				const state = useYjsDocument(DOC_ID, {
+					client: asClient(client),
+					enabled,
+				});
+				seen.push(state.doc);
+				return state;
+			},
 			{ initialProps: { enabled: true } },
 		);
 		await waitForResult(() => result.current.phase === "ready");
@@ -107,9 +114,11 @@ describe("useYjsDocument", () => {
 		rerender({ enabled: false });
 		expect(result.current).toMatchObject({ phase: "idle", doc: null });
 
+		// Resuming keeps the editor's document from the first render on.
+		seen.length = 0;
 		rerender({ enabled: true });
 		await waitForResult(() => result.current.phase === "ready");
-		expect(result.current.doc).toBe(doc);
+		expect(seen.every((each) => each === doc)).toBe(true);
 	});
 
 	test("inline options keep the same document across re-renders", async () => {

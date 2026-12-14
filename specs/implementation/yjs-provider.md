@@ -265,12 +265,13 @@ large chunks risk `MESSAGE_TOO_LARGE` and reduce headroom for row overhead.
   remote state application and removal, timeout refresh, namespace pause/resume,
   ProseMirror preset normalization and round-trip, and one-bridge-per-client.
 - `sdk/typescript/client/src/yjs/document_watch.test.ts`: `watchYjsDocument` phases
-  (loading, ready, reconnecting, failed, idle), load errors vs. errors while synced,
-  pause/resume with buffered edits, disabled creation, dispose, and `editorDocOf`.
+  (loading, ready, reconnecting, failed, idle), notifications only on change, load
+  errors vs. errors while synced, pause/resume keeping the document and buffered
+  edits, disabled creation, dispose, and `editorDocOf`.
 - `sdk/typescript/client/src/yjs/react/hooks.test.ts`: `useYjsDocument` wiring only:
   context and explicit-client resolution, idle/null/disabled documents, option
-  stability, no previous document after an id or option change, `enabled`, the
-  latest `onError`, unmount, and StrictMode remount.
+  stability, no previous document after an id or option change, resuming without
+  an idle render, the latest `onError`, unmount, and StrictMode remount.
 - `tests/e2e/src/test-yjs.ts`: real-server cross-client sync, forced chunking,
   seeded snapshot recovery, slug lookup, system fields, and cascade delete.
   It also imports the emitted package and checks shared `ZyncBaseError`

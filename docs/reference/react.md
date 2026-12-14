@@ -137,7 +137,7 @@ const editorDoc = editorDocOf(phase, doc);
 ```
 
 - The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`. A `null`, empty, or missing `documentId` keeps the hook idle and requires no provider; an id with `enabled` on outside a provider throws the same error as the other hooks.
-- Changing `enabled` pauses or resumes the same document.
+- `enabled: false` returns `idle` and pauses the document; turning it back on resumes the same document from the first render.
 - Options are compared field by field, so inline `collections` and `awareness` objects do not recreate the document. Changing the id, a collection name, a numeric option, or the awareness namespace, preset, client id field, or instance does, and the previous document is never returned after that change.
 - `onError`, `toPresence`, and `fromPresence` are held in refs: changing their identity does not recreate the document.
 - The document is destroyed on unmount and when it is recreated.

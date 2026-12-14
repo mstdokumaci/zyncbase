@@ -47,10 +47,14 @@ describe("watchYjsDocument", () => {
 		const watch = watchYjsDocument(asClient(client), DOC_ID);
 		await waitFor(() => watch.getSnapshot().phase === "ready");
 		const doc = watch.getSnapshot().doc;
+		const states: unknown[] = [];
+		watch.subscribe((state) => states.push(state));
 
 		client.disconnect();
 		await waitFor(() => watch.getSnapshot().phase === "reconnecting");
 		expect(watch.getSnapshot().doc).toBe(doc);
+		// The provider's sync and status events both fire; only a change notifies.
+		expect(states).toHaveLength(1);
 
 		await client.connect();
 		await waitFor(() => watch.getSnapshot().phase === "ready");
@@ -115,7 +119,7 @@ describe("watchYjsDocument", () => {
 		doc?.getText("scratch").insert(0, "buffered");
 
 		watch.setEnabled(false);
-		expect(watch.getSnapshot().phase).toBe("idle");
+		expect(watch.getSnapshot()).toMatchObject({ phase: "reconnecting", doc });
 		expect(client.store.collection("yjs_updates").size).toBe(0);
 
 		watch.setEnabled(true);
@@ -131,7 +135,7 @@ describe("watchYjsDocument", () => {
 			enabled: false,
 		});
 		await new Promise((resolve) => setTimeout(resolve, 10));
-		expect(watch.getSnapshot().phase).toBe("idle");
+		expect(watch.getSnapshot().phase).toBe("loading");
 		expect(client.store.queries).toHaveLength(0);
 
 		watch.setEnabled(true);

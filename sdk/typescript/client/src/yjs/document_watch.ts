@@ -26,7 +26,7 @@ export interface WatchYjsDocumentOptions<
 /**
  * The request lifecycle of one document.
  *
- * - `idle`: paused or disposed.
+ * - `idle`: disposed, or no document.
  * - `loading`: the first load of this document is in progress.
  * - `ready`: synced.
  * - `reconnecting`: synced before; the connection dropped or is resyncing.
@@ -74,7 +74,10 @@ export interface YjsDocumentWatch<
 	getSnapshot(): YjsDocumentState<S, A, P>;
 	/** Calls `callback` with every new state; returns the unsubscribe function. */
 	subscribe(callback: (state: YjsDocumentState<S, A, P>) => void): () => void;
-	/** Pauses (disconnects, keeps buffered edits) or resumes the same document. */
+	/**
+	 * Pauses (disconnects; the document and buffered edits stay, reported like
+	 * a dropped connection) or resumes the same document.
+	 */
 	setEnabled(enabled: boolean): void;
 	/** Destroys the provider and the document. Idempotent. */
 	dispose(): void;
@@ -108,8 +111,10 @@ export function watchYjsDocument<
 	let failure: unknown = null;
 	let everSynced = false;
 
+	// Paused reads like a dropped connection: the document stays, so an
+	// editor gated on it survives pause and resume.
 	const derive = (): YjsDocumentState<S, A, P> => {
-		if (disposed || !enabled) return idle;
+		if (disposed) return idle;
 		// A provider that stopped is terminal. A dropped connection stays active
 		// and resyncs, so its document remains usable.
 		if (failure !== null && !provider.active) {
@@ -123,7 +128,14 @@ export function watchYjsDocument<
 	let snapshot = derive();
 	const publish = () => {
 		const next = derive();
-		if (next === snapshot) return;
+		if (
+			next.phase === snapshot.phase &&
+			next.doc === snapshot.doc &&
+			next.provider === snapshot.provider &&
+			next.error === snapshot.error
+		) {
+			return;
+		}
 		snapshot = next;
 		for (const callback of [...callbacks]) callback(next);
 	};
