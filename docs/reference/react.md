@@ -178,7 +178,6 @@ The factory provides typed versions of the same provider and hooks.
 
 `useQuery` and `useListen` report initial loading and subscription errors in their return values. They do not suspend or throw those errors during rendering. Action calls return promises and reject on failure. See [Error Handling](./errors.md) for error types and codes.
 
-- Loading ends when the subscription is acknowledged, even if the server delivered nothing for it.
 - An error that ends the subscription — a registration failure or a [replay drop](./store.md#handles-and-ready) after reconnect — clears `data` to `[]` and `value` to `undefined` along with setting `error`, so a component never keeps showing data the user may no longer read.
 
 ## Current Scope

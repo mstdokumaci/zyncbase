@@ -74,8 +74,9 @@ const client = createClient({
 
 await client.connect();
 
-// Live subscription — callback fires with the initial rows and on every matching change
-client.store.subscribe(
+// Live subscription — callback fires with the initial rows and on every matching change.
+// `subscribe` returns its handle at once; `ready` resolves when the initial rows are in.
+await client.store.subscribe(
   "tasks",
   {
     where: { status: { eq: "active" } },
@@ -85,7 +86,7 @@ client.store.subscribe(
   (tasks, { pending }) => {
     console.log("Active tasks:", tasks, "Pending IDs:", pending);
   },
-);
+).ready;
 
 // Atomic write — matching local subscriptions update optimistically, then settle on commit
 await client.store.set("tasks.t1", {

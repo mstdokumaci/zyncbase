@@ -323,9 +323,9 @@ With a generated schema, `operations` is checked as `BatchOperation<ZyncBaseSche
 The client applies its own write to subscriptions immediately and marks the affected data pending. The callbacks fire inside the write call, so a controlled input can read the new value in the same handler.
 
 ```typescript
-client.store.subscribe('tasks', { where: { done: false } }, (tasks, { pending }) => {
+await client.store.subscribe('tasks', { where: { done: false } }, (tasks, { pending }) => {
   render(tasks, pending) // pending: ids of rows that show an uncommitted write
-})
+}).ready
 
 void client.store.set('tasks.t1.done', true) // t1 leaves the view now, not on commit
 ```
