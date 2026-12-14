@@ -53,22 +53,58 @@ function fakeStore() {
 	const snapshots = new Map<string, unknown>();
 	let rejectNext = false;
 	const store = {
-		listen(_path: unknown, callback: (row: unknown) => void) {
+		listen(
+			_path: unknown,
+			callback: (row: unknown) => void,
+			controls?: { onError?: (error: Error) => void },
+		) {
 			const key = Array.isArray(_path) ? _path.join("/") : String(_path);
 			attempts.push(key);
 			const index = listens.length;
-			if (rejectNext) {
-				rejectNext = false;
-				return Promise.reject(new Error("listen rejected"));
-			}
-			listens.push({ index, callback });
-			return Promise.resolve({
+			const rejected = rejectNext;
+			rejectNext = false;
+			let resolveReady!: () => void;
+			let rejectReady!: (error: Error) => void;
+			const ready = new Promise<void>((resolve, reject) => {
+				resolveReady = resolve;
+				rejectReady = reject;
+			});
+			ready.catch(() => {});
+			const handle = {
+				disposed: false,
+				error: null as Error | null,
+				isPending: false,
+				ready,
 				unlisten: () => {
-					unlistened.push(index);
-					return Promise.resolve();
+					if (handle.disposed) return;
+					handle.disposed = true;
+					if (!rejected) unlistened.push(index);
+					resolveReady();
 				},
 				getSnapshot: () => (snapshots.has(key) ? snapshots.get(key) : null),
+			};
+			if (rejected) {
+				// Like the store, a registration failure lands asynchronously and
+				// never reaches a consumer that detached first.
+				queueMicrotask(() => {
+					if (handle.disposed) return;
+					const error = new Error("listen rejected");
+					handle.disposed = true;
+					handle.error = error;
+					controls?.onError?.(error);
+					rejectReady(error);
+				});
+				return handle;
+			}
+			// Like the store, an unlistened handle stops receiving synchronously.
+			listens.push({
+				index,
+				callback: (row) => {
+					if (!handle.disposed) callback(row);
+				},
 			});
+			resolveReady();
+			return handle;
 		},
 	} as unknown as AppClient["store"];
 	return {
@@ -193,7 +229,7 @@ describe("ViewportSubscriptions", () => {
 		first.callback({ id: "0" });
 		expect(received).toBe(1);
 		// Move far enough that the first chunk leaves the ring, then replay its
-		// callback: the guard must drop it.
+		// callback: the chunk was unlistened, so the delivery is dropped.
 		subs.update(view(1500, 900));
 		first.callback({ id: "0" });
 		expect(received).toBe(1);

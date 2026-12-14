@@ -83,10 +83,11 @@ async function makeStore() {
 		const subId = nextSubId++;
 		acks.push({ type: "ok", id: 0, subId, value: records });
 		const deliveries: Delivery[] = [];
-		const handle = await store.subscribe("todos", options, (rows, meta) => {
+		const handle = store.subscribe("todos", options, (rows, meta) => {
 			deliveries.push({ rows: rows as Row[], pending: meta.pending });
 		});
-		await tick();
+		// The initial snapshot is delivered before `ready` resolves.
+		await handle.ready;
 		return { subId, handle, deliveries };
 	};
 	const delta = (subId: number, record: Row) =>
@@ -330,9 +331,8 @@ describe("optimistic writes", () => {
 		const { store, acks } = await makeStore();
 		acks.push({ type: "ok", id: 0, subId: 9, value: [] });
 		const values: JsonValue[] = [];
-		const handle = await store.listen("todos.missing", (value) =>
-			values.push(value),
-		);
+		const handle = store.listen("todos.missing", (value) => values.push(value));
+		await handle.ready;
 
 		expect(values).toEqual([null]);
 		expect(handle.getSnapshot()).toBeNull();
@@ -344,7 +344,7 @@ describe("optimistic writes", () => {
 		const values: Array<[JsonValue, boolean]> = [];
 		await store.listen("todos.t2.rank", (value, meta) => {
 			values.push([value, meta.pending]);
-		});
+		}).ready;
 
 		const done = store.increment("todos.t2.rank", 5);
 		expect(values.at(-1)).toEqual([7, true]);
@@ -398,9 +398,10 @@ describe("optimistic writes", () => {
 		const { store, writes, acks, tracker } = await makeStore();
 		acks.push({ type: "ok", id: 0, subId: 9, value: [T1] });
 		const values: Array<[JsonValue, boolean]> = [];
-		const handle = await store.listen("todos.t1.title", (value, meta) => {
+		const handle = store.listen("todos.t1.title", (value, meta) => {
 			values.push([value, meta.pending]);
 		});
+		await handle.ready;
 
 		const done = store.set("todos.t1.title", "edited");
 		expect(values.at(-1)).toEqual(["edited", true]);
@@ -423,7 +424,7 @@ describe("optimistic writes", () => {
 		const { store, writes, acks } = await makeStore();
 		acks.push({ type: "ok", id: 0, subId: 9, value: [T1] });
 		const values: JsonValue[] = [];
-		await store.listen("todos.t1", (value) => values.push(value));
+		await store.listen("todos.t1", (value) => values.push(value)).ready;
 
 		void store.remove("todos.t1").catch(() => {});
 		expect(values.at(-1)).toBeNull();

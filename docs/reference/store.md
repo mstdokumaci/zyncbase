@@ -140,15 +140,19 @@ await client.store.increment('accounts.a1.coins', -100, {
 > [!WARNING]
 > Increments are not idempotent. A manual retry after an ambiguous connection failure or `TIMEOUT` may apply twice. See [Retry Policy](./errors.md#retry-policy).
 
-### `store.listen(path, callback)`
+### `store.listen(path, callback, controls?)`
 Listen to real-time updates at a specific path.
 ```typescript
-const { unlisten, getSnapshot } = await client.store.listen('elements.rect-1', (element, { pending }) => {
-  render(element, pending)
+const element = client.store.listen('elements.rect-1', (value, { pending }) => {
+  render(value, pending)
 })
 
+await element.ready // the initial value has been delivered
+
 // Synchronous read of the current value — no round trip
-const current = getSnapshot()
+const current = element.getSnapshot()
+
+element.unlisten()
 ```
 
 **Callback receives** (same shape as `store.get()` return values):
@@ -158,11 +162,14 @@ const current = getSnapshot()
 
 The second argument is `{ pending: boolean }`: whether the value shows a write not committed yet ([Optimistic Writes](#optimistic-writes)).
 
-**Returns**: `Promise<ListenHandle>`:
+`controls` takes an optional `signal` and `onError` ([handle controls](#handles-and-ready)).
 
-- `unlisten(): Promise<void>` — detaches this consumer; its callback stops firing immediately ([teardown contract](#teardown-and-the-grace-window)).
+**Returns** the `ListenHandle` synchronously; registration starts at once:
+
+- `unlisten(): void` — detaches this consumer; its callback stops firing synchronously ([teardown contract](#teardown-and-the-grace-window)).
 - `getSnapshot(): JsonValue | undefined` — last value delivered to callbacks for this path ([snapshot contract](#snapshots)).
 - `isPending: boolean` — whether that value shows a write not committed yet.
+- `ready: Promise<void>`, `disposed: boolean`, `error: ZyncBaseError | null` — registration state ([handles and `ready`](#handles-and-ready)).
 
 The callback delivers the initial value and each change to the observed value. For a field path, a delta that leaves the projected value deep-equal — for example a write to a sibling field of the listened document — is not delivered. Document-level listens deliver each updated record.
 
@@ -229,33 +236,38 @@ const tasks = await client.store.queryAll('tasks', {
 
 Pagination is not snapshot-isolated: each page reads committed state when it runs, so concurrent writes can shift results between pages, exactly as with manual `query` pagination.
 
-### `store.subscribe(collection, options, callback)`
+### `store.subscribe(collection, options, callback, controls?)`
 Subscribe to filtered query results (real-time).
 
 ```typescript
-const { unsubscribe, loadMore, hasMore } = await client.store.subscribe('tasks', {
+const tasks = client.store.subscribe('tasks', {
   where: { status: { eq: 'active' } },
   limit: 50
-}, (tasks, { pending }) => {
-  renderTaskList(tasks, pending)
+}, (rows, { pending }) => {
+  renderTaskList(rows, pending)
 })
 
 // Load older history into the live view
-if (hasMore) await loadMore()
+await tasks.ready
+if (tasks.hasMore) await tasks.loadMore()
+
+tasks.unsubscribe()
 ```
 
 **Parameters:**
 - `collection` (string) - Name of the collection to query
 - `options` (object) - Query options (same as `query()`)
 - `callback` (function) - Called when results change, with `{ pending }`: the ids of delivered rows that show a write not committed yet ([Optimistic Writes](#optimistic-writes))
+- `controls` (object, optional) - `signal` and `onError` ([handle controls](#handles-and-ready))
 
-**Returns**: `Promise<SubscriptionHandle>`:
+**Returns** the `SubscriptionHandle` synchronously; registration starts at once:
 
-- `unsubscribe(): Promise<void>` — detaches this consumer; its callback stops firing immediately ([teardown contract](#teardown-and-the-grace-window)).
-- `loadMore(): Promise<void>` — appends the next page ([shared per key](#keyed-sharing)).
-- `hasMore: boolean` — whether more pages exist ([shared per key](#keyed-sharing)).
-- `getSnapshot(): JsonValue[]` — current sorted results ([snapshot contract](#snapshots)).
+- `unsubscribe(): void` — detaches this consumer; its callback stops firing synchronously ([teardown contract](#teardown-and-the-grace-window)).
+- `loadMore(): Promise<void>` — appends the next page ([shared per key](#keyed-sharing)). Called before the ack, it waits for `ready` and rejects with its error; on a disposed handle it does nothing.
+- `hasMore: boolean` — whether more pages exist ([shared per key](#keyed-sharing)); `false` before the ack.
+- `getSnapshot(): JsonValue[]` — current sorted results, `[]` before the first delivery ([snapshot contract](#snapshots)).
 - `pendingIds: ReadonlySet<string>` — ids of rows in those results that show a write not committed yet.
+- `ready: Promise<void>`, `disposed: boolean`, `error: ZyncBaseError | null` — registration state ([handles and `ready`](#handles-and-ready)).
 
 Initial and subsequent results are delivered through the callback.
 
@@ -311,7 +323,7 @@ With a generated schema, `operations` is checked as `BatchOperation<ZyncBaseSche
 The client applies its own write to subscriptions immediately and marks the affected data pending. The callbacks fire inside the write call, so a controlled input can read the new value in the same handler.
 
 ```typescript
-await client.store.subscribe('tasks', { where: { done: false } }, (tasks, { pending }) => {
+client.store.subscribe('tasks', { where: { done: false } }, (tasks, { pending }) => {
   render(tasks, pending) // pending: ids of rows that show an uncommitted write
 })
 
@@ -334,13 +346,33 @@ void client.store.set('tasks.t1.done', true) // t1 leaves the view now, not on c
 
 ## Subscription Lifecycle
 
-`store.listen` and `store.subscribe` share one registration lifecycle: readiness queueing, keyed sharing, reference-counted teardown, and synchronous snapshots.
+`store.listen` and `store.subscribe` share one registration lifecycle: synchronous handles, readiness queueing, keyed sharing, reference-counted teardown, and synchronous snapshots.
+
+### Handles and `ready`
+
+`listen` and `subscribe` start registering and return their handle synchronously. Invalid input, such as a collection-level `listen` path, still throws synchronously.
+
+- `ready` resolves once the server acknowledges the registration, or as soon as the handle is detached first. By then the initial value has reached the callback: a view's rows (or `[]` when nothing matches) and a document listen's record (or `null` when it does not exist). It rejects when the registration fails for good, or when `client.disconnect()` discards it while queued. Retries across reconnects and namespace switches keep it pending.
+- `ready` is marked handled, so a handle whose failure is only observed through `onError` never raises an unhandled rejection. A chain derived from it (`handle.ready.then(fn)`) is a new promise and needs its own rejection handler.
+- `disposed` turns `true` once the handle is detached: by `unlisten()`/`unsubscribe()`, its `signal`, a registration failure, `client.disconnect()` while queued, or a replay drop. A disposed handle never fires its callback again.
+- `error` is the registration, disconnect, or replay error that disposed the handle, or `null`.
+
+The optional `controls` argument (`SubscriptionOptions`) carries per-handle controls:
+
+| Field | Behavior |
+|-------|----------|
+| `signal?: AbortSignal` | Aborting detaches the handle like `unlisten()`/`unsubscribe()`: `ready` resolves and `onError` is not called. An already-aborted signal returns a disposed handle that never registers. |
+| `onError?: (error: ZyncBaseError) => void` | Called once when an error disposes the handle: registration failure, `client.disconnect()` while queued, or a replay drop. An exception it throws is logged, not rethrown. |
+
+A registration failure is also reported on `client.on('error')`, once per handle. `client.disconnect()` is not an error event and only reaches the handles.
+
+**Replay drop**: when a reconnect or namespace-switch replay is rejected for good (for example after the user lost read access), the registration is dropped. Its handles are disposed with that error and their `onError` runs, so the UI can clear data the user may no longer see. The error is reported once on `client.on('error')`. Subscribe again to retry.
 
 ### Readiness queue
 
 A registration issued before the session is ready — before `connect()` settles, while reconnecting, or during a namespace switch — is queued and dispatched automatically when the session becomes ready. On recovery that is the `synced` point described in [Recovery Complete](./connection.md#recovery-complete); on a namespace switch the switch itself flushes the queue before its promise resolves. Registrations never fail with `SESSION_NOT_READY`.
 
-- `client.disconnect()` discards queued registrations: nothing is dispatched and their promises reject with `CONNECTION_FAILED`.
+- `client.disconnect()` discards queued registrations: nothing is dispatched, their handles are disposed with `CONNECTION_FAILED`, `ready` rejects, and `onError` runs.
 - Writes and one-shot reads are **not** queued. They fail fast on purpose: a `set` landing minutes later against stale state is worse than an error.
 
 ### Keyed sharing
@@ -352,13 +384,13 @@ Consumers of the same subscription share one server subscription:
 | `listen` | normalized path |
 | `subscribe` | collection + `where`/`orderBy`/`limit`/`after` in canonical serialization |
 
-The first consumer establishes the server subscription; later consumers of the same key attach locally. A consumer attaching while establishment is in flight shares its outcome — both promises settle together. Attaching to an established subscription fires the callback immediately with the retained snapshot.
+The first consumer establishes the server subscription; later consumers of the same key attach locally. A consumer attaching while establishment is in flight shares its outcome: both handles' `ready` settle together. Attaching to an established subscription resolves `ready` at once and delivers the retained snapshot on a microtask, after `listen`/`subscribe` has returned; detaching in the same tick suppresses it. Every call is its own consumer, so passing the same callback twice creates two independent handles.
 
 `hasMore` and `loadMore()` belong to the key, not the handle: every consumer observes and advances one shared cursor. Consumers wanting different pages of the same collection use different `after` values — and therefore different keys and different server subscriptions.
 
 ### Teardown and the grace window
 
-`unlisten()` / `unsubscribe()` remove **this consumer**: its callback stops firing synchronously, and the returned promise resolves once local detachment completes. It is not a server acknowledgement — with sharing, the server subscription usually stays open for other consumers anyway.
+`unlisten()` / `unsubscribe()` remove **this consumer** synchronously and return nothing: its callback stops firing at once, `disposed` turns `true`, and a pending `ready` resolves. A second call does nothing. Detaching is local, not a server acknowledgement — with sharing, the server subscription usually stays open for other consumers anyway.
 
 The SDK may retain the latest snapshot briefly after the last consumer detaches. A new handle for the same query receives the retained snapshot immediately when one is available.
 
@@ -367,7 +399,9 @@ The SDK may retain the latest snapshot briefly after the last consumer detaches.
 Each handle exposes `getSnapshot()`: a synchronous read of current state, shared across all consumers of the key.
 
 - `listen`: the last delivered value (array/object/scalar by path depth), `undefined` before the first.
-- `subscribe`: the current sorted result array.
+- `subscribe`: the current sorted result array, `[]` before the first delivery.
+
+A view's first snapshot is applied inside the ack, so the callback has received it and `getSnapshot()` returns it by the time `ready` resolves. A reconnect replay applies its snapshot the same way, before any delta queued during the outage. Later deltas and `loadMore()` pages are batched and delivered at most once per event-loop tick.
 
 Snapshots are new arrays per delivery; unchanged records keep their previous object reference, so consumers can use reference equality to skip work.
 

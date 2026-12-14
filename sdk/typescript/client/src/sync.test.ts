@@ -58,12 +58,12 @@ describe("Store Synchronization Integration", () => {
 
 		let callCount = 0;
 		let lastValue: unknown = null;
-		const handle = await store.listen(["tasks", "1"], (val) => {
+		const handle = store.listen(["tasks", "1"], (val) => {
 			callCount++;
 			lastValue = val;
 		});
+		await handle.ready;
 
-		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(callCount).toBe(1);
 		expect((lastValue as Record<string, unknown>).title).toBe("Initial Task");
 
@@ -75,7 +75,7 @@ describe("Store Synchronization Integration", () => {
 		expect(callCount).toBe(2);
 		expect((lastValue as Record<string, unknown>).title).toBe("Live Update");
 
-		await handle.unlisten();
+		handle.unlisten();
 	});
 
 	test("getSnapshot value is isolated from the suppression baseline", async () => {
@@ -105,10 +105,10 @@ describe("Store Synchronization Integration", () => {
 		mockConn.onDelta((delta) => tracker.dispatch(delta));
 
 		let callCount = 0;
-		const handle = await store.listen(["tasks", "1", "meta"], () => {
+		const handle = store.listen(["tasks", "1", "meta"], () => {
 			callCount++;
 		});
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await handle.ready;
 		expect(callCount).toBe(1);
 
 		const snapshot = handle.getSnapshot() as Record<string, JsonValue>;
@@ -133,7 +133,7 @@ describe("Store Synchronization Integration", () => {
 		push(true, 3);
 		expect(callCount).toBe(2); // genuine change: delivered
 
-		await handle.unlisten();
+		handle.unlisten();
 	});
 
 	test("should handle deep-path field retrieval from decoded records", async () => {
@@ -239,11 +239,9 @@ describe("Store Listen Reconstruction", () => {
 		const store = new StoreImpl(mockConn, tracker);
 		void store.markSessionReady();
 		let captured: unknown = null;
-		store.listen(["tasks", "2"], (val) => {
+		await store.listen(["tasks", "2"], (val) => {
 			captured = val;
-		});
-
-		await new Promise((resolve) => setTimeout(resolve, 10));
+		}).ready;
 
 		expect(captured).not.toBeNull();
 		const c = captured as Record<string, unknown>;

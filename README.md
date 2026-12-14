@@ -81,7 +81,7 @@ const client = createClient({
 await client.connect();
 
 // Filtered live subscription — updates optimistically, then settles on commit
-await client.store.subscribe(
+client.store.subscribe(
   "tasks",
   { where: { status: { eq: "active" } }, orderBy: [{ created_at: "desc" }], limit: 50 },
   (tasks, { pending }) => renderTaskList(tasks, pending),

@@ -698,7 +698,7 @@ try {
 	await bob.client.store.subscribe("users", { limit: 2048 }, (rows) => {
 		subscribed.clear();
 		for (const row of rows) subscribed.set(row.id, row);
-	});
+	}).ready;
 	const {
 		id: aliceId,
 		slot: aliceSlot,
@@ -725,7 +725,7 @@ try {
 	let visible: UserChunkRow[] = [];
 	await bob.client.store.subscribe("user_chunks", { limit: 100 }, (rows) => {
 		visible = rows;
-	});
+	}).ready;
 	const dot = () =>
 		visible
 			.flatMap((row) => readCoordinates(row.coordinates))

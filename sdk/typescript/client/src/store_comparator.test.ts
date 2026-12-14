@@ -67,8 +67,8 @@ async function subscribeAndCollect(
 		hasMore: false,
 		nextCursor: null,
 	});
-	store.subscribe("items", options, (value) => snapshots.push(value));
-	await new Promise((resolve) => setTimeout(resolve, 0));
+	await store.subscribe("items", options, (value) => snapshots.push(value))
+		.ready;
 	return snapshots;
 }
 
@@ -206,7 +206,9 @@ describe("materialized-view comparator", () => {
 
 		const options: QueryOptions = { orderBy: [{ score: "asc" }] };
 		const snapshots: JsonValue[][] = [];
-		store.subscribe("items", options, (rows) => snapshots.push(rows));
+		const handle = store.subscribe("items", options, (rows) =>
+			snapshots.push(rows),
+		);
 		options.orderBy = [{ score: "desc" }];
 		resolveSubscribe({
 			type: "ok",
@@ -216,7 +218,7 @@ describe("materialized-view comparator", () => {
 			hasMore: false,
 			nextCursor: null,
 		});
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await handle.ready;
 
 		push(setOp("r1", { score: 1 }));
 		push(setOp("r2", { score: 2 }));

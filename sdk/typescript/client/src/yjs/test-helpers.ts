@@ -477,43 +477,64 @@ export class FakeStore {
 		);
 	}
 
-	async subscribe(
+	subscribe(
 		collection: string,
 		options: QueryOptions,
 		callback: (rows: JsonValue[]) => void,
-	): Promise<SubscriptionHandle> {
-		if (this.deferSubscribe) {
-			await new Promise<void>((resolve) =>
-				this.subscribeResolvers.push(resolve),
-			);
-		}
-		const startClock = this.clock;
-		const matching = sortRows(
-			[...this.collection(collection).values()].filter((row) =>
-				matches(row, options.where),
-			),
-			options.orderBy,
-		);
-		const initial = matching.slice(0, options.limit ?? matching.length);
-		const subscription: FakeSubscription = {
-			namespace: this.namespace,
-			collection,
-			where: options.where,
-			orderBy: options.orderBy ?? [{ created_at: "asc" }],
-			initialIds: new Set(initial.map((row) => row.id)),
-			startClock,
-			callback,
+	): SubscriptionHandle {
+		let subscription: FakeSubscription | null = null;
+		let disposed = false;
+		let resolveReady!: () => void;
+		const ready = new Promise<void>((resolve) => {
+			resolveReady = resolve;
+		});
+		// Mirrors the real store: the initial snapshot lands before `ready`.
+		const start = (): void => {
+			if (!disposed) {
+				const startClock = this.clock;
+				const matching = sortRows(
+					[...this.collection(collection).values()].filter((row) =>
+						matches(row, options.where),
+					),
+					options.orderBy,
+				);
+				const initial = matching.slice(0, options.limit ?? matching.length);
+				subscription = {
+					namespace: this.namespace,
+					collection,
+					where: options.where,
+					orderBy: options.orderBy ?? [{ created_at: "asc" }],
+					initialIds: new Set(initial.map((row) => row.id)),
+					startClock,
+					callback,
+				};
+				this.subscriptions.add(subscription);
+				callback(initial as JsonValue[]);
+			}
+			resolveReady();
 		};
-		this.subscriptions.add(subscription);
-		callback(initial as JsonValue[]);
+		if (this.deferSubscribe) {
+			this.subscribeResolvers.push(start);
+		} else {
+			start();
+		}
 		return {
-			unsubscribe: async () => {
-				this.subscriptions.delete(subscription);
+			unsubscribe: () => {
+				if (disposed) return;
+				disposed = true;
+				if (subscription !== null) this.subscriptions.delete(subscription);
+				resolveReady();
 			},
 			loadMore: async () => {},
 			hasMore: false,
-			getSnapshot: () => this.snapshot(subscription),
+			getSnapshot: () =>
+				subscription === null ? [] : this.snapshot(subscription),
 			pendingIds: new Set(),
+			get disposed() {
+				return disposed;
+			},
+			error: null,
+			ready,
 		};
 	}
 

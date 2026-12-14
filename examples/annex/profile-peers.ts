@@ -27,6 +27,8 @@ type Peer = {
 	chunks: Map<number, { colorIndexes: Uint8Array }>;
 	emptyChunks: Set<number>;
 	session: ViewSession;
+	// Cold-store subscriptions (countries, users), released on close.
+	subscriptions: Array<{ unsubscribe(): void }>;
 	x: number;
 	y: number;
 	positioned: boolean;
@@ -225,6 +227,7 @@ async function addPeer(data: Command, sessionId: string): Promise<void> {
 		chunks: new Map(),
 		emptyChunks: new Set(),
 		session: undefined as unknown as ViewSession,
+		subscriptions: [],
 		x: 933,
 		y: 276,
 		positioned: false,
@@ -281,14 +284,20 @@ async function addPeer(data: Command, sessionId: string): Promise<void> {
 		// Browser order: publish the initial move, subscribe the cold
 		// stores, then snap the camera to the admitted cell.
 		peer.session.publishDirection();
-		await client.store.subscribe("countries", { limit: 1000 }, (rows) => {
+		const countries = client.store.subscribe(
+			"countries",
+			{ limit: 1000 },
+			(rows) => {
+				callbacks++;
+				const mine = rows.find((row) => row.country_id === peer.countryId);
+				if (mine) peer.colorIndex = COUNTRY_COLOR_INDEX.get(mine.color) ?? 0;
+			},
+		);
+		const users = client.store.subscribe("users", { limit: 2048 }, () => {
 			callbacks++;
-			const mine = rows.find((row) => row.country_id === peer.countryId);
-			if (mine) peer.colorIndex = COUNTRY_COLOR_INDEX.get(mine.color) ?? 0;
 		});
-		await client.store.subscribe("users", { limit: 2048 }, () => {
-			callbacks++;
-		});
+		peer.subscriptions = [countries, users];
+		await Promise.all([countries.ready, users.ready]);
 		peer.session.admit(
 			Number.isSafeInteger(joined.x) && Number.isSafeInteger(joined.y)
 				? { x: joined.x as number, y: joined.y as number }
@@ -328,7 +337,11 @@ self.onmessage = async ({ data }: MessageEvent<Command>) => {
 		} else if (data.type === "close") {
 			clearInterval(heartbeat);
 			clearInterval(frame);
-			for (const peer of peers) peer.client.disconnect();
+			for (const peer of peers) {
+				for (const subscription of peer.subscriptions)
+					subscription.unsubscribe();
+				peer.client.disconnect();
+			}
 		}
 		self.postMessage({
 			lateDeltas,

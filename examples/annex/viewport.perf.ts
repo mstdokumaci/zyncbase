@@ -22,8 +22,15 @@ let sink = 0;
 
 type PeerDot = { slot: number; x: number; y: number; colorIndex: number };
 
+type FakeHandle = {
+	unlisten: () => void;
+	getSnapshot: () => null;
+	readonly disposed: boolean;
+	ready: Promise<void>;
+};
+
 type FakeStore = {
-	listen: () => Promise<{ unlisten: () => Promise<void> }>;
+	listen: () => FakeHandle;
 	reads: number;
 };
 
@@ -32,7 +39,17 @@ function makeStore(): FakeStore {
 		reads: 0,
 		listen() {
 			this.reads++;
-			return Promise.resolve({ unlisten: () => Promise.resolve() });
+			let disposed = false;
+			return {
+				unlisten: () => {
+					disposed = true;
+				},
+				getSnapshot: () => null,
+				get disposed() {
+					return disposed;
+				},
+				ready: Promise.resolve(),
+			};
 		},
 	};
 }

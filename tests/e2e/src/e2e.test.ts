@@ -41,6 +41,7 @@ import { run as runServiceAuth } from "./test-service-auth";
 import { run as runShutdown } from "./test-shutdown";
 import { run as runSorting } from "./test-sorting";
 import { run as runStartupErrors } from "./test-startup-errors";
+import { run as runStoreHandles } from "./test-store-handles";
 import { run as runStoreOnly } from "./test-store-only";
 import { run as runSync } from "./test-sync";
 import { run as runYjs } from "./test-yjs";
@@ -80,6 +81,23 @@ describe("ZyncBase E2E", () => {
 				);
 			},
 		);
+	});
+
+	test("store handles: snapshot before ready, live peer writes, quiet after detach", async () => {
+		await runE2ETest("Store handles", async (ctx) => {
+			await withServer(
+				ctx,
+				{
+					schemaPath: ctx.schemaPath("schema-sync.json"),
+					dataDir: ctx.dataPath("store-handles"),
+					configName: "zyncbase-config-store-handles.json",
+					authPath: ctx.schemaPath("auth-allow-all.json"),
+				},
+				async ({ port }) => {
+					await runStoreHandles(port);
+				},
+			);
+		});
 	});
 
 	test("a store-only app connects without presence authorization", async () => {

@@ -35,7 +35,7 @@ test("a write reaches the subscriber", async () => {
 
   const active = await rows.next((current) => current.length === 1);
   expect(active[0]).toMatchObject({ status: "active" });
-  await rows.unsubscribe();
+  rows.unsubscribe();
 });
 ```
 

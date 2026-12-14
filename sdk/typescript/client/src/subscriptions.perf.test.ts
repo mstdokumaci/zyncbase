@@ -159,7 +159,7 @@ describe("optimistic local delivery performance", () => {
 				() => {
 					deliveries++;
 				},
-			);
+			).ready;
 			stores.push(store);
 		}
 		await tick();

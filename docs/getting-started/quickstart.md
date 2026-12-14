@@ -74,8 +74,8 @@ const client = createClient({
 
 await client.connect();
 
-// Live subscription — callback fires immediately with initial rows and on every matching change
-await client.store.subscribe(
+// Live subscription — callback fires with the initial rows and on every matching change
+client.store.subscribe(
   "tasks",
   {
     where: { status: { eq: "active" } },

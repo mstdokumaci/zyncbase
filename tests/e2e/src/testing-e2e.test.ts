@@ -173,7 +173,7 @@ test("subscribeRows resolves on matching rows and times out", async () => {
 	await expect(
 		rows.next((current) => current.length === 2, { timeoutMs: 100 }),
 	).rejects.toThrow(/Timed out after 100ms waiting for rows in "tasks"/);
-	await rows.unsubscribe();
+	rows.unsubscribe();
 });
 
 test("subscribeRows resolves immediately and rejects waiters on unsubscribe", async () => {
@@ -182,7 +182,7 @@ test("subscribeRows resolves immediately and rejects waiters on unsubscribe", as
 	await expect(rows.next(() => true)).resolves.toBeDefined();
 
 	const pending = rows.next(() => false);
-	await rows.unsubscribe();
+	rows.unsubscribe();
 	await expect(pending).rejects.toThrow("unsubscribed");
 });
 

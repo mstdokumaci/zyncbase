@@ -32,13 +32,11 @@ export async function run(port: number): Promise<void> {
 		const titles: string[] = [];
 		let handle: ListenHandle | undefined;
 		try {
-			handle = await reader.store.listen(
-				["globals", "one"],
-				(value: unknown) => {
-					const title = (value as { title?: string } | null)?.title;
-					if (typeof title === "string") titles.push(title);
-				},
-			);
+			handle = reader.store.listen(["globals", "one"], (value: unknown) => {
+				const title = (value as { title?: string } | null)?.title;
+				if (typeof title === "string") titles.push(title);
+			});
+			await handle.ready;
 
 			await waitFor("the initial global row", () =>
 				titles.includes("from writer"),
@@ -49,7 +47,7 @@ export async function run(port: number): Promise<void> {
 				titles.includes("after update"),
 			);
 		} finally {
-			if (handle) await handle.unlisten();
+			handle?.unlisten();
 		}
 
 		console.log("E2E global-collection subscription passed.");

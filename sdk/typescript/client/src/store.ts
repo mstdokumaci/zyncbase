@@ -1,7 +1,12 @@
 // Store API
 
 import type { OutboundRequest } from "./connection_wire.js";
-import { ErrorCodes, toZyncError, ZyncBaseError } from "./errors.js";
+import {
+	ErrorCodes,
+	reportListenerError,
+	toZyncError,
+	ZyncBaseError,
+} from "./errors.js";
 import { compileWhere } from "./filter_eval.js";
 import { overlayOps, type PendingEntry } from "./optimistic.js";
 import { flatten, getDeepProperty, splitFieldPath } from "./path.js";
@@ -42,6 +47,7 @@ import type {
 	QueryOptions,
 	StoreSubscribe,
 	SubscriptionHandle,
+	SubscriptionOptions,
 	WriteOptions,
 } from "./types.js";
 import { generateUUIDv7 } from "./uuid.js";
@@ -103,6 +109,8 @@ interface RegistrationKey {
 	options: QueryOptions | null;
 	/** Shared consumer callbacks — the tracker entry holds this same array. */
 	callbacks: DeliveryCallback[];
+	/** Live consumers, keyed by their unique delivery wrapper. */
+	consumers: Map<DeliveryCallback, ConsumerState>;
 	/** Server subId once accepted; null while queued or establishing. */
 	subId: number | null;
 	/** Establishment promise; null once settled (accepted or dropped). */
@@ -116,13 +124,46 @@ interface RegistrationKey {
 	closed: boolean;
 }
 
-/** A registration whose promise has not settled yet. */
-interface PendingConsumer {
+/** One consumer handle of a key: its delivery wrapper, controls, and lifecycle. */
+interface ConsumerState {
 	state: RegistrationKey;
-	callback: DeliveryCallback;
+	/** Unique per consumer, so one callback passed twice stays two consumers. */
+	deliver: DeliveryCallback;
+	disposed: boolean;
+	error: ZyncBaseError | null;
+	/** Whether `ready` has resolved or rejected. */
 	settled: boolean;
-	reject: (err: unknown) => void;
+	ready: Promise<void>;
+	resolve: () => void;
+	reject: (err: ZyncBaseError) => void;
+	onError: ((error: ZyncBaseError) => void) | undefined;
+	signal: AbortSignal | undefined;
+	onAbort: (() => void) | null;
 }
+
+const RESOLVED: Promise<void> = Promise.resolve();
+
+/** Handle for a listen whose signal was already aborted: inert from the start. */
+const ABORTED_LISTEN: ListenHandle = Object.freeze({
+	unlisten: () => {},
+	getSnapshot: () => undefined,
+	isPending: false,
+	disposed: true,
+	error: null,
+	ready: RESOLVED,
+});
+
+/** Handle for a subscribe whose signal was already aborted: inert from the start. */
+const ABORTED_SUBSCRIPTION: SubscriptionHandle = Object.freeze({
+	unsubscribe: () => {},
+	loadMore: () => RESOLVED,
+	hasMore: false,
+	getSnapshot: () => [],
+	pendingIds: NO_PENDING,
+	disposed: true,
+	error: null,
+	ready: RESOLVED,
+});
 
 interface SortEntry {
 	parts: string[];
@@ -133,8 +174,8 @@ interface SortEntry {
 export class StoreImpl {
 	/** Keyed shared subscriptions, canonical key → live state. */
 	private readonly keys = new Map<string, RegistrationKey>();
-	/** Registrations whose promises have not settled yet. */
-	private readonly unsettled = new Set<PendingConsumer>();
+	/** Live consumers whose `ready` has not settled yet. */
+	private readonly unsettled = new Set<ConsumerState>();
 	/** Establishments waiting for the next readiness cycle. */
 	private readonly readyWaiters: Array<() => void> = [];
 	private sessionReady = false;
@@ -291,8 +332,10 @@ export class StoreImpl {
 	listen(
 		path: Path,
 		callback: (value: JsonValue, meta: { pending: boolean }) => void,
-	): Promise<ListenHandle> {
+		controls?: SubscriptionOptions,
+	): ListenHandle {
 		const command = buildListen(path);
+		if (controls?.signal?.aborted) return ABORTED_LISTEN;
 		const state = this.acquireKey(`l:${JSON.stringify(command.segments)}`, {
 			kind: "listen",
 			message: command.message,
@@ -300,22 +343,22 @@ export class StoreImpl {
 			collection: null,
 			options: null,
 		});
-		const deliver = callback as DeliveryCallback;
+		const consumer = this.attach(state, callback as DeliveryCallback, controls);
 		const pending = () => this.pendingOf(state);
-		return this.attach(state, deliver, () => {
-			let released = false;
-			return {
-				unlisten: () => {
-					if (released) return Promise.resolve();
-					released = true;
-					return this.release(state, deliver);
-				},
-				getSnapshot: () => this.snapshotOf(state),
-				get isPending() {
-					return pending() === true;
-				},
-			};
-		});
+		return {
+			unlisten: () => this.detach(consumer),
+			getSnapshot: () => this.snapshotOf(state),
+			get isPending() {
+				return pending() === true;
+			},
+			get disposed() {
+				return consumer.disposed;
+			},
+			get error() {
+				return consumer.error;
+			},
+			ready: consumer.ready,
+		};
 	}
 
 	subscribe(
@@ -325,8 +368,10 @@ export class StoreImpl {
 			results: JsonValue[],
 			meta: { pending: ReadonlySet<string> },
 		) => void,
-	): Promise<SubscriptionHandle> {
+		controls?: SubscriptionOptions,
+	): SubscriptionHandle {
 		const command = buildSubscribe(collection, options);
+		if (controls?.signal?.aborted) return ABORTED_SUBSCRIPTION;
 		const state = this.acquireKey(`s:${JSON.stringify(command.message)}`, {
 			kind: "subscribe",
 			message: command.message,
@@ -337,29 +382,36 @@ export class StoreImpl {
 			// (which throws `DataCloneError` on non-cloneable user values).
 			options: { orderBy: options.orderBy?.map((clause) => ({ ...clause })) },
 		});
-		const deliver = callback as DeliveryCallback;
+		const consumer = this.attach(state, callback as DeliveryCallback, controls);
 		const pending = () => this.pendingOf(state);
-		return this.attach(state, deliver, () => {
-			let released = false;
-			return {
-				get hasMore() {
-					return state.hasMore;
-				},
-				loadMore: () => this.loadMore(state),
-				unsubscribe: () => {
-					if (released) return Promise.resolve();
-					released = true;
-					return this.release(state, deliver);
-				},
-				// A subscribe key's materialized view always snapshots to rows.
-				getSnapshot: () =>
-					(this.snapshotOf(state) as JsonValue[] | undefined) ?? [],
-				get pendingIds() {
-					const ids = pending();
-					return ids instanceof Set ? ids : NO_PENDING;
-				},
-			};
-		});
+		return {
+			get hasMore() {
+				return state.hasMore;
+			},
+			loadMore: async () => {
+				if (consumer.disposed) return;
+				if (state.subId === null) {
+					await consumer.ready;
+					if (consumer.disposed) return;
+				}
+				await this.loadMore(state);
+			},
+			unsubscribe: () => this.detach(consumer),
+			// A subscribe key's materialized view always snapshots to rows.
+			getSnapshot: () =>
+				(this.snapshotOf(state) as JsonValue[] | undefined) ?? [],
+			get pendingIds() {
+				const ids = pending();
+				return ids instanceof Set ? ids : NO_PENDING;
+			},
+			get disposed() {
+				return consumer.disposed;
+			},
+			get error() {
+				return consumer.error;
+			},
+			ready: consumer.ready,
+		};
 	}
 
 	// ─── Subscription registry ──────────────────────────────────────────────
@@ -388,6 +440,7 @@ export class StoreImpl {
 			key,
 			...def,
 			callbacks: [],
+			consumers: new Map(),
 			subId: null,
 			establishing: null,
 			nextCursor: null,
@@ -401,73 +454,153 @@ export class StoreImpl {
 	}
 
 	/**
-	 * Registers one consumer against a key: resolves immediately when the
-	 * key is already established (firing the retained snapshot), otherwise
-	 * settles together with the key's establishment.
+	 * Registers one consumer against a key: `ready` resolves immediately when
+	 * the key is already established (firing the retained snapshot), otherwise
+	 * it settles together with the key's establishment.
 	 */
-	private attach<H>(
+	private attach(
 		state: RegistrationKey,
 		callback: DeliveryCallback,
-		makeHandle: () => H,
-	): Promise<H> {
-		const request = new Promise<H>((resolve, reject) => {
-			const consumer: PendingConsumer = {
-				state,
-				callback,
-				settled: false,
-				reject,
-			};
-			this.unsettled.add(consumer);
-			const settle = (run: () => void): void => {
-				if (consumer.settled) return;
-				consumer.settled = true;
-				this.unsettled.delete(consumer);
-				run();
-			};
-			state.callbacks.push(callback);
-
-			const entry =
-				state.subId !== null ? this.tracker.get(state.subId) : undefined;
-			if (entry) {
-				settle(() => {
-					resolve(makeHandle());
-					if (entry.deliveredValue === undefined) return;
-					const value = entry.deliveredValue;
-					const pending =
-						entry.deliveredPending ??
-						(state.kind === "listen" ? false : NO_PENDING);
-					// Fire on a microtask: a caller's synchronous tail
-					// (storing the handle) must run first, or a delivery
-					// guard keyed on that store drops the snapshot.
-					queueMicrotask(() => {
-						if (!state.callbacks.includes(callback)) return;
-						try {
-							callback(value, { pending });
-						} catch (err) {
-							console.error("[SDK] Subscription callback threw:", err);
-						}
-					});
-				});
-				return;
-			}
-
-			const establishment =
-				state.establishing ?? this.ensureEstablishing(state);
-			establishment.then(
-				() => settle(() => resolve(makeHandle())),
-				(err) =>
-					settle(() => {
-						const error = toZyncError(
-							err,
-							state.kind === "listen" ? "Listen failed" : "Subscribe failed",
-						);
-						this.emitError(error);
-						reject(error);
-					}),
-			);
+		controls: SubscriptionOptions | undefined,
+	): ConsumerState {
+		const deliver: DeliveryCallback = (value, meta) => callback(value, meta);
+		let resolve!: () => void;
+		let reject!: (err: ZyncBaseError) => void;
+		const ready = new Promise<void>((res, rej) => {
+			resolve = res;
+			reject = rej;
 		});
-		request.catch(() => {});
-		return request;
+		// `onError`-only callers never await `ready`; keep its rejection handled.
+		ready.catch(() => {});
+		const consumer: ConsumerState = {
+			state,
+			deliver,
+			disposed: false,
+			error: null,
+			settled: false,
+			ready,
+			resolve,
+			reject,
+			onError: controls?.onError,
+			signal: controls?.signal,
+			onAbort: null,
+		};
+		state.callbacks.push(deliver);
+		state.consumers.set(deliver, consumer);
+		if (consumer.signal) {
+			const onAbort = () => this.detach(consumer);
+			consumer.onAbort = onAbort;
+			consumer.signal.addEventListener("abort", onAbort, { once: true });
+		}
+
+		const entry =
+			state.subId !== null ? this.tracker.get(state.subId) : undefined;
+		if (entry) {
+			consumer.settled = true;
+			resolve();
+			if (entry.deliveredValue !== undefined) {
+				const value = entry.deliveredValue;
+				const pending =
+					entry.deliveredPending ??
+					(state.kind === "listen" ? false : NO_PENDING);
+				// Fire on a microtask: a caller's synchronous tail (storing the
+				// handle) must run first, and an immediate detach suppresses it.
+				queueMicrotask(() => {
+					if (!state.callbacks.includes(deliver)) return;
+					try {
+						deliver(value, { pending });
+					} catch (err) {
+						console.error("[SDK] Subscription callback threw:", err);
+					}
+				});
+			}
+			return consumer;
+		}
+
+		this.unsettled.add(consumer);
+		const establishment = state.establishing ?? this.ensureEstablishing(state);
+		establishment.then(
+			() => this.settleConsumer(consumer),
+			(err) => {
+				if (consumer.settled) return;
+				const error = toZyncError(
+					err,
+					state.kind === "listen" ? "Listen failed" : "Subscribe failed",
+				);
+				this.failConsumer(consumer, error, true);
+			},
+		);
+		return consumer;
+	}
+
+	/** Resolves a consumer's `ready` once; detached or failed consumers are already settled. */
+	private settleConsumer(consumer: ConsumerState): void {
+		if (consumer.settled) return;
+		consumer.settled = true;
+		this.unsettled.delete(consumer);
+		consumer.resolve();
+	}
+
+	/** Removes a consumer from its key and its abort signal. */
+	private retireConsumer(consumer: ConsumerState): void {
+		consumer.disposed = true;
+		if (consumer.onAbort !== null) {
+			consumer.signal?.removeEventListener("abort", consumer.onAbort);
+			consumer.onAbort = null;
+		}
+		const { state, deliver } = consumer;
+		state.consumers.delete(deliver);
+		const index = state.callbacks.indexOf(deliver);
+		if (index !== -1) state.callbacks.splice(index, 1);
+	}
+
+	/**
+	 * Disposes a live consumer with an error: optionally reports it to
+	 * `client.on("error")`, calls its `onError`, and rejects a pending `ready`.
+	 */
+	private failConsumer(
+		consumer: ConsumerState,
+		error: ZyncBaseError,
+		emit: boolean,
+	): void {
+		if (consumer.disposed) return;
+		this.retireConsumer(consumer);
+		consumer.error = error;
+		const pending = !consumer.settled;
+		if (pending) {
+			consumer.settled = true;
+			this.unsettled.delete(consumer);
+		}
+		if (emit) this.emitError(error);
+		if (consumer.onError) {
+			try {
+				consumer.onError(error);
+			} catch (err) {
+				reportListenerError("error", err);
+			}
+		}
+		if (pending) consumer.reject(error);
+	}
+
+	/**
+	 * Detaches one consumer (`unsubscribe`/`unlisten`/abort). When the last
+	 * consumer of an established key leaves, the server-side unsubscribe is
+	 * scheduled after the grace window.
+	 */
+	private detach(consumer: ConsumerState): void {
+		if (consumer.disposed) return;
+		this.retireConsumer(consumer);
+		this.settleConsumer(consumer);
+		const state = consumer.state;
+		if (state.closed || state.callbacks.length > 0 || state.subId === null) {
+			return;
+		}
+		// Last consumer left — hold the server subscription briefly so an
+		// immediate re-attach (viewport churn) costs zero round trips.
+		state.graceTimer = setTimeout(() => {
+			state.graceTimer = null;
+			this.teardown(state);
+		}, GRACE_TEARDOWN_MS);
 	}
 
 	private ensureEstablishing(state: RegistrationKey): Promise<void> {
@@ -640,39 +773,21 @@ export class StoreImpl {
 
 	/**
 	 * Drop the registration whose server subId is dead (a replay that failed
-	 * non-retryably on reconnect). No unsubscribe is sent: the server already
-	 * discarded the subscription with the old connection.
+	 * non-retryably on reconnect) and dispose its live handles with `error`.
+	 * No unsubscribe is sent: the server already discarded the subscription
+	 * with the old connection. The client reports `error` to `on("error")`.
 	 */
-	dropRegistration(subId: number): void {
+	dropRegistration(subId: number, error: ZyncBaseError): void {
 		for (const state of this.keys.values()) {
-			if (state.subId === subId) {
-				state.subId = null;
-				this.dropKey(state);
-				return;
+			if (state.subId !== subId) continue;
+			const consumers = [...state.consumers.values()];
+			state.subId = null;
+			this.dropKey(state);
+			for (const consumer of consumers) {
+				this.failConsumer(consumer, error, false);
 			}
+			return;
 		}
-	}
-
-	/**
-	 * Detaches one consumer. When the last consumer of a key leaves, the
-	 * server-side unsubscribe is scheduled after the grace window.
-	 */
-	private release(
-		state: RegistrationKey,
-		callback: DeliveryCallback,
-	): Promise<void> {
-		const index = state.callbacks.indexOf(callback);
-		if (index !== -1) state.callbacks.splice(index, 1);
-		if (state.closed || state.callbacks.length > 0 || state.subId === null) {
-			return Promise.resolve();
-		}
-		// Last consumer left — hold the server subscription briefly so an
-		// immediate re-attach (viewport churn) costs zero round trips.
-		state.graceTimer = setTimeout(() => {
-			state.graceTimer = null;
-			this.teardown(state);
-		}, GRACE_TEARDOWN_MS);
-		return Promise.resolve();
 	}
 
 	private teardown(state: RegistrationKey): void {
@@ -785,14 +900,11 @@ export class StoreImpl {
 				retryable: false,
 			},
 		);
-		for (const consumer of this.unsettled) {
-			if (consumer.settled) continue;
-			consumer.settled = true;
-			const index = consumer.state.callbacks.indexOf(consumer.callback);
-			if (index !== -1) consumer.state.callbacks.splice(index, 1);
-			consumer.reject(err);
-		}
+		// Snapshot first: an `onError` that re-subscribes must not be rejected
+		// by this same pass.
+		const pending = [...this.unsettled];
 		this.unsettled.clear();
+		for (const consumer of pending) this.failConsumer(consumer, err, false);
 		const empties: RegistrationKey[] = [];
 		for (const state of this.keys.values()) {
 			if (state.callbacks.length === 0) empties.push(state);

@@ -626,7 +626,7 @@ async function subscribeClient(
 		context.lastPresenceChangeMs = performance.now();
 		markClientReady(context, state);
 	});
-	await Promise.all([storeSub, userSub, sharedSub]);
+	await Promise.all([storeSub.ready, userSub, sharedSub]);
 	state.storeSubscribed = true;
 	markClientReady(context, state);
 }

@@ -18,6 +18,7 @@ import {
 
 import type { ZyncBaseClient } from "../client.js";
 import { ErrorCodes, type ZyncBaseError } from "../errors.js";
+import { stableStringify } from "../stable_stringify.js";
 import type {
 	ActionCallOptions,
 	ActionName,
@@ -76,9 +77,9 @@ export interface SyncStatus {
 type QueryRows<S extends object, C extends string> = ReturnType<
 	SubscriptionHandle<S, C>["getSnapshot"]
 >;
-type ListenValue<S extends object, P> =
-	| ReturnType<ListenHandle<S, P>["getSnapshot"]>
-	| undefined;
+type ListenValue<S extends object, P> = ReturnType<
+	ListenHandle<S, P>["getSnapshot"]
+>;
 type SubscribeOptions<
 	S extends object,
 	C extends CollectionsOf<S>,
@@ -87,22 +88,9 @@ type PresenceData<P> = Parameters<Presence<P>["set"]>[0];
 
 const EMPTY_ROWS: never[] = [];
 const NO_PENDING: ReadonlySet<string> = new Set();
+const noop = (): void => {};
 
 // ─── Canonical option keying ─────────────────────────────────────────────────
-
-function stableStringify(value: unknown): string {
-	if (value === null) return "null";
-	if (typeof value !== "object") return String(JSON.stringify(value));
-	if (Array.isArray(value)) {
-		return `[${value.map(stableStringify).join(",")}]`;
-	}
-	const entries = Object.entries(value as Record<string, unknown>).sort(
-		([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
-	);
-	return `{${entries
-		.map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`)
-		.join(",")}}`;
-}
 
 function queryKey(collection: string, options: unknown): string {
 	return `${collection}\u0000${stableStringify(options)}`;
@@ -347,67 +335,53 @@ export function createZyncBaseReact<
 		// biome-ignore lint/correctness/useExhaustiveDependencies: canonical key fully describes the subscription; object identity must not re-subscribe.
 		useEffect(() => {
 			if (key === null) return;
-			let disposed = false;
-			let handle: SubscriptionHandle<S, C> | null = null;
-			client.store
-				.subscribe(
-					collection,
-					options as SubscribeOptions<S, C>,
-					(rows, { pending }) => {
-						if (disposed) return;
-						setState({
-							client,
-							key,
-							data: rows,
-							pending,
-							isLoading: false,
-							error: null,
-						});
-					},
-				)
-				.then((resolved) => {
-					if (disposed) {
-						void resolved.unsubscribe().catch(() => {});
-						return;
-					}
-					handle = resolved;
-					const seed = resolved.getSnapshot();
-					if (seed.length > 0) {
-						const pending = resolved.pendingIds;
-						setState((prev) =>
-							prev === null ||
-							prev.client !== client ||
-							prev.key !== key ||
-							prev.isLoading
-								? {
-										client,
-										key,
-										data: seed,
-										pending,
-										isLoading: false,
-										error: null,
-									}
-								: prev,
-						);
-					}
-				})
-				.catch((error: unknown) => {
-					if (disposed) return;
+			const handle = client.store.subscribe(
+				collection,
+				options as SubscribeOptions<S, C>,
+				(rows, { pending }) => {
 					setState({
 						client,
 						key,
-						data: empty,
-						pending: NO_PENDING,
+						data: rows,
+						pending,
 						isLoading: false,
-						error: error as ZyncBaseError,
+						error: null,
 					});
-				});
-			return () => {
-				disposed = true;
-				if (handle !== null) {
-					void handle.unsubscribe().catch(() => {});
-				}
-			};
+				},
+				{
+					// Registration failure or a replay drop: stale rows must go.
+					onError: (error) => {
+						setState({
+							client,
+							key,
+							data: empty,
+							pending: NO_PENDING,
+							isLoading: false,
+							error,
+						});
+					},
+				},
+			);
+			// An ack that delivered nothing still ends loading.
+			handle.ready.then(() => {
+				if (handle.disposed) return;
+				setState((prev) =>
+					prev === null ||
+					prev.client !== client ||
+					prev.key !== key ||
+					prev.isLoading
+						? {
+								client,
+								key,
+								data: handle.getSnapshot(),
+								pending: handle.pendingIds,
+								isLoading: false,
+								error: null,
+							}
+						: prev,
+				);
+			}, noop);
+			return () => handle.unsubscribe();
 			// The canonical key fully describes the subscription inputs.
 		}, [client, key]);
 
@@ -446,11 +420,9 @@ export function createZyncBaseReact<
 
 		// biome-ignore lint/correctness/useExhaustiveDependencies: serialized path fully describes the registration.
 		useEffect(() => {
-			let disposed = false;
-			let handle: ListenHandle<S, Pth> | null = null;
-			client.store
-				.listen(path, (value, { pending }) => {
-					if (disposed) return;
+			const handle = client.store.listen(
+				path,
+				(value, { pending }) => {
 					setState({
 						client,
 						key,
@@ -459,50 +431,41 @@ export function createZyncBaseReact<
 						isLoading: false,
 						error: null,
 					});
-				})
-				.then((resolved) => {
-					if (disposed) {
-						void resolved.unlisten().catch(() => {});
-						return;
-					}
-					handle = resolved;
-					const seed = resolved.getSnapshot();
-					if (seed !== undefined) {
-						const isPending = resolved.isPending;
-						setState((prev) =>
-							prev === null ||
-							prev.client !== client ||
-							prev.key !== key ||
-							prev.isLoading
-								? {
-										client,
-										key,
-										value: seed,
-										isPending,
-										isLoading: false,
-										error: null,
-									}
-								: prev,
-						);
-					}
-				})
-				.catch((error: unknown) => {
-					if (disposed) return;
-					setState({
-						client,
-						key,
-						value: undefined as ListenValue<S, Pth>,
-						isPending: false,
-						isLoading: false,
-						error: error as ZyncBaseError,
-					});
-				});
-			return () => {
-				disposed = true;
-				if (handle !== null) {
-					void handle.unlisten().catch(() => {});
-				}
-			};
+				},
+				{
+					// Registration failure or a replay drop: the stale value must go.
+					onError: (error) => {
+						setState({
+							client,
+							key,
+							value: undefined as ListenValue<S, Pth>,
+							isPending: false,
+							isLoading: false,
+							error,
+						});
+					},
+				},
+			);
+			// An ack that delivered nothing still ends loading.
+			handle.ready.then(() => {
+				if (handle.disposed) return;
+				setState((prev) =>
+					prev === null ||
+					prev.client !== client ||
+					prev.key !== key ||
+					prev.isLoading
+						? {
+								client,
+								key,
+								value: handle.getSnapshot(),
+								isPending: handle.isPending,
+								isLoading: false,
+								error: null,
+							}
+						: prev,
+				);
+			}, noop);
+			return () => handle.unlisten();
 			// The serialized path fully describes the registration inputs.
 		}, [client, key]);
 

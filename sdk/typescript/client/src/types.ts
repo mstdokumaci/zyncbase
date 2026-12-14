@@ -607,28 +607,57 @@ type CheckBatchOps<
 	? Ops
 	: InvalidBatchError;
 
+/** Consumer lifecycle controls for `store.subscribe` and `store.listen`. */
+export interface SubscriptionOptions {
+	/** Aborting detaches this consumer (idempotent; resolves `ready` without calling `onError`). */
+	signal?: AbortSignal;
+	/** Called on initial registration failure, `client.disconnect()` while pending, or fatal replay drop. */
+	onError?: (error: ZyncBaseError) => void;
+}
+
+/** Handle returned by `store.subscribe`. */
 export interface SubscriptionHandle<
 	S extends object = SchemaLike,
 	C extends string = string,
 > {
-	/** Detach this consumer; its callback stops firing immediately. */
-	unsubscribe: () => Promise<void>;
-	loadMore: () => Promise<void>;
-	hasMore: boolean;
-	/** Current sorted results; empty before the first delivery. */
-	getSnapshot: () => RowOf<S, C>[];
+	/** Detach this consumer; its callback stops firing synchronously. Idempotent. */
+	unsubscribe(): void;
+	/** Appends the next page; waits for `ready` if still establishing. No-op when disposed. */
+	loadMore(): Promise<void>;
+	/** Whether more pages exist; `false` before ack. */
+	readonly hasMore: boolean;
+	/** Current sorted results; `[]` before the first delivery. */
+	getSnapshot(): RowOf<S, C>[];
 	/** Ids of rows in the current results that show a write not yet committed. */
 	readonly pendingIds: ReadonlySet<string>;
+	/** True once detached by `unsubscribe()`, `signal`, failure, `disconnect()`, or replay drop. */
+	readonly disposed: boolean;
+	/** Last registration, disconnect, or replay error for this handle, or `null`. */
+	readonly error: ZyncBaseError | null;
+	/**
+	 * Resolves on ack or early `unsubscribe()`/`abort`; rejects on definitive
+	 * establishment failure (after `establishLoop` stops retrying) or
+	 * `client.disconnect()` while pending. Interim retries across scope switches
+	 * or reconnects keep `ready` pending. Marked handled internally so
+	 * `onError`-only callers never hit unhandled rejections.
+	 */
+	readonly ready: Promise<void>;
 }
 
 /** Handle returned by `store.listen`. */
 export interface ListenHandle<S extends object = SchemaLike, P = Path> {
-	/** Detach this consumer; its callback stops firing immediately. */
-	unlisten: () => Promise<void>;
+	/** Detach this consumer; its callback stops firing synchronously. Idempotent. */
+	unlisten(): void;
 	/** Last value delivered to callbacks for this path; `undefined` before the first. */
-	getSnapshot: () => GetValue<S, P>;
+	getSnapshot(): GetValue<S, P> | undefined;
 	/** Whether the current value shows a write not yet committed. */
 	readonly isPending: boolean;
+	/** True once detached by `unlisten()`, `signal`, failure, `disconnect()`, or replay drop. */
+	readonly disposed: boolean;
+	/** Last registration, disconnect, or replay error for this handle, or `null`. */
+	readonly error: ZyncBaseError | null;
+	/** Same settlement semantics as `SubscriptionHandle.ready`. */
+	readonly ready: Promise<void>;
 }
 
 /** Second callback argument of `store.subscribe`. */
@@ -674,17 +703,19 @@ export interface Store<S extends object = SchemaLike> {
 	): Promise<string>;
 	/** Get the committed value(s) in a one-off read; local pending writes are not applied. */
 	get<const P extends GetPath<S>>(path: P): Promise<GetValue<S, P>>;
-	/** Listen for changes at a path; resolves with a handle once the registration settles. */
+	/** Listen for changes at a path; returns the handle synchronously, `handle.ready` settles with registration. */
 	listen<const P extends WritePath<S>>(
 		path: P,
 		callback: (value: GetValue<S, P>, meta: ListenMeta) => void,
-	): Promise<ListenHandle<S, P>>;
-	/** Subscribe to a collection with complex queries; resolves with its handle after server acknowledgement. */
+		controls?: SubscriptionOptions,
+	): ListenHandle<S, P>;
+	/** Subscribe to a collection with complex queries; returns the handle synchronously, `handle.ready` settles on server acknowledgement. */
 	subscribe<C extends CollectionsOf<S>>(
 		collection: C,
 		options: QueryOptionsFor<S, C>,
 		callback: (results: RowOf<S, C>[], meta: SubscriptionMeta) => void,
-	): Promise<SubscriptionHandle<S, C>>;
+		controls?: SubscriptionOptions,
+	): SubscriptionHandle<S, C>;
 	/** Apply operations atomically. Resolves when the batch commits. */
 	batch<
 		Ops extends
