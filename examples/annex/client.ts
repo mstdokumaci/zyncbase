@@ -1068,10 +1068,9 @@ function returnToLobby(message: string) {
 	chunks.clear();
 	userChunks.clear();
 	lastDotPositions.clear();
-	if (countriesSubscription)
-		void countriesSubscription.unsubscribe().catch(() => {});
+	countriesSubscription?.unsubscribe();
 	countriesSubscription = undefined;
-	if (rosterSubscription) void rosterSubscription.unsubscribe().catch(() => {});
+	rosterSubscription?.unsubscribe();
 	rosterSubscription = undefined;
 	roster.clear();
 	rosterBySlot.clear();
@@ -1294,8 +1293,7 @@ async function startSessionClient(session: SessionInfo) {
 	return next;
 }
 
-function rebuildRoster(rows: PlayerRow[], generation: number) {
-	if (generation !== sessionGeneration) return;
+function rebuildRoster(rows: PlayerRow[]) {
 	roster.clear();
 	rosterBySlot.clear();
 	for (const row of rows) {
@@ -1310,42 +1308,27 @@ function rebuildRoster(rows: PlayerRow[], generation: number) {
 
 // Country palette + counts for the scoreboard, plus the cold roster:
 // identity and country per dot, joined at render. Returns false when a
-// returnToLobby superseded the swap, so the caller must stop.
+// returnToLobby superseded the swap, so the caller must stop; a registration
+// failure rejects.
 async function subscribeColdStores(next: AppClient): Promise<boolean> {
-	const countriesGeneration = sessionGeneration;
-	if (countriesSubscription) await countriesSubscription.unsubscribe();
-	if (countriesGeneration !== sessionGeneration) return false;
-	countriesSubscription = undefined;
-	const nextCountriesSubscription = await next.store.subscribe(
+	countriesSubscription?.unsubscribe();
+	rosterSubscription?.unsubscribe();
+	const nextCountries = next.store.subscribe(
 		"countries",
 		{ limit: 1000 },
 		(rows) => {
-			if (countriesGeneration !== sessionGeneration) return;
-			const list = rows;
-			scoreboard(list);
-			watchCountryLosses(list);
+			scoreboard(rows);
+			watchCountryLosses(rows);
 		},
 	);
-	if (countriesGeneration !== sessionGeneration) {
-		await nextCountriesSubscription.unsubscribe();
-		return false;
-	}
-	countriesSubscription = nextCountriesSubscription;
-	const rosterGeneration = sessionGeneration;
-	if (rosterSubscription) await rosterSubscription.unsubscribe();
-	if (rosterGeneration !== sessionGeneration) return false;
-	rosterSubscription = undefined;
-	const nextRosterSubscription = await next.store.subscribe(
-		"users",
-		{ limit: 2048 },
-		(rows) => rebuildRoster(rows as PlayerRow[], rosterGeneration),
+	const nextRoster = next.store.subscribe("users", { limit: 2048 }, (rows) =>
+		rebuildRoster(rows as PlayerRow[]),
 	);
-	if (rosterGeneration !== sessionGeneration) {
-		await nextRosterSubscription.unsubscribe();
-		return false;
-	}
-	rosterSubscription = nextRosterSubscription;
-	return true;
+	// Stored before awaiting, so a returnToLobby meanwhile detaches them.
+	countriesSubscription = nextCountries;
+	rosterSubscription = nextRoster;
+	await Promise.all([nextCountries.ready, nextRoster.ready]);
+	return !nextCountries.disposed && !nextRoster.disposed;
 }
 
 // From lease to live world: admission state, lobby teardown, cold stores.

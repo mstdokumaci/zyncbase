@@ -35,34 +35,82 @@ type QueryCallback = (
 ) => void;
 type ListenCallback = (value: unknown, meta: { pending: boolean }) => void;
 
-class FakeSubscription {
+type HandleControls = { onError?: (error: ZyncBaseError) => void };
+
+/** Synchronous store handle lifecycle, modeled on the real `StoreImpl`. */
+class FakeHandle {
+	disposed = false;
+	error: ZyncBaseError | null = null;
+	readonly ready: Promise<void>;
+	private resolveReady!: () => void;
+	private rejectReady!: (error: ZyncBaseError) => void;
+	constructor(private readonly controls: HandleControls | undefined) {
+		this.ready = new Promise<void>((resolve, reject) => {
+			this.resolveReady = resolve;
+			this.rejectReady = reject;
+		});
+		this.ready.catch(() => {});
+	}
+	/** Server ack: `ready` resolves. */
+	ack() {
+		this.resolveReady();
+	}
+	/** Registration failure or replay drop: the handle disposes with `error`. */
+	fail(error: ZyncBaseError) {
+		if (this.disposed) return;
+		this.disposed = true;
+		this.error = error;
+		this.controls?.onError?.(error);
+		this.rejectReady(error);
+	}
+	protected detach() {
+		this.disposed = true;
+		this.resolveReady();
+	}
+}
+
+class FakeSubscription extends FakeHandle {
 	unsubscribed = 0;
 	snapshot: unknown[] = [];
 	pendingIds: ReadonlySet<string> = new Set();
 	loadMore = async () => {};
 	hasMore = false;
-	constructor(private readonly callback: QueryCallback) {}
+	constructor(
+		private readonly callback: QueryCallback,
+		controls?: HandleControls,
+	) {
+		super(controls);
+	}
 	getSnapshot = () => this.snapshot;
-	unsubscribe = async () => {
+	unsubscribe = () => {
 		this.unsubscribed += 1;
+		this.detach();
 	};
 	push(rows: unknown[], pending: ReadonlySet<string> = new Set()) {
+		if (this.disposed) return;
 		this.snapshot = rows;
 		this.pendingIds = pending;
 		this.callback(rows, { pending });
 	}
 }
 
-class FakeListener {
+class FakeListener extends FakeHandle {
 	unlistened = 0;
 	snapshot: unknown = undefined;
 	isPending = false;
-	constructor(private readonly callback: ListenCallback) {}
+	constructor(
+		private readonly callback: ListenCallback,
+		controls?: HandleControls,
+	) {
+		super(controls);
+	}
 	getSnapshot = () => this.snapshot;
-	unlisten = async () => {
+	unlisten = () => {
 		this.unlistened += 1;
+		this.detach();
 	};
 	push(value: unknown, pending = false) {
+		if (this.disposed) return;
 		this.snapshot = value;
 		this.isPending = pending;
 		this.callback(value, { pending });
@@ -93,17 +141,22 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 		synced: initial.synced ?? false,
 		presenceNamespace: "public",
 		store: {
-			subscribe: async (
+			subscribe: (
 				_collection: string,
 				_options: unknown,
 				callback: QueryCallback,
+				controls?: HandleControls,
 			) => {
-				const subscription = new FakeSubscription(callback);
+				const subscription = new FakeSubscription(callback, controls);
 				querySubs.push(subscription);
 				return subscription;
 			},
-			listen: async (path: string, callback: ListenCallback) => {
-				const listener = new FakeListener(callback);
+			listen: (
+				path: string,
+				callback: ListenCallback,
+				controls?: HandleControls,
+			) => {
+				const listener = new FakeListener(callback, controls);
 				listenSubs.push({ path, listener });
 				return listener;
 			},
@@ -167,6 +220,14 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 function wrapperFor(client: ZyncBaseClient) {
 	return ({ children }: { children?: ReactNode }) =>
 		createElement(ZyncBaseProvider, { client }, children);
+}
+
+function failure(code: string): ZyncBaseError {
+	return new ZyncBaseError(code, {
+		code,
+		category: "authorization",
+		retryable: false,
+	});
 }
 
 // ─── Provider ───────────────────────────────────────────────────────────────
@@ -348,22 +409,61 @@ describe("useQuery", () => {
 	});
 
 	test("registration failure lands in error without throwing", async () => {
-		const { client } = makeClient();
-		(
-			client.store as unknown as {
-				subscribe: () => Promise<never>;
-			}
-		).subscribe = async () => {
-			throw Object.assign(new Error("nope"), { code: "FAIL" });
-		};
-
+		const { client, querySubs } = makeClient();
 		const { result } = renderHook(() => useQuery("tasks", {}), {
 			wrapper: wrapperFor(client),
 		});
+		await waitFor(() => expect(querySubs.length).toBe(1));
+
+		act(() => {
+			querySubs[0].fail(failure("PERMISSION_DENIED"));
+		});
 
 		await waitFor(() => expect(result.current.error).not.toBeNull());
+		expect(result.current.error?.code).toBe("PERMISSION_DENIED");
 		expect(result.current.isLoading).toBe(false);
 		expect(result.current.data).toEqual([]);
+	});
+
+	test("an empty ack ends loading", async () => {
+		const { client, querySubs } = makeClient();
+		const { result } = renderHook(() => useQuery("tasks", {}), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(querySubs.length).toBe(1));
+		expect(result.current.isLoading).toBe(true);
+
+		await act(async () => {
+			querySubs[0].ack();
+			await querySubs[0].ready;
+		});
+
+		expect(result.current).toMatchObject({
+			data: [],
+			isLoading: false,
+			error: null,
+		});
+	});
+
+	test("a replay drop clears stale rows and reports the error", async () => {
+		const { client, querySubs } = makeClient();
+		const { result } = renderHook(() => useQuery("tasks", {}), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(querySubs.length).toBe(1));
+		act(() => {
+			querySubs[0].push([{ id: "a" }], new Set(["a"]));
+			querySubs[0].ack();
+		});
+		expect(result.current.data).toEqual([{ id: "a" }]);
+
+		act(() => {
+			querySubs[0].fail(failure("PERMISSION_DENIED"));
+		});
+
+		expect(result.current.data).toEqual([]);
+		expect(result.current.pending.size).toBe(0);
+		expect(result.current.error?.code).toBe("PERMISSION_DENIED");
 	});
 
 	test("client swap resets cached data", async () => {
@@ -423,6 +523,49 @@ describe("useListen", () => {
 
 		expect(result.current.value).toBe("online");
 		expect(result.current.isLoading).toBe(false);
+	});
+
+	test("an ack without a delivery ends loading", async () => {
+		const { client, listenSubs } = makeClient();
+		const { result } = renderHook(() => useListen("users.alice.status"), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(listenSubs.length).toBe(1));
+
+		await act(async () => {
+			listenSubs[0].listener.ack();
+			await listenSubs[0].listener.ready;
+		});
+
+		expect(result.current).toMatchObject({
+			value: undefined,
+			isLoading: false,
+			error: null,
+		});
+	});
+
+	test("a replay drop clears the stale value and reports the error", async () => {
+		const { client, listenSubs } = makeClient();
+		const { result } = renderHook(() => useListen("users.alice.status"), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(listenSubs.length).toBe(1));
+		act(() => {
+			listenSubs[0].listener.push("online", true);
+			listenSubs[0].listener.ack();
+		});
+		expect(result.current.value).toBe("online");
+
+		act(() => {
+			listenSubs[0].listener.fail(failure("PERMISSION_DENIED"));
+		});
+
+		expect(result.current).toMatchObject({
+			value: undefined,
+			isPending: false,
+			isLoading: false,
+		});
+		expect(result.current.error?.code).toBe("PERMISSION_DENIED");
 	});
 
 	test("isPending follows the delivered value", async () => {

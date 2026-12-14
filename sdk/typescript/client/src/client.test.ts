@@ -216,9 +216,15 @@ describe("ZyncBaseClient", () => {
 		triggerSchemaSync(mockWs);
 		await connected;
 
-		const pendingA = client.store.listen(["users", "u1"], () => {});
-		const pendingB = client.store.listen(["users", "u2"], (value) =>
-			alive.push(value),
+		const droppedErrors: unknown[] = [];
+		const aliveErrors: unknown[] = [];
+		const handleA = client.store.listen(["users", "u1"], () => {}, {
+			onError: (error) => droppedErrors.push(error),
+		});
+		const handleB = client.store.listen(
+			["users", "u2"],
+			(value) => alive.push(value),
+			{ onError: (error) => aliveErrors.push(error) },
 		);
 		await waitFor(() => subscribes().length === 2);
 		const [initialA, initialB] = subscribes();
@@ -228,7 +234,7 @@ describe("ZyncBaseClient", () => {
 		mockWs.triggerMessage(
 			encodeToBuffer({ type: "ok", id: initialB.id, subId: 8, value: [] }),
 		);
-		await Promise.all([pendingA, pendingB]);
+		await Promise.all([handleA.ready, handleB.ready]);
 		client.disconnect();
 
 		const reconnecting = client.connect();
@@ -258,6 +264,14 @@ describe("ZyncBaseClient", () => {
 			code: "PERMISSION_DENIED",
 			retryable: false,
 		});
+		// The dropped handle hears the same error once; the survivor is untouched.
+		expect(handleA.disposed).toBe(true);
+		expect(handleA.error).toMatchObject({ code: "PERMISSION_DENIED" });
+		expect(droppedErrors).toEqual([handleA.error]);
+		expect(droppedErrors[0]).toBe(errors[0]);
+		expect(handleB.disposed).toBe(false);
+		expect(handleB.error).toBeNull();
+		expect(aliveErrors).toEqual([]);
 
 		// The surviving subscription still receives deltas.
 		mockWs.triggerMessage(
@@ -312,7 +326,7 @@ describe("ZyncBaseClient", () => {
 				value: [],
 			}),
 		);
-		await pending;
+		await pending.ready;
 
 		// The second connection starts a replay; cancel it before it is answered.
 		client.disconnect();
@@ -1346,8 +1360,8 @@ describe("ZyncBaseClient", () => {
 		);
 
 		await p;
-		const handle = await pending;
-		await handle.unlisten();
+		await pending.ready;
+		pending.unlisten();
 		client.disconnect();
 		restoreWebSocket();
 	});
@@ -1364,7 +1378,7 @@ describe("ZyncBaseClient", () => {
 		triggerSchemaSync(mockWs);
 		await connected;
 
-		const pendingListen = client.store.listen(["users", userId], (value) =>
+		const handle = client.store.listen(["users", userId], (value) =>
 			values.push(value),
 		);
 		await new Promise((r) => setTimeout(r, 0));
@@ -1374,8 +1388,7 @@ describe("ZyncBaseClient", () => {
 		mockWs.triggerMessage(
 			encodeToBuffer({ type: "ok", id: initial.id, subId: 7, value: [] }),
 		);
-		const handle = await pendingListen;
-		await new Promise((r) => setTimeout(r, 0));
+		await handle.ready;
 		expect(values).toEqual([null]);
 
 		// A namespace switch re-runs the replay path without dropping the socket.
@@ -1422,7 +1435,7 @@ describe("ZyncBaseClient", () => {
 				updated_at: 0,
 			},
 		]);
-		const pendingUnlisten = handle.unlisten();
+		handle.unlisten();
 		await new Promise((r) => setTimeout(r, 350));
 		const unsubscribe = decodeSent(
 			mockWs.sentMessages.at(-1) as Uint8Array,
@@ -1430,7 +1443,6 @@ describe("ZyncBaseClient", () => {
 			id: number;
 		};
 		mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: unsubscribe.id }));
-		await pendingUnlisten;
 		client.disconnect();
 		restoreWebSocket();
 	});
@@ -1454,7 +1466,7 @@ describe("ZyncBaseClient", () => {
 		triggerSchemaSync(mockWs);
 		await connected;
 
-		const pendingListen = client.store.listen(["users", userId], (value) => {
+		const handle = client.store.listen(["users", userId], (value) => {
 			values.push(value);
 			const record = value as { name?: JsonValue } | null;
 			if (record?.name === "A1") {
@@ -1468,8 +1480,7 @@ describe("ZyncBaseClient", () => {
 		mockWs.triggerMessage(
 			encodeToBuffer({ type: "ok", id: initial.id, subId: 1, value: [] }),
 		);
-		const handle = await pendingListen;
-		await new Promise((r) => setTimeout(r, 0));
+		await handle.ready;
 		expect(values).toEqual([null]);
 
 		const delta = (name: string) =>
@@ -1510,7 +1521,7 @@ describe("ZyncBaseClient", () => {
 				(value) => (value as { name?: JsonValue } | null)?.name === "A2",
 			),
 		).toBe(false);
-		await handle.unlisten();
+		handle.unlisten();
 		client.disconnect();
 		restoreWebSocket();
 	});
@@ -1538,7 +1549,7 @@ describe("ZyncBaseClient", () => {
 		triggerSchemaSync(mockWs);
 		await reconnected;
 
-		const pendingListen = client.store.listen(["users", userId], (value) =>
+		const handle = client.store.listen(["users", userId], (value) =>
 			values.push(value),
 		);
 		await new Promise((r) => setTimeout(r, 0));
@@ -1548,7 +1559,7 @@ describe("ZyncBaseClient", () => {
 		mockWs.triggerMessage(
 			encodeToBuffer({ type: "ok", id: initial.id, subId: 7, value: [] }),
 		);
-		await pendingListen;
+		await handle.ready;
 
 		mockWs.triggerMessage(
 			encodeToBuffer({
@@ -1586,7 +1597,7 @@ describe("ZyncBaseClient", () => {
 		triggerSchemaSync(mockWs);
 		await connected;
 
-		const pendingListen = client.store.listen(["users", "u1"], () => {});
+		const listenHandle = client.store.listen(["users", "u1"], () => {});
 		await new Promise((r) => setTimeout(r, 0));
 		const storeSub = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
 			id: number;
@@ -1596,7 +1607,7 @@ describe("ZyncBaseClient", () => {
 		mockWs.triggerMessage(
 			encodeToBuffer({ type: "ok", id: storeSub.id, subId: 7, value: [] }),
 		);
-		await pendingListen;
+		await listenHandle.ready;
 
 		const pendingPresence = client.presence.subscribe(() => {});
 		await new Promise((r) => setTimeout(r, 0));
@@ -2834,7 +2845,7 @@ describe("ZyncBaseClient", () => {
 		mockWs.triggerMessage(
 			encodeToBuffer({ type: "ok", id: queuedMsg.id, subId: 8, value: [] }),
 		);
-		const queuedHandle = await queued;
+		await queued.ready;
 
 		// The pre-switch acknowledgement registers as-is.
 		const beforeCrossing = mockWs.sentMessages.length;
@@ -2848,9 +2859,9 @@ describe("ZyncBaseClient", () => {
 		);
 		await new Promise((r) => setTimeout(r, 10));
 		expect(mockWs.sentMessages.length).toBe(beforeCrossing);
-		const crossingHandle = await crossing;
-		await crossingHandle.unlisten();
-		await queuedHandle.unlisten();
+		await crossing.ready;
+		crossing.unlisten();
+		queued.unlisten();
 		client.disconnect();
 		restoreWebSocket();
 	});

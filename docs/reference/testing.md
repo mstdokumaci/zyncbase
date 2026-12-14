@@ -48,7 +48,7 @@ Supports explicit resource management (`await using rt = await createTestRuntime
 
 | Export | Default Timeout | Purpose |
 |---|---|---|
-| `subscribeRows(client, collection, query?, wait?)` | `10_000` ms | Subscribes to a collection and returns `RowsHandle` (`{ rows, next(predicate?, { timeoutMs }?), unsubscribe() }`). Passing `{ timeoutMs }` as the 4th argument sets the default for `next()` calls. |
+| `subscribeRows(client, collection, query?, wait?)` | `10_000` ms | Subscribes to a collection and resolves with `RowsHandle` (`{ rows, next(predicate?, { timeoutMs }?), unsubscribe() }`) once the initial rows arrived. `unsubscribe()` returns `void`: it detaches synchronously and rejects pending `next()` calls. Passing `{ timeoutMs }` as the 4th argument sets the default for `next()` calls. |
 | `nextPresence(client, predicate?, options?)` | `10_000` ms | Resolves with the current or next presence snapshot matching `predicate`. Takes `{ timeoutMs }`. |
 | `once(client, event, options?)` | `10_000` ms | Resolves with the argument tuple of the next matching `ClientEvents` event. Takes `{ timeoutMs }`. |
 | `eventually(label, check, timeoutMs?)` | `10_000` ms | Polls `check()` every `50` ms until truthy or `timeoutMs` expires (note: `timeoutMs` is a number, not an options object). |

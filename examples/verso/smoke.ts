@@ -99,15 +99,16 @@ try {
 
 	// The directory is live: a later profile write reaches the other client.
 	const names: string[] = [];
-	const profileSub = await b.store.listen(["users", adaId], (value) => {
+	const profileSub = b.store.listen(["users", adaId], (value) => {
 		const name = value?.name;
 		if (typeof name === "string") names.push(name);
 	});
+	await profileSub.ready;
 	await a.store.set(["users", adaId, "name"], "Ada L.");
 	await eventually("profile update reaches the peer", () =>
 		names.includes("Ada L."),
 	);
-	await profileSub.unlisten();
+	profileSub.unlisten();
 
 	// The write rule is ownership-guarded: another person cannot rewrite the row.
 	const denied = await b.store.set(["users", adaId, "name"], "Mallory").then(

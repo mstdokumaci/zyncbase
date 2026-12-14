@@ -148,11 +148,9 @@ export function subscriptionKey(grid: ChunkGrid, view: Viewport) {
 	return `${Math.floor(xMin / grid.width)},${Math.floor(xMax / grid.width)},${Math.floor(yMin / grid.height)},${Math.floor(yMax / grid.height)}`;
 }
 
-export type PendingUnlisten = Promise<
-	ListenHandle<
-		ZyncBaseSchema,
-		["country_chunks", string] | ["user_chunks", string]
-	>
+type ChunkListen = ListenHandle<
+	ZyncBaseSchema,
+	["country_chunks", string] | ["user_chunks", string]
 >;
 export type ChunkSink = {
 	receive: (row: JsonValue) => void;
@@ -169,8 +167,8 @@ export type ChunkSink = {
 // changes during an outage are safe; a rejected handle would pin its chunk
 // index forever, so it removes itself below.
 export class ViewportSubscriptions {
-	private readonly country = new Map<number, PendingUnlisten>();
-	private readonly user = new Map<number, PendingUnlisten>();
+	private readonly country = new Map<number, ChunkListen>();
+	private readonly user = new Map<number, ChunkListen>();
 	// Chunk-aligned bounds of the last synced ring, per grid. Numeric so the
 	// tick-rate gating check allocates nothing.
 	private readonly countryBounds: ViewportBounds = {
@@ -272,9 +270,9 @@ export class ViewportSubscriptions {
 		this.resyncNeeded = false;
 	}
 
-	private drop(subs: Map<number, PendingUnlisten>, sink: ChunkSink) {
-		for (const [index, unlisten] of subs) {
-			void unlisten.then((handle) => handle.unlisten()).catch(() => {});
+	private drop(subs: Map<number, ChunkListen>, sink: ChunkSink) {
+		for (const [index, handle] of subs) {
+			handle.unlisten();
 			sink.removed?.(index);
 		}
 		subs.clear();
@@ -283,13 +281,13 @@ export class ViewportSubscriptions {
 	private syncChunks(
 		store: AppClient["store"],
 		table: "country_chunks" | "user_chunks",
-		subs: Map<number, PendingUnlisten>,
+		subs: Map<number, ChunkListen>,
 		sink: ChunkSink,
 		visible: Set<number>,
 	) {
-		for (const [index, unlisten] of subs) {
+		for (const [index, handle] of subs) {
 			if (visible.has(index)) continue;
-			void unlisten.then((handle) => handle.unlisten()).catch(() => {});
+			handle.unlisten();
 			subs.delete(index);
 			sink.removed?.(index);
 		}
@@ -302,26 +300,31 @@ export class ViewportSubscriptions {
 				table === "country_chunks"
 					? ["country_chunks", String(index)]
 					: ["user_chunks", String(index)];
-			const unlisten = store.listen(path, (row) => {
-				if (!subs.has(key)) return;
-				if (row) sink.receive(row);
-				else sink.removed?.(key);
-			});
-			subs.set(index, unlisten);
-			void unlisten.then(
-				(handle) => {
-					if (subs.get(key) !== unlisten) return;
-					// The initial snapshot landed before the listen resolved. The
-					// SDK retains null for a missing row; a server that omits the
-					// value leaves undefined. Both mean absent.
+			const handle = store.listen(
+				path,
+				(row) => {
+					if (row) sink.receive(row);
+					else sink.removed?.(key);
+				},
+				{
+					onError: () => {
+						if (subs.get(key) !== handle) return;
+						subs.delete(key);
+						this.resyncNeeded = true;
+					},
+				},
+			);
+			subs.set(index, handle);
+			void handle.ready.then(
+				() => {
+					if (subs.get(key) !== handle || handle.disposed) return;
+					// The initial snapshot landed before `ready`. The SDK retains
+					// null for a missing row; a server that omits the value leaves
+					// undefined. Both mean absent.
 					const snapshot = handle.getSnapshot();
 					if (snapshot === undefined || snapshot === null) sink.empty?.(key);
 				},
-				() => {
-					if (subs.get(key) !== unlisten) return;
-					subs.delete(key);
-					this.resyncNeeded = true;
-				},
+				() => {},
 			);
 		}
 	}

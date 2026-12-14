@@ -53,7 +53,7 @@ const skipped = useQuery("tasks", "skip");
 - `data` contains the current matching records. It is empty before the first result and while skipped.
 - `pending` contains the IDs of records whose displayed values include uncommitted writes. It is empty before the first result and while skipped.
 - `isLoading` is true until the first result arrives. It is false while skipped.
-- `error` is a `ZyncBaseError` when the subscription could not be created; otherwise it is `null`.
+- `error` is a `ZyncBaseError` when the subscription could not be created or was dropped ([Loading and Errors](#loading-and-errors)); otherwise it is `null`.
 - The `"skip"` argument disables the query while keeping the hook call unconditional.
 
 The hook does not expose pagination. Use the client API for `loadMore` and `hasMore`.
@@ -177,6 +177,8 @@ The factory provides typed versions of the same provider and hooks.
 ## Loading and Errors
 
 `useQuery` and `useListen` report initial loading and subscription errors in their return values. They do not suspend or throw those errors during rendering. Action calls return promises and reject on failure. See [Error Handling](./errors.md) for error types and codes.
+
+- An error that ends the subscription — a registration failure or a [replay drop](./store.md#handles-and-ready) after reconnect — clears `data` to `[]` and `value` to `undefined` along with setting `error`, so a component never keeps showing data the user may no longer read.
 
 ## Current Scope
 

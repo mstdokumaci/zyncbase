@@ -97,9 +97,8 @@ describe("React hooks E2E", () => {
 						createElement(ZyncBaseProvider, { client }, createElement(Probe)),
 					);
 
-					let reference: Awaited<
-						ReturnType<typeof client.store.subscribe>
-					> | null = null;
+					let reference: ReturnType<typeof client.store.subscribe> | null =
+						null;
 					try {
 						await act(async () => {
 							await client.connect();
@@ -136,7 +135,8 @@ describe("React hooks E2E", () => {
 						expect(afterWrite?.listenTitle).toBe("hello");
 						expect(afterWrite?.titles).toContain("hello");
 
-						reference = await client.store.subscribe("tasks", {}, () => {});
+						reference = client.store.subscribe("tasks", {}, () => {});
+						await reference.ready;
 						await waitFor(
 							() => {
 								const titles = reference
@@ -157,9 +157,7 @@ describe("React hooks E2E", () => {
 						);
 					} finally {
 						tree.unmount();
-						if (reference !== null) {
-							await reference.unsubscribe();
-						}
+						reference?.unsubscribe();
 						client.disconnect();
 					}
 				},

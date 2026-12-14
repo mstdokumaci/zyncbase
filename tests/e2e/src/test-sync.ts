@@ -34,17 +34,18 @@ async function waitForListen<T>(
 		}, timeoutMs);
 	});
 	try {
-		handle = await client.store.listen(path, (val: unknown) => {
+		handle = client.store.listen(path, (val: unknown) => {
 			const result = predicate(val as MockTask);
 			if (result) {
 				if (timer) clearTimeout(timer);
 				resolveWaiting(result as T);
 			}
 		});
+		await handle.ready;
 		return await waiting;
 	} finally {
 		if (timer) clearTimeout(timer);
-		if (handle) await handle.unlisten();
+		handle?.unlisten();
 	}
 }
 
@@ -78,8 +79,8 @@ export async function run(port: number = 3000) {
 			throw new Error(
 				`First connect must emit only "synced", got [${lifecycle.join(", ")}]`,
 			);
-		const queuedHandle = await queued;
-		await queuedHandle.unlisten();
+		await queued.ready;
+		queued.unlisten();
 		console.log("Queued listen dispatched after connect; synced fired once.");
 
 		const namespace = "public";
@@ -256,7 +257,8 @@ export async function run(port: number = 3000) {
 
 		// 10. A resolved write has already updated the writer's subscriptions.
 		console.log("Testing own write visible in subscription on resolve...");
-		const ownView = await clientA.store.subscribe("tasks", {}, () => {});
+		const ownView = clientA.store.subscribe("tasks", {}, () => {});
+		await ownView.ready;
 		await clientA.store.set(["tasks", "4"], { title: "Own write" });
 		const ownRows = ownView.getSnapshot() as unknown as MockTask[];
 		if (ownRows.find((task) => task.id === "4")?.title !== "Own write") {
@@ -264,7 +266,7 @@ export async function run(port: number = 3000) {
 				`Subscription missed the resolved write: ${JSON.stringify(ownRows)}`,
 			);
 		}
-		await ownView.unsubscribe();
+		ownView.unsubscribe();
 		console.log("Own write visible on resolve passed.");
 
 		console.log("E2E Sync test passed successfully!");

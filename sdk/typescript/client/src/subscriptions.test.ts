@@ -168,6 +168,54 @@ describe("SubscriptionTracker - materialized view set ops", () => {
 		expect(snapshots.at(-1)).toEqual([]);
 	});
 
+	test("a first snapshot is delivered synchronously; later pages batch", async () => {
+		const tracker = new SubscriptionTracker();
+		const snapshots: JsonValue[][] = [];
+		registerView(
+			tracker,
+			311,
+			{ type: "StoreSubscribe", table_index: "items" },
+			(value) => snapshots.push(value),
+		);
+
+		tracker.dispatchInitialSnapshot(311, ["items"], [{ id: "i1" }]);
+		expect(snapshots).toEqual([[{ id: "i1" }]]);
+
+		// A loadMore page keeps the per-tick batching.
+		tracker.dispatchInitialSnapshot(311, ["items"], [{ id: "i2" }]);
+		expect(snapshots).toHaveLength(1);
+		await flushTick();
+		expect(snapshots.at(-1)).toEqual([{ id: "i1" }, { id: "i2" }]);
+	});
+
+	test("a replay snapshot applies inside reconnect, before queued deltas drain", async () => {
+		const tracker = new SubscriptionTracker();
+		const snapshots: JsonValue[][] = [];
+		registerView(
+			tracker,
+			321,
+			{ type: "StoreSubscribe", table_index: "items" },
+			(value) => snapshots.push(value),
+		);
+		tracker.dispatchInitialSnapshot(321, ["items"], [{ id: "i1", n: 1 }]);
+
+		tracker.setDisconnected();
+		tracker.dispatch({
+			type: "StoreDelta",
+			subId: 322,
+			ops: [{ op: "set", path: ["items", "i1"], value: { id: "i1", n: 3 } }],
+		});
+		let duringReconnect: JsonValue[] | undefined;
+		tracker.reconnect(new Map([[321, 322]]), () => {
+			tracker.dispatchInitialSnapshot(322, ["items"], [{ id: "i1", n: 2 }]);
+			duringReconnect = snapshots.at(-1);
+		});
+
+		expect(duringReconnect).toEqual([{ id: "i1", n: 2 }]);
+		await flushTick();
+		expect(snapshots.at(-1)).toEqual([{ id: "i1", n: 3 }]);
+	});
+
 	test("reconnect drops entries the replay did not remap", () => {
 		const tracker = new SubscriptionTracker();
 		registerView(

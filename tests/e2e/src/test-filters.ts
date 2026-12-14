@@ -351,7 +351,7 @@ async function subscribeClient(
 			markFiredReady(readiness, state);
 		},
 	);
-	await Promise.all([itemsSub, eventsSub]);
+	await Promise.all([itemsSub.ready, eventsSub.ready]);
 }
 
 function getItemsRecords(state: ClientState): Map<string, ItemRecord> {

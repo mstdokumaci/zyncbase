@@ -320,6 +320,7 @@ const sub = client.store.subscribe('items', {
 })
 
 // Load 20 more historical items into the 'items' array
+await sub.ready // hasMore is false until the first page is acknowledged
 if (sub.hasMore) {
   await sub.loadMore()
 }
