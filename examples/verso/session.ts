@@ -12,7 +12,9 @@ import {
  * localStorage, so reopening the browser restores the session; every load
  * and reconnect re-mints a token via /session. Caret color is not part of
  * the identity: it is assigned ephemerally from presence (assignColors).
- * Swap this for passwordless login and nothing else in the app changes.
+ * Storage is best-effort: a browser that blocks localStorage still gets a
+ * working session for this load, it just is not remembered. Swap this for
+ * passwordless login and nothing else in the app changes.
  */
 const IDENTITY_KEY = "verso:identity";
 
@@ -22,9 +24,9 @@ export interface VersoSession {
 }
 
 export function storedIdentity(): Identity | null {
-	const raw = localStorage.getItem(IDENTITY_KEY);
-	if (!raw) return null;
 	try {
+		const raw = localStorage.getItem(IDENTITY_KEY);
+		if (!raw) return null;
 		const value = JSON.parse(raw) as Partial<Identity>;
 		if (typeof value.email === "string" && typeof value.name === "string") {
 			return { email: value.email, name: value.name };
@@ -79,11 +81,19 @@ export async function joinWorkspace(input: Identity): Promise<VersoSession> {
 			.batch([{ op: "set", path: ["users", me, "name"], value: identity.name }])
 			.catch((error: unknown) => console.warn("Profile write failed", error));
 	}
-	localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+	try {
+		localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+	} catch (error) {
+		console.warn("Could not store identity", error);
+	}
 	return { client, identity };
 }
 
 export function leaveWorkspace(session: VersoSession): void {
-	localStorage.removeItem(IDENTITY_KEY);
+	try {
+		localStorage.removeItem(IDENTITY_KEY);
+	} catch (error) {
+		console.warn("Could not clear stored identity", error);
+	}
 	session.client.disconnect();
 }
