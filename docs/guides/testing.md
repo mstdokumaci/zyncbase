@@ -97,7 +97,7 @@ const result = await user.actions.call("complete_task", { task_id: "t1" });
 ### Reconnect & Socket Fault Injection
 
 ```ts
-import { dropSockets, eventually, once, recordWebSockets } from "@zyncbase/testing";
+import { dropSockets, once, recordWebSockets } from "@zyncbase/testing";
 
 const recorder = recordWebSockets();
 try {
@@ -106,9 +106,10 @@ try {
     reconnectDelay: 50,
   });
   const disconnected = once(client, "disconnected");
+  const synced = once(client, "synced");
   dropSockets(recorder);
   await disconnected;
-  await eventually("reconnected", () => client.status === "connected");
+  await synced;
 } finally {
   recorder.restore();
 }

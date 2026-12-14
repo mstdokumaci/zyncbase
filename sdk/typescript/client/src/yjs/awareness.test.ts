@@ -452,7 +452,7 @@ describe("PresenceAwarenessBridge prosemirror preset", () => {
 		assoc: 0,
 	};
 	// The form y-tiptap produces for a caret on an empty non-text node: a root
-	// type ID and nothing else. Dropping it used to crash every peer.
+	// type ID and nothing else. Dropping it crashes every peer.
 	const emptyNode = { type: { client: 4, clock: 9 }, assoc: 0 };
 
 	function makePresetHarness(doc: Y.Doc): {

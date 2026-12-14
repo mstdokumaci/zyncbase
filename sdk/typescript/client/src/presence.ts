@@ -1,6 +1,8 @@
 import { ErrorCodes, toZyncError, ZyncBaseError } from "./errors.js";
 import type { SchemaDictionary } from "./schema_dictionary.js";
+import { stableStringify } from "./stable_stringify.js";
 import type {
+	ConnectionStatus,
 	JsonValue,
 	LifecycleEvent,
 	OkResponse,
@@ -9,6 +11,7 @@ import type {
 	PresenceBroadcastEntry,
 	PresenceEntry,
 	PresenceGetAllOptions,
+	PresenceLayer,
 	SharedStateBroadcast,
 } from "./types.js";
 
@@ -47,6 +50,80 @@ function mergePresenceData(
 	}
 	return result;
 }
+
+/** Copy without `undefined` entries at any depth: they mean "absent". */
+function withoutUndefined(
+	value: Record<string, unknown>,
+): Record<string, unknown> {
+	const result: Record<string, unknown> = {};
+	for (const [key, entry] of Object.entries(value)) {
+		if (entry === undefined) continue;
+		result[key] = isMergeableObject(entry)
+			? withoutUndefined(entry)
+			: Array.isArray(entry)
+				? structuredClone(entry)
+				: entry;
+	}
+	return result;
+}
+
+/** Later layers win per top-level key. */
+function mergeLayers(
+	layers: Map<symbol, Record<string, unknown> | undefined>,
+): Record<string, unknown> {
+	const desired: Record<string, unknown> = {};
+	for (const layer of layers.values()) {
+		if (layer !== undefined) Object.assign(desired, withoutUndefined(layer));
+	}
+	return desired;
+}
+
+/** The leaf-null clear form of a stored value; `undefined` when nothing to clear. */
+function nullifyLeaves(value: unknown): unknown {
+	if (!isMergeableObject(value)) return null;
+	const cleared: Record<string, unknown> = {};
+	for (const [key, leaf] of Object.entries(value)) {
+		const next = nullifyLeaves(leaf);
+		// An empty container has no leaves to clear; a tombstone is invalid.
+		if (next !== undefined) cleared[key] = next;
+	}
+	return Object.keys(cleared).length === 0 ? undefined : cleared;
+}
+
+/**
+ * Patch that turns `applied` into `desired`. Nested objects merge on the
+ * server, so a removed leaf is sent as null instead of dropping its parent.
+ * `force` resends every desired key, e.g. after the server lost presence.
+ */
+function presencePatch(
+	desired: Record<string, unknown>,
+	applied: Record<string, unknown>,
+	force = false,
+): Record<string, unknown> {
+	const patch: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(desired)) {
+		const diff = force ? value : presenceValueDiff(value, applied[key]);
+		if (diff !== undefined) patch[key] = diff;
+	}
+	for (const key of Object.keys(applied)) {
+		if (Object.hasOwn(desired, key)) continue;
+		const cleared = nullifyLeaves(applied[key]);
+		if (cleared !== undefined) patch[key] = cleared;
+	}
+	return patch;
+}
+
+/** The value to send for one key, or `undefined` when it is unchanged. */
+function presenceValueDiff(desired: unknown, applied: unknown): unknown {
+	if (isMergeableObject(desired) && isMergeableObject(applied)) {
+		const patch = presencePatch(desired, applied);
+		return Object.keys(patch).length === 0 ? undefined : patch;
+	}
+	return stableStringify(desired) === stableStringify(applied)
+		? undefined
+		: desired;
+}
+
 export interface PresenceConnection {
 	dispatch(msg: Record<string, unknown>): Promise<OkResponse>;
 	onPresenceBroadcast(
@@ -55,6 +132,7 @@ export interface PresenceConnection {
 	on(event: LifecycleEvent, handler: (...args: unknown[]) => void): void;
 	schemaDictionary: SchemaDictionary;
 	readonly userId: string | null;
+	readonly status: ConnectionStatus;
 	getPresenceNamespace?(): string;
 }
 
@@ -78,6 +156,19 @@ export class PresenceImpl implements Presence {
 	private pendingSetData: Record<string, unknown> | null = null;
 	private pendingSetWaiters: SetWaiter[] = [];
 	private throttleTimer: ReturnType<typeof setTimeout> | null = null;
+	// Declarative layers. `appliedDesired` advances only when a write settles in
+	// the scope it was sent to, so removed keys stay pending until cleared.
+	// Writes are single-flight: a change during a write reconciles after it.
+	private readonly layers = new Map<
+		symbol,
+		Record<string, unknown> | undefined
+	>();
+	private appliedDesired: Record<string, unknown> = {};
+	private layerWrite: Promise<void> | null = null;
+	private layerFlushAgain = false;
+	private layerFlushScheduled = false;
+	/** The next flush resends unchanged keys: the server may have lost them. */
+	private layerReapply = false;
 	private conn: PresenceConnection;
 	private readonly emitError: (err: ZyncBaseError) => void;
 
@@ -429,26 +520,28 @@ export class PresenceImpl implements Presence {
 
 		let ready: Promise<void>;
 		try {
-			ready = start();
+			// Before the session is live, the restore at `synced` establishes it.
+			ready = this.conn.status === "connected" ? start() : Promise.resolve();
 		} catch (err) {
 			ready = Promise.reject(err);
 		}
 
+		let closing: Promise<void> | null = null;
+		const unsubscribe = () => {
+			if (closing) return closing;
+			closed = true;
+			callbacks.delete(listener);
+			if (flushTimer !== null) clearTimeout(flushTimer);
+			pending.length = 0;
+			closing = cleanup();
+			closing.catch(() => {});
+			return closing;
+		};
 		const result = ready.then(
-			() => {
-				let closing: Promise<void> | null = null;
-				return () => {
-					if (closing) return closing;
-					closed = true;
-					callbacks.delete(listener);
-					if (flushTimer !== null) clearTimeout(flushTimer);
-					pending.length = 0;
-					closing = cleanup();
-					closing.catch(() => {});
-					return closing;
-				};
-			},
+			() => unsubscribe,
 			(err) => {
+				// The connection dropped first: like before connect, `synced` restores it.
+				if (this.conn.status !== "connected") return unsubscribe;
 				closed = true;
 				callbacks.delete(listener);
 				if (flushTimer !== null) clearTimeout(flushTimer);
@@ -509,6 +602,8 @@ export class PresenceImpl implements Presence {
 				retryable: false,
 			}),
 		);
+		// The server forgets every key: the next layer write resends them all.
+		this.layerReapply = true;
 		return this.dispatchAccepted(
 			{ type: "PresenceRemove" },
 			"Presence remove failed",
@@ -530,7 +625,85 @@ export class PresenceImpl implements Presence {
 		this.sharedSubId = null;
 		this.userSubPromise = null;
 		this.sharedSubPromise = null;
+		// Not flushed here: the client reapplies once the new scope is usable,
+		// so a failed switch does not send into a scope we cannot write. A write
+		// in flight may still settle; the forced reapply resends everything.
+		this.layerReapply = true;
 		this.clearThrottle(reason);
+	}
+
+	layer(initial?: Record<string, unknown>): PresenceLayer {
+		const key = Symbol();
+		this.layers.set(key, initial);
+		this.scheduleLayerFlush();
+		let disposed = false;
+		return {
+			set: (data) => {
+				if (disposed) return;
+				this.layers.set(key, data);
+				this.scheduleLayerFlush();
+			},
+			dispose: () => {
+				if (disposed) return;
+				disposed = true;
+				this.layers.delete(key);
+				this.scheduleLayerFlush();
+			},
+		};
+	}
+
+	/** Internal: resend the layers after a reconnect or presence namespace switch. */
+	reapplyLayers(): void {
+		if (this.layers.size > 0) this.flushLayers(true);
+	}
+
+	/** One flush per microtask: mount/unmount churn in a tick sends one patch. */
+	private scheduleLayerFlush(): void {
+		if (this.layerFlushScheduled) return;
+		this.layerFlushScheduled = true;
+		queueMicrotask(() => {
+			this.layerFlushScheduled = false;
+			this.flushLayers();
+		});
+	}
+
+	private flushLayers(reapply = false): void {
+		if (reapply) this.layerReapply = true;
+		if (this.layerWrite !== null) {
+			this.layerFlushAgain = true;
+			return;
+		}
+		// No live connection: nothing can be delivered. Keep the baseline so the
+		// reconnect reapply clears keys removed meanwhile.
+		if (this.conn.status !== "connected") {
+			this.layerReapply = true;
+			return;
+		}
+		const desired = mergeLayers(this.layers);
+		const force = this.layerReapply;
+		this.layerReapply = false;
+		const patch = presencePatch(desired, this.appliedDesired, force);
+		if (Object.keys(patch).length === 0) return;
+		this.layerWrite = this.set(patch)
+			.then(
+				() => {
+					this.appliedDesired = desired;
+				},
+				() => {
+					// set() already reported it on `error`. A lost connection also
+					// loses server presence: resend on the next flush.
+					if (force || this.conn.status !== "connected") {
+						this.layerReapply = true;
+					}
+				},
+			)
+			.finally(() => {
+				this.layerWrite = null;
+				if (this.layerFlushAgain) {
+					this.layerFlushAgain = false;
+					this.flushLayers();
+				}
+			});
 	}
 
 	async replaySubscriptions(): Promise<void> {

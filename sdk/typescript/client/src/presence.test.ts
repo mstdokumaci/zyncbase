@@ -3,6 +3,7 @@ import { packDocId } from "./doc_id.js";
 import { PresenceImpl } from "./presence.js";
 import { SchemaDictionary } from "./schema_dictionary.js";
 import type {
+	ConnectionStatus,
 	OkResponse,
 	PresenceBroadcast,
 	SharedStateBroadcast,
@@ -46,6 +47,7 @@ function createMockConnection() {
 		on: () => {},
 		schemaDictionary: schema,
 		userId: null as string | null,
+		status: "connected" as ConnectionStatus,
 		dispatched,
 		schema,
 		fireBroadcast: (msg: PresenceBroadcast | SharedStateBroadcast) => {
@@ -1440,6 +1442,201 @@ describe("PresenceImpl", () => {
 			conn.dispatched.filter((m) => m.type === "PresenceUnsubscribe").length,
 		).toBe(1);
 		expect(presence.getAll().length).toBe(0);
+	});
+});
+
+describe("PresenceImpl layers", () => {
+	/** Records the patches layers write; `respond` decides each write's outcome. */
+	function setup(status: ConnectionStatus = "connected") {
+		const conn = createMockConnection();
+		conn.status = status;
+		const presence = new PresenceImpl(conn);
+		const writes: Record<string, unknown>[] = [];
+		let respond: () => Promise<void> = () => Promise.resolve();
+		presence.set = (data: Record<string, unknown>) => {
+			writes.push(data);
+			return respond();
+		};
+		return {
+			conn,
+			presence,
+			writes,
+			onWrite: (next: () => Promise<void>) => {
+				respond = next;
+			},
+		};
+	}
+
+	function deferred() {
+		let release!: () => void;
+		const promise = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		return { promise, release };
+	}
+
+	const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+	test("later layers win per key; set() keeps precedence; dispose() reverts", async () => {
+		const { presence, writes } = setup();
+		const a = presence.layer({ mode: "a", cursor: { x: 1 } });
+		const b = presence.layer({ mode: "b" });
+		await tick();
+		expect(writes).toEqual([{ mode: "b", cursor: { x: 1 } }]);
+
+		a.set({ mode: "a2", cursor: { x: 1 } });
+		await tick();
+		expect(writes).toHaveLength(1);
+
+		b.dispose();
+		await tick();
+		expect(writes.at(-1)).toEqual({ mode: "a2" });
+	});
+
+	test("removed keys clear as leaf nulls, and undefined means absent", async () => {
+		const { presence, writes } = setup();
+		const layer = presence.layer({ cursor: { x: 1, y: 2 }, label: "a" });
+		await tick();
+
+		layer.set({ cursor: { x: 1, y: undefined }, label: "a" });
+		await tick();
+		expect(writes.at(-1)).toEqual({ cursor: { y: null } });
+
+		layer.dispose();
+		layer.set({ label: "ignored after dispose" });
+		await tick();
+		expect(writes.at(-1)).toEqual({ cursor: { x: null }, label: null });
+		expect(writes).toHaveLength(3);
+	});
+
+	test("a change during a pending write is sent after it settles", async () => {
+		const { presence, writes, onWrite } = setup();
+		const gate = deferred();
+		onWrite(() => gate.promise);
+		const layer = presence.layer({ mode: "a" });
+		await tick();
+
+		layer.set({ mode: "b" });
+		await tick();
+		expect(writes).toEqual([{ mode: "a" }]);
+
+		onWrite(() => Promise.resolve());
+		gate.release();
+		await tick();
+		expect(writes).toEqual([{ mode: "a" }, { mode: "b" }]);
+	});
+
+	test("a reapply requested during a pending write survives it", async () => {
+		const { presence, writes, onWrite } = setup();
+		const gate = deferred();
+		onWrite(() => gate.promise);
+		presence.layer({ mode: "edit" });
+		await tick();
+
+		presence.reapplyLayers();
+		expect(writes).toHaveLength(1);
+
+		onWrite(() => Promise.resolve());
+		gate.release();
+		await tick();
+		expect(writes).toEqual([{ mode: "edit" }, { mode: "edit" }]);
+	});
+
+	test("a failed write stays pending for the next flush", async () => {
+		const { presence, writes, onWrite } = setup();
+		const layer = presence.layer({ mode: "edit" });
+		await tick();
+
+		// A rejected clear never advances the baseline.
+		onWrite(() => Promise.reject(new Error("denied")));
+		layer.set(undefined);
+		await tick();
+		expect(writes.at(-1)).toEqual({ mode: null });
+
+		onWrite(() => Promise.resolve());
+		layer.set({ status: "idle" });
+		await tick();
+		expect(writes.at(-1)).toEqual({ mode: null, status: "idle" });
+
+		// A failed forced resend is forced again by the next flush.
+		onWrite(() => Promise.reject(new Error("denied")));
+		presence.reapplyLayers();
+		await tick();
+		onWrite(() => Promise.resolve());
+		presence.layer();
+		await tick();
+		expect(writes.at(-1)).toEqual({ status: "idle" });
+	});
+
+	test("nothing is sent before connect; reapplyLayers() sends it", async () => {
+		const { conn, presence, writes } = setup("connecting");
+		presence.layer({ mode: "edit" });
+		await tick();
+		expect(writes).toEqual([]);
+
+		conn.status = "connected";
+		presence.reapplyLayers();
+		expect(writes).toEqual([{ mode: "edit" }]);
+	});
+
+	test("the last dispose while disconnected is reconciled by the next layer", async () => {
+		const { conn, presence, writes } = setup();
+		const first = presence.layer({ mode: "edit", label: "a" });
+		await tick();
+
+		conn.status = "disconnected";
+		first.dispose();
+		await tick();
+		conn.status = "connected";
+		presence.reapplyLayers();
+		expect(writes).toHaveLength(1);
+
+		// Server presence is per connection: resend unchanged keys and clear the
+		// ones removed while offline.
+		presence.layer({ mode: "edit", status: "idle" });
+		await tick();
+		expect(writes.at(-1)).toEqual({
+			mode: "edit",
+			status: "idle",
+			label: null,
+		});
+	});
+
+	test("an array mutated in place is sent again", async () => {
+		const { presence, writes } = setup();
+		const tags = ["a"];
+		const layer = presence.layer({ tags });
+		await tick();
+
+		tags.push("b");
+		layer.set({ tags });
+		await tick();
+		expect(writes).toEqual([{ tags: ["a"] }, { tags: ["a", "b"] }]);
+	});
+
+	test("after remove(), the next layer write resends every declared key", async () => {
+		const { presence, writes } = setup();
+		presence.layer({ mode: "edit" });
+		const label = presence.layer({ label: "a" });
+		await tick();
+
+		await presence.remove();
+		label.set({ label: "b" });
+		await tick();
+		expect(writes.at(-1)).toEqual({ mode: "edit", label: "b" });
+	});
+
+	test("invalidate() waits for reapplyLayers() instead of flushing", async () => {
+		const { presence, writes } = setup();
+		presence.layer({ mode: "edit" });
+		await tick();
+
+		presence.invalidate();
+		await tick();
+		expect(writes).toHaveLength(1);
+
+		presence.reapplyLayers();
+		expect(writes).toEqual([{ mode: "edit" }, { mode: "edit" }]);
 	});
 });
 

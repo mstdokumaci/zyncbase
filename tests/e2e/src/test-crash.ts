@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 
-import { ZyncBaseClient } from "./client";
+import { createClient } from "@zyncbase/client";
 import { type E2ETestContext, SERVER_BIN } from "./harness";
 
 const READY_MARKER = "Server started successfully";
@@ -73,7 +73,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 	const recordCount = 25;
 
 	const first = await startServer(configPath);
-	const firstClient = new ZyncBaseClient(`ws://127.0.0.1:${ctx.port}`);
+	const firstClient = createClient({ url: `ws://127.0.0.1:${ctx.port}` });
 	try {
 		await firstClient.connect();
 		for (let i = 0; i < recordCount; i += 1) {
@@ -83,7 +83,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 			});
 		}
 	} finally {
-		firstClient.close();
+		firstClient.disconnect();
 		try {
 			process.kill(first.process.pid, "SIGKILL");
 		} catch {
@@ -100,11 +100,11 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 
 	const second = await startServer(configPath);
 	try {
-		const secondClient = new ZyncBaseClient(`ws://127.0.0.1:${ctx.port}`);
+		const secondClient = createClient({ url: `ws://127.0.0.1:${ctx.port}` });
 		await secondClient.connect();
 		try {
 			for (let i = 0; i < recordCount; i += 1) {
-				const doc = (await secondClient.get("public", [
+				const doc = (await secondClient.store.get([
 					"persistence",
 					`crash-${i}`,
 				])) as { status?: string; timestamp?: number } | null | undefined;
@@ -116,7 +116,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 				}
 			}
 		} finally {
-			secondClient.close();
+			secondClient.disconnect();
 		}
 	} finally {
 		second.process.kill("SIGTERM");

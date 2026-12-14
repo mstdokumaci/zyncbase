@@ -26,19 +26,9 @@ await client.store.set("users.alice.name", "Alice");
 const name = await client.store.get("users.alice.name");
 ```
 
-`connect()` is single-flight: a second call while connecting joins the same
-attempt, and a call when already synced resolves immediately. Call
-`disconnect()` first to start a fresh session. It keeps retrying while the
-server is unreachable. To give up, pass `connect({ timeoutMs })` or
-`connect({ signal })`; either one rejects and disconnects the client. An
-already-aborted signal rejects without touching an existing connection. A
-fatal failure in the store restore path rejects `connect()` and disconnects
-the client; individual subscription or action-registration failures are
-dropped or reported without rejecting `connect()`. In a browser, `url` may be
-relative (`"/ws"`) when your dev server or proxy forwards `/ws` and
-`/auth/ticket` to ZyncBase. Lifecycle callbacks run synchronously; return
-promptly, and note that a throwing callback is logged without changing the
-connection state.
+`connect()` resolves once the session is synced and keeps retrying while the
+server is unreachable; pass `connect({ timeoutMs })` or `connect({ signal })` to
+give up. See [Connection Management](https://docs.zyncbase.dev/reference/connection/).
 
 ## Typed schema
 
@@ -119,7 +109,7 @@ const templates = enums.store.rooms.template; // readonly ["retro", "list"]
 
 Aliases capitalize each `_`-separated segment and never singularize (`country_chunks` -> `CountryChunksRow`, `countries` -> `CountriesRow`). `enums` and `limits` are `as const`, omit sections with nothing to report, and are omitted entirely when the schema declares none.
 
-Not yet typed: the wire-internal message types — they accept their dynamic shapes.
+Untyped: the wire-internal message types — they accept their dynamic shapes.
 
 Generic helpers should be parameterized (`Store<S>`, `ZyncBaseClient<S>`) rather than annotated with the bare fallback types: the typed and permissive surfaces are not mutually assignable, so a `ZyncBaseClient<ZyncBaseSchema>` does not flow into a slot typed `ZyncBaseClient`.
 
@@ -135,7 +125,7 @@ Generated files are the single source of truth for client types; commit them and
 
 ## Server-side helpers
 
-Server-only helpers such as `mintToken` and action-worker lifecycle moved to
+Server-only helpers such as `mintToken` and action-worker lifecycle live in
 [`@zyncbase/backend`](https://docs.zyncbase.dev/reference/backend/). This package stays browser-safe.
 
 ## React
@@ -171,9 +161,9 @@ root.render(
 
 - Hooks: `useQuery`, `useListen`, `useAction`, `usePresence`, `useSyncStatus`,
   and `useClient` — writes go through `useClient()` directly.
-- `usePresence(state?)` merges one declarative layer per mounted component and
-  clears removed keys on unmount; `publish` updates immediately and never
-  rejects (failures arrive on the client's `error` event).
+- `usePresence(state?)` owns one `client.presence.layer()` per mounted
+  component (later mounts win per key) and clears its keys on unmount; outside
+  React, use `presence.layer()` directly.
 - `@zyncbase/client/yjs/react` adds `useYjsDocument(documentId, options?)`, which
   owns the `Y.Doc` and provider for one document and reads the client from the
   same `<ZyncBaseProvider>`.

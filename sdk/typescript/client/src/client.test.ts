@@ -197,6 +197,49 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("syncStatus follows status and restore completion without repeats", async () => {
+		installMockWebSocket();
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 10,
+		});
+		const seen: string[] = [];
+		client.on("syncStatus", ({ status, synced }) =>
+			seen.push(`${status}${synced ? "+synced" : ""}`),
+		);
+
+		const p = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await p;
+		expect(seen).toEqual(["connecting", "connected", "connected+synced"]);
+
+		mockWs.triggerClose(1006, "Abnormal closure");
+		await waitFor(() => client.status === "connecting");
+		await new Promise((r) => setTimeout(r, 10));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await waitFor(() => seen.at(-1) === "connected+synced" && seen.length > 3);
+
+		client.disconnect();
+		expect(seen).toEqual([
+			"connecting",
+			"connected",
+			"connected+synced",
+			"disconnected",
+			"reconnecting",
+			"connecting",
+			"connected",
+			"connected+synced",
+			"disconnected",
+		]);
+		restoreWebSocket();
+	});
+
 	test("a non-retryable replay failure drops only that subscription", async () => {
 		installMockWebSocket();
 		const client = createClient(defaultOptions);
@@ -2057,6 +2100,230 @@ describe("ZyncBaseClient", () => {
 		mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: setMessage.id }));
 		await setting;
 		expect(scopeRequestCount()).toBe(beforeSet);
+		client.disconnect();
+		restoreWebSocket();
+	});
+
+	test("presence.subscribe() before connect() registers at synced without an error", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const errors: unknown[] = [];
+		client.on("error", (err) => errors.push(err));
+		const deliveries: unknown[][] = [];
+		const subscribed = client.presence.subscribe((users) =>
+			deliveries.push(users),
+		);
+		subscribed.catch(() => {});
+
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		const answered = new Set<number>();
+		await waitFor(() => {
+			for (const raw of mockWs.sentMessages) {
+				const msg = decodeSent(raw) as { id: number; type: number };
+				if (answered.has(msg.id)) continue;
+				if (msg.type === WireMessageType.PresenceSetNamespace) {
+					answered.add(msg.id);
+					mockWs.triggerMessage(
+						encodeToBuffer({
+							type: "ok",
+							id: msg.id,
+							userId: packDocId(TEST_USER_ID),
+						}),
+					);
+				} else if (msg.type === WireMessageType.PresenceSubscribe) {
+					answered.add(msg.id);
+					mockWs.triggerMessage(
+						encodeToBuffer({ type: "ok", id: msg.id, subId: 5, users: [] }),
+					);
+				}
+			}
+			return deliveries.length > 0;
+		});
+		await connected;
+
+		await expect(subscribed).resolves.toBeFunction();
+		expect(deliveries).toEqual([[]]);
+		expect(errors).toEqual([]);
+		client.disconnect();
+		restoreWebSocket();
+	});
+
+	test("a presence.subscribe() cut off by a dropped connection is restored at synced", async () => {
+		installMockWebSocket();
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 10,
+		});
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await connected;
+
+		// Answers presence scope always, PresenceSubscribe only once `serve` is set.
+		let serve = false;
+		const answered = new Set<number>();
+		const subscribeIds = () =>
+			mockWs.sentMessages
+				.map((raw) => decodeSent(raw) as { id: number; type: number })
+				.filter((msg) => msg.type === WireMessageType.PresenceSubscribe)
+				.map((msg) => msg.id);
+		const replyTo = (msg: { id: number; type: number }) => {
+			if (msg.type === WireMessageType.PresenceSetNamespace) {
+				return { type: "ok", id: msg.id, userId: packDocId(TEST_USER_ID) };
+			}
+			if (msg.type !== WireMessageType.PresenceSubscribe || !serve) return null;
+			return { type: "ok", id: msg.id, subId: 7, users: [] };
+		};
+		const pump = (until: () => boolean) =>
+			waitFor(() => {
+				for (const raw of mockWs.sentMessages) {
+					const msg = decodeSent(raw) as { id: number; type: number };
+					const reply = answered.has(msg.id) ? null : replyTo(msg);
+					if (reply === null) continue;
+					answered.add(msg.id);
+					mockWs.triggerMessage(encodeToBuffer(reply));
+				}
+				return until();
+			}, 1_000);
+
+		const deliveries: unknown[][] = [];
+		const subscribed = client.presence.subscribe((users) =>
+			deliveries.push(users),
+		);
+		subscribed.catch(() => {});
+		await pump(() => subscribeIds().length === 1);
+		for (const id of subscribeIds()) answered.add(id);
+
+		mockWs.triggerClose(1006, "Abnormal closure");
+		await waitFor(() => client.status === "connecting");
+		await new Promise((r) => setTimeout(r, 10));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		serve = true;
+		await pump(() => deliveries.length > 0);
+
+		await expect(subscribed).resolves.toBeFunction();
+		expect(deliveries).toEqual([[]]);
+		client.disconnect();
+		restoreWebSocket();
+	});
+
+	test("a syncStatus handler that disconnects ends the synced path", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const synced: unknown[] = [];
+		client.on("synced", () => synced.push(true));
+		client.on("syncStatus", ({ synced }) => {
+			if (synced) client.disconnect();
+		});
+		const seen: unknown[] = [];
+		client.on("syncStatus", (status) => seen.push(status));
+
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		triggerSchemaSync(mockWs);
+
+		// The session synced before the handler ran: connect() succeeded.
+		await expect(connected).resolves.toBeUndefined();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(synced).toEqual([]);
+		expect(client.status).toBe("disconnected");
+		// The nested emission superseded the outer one for later listeners.
+		expect(seen.at(-1)).toEqual({ status: "disconnected", synced: false });
+		restoreWebSocket();
+	});
+
+	test("presence layers are resent after a reconnect and a namespace switch, not after a denied one", async () => {
+		installMockWebSocket();
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 10,
+		});
+		const syncSchema = () =>
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "SchemaSync",
+					version: "1.0.0",
+					tables: ["users"],
+					fields: [["id", "namespace_id", "name", "created_at", "updated_at"]],
+					fieldFlags: [[0b11, 0b01, 0b00, 0b01, 0b01]],
+					presenceUserFields: ["status"],
+				}),
+			);
+		// Answers presence scope and writes; `denyScope` rejects the next switch.
+		let denyScope = false;
+		const answered = new Set<number>();
+		const presenceSets = () =>
+			mockWs.sentMessages.filter(
+				(raw) =>
+					(decodeSent(raw) as { type: number }).type ===
+					WireMessageType.PresenceSet,
+			).length;
+		const replyTo = (msg: { id: number; type: number }) => {
+			if (msg.type === WireMessageType.PresenceSet) {
+				return { type: "ok", id: msg.id };
+			}
+			if (msg.type !== WireMessageType.PresenceSetNamespace) return null;
+			return denyScope
+				? { type: "error", id: msg.id, code: "PERMISSION_DENIED", message: "" }
+				: { type: "ok", id: msg.id, userId: packDocId(TEST_USER_ID) };
+		};
+		const pump = (until: () => boolean) =>
+			waitFor(() => {
+				for (const raw of mockWs.sentMessages) {
+					const msg = decodeSent(raw) as { id: number; type: number };
+					const reply = answered.has(msg.id) ? null : replyTo(msg);
+					if (reply === null) continue;
+					answered.add(msg.id);
+					mockWs.triggerMessage(encodeToBuffer(reply));
+				}
+				return until();
+			});
+
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		syncSchema();
+		await connected;
+
+		// A layer-only client: no presence.subscribe() anywhere.
+		client.presence.layer({ status: "here" });
+		await pump(() => presenceSets() === 1);
+
+		mockWs.triggerClose(1006, "Abnormal closure");
+		await waitFor(() => client.status === "connecting");
+		await new Promise((r) => setTimeout(r, 10));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		syncSchema();
+		await pump(() => presenceSets() === 2);
+
+		const switching = client.setPresenceNamespace("room");
+		await pump(() => presenceSets() === 3);
+		await switching;
+
+		denyScope = true;
+		let deniedWith: unknown;
+		client.setPresenceNamespace("forbidden").catch((err: unknown) => {
+			deniedWith = err;
+		});
+		await pump(() => deniedWith !== undefined);
+		expect(deniedWith).toMatchObject({ code: "PERMISSION_DENIED" });
+		await new Promise((r) => setTimeout(r, 50));
+		expect(presenceSets()).toBe(3);
+
 		client.disconnect();
 		restoreWebSocket();
 	});

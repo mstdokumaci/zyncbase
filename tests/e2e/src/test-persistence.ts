@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path_pkg from "node:path";
-import { ZyncBaseClient } from "./client";
+import { createClient } from "@zyncbase/client";
 
 type PersistenceRecord = {
 	status?: string;
@@ -12,7 +12,7 @@ export async function run(
 	port: number = 3000,
 	artifactDir: string = "test-artifacts/e2e",
 ) {
-	const client = new ZyncBaseClient(`ws://localhost:${port}`);
+	const client = createClient({ url: `ws://localhost:${port}` });
 	const timestampFile = path_pkg.resolve(
 		artifactDir,
 		"persistence_timestamp.txt",
@@ -20,13 +20,12 @@ export async function run(
 
 	try {
 		await client.connect();
-		const namespace = "public";
 		const path = ["persistence", "test"];
 
 		if (mode === "set") {
 			const timestamp = Date.now();
 			console.log(`Setting persistence record with timestamp: ${timestamp}...`);
-			await client.set(namespace, path, { status: "persisted", timestamp });
+			await client.store.set(path, { status: "persisted", timestamp });
 
 			// Store timestamp for verification in "get" phase
 			fs.writeFileSync(timestampFile, timestamp.toString());
@@ -42,10 +41,7 @@ export async function run(
 				10,
 			);
 
-			const data = (await client.get(
-				namespace,
-				path,
-			)) as PersistenceRecord | null;
+			const data = (await client.store.get(path)) as PersistenceRecord | null;
 			console.log("Retrieved data:", data);
 
 			if (
@@ -63,6 +59,6 @@ export async function run(
 		console.error("Test failed:", err);
 		throw err;
 	} finally {
-		client.close();
+		client.disconnect();
 	}
 }

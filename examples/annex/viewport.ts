@@ -308,7 +308,6 @@ export class ViewportSubscriptions {
 				},
 				{
 					onError: () => {
-						if (subs.get(key) !== handle) return;
 						subs.delete(key);
 						this.resyncNeeded = true;
 					},
@@ -317,12 +316,9 @@ export class ViewportSubscriptions {
 			subs.set(index, handle);
 			void handle.ready.then(
 				() => {
-					if (subs.get(key) !== handle || handle.disposed) return;
-					// The initial snapshot landed before `ready`. The SDK retains
-					// null for a missing row; a server that omits the value leaves
-					// undefined. Both mean absent.
-					const snapshot = handle.getSnapshot();
-					if (snapshot === undefined || snapshot === null) sink.empty?.(key);
+					// The initial snapshot landed before `ready`: null means no row.
+					if (!handle.disposed && handle.getSnapshot() === null)
+						sink.empty?.(key);
 				},
 				() => {},
 			);

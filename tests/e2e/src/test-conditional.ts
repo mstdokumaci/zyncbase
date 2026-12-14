@@ -1,5 +1,8 @@
-import type { JsonValue } from "@zyncbase/client";
-import { ZyncBaseClient } from "./client";
+import {
+	createClient,
+	type JsonValue,
+	type ZyncBaseClient,
+} from "@zyncbase/client";
 
 function balanceOf(value: JsonValue | null | undefined): number {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -168,11 +171,11 @@ async function testBatchTransfer(client: ZyncBaseClient): Promise<void> {
 }
 
 export async function run(port: number = 3000) {
-	const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+	const client = createClient({ url: `ws://127.0.0.1:${port}` });
 	try {
 		console.log("Connecting conditional-write client...");
 		await client.connect();
-		await client.setNamespace("public");
+		await client.setStoreNamespace("public");
 
 		await testConcurrentIncrements(client);
 		await testConditionalIncrements(client);
@@ -182,6 +185,6 @@ export async function run(port: number = 3000) {
 
 		console.log("Conditional write and increment tests passed!");
 	} finally {
-		client.close();
+		client.disconnect();
 	}
 }

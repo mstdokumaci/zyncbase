@@ -24,8 +24,18 @@ import type {
 	SchemaLike,
 	Store,
 	StoreSubscribe,
+	SyncStatus,
 } from "./types.js";
 import { generateUUIDv7 } from "./uuid.js";
+
+/** Events the client emits itself rather than forwarding from the connection. */
+type LocalEvent = "synced" | "reconnected" | "syncStatus";
+
+function isLocalEvent(event: string): event is LocalEvent {
+	return (
+		event === "synced" || event === "reconnected" || event === "syncStatus"
+	);
+}
 
 interface ConnectLifecycle {
 	promise: Promise<void>;
@@ -54,7 +64,7 @@ export class ZyncBaseClient<
 	private readonly errorCallbacks: Array<(err: ZyncBaseError) => void> = [];
 	/** Forwards restore failures to the error callbacks. */
 	private readonly emitError: (err: ZyncBaseError) => void;
-	/** Locally emitted events (`synced`, `reconnected`) — no connection-layer source. */
+	/** Locally emitted events (`LocalEvent`) — no connection-layer source. */
 	private readonly localListeners = new Map<
 		string,
 		Array<(...args: unknown[]) => void>
@@ -70,6 +80,11 @@ export class ZyncBaseClient<
 		namespace: string;
 		promise: Promise<void>;
 	} | null = null;
+	/** Last `syncStatus` emitted; transitions that change neither field are dropped. */
+	private lastSyncStatus: SyncStatus = {
+		status: "disconnected",
+		synced: false,
+	};
 	/** Backoff state for retrying a failed restore. */
 	private restoreAttempt = 0;
 	private restoreTimer: ReturnType<typeof setTimeout> | null = null;
@@ -112,14 +127,16 @@ export class ZyncBaseClient<
 		// Readiness must drop before a replacement session's `connected`
 		// callbacks run; statusChange is emitted before the connected event.
 		this.conn.on("statusChange", (status) => {
-			if (status !== "connected") return;
-			if (this.restoreTimer !== null) {
-				clearTimeout(this.restoreTimer);
-				this.restoreTimer = null;
+			if (status === "connected") {
+				if (this.restoreTimer !== null) {
+					clearTimeout(this.restoreTimer);
+					this.restoreTimer = null;
+				}
+				this.restoreAttempt = 0;
+				this.restoreGeneration++;
+				this.restoreComplete = false;
 			}
-			this.restoreAttempt = 0;
-			this.restoreGeneration++;
-			this.restoreComplete = false;
+			this.emitSyncStatus();
 		});
 		// On connect/reconnect: restore everything, then emit `synced`.
 		this.conn.on("connected", () => {
@@ -143,6 +160,14 @@ export class ZyncBaseClient<
 	 */
 	get synced(): boolean {
 		return this.restoreComplete && this.conn.status === "connected";
+	}
+
+	/**
+	 * `{ status, synced }` as last emitted by `syncStatus`. The object is
+	 * replaced only when a field changes, so it can be compared by reference.
+	 */
+	get syncStatus(): SyncStatus {
+		return this.lastSyncStatus;
 	}
 
 	/**
@@ -311,8 +336,12 @@ export class ZyncBaseClient<
 				}
 				this.restoreAttempt = 0;
 				this.restoreComplete = true;
+				// Presence is per connection: resend declared layers.
+				this.presenceImpl.reapplyLayers();
 				this.connectLifecycle?.succeed();
-				this.emitLocal("synced");
+				this.emitSyncStatus();
+				// A syncStatus handler may have disconnected.
+				if (this.conn.status === "connected") this.emitLocal("synced");
 			})
 			.catch((err: unknown) => {
 				// A replay cancelled by a newer connection is not a restore
@@ -429,6 +458,7 @@ export class ZyncBaseClient<
 		if (this.conn.getPresenceNamespace() !== namespace) return;
 		this.presenceImpl.invalidate();
 		await this.presenceImpl.replaySubscriptions();
+		this.presenceImpl.reapplyLayers();
 		const replay = this.actionsImpl.replayRegistrations();
 		replay.store.catch(() => {});
 		replay.presence.catch(() => {});
@@ -447,10 +477,10 @@ export class ZyncBaseClient<
 	/**
 	 * Register a lifecycle event listener.
 	 * 'error' events from fire-and-forget store operations are also routed here.
-	 * `synced` and `reconnected` are emitted locally by the client.
+	 * `synced`, `reconnected`, and `syncStatus` are emitted locally by the client.
 	 */
 	on<E extends LifecycleEvent>(event: E, callback: ClientEvents[E]): void {
-		if (event === "synced" || event === "reconnected") {
+		if (isLocalEvent(event)) {
 			let handlers = this.localListeners.get(event);
 			if (!handlers) {
 				handlers = [];
@@ -470,7 +500,7 @@ export class ZyncBaseClient<
 	 * Remove a lifecycle event listener.
 	 */
 	off<E extends LifecycleEvent>(event: E, callback: ClientEvents[E]): void {
-		if (event === "synced" || event === "reconnected") {
+		if (isLocalEvent(event)) {
 			const handlers = this.localListeners.get(event);
 			if (handlers) {
 				const idx = handlers.indexOf(callback as (...args: unknown[]) => void);
@@ -489,16 +519,27 @@ export class ZyncBaseClient<
 
 	// ─── Private ───────────────────────────────────────────────────────────────
 
-	private emitLocal(event: "synced" | "reconnected"): void {
+	private emitLocal(event: LocalEvent, ...args: unknown[]): void {
 		const handlers = this.localListeners.get(event);
 		if (!handlers) return;
 		for (const handler of [...handlers]) {
+			// A handler that changed the status already delivered the newer one.
+			if (event === "syncStatus" && args[0] !== this.lastSyncStatus) return;
 			try {
-				handler();
+				handler(...args);
 			} catch (err) {
 				reportListenerError(event, err);
 			}
 		}
+	}
+
+	/** Emits `syncStatus` when the connection status or `synced` changed. */
+	private emitSyncStatus(): void {
+		const next: SyncStatus = { status: this.conn.status, synced: this.synced };
+		const last = this.lastSyncStatus;
+		if (next.status === last.status && next.synced === last.synced) return;
+		this.lastSyncStatus = next;
+		this.emitLocal("syncStatus", next);
 	}
 
 	/**

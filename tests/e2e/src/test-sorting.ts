@@ -1,9 +1,5 @@
-import type {
-	JsonValue,
-	QueryOptions,
-	SubscriptionHandle,
-} from "@zyncbase/client";
-import { ZyncBaseClient } from "./client";
+import { createClient, type QueryOptions } from "@zyncbase/client";
+import { eventually, subscribeRows } from "@zyncbase/testing";
 
 const IDS = ["sort-z", "sort-a", "sort-c", "sort-d", "sort-e"];
 const OPTIONS: QueryOptions = {
@@ -11,11 +7,11 @@ const OPTIONS: QueryOptions = {
 	orderBy: [{ priority: "desc" }, { "metrics.rank": "asc" }],
 };
 
-function recordIds(rows: JsonValue[]): string[] {
-	return (rows as Record<string, JsonValue>[]).map((row) => row.id as string);
+function recordIds(rows: readonly unknown[]): string[] {
+	return (rows as readonly { id: string }[]).map((row) => row.id);
 }
 
-function expectIds(rows: JsonValue[], expected: string[]): void {
+function expectIds(rows: readonly unknown[], expected: string[]): void {
 	const actual = recordIds(rows);
 	if (JSON.stringify(actual) !== JSON.stringify(expected)) {
 		throw new Error(
@@ -24,22 +20,8 @@ function expectIds(rows: JsonValue[], expected: string[]): void {
 	}
 }
 
-async function waitUntil(
-	predicate: () => boolean,
-	label: string,
-): Promise<void> {
-	const deadline = Date.now() + 10_000;
-	while (!predicate()) {
-		if (Date.now() >= deadline)
-			throw new Error(`Timed out waiting for ${label}`);
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
-}
-
 export async function run(port: number = 3000): Promise<void> {
-	const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
-	let limited: SubscriptionHandle | null = null;
-	let live: SubscriptionHandle | null = null;
+	const client = createClient({ url: `ws://127.0.0.1:${port}` });
 
 	try {
 		await client.connect();
@@ -91,49 +73,50 @@ export async function run(port: number = 3000): Promise<void> {
 		if (third.nextCursor !== null)
 			throw new Error("Final sort page unexpectedly has a cursor");
 
-		let limitedRows: JsonValue[] = [];
-		limited = client.store.subscribe(
+		// subscribeRows exposes no loadMore, so this one stays a raw handle.
+		const limited = client.store.subscribe(
 			"items",
 			{ ...OPTIONS, limit: 2 },
-			(rows) => {
-				limitedRows = rows;
-			},
+			() => {},
 		);
 		await limited.ready;
-		await waitUntil(() => limitedRows.length === 2, "limited sort snapshot");
-		expectIds(limitedRows, [IDS[0], IDS[1]]);
+		await eventually(
+			"limited sort snapshot",
+			() => limited.getSnapshot().length === 2,
+		);
+		expectIds(limited.getSnapshot(), [IDS[0], IDS[1]]);
 		await limited.loadMore();
-		await waitUntil(() => limitedRows.length === 4, "first sorted loadMore");
-		expectIds(limitedRows, [IDS[0], IDS[1], IDS[2], IDS[3]]);
+		await eventually(
+			"first sorted loadMore",
+			() => limited.getSnapshot().length === 4,
+		);
+		expectIds(limited.getSnapshot(), [IDS[0], IDS[1], IDS[2], IDS[3]]);
 		await limited.loadMore();
-		await waitUntil(() => limitedRows.length === 5, "second sorted loadMore");
-		expectIds(limitedRows, IDS);
+		await eventually(
+			"second sorted loadMore",
+			() => limited.getSnapshot().length === 5,
+		);
+		expectIds(limited.getSnapshot(), IDS);
 		limited.unsubscribe();
-		limited = null;
 
-		let liveRows: JsonValue[] = [];
-		live = client.store.subscribe("items", OPTIONS, (rows) => {
-			liveRows = rows;
-		});
-		await live.ready;
-		await waitUntil(() => liveRows.length === 5, "full sorted subscription");
-		expectIds(liveRows, IDS);
+		const live = await subscribeRows(client, "items", OPTIONS);
+		expectIds(await live.next((rows) => rows.length === 5), IDS);
 
 		await client.store.set(["items", IDS[2]], {
 			priority: 3,
 			metrics: { rank: 2 },
 			tags: ["sort-proof"],
 		});
-		await waitUntil(
-			() => recordIds(liveRows)[0] === IDS[2],
-			"live sort-field reorder",
-		);
-		expectIds(liveRows, [IDS[2], IDS[0], IDS[1], IDS[3], IDS[4]]);
+		expectIds(await live.next((rows) => recordIds(rows)[0] === IDS[2]), [
+			IDS[2],
+			IDS[0],
+			IDS[1],
+			IDS[3],
+			IDS[4],
+		]);
 
 		console.log("E2E multi-field sorting and pagination passed.");
 	} finally {
-		limited?.unsubscribe();
-		live?.unsubscribe();
-		client.close();
+		client.disconnect();
 	}
 }

@@ -1,4 +1,4 @@
-import { ZyncBaseClient } from "./client";
+import { createClient } from "@zyncbase/client";
 import { createTestJwt } from "./harness";
 
 /**
@@ -9,7 +9,7 @@ import { createTestJwt } from "./harness";
 export async function run(port: number, jwtSecret: string): Promise<void> {
 	const url = `ws://127.0.0.1:${port}`;
 	const subject = "auth-refresh-e2e";
-	const client = new ZyncBaseClient({
+	const client = createClient({
 		url,
 		auth: { token: createTestJwt(jwtSecret, subject, { role: "player" }) },
 	});
@@ -87,6 +87,6 @@ export async function run(port: number, jwtSecret: string): Promise<void> {
 		}
 		console.log("E2E claims-change refresh passed.");
 	} finally {
-		client.close();
+		client.disconnect();
 	}
 }

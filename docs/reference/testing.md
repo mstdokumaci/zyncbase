@@ -21,7 +21,7 @@ const rt = await createTestRuntime({
 });
 ```
 
-Supports explicit resource management (`await using rt = await createTestRuntime(...)`) via `[Symbol.asyncDispose]()`.
+Supports explicit resource management (`await using rt = await createTestRuntime(...)`) via `[Symbol.asyncDispose]()`. Runtimes can share a process; SIGINT or SIGTERM stops every running one before the process exits.
 
 | Option | Purpose |
 |---|---|

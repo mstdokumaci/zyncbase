@@ -1,7 +1,7 @@
-import { ZyncBaseClient } from "./client";
+import { createClient, type ZyncBaseClient } from "@zyncbase/client";
 
 export async function run(port: number = 3000) {
-	const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+	const client = createClient({ url: `ws://127.0.0.1:${port}` });
 
 	try {
 		console.log("Connecting client...");
@@ -15,13 +15,13 @@ export async function run(port: number = 3000) {
 		console.error("Test failed:", err);
 		throw err;
 	} finally {
-		client.close();
+		client.disconnect();
 	}
 }
 
 async function testResponseTooLarge(client: ZyncBaseClient) {
 	console.log("Testing RESPONSE_TOO_LARGE...");
-	await client.setNamespace("public");
+	await client.setStoreNamespace("public");
 
 	const title = "x".repeat(120);
 	for (let i = 0; i < 12; i++) {

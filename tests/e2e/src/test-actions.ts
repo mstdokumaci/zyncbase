@@ -2,10 +2,11 @@ import {
 	ActionError,
 	ActionExecutionError,
 	ActionValidationError,
+	createClient,
 	NoActionWorkerError,
 	ZyncBaseError,
 } from "@zyncbase/client";
-import { ZyncBaseClient } from "./client";
+import { eventually } from "@zyncbase/testing";
 import { createTestJwt } from "./harness";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -47,19 +48,6 @@ async function callWithWorkerRetry(
 	throw new Error("callWithWorkerRetry exhausted");
 }
 
-async function pollUntil(
-	predicate: () => boolean,
-	timeoutMs: number,
-	message: string,
-): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (predicate()) return;
-		await sleep(25);
-	}
-	throw new Error(message);
-}
-
 export async function run(
 	port: number = 3000,
 	jwtSecret?: string,
@@ -77,14 +65,8 @@ export async function run(
 	const workerAuth = jwtSecret
 		? { token: createTestJwt(jwtSecret, "actions-worker", { role: "worker" }) }
 		: undefined;
-	const caller = new ZyncBaseClient({
-		url,
-		...(callerAuth ? { auth: callerAuth } : {}),
-	});
-	const worker = new ZyncBaseClient({
-		url,
-		...(workerAuth ? { auth: workerAuth } : {}),
-	});
+	const caller = createClient({ url, auth: callerAuth });
+	const worker = createClient({ url, auth: workerAuth });
 
 	try {
 		await caller.connect();
@@ -193,10 +175,10 @@ export async function run(
 			asyncResult === undefined,
 			`async action should resolve undefined, got ${JSON.stringify(asyncResult)}`,
 		);
-		await pollUntil(
+		await eventually(
+			"worker to receive the async action",
 			() => moves.length === 1,
 			2000,
-			"worker did not receive the async action",
 		);
 		assert(
 			moves[0].direction === "up",
@@ -213,7 +195,7 @@ export async function run(
 			`expected PERMISSION_DENIED, got ${String(denied)}`,
 		);
 	} finally {
-		worker.close();
-		caller.close();
+		worker.disconnect();
+		caller.disconnect();
 	}
 }
