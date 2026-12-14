@@ -503,10 +503,14 @@ export class StoreImpl {
 				const pending =
 					entry.deliveredPending ??
 					(state.kind === "listen" ? false : NO_PENDING);
+				const revision = entry.deliveryRevision;
 				// Fire on a microtask: a caller's synchronous tail (storing the
 				// handle) must run first, and an immediate detach suppresses it.
+				// A delivery in between (e.g. a same-tick optimistic write)
+				// already reached this consumer with newer data.
 				queueMicrotask(() => {
 					if (!state.callbacks.includes(deliver)) return;
+					if (entry.deliveryRevision !== revision) return;
 					try {
 						deliver(value, { pending });
 					} catch (err) {

@@ -1372,6 +1372,27 @@ describe("StoreImpl subscription handles", () => {
 		second.unlisten();
 	});
 
+	test("a write in the attach tick is not overtaken by the retained snapshot", async () => {
+		const { store, conn } = makeStore(
+			[{ type: "ok", id: 1, subId: 9, value: [{ id: "u1", name: "Ada" }] }],
+			await makeReadySchema(),
+		);
+		// Keep the write pending so only its optimistic delivery is in play.
+		conn.dispatchWrite = () => new Promise<void>(() => {});
+		const first = store.subscribe("users", {}, () => {});
+		await first.ready;
+
+		const seen: unknown[] = [];
+		const second = store.subscribe("users", {}, (rows) =>
+			seen.push((rows[0] as { name?: unknown } | undefined)?.name),
+		);
+		void store.set("users.u1", { name: "Grace" });
+		await flushPromises();
+
+		expect(seen).toEqual(["Grace"]);
+		expect(second.getSnapshot()).toMatchObject([{ name: "Grace" }]);
+	});
+
 	test("a definitive failure disposes live handles once and isolates onError", async () => {
 		const ack = deferred<OkResponse | Error>();
 		const { store, errors } = makeStore([ack.promise]);
