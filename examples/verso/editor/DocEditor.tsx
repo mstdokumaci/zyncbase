@@ -6,10 +6,10 @@ import TaskList from "@tiptap/extension-task-list";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import type { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type * as Y from "yjs";
 import type { ZyncBasePresence, ZyncBaseSchema } from "../schema-types";
-import type { Identity, PageRow } from "../shared";
+import type { CaretIdentity, PageRow } from "../shared";
 import { BubbleToolbar } from "./BubbleToolbar";
 import { SlashCommand, SlashMenu, SlashMenuController } from "./slash";
 import { publishPageTitles, SubPage } from "./subpage";
@@ -24,7 +24,7 @@ export interface DocEditorProps {
 	doc: Y.Doc;
 	provider: PageProvider | null;
 	pages: Map<string, PageRow>;
-	identity: Identity;
+	identity: CaretIdentity;
 	readOnly?: boolean;
 	onNavigate: (pageId: string) => void;
 	createSubPage: () => Promise<string | null>;
@@ -54,6 +54,11 @@ export function DocEditor({
 	onError,
 }: DocEditorProps) {
 	const controller = useMemo(() => new SlashMenuController(), []);
+	// The assigned color changes whenever the presence roster changes. Keep it
+	// in a ref so a recolor updates awareness in place (updateUser below)
+	// instead of rebuilding the editor through the extensions memo.
+	const userRef = useRef(identity);
+	userRef.current = identity;
 
 	const extensions = useMemo(() => {
 		const base = [
@@ -84,7 +89,7 @@ export function DocEditor({
 				? [
 						CollaborationCaret.configure({
 							provider,
-							user: { name: identity.name, color: identity.color },
+							user: { ...userRef.current },
 							render: caretElement,
 							selectionRender: (user: Record<string, unknown>) => ({
 								class: "caret-selection",
@@ -94,17 +99,7 @@ export function DocEditor({
 					]
 				: []),
 		];
-	}, [
-		doc,
-		provider,
-		readOnly,
-		controller,
-		identity.name,
-		identity.color,
-		onNavigate,
-		createSubPage,
-		onError,
-	]);
+	}, [doc, provider, readOnly, controller, onNavigate, createSubPage, onError]);
 
 	const editor = useEditor(
 		{

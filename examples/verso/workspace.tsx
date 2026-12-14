@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
 	useClient,
+	usePresence,
 	useQuery,
 	useSyncStatus,
 	ZyncBaseProvider,
@@ -21,6 +22,7 @@ import {
 import type { VersoSession } from "./session";
 import {
 	type AppClient,
+	assignColors,
 	ICONS,
 	initials,
 	type PageRow,
@@ -72,6 +74,18 @@ function WorkspaceView({
 		[usersQuery.data],
 	);
 	const tree = useMemo(() => buildTree(rows), [rows]);
+	// Colors are dealt ephemerally from whoever is present on the open page:
+	// nobody picks one, and leaving frees yours for the next joiner.
+	const presence = usePresence();
+	const localUserId = client.presence.localUserId;
+	const colorOf = useMemo(
+		() =>
+			assignColors([
+				...(localUserId ? [localUserId] : []),
+				...presence.peers.map((peer) => peer.userId),
+			]),
+		[localUserId, presence.peers],
+	);
 	const [pageId, setPageId] = useState<string | null>(() => hashPage());
 	const [menuId, setMenuId] = useState<string | null>(null);
 	const sync = useSyncStatus();
@@ -238,7 +252,11 @@ function WorkspaceView({
 					<span className="whoami">
 						<span
 							className="avatar avatar--you"
-							style={{ backgroundColor: session.identity.color }}
+							style={{
+								backgroundColor:
+									(localUserId ? colorOf.get(localUserId) : undefined) ??
+									"#999999",
+							}}
 						>
 							{initials(session.identity.name)}
 						</span>
@@ -271,6 +289,7 @@ function WorkspaceView({
 						pages={rows}
 						byId={byId}
 						people={people}
+						colorOf={colorOf}
 						onNavigate={navigate}
 					/>
 				) : (

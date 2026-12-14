@@ -54,19 +54,49 @@ export type SnapshotRow = PageSnapshotsRow & {
 	created_at?: number;
 };
 
+// Sixteen hues evenly spaced around the wheel, lightness tuned per hue so
+// white avatar initials stay readable. Assigned ephemerally by presence (see
+// assignColors); past sixteen people on one page the palette wraps.
 export const COLORS = [
-	"#c96a4b",
-	"#6f8f5f",
-	"#4d74a8",
-	"#a45f8d",
-	"#b0842f",
-	"#3f8c85",
+	"#c06954",
+	"#ab7d3f",
+	"#8d8934",
+	"#718d34",
+	"#539537",
+	"#37953e",
+	"#379561",
+	"#379584",
+	"#3d8fa4",
+	"#5482c0",
+	"#5459c0",
+	"#7754c0",
+	"#9f54c0",
+	"#c054b8",
+	"#c0548f",
+	"#c05467",
 ];
+
+/**
+ * Deal palette colors to the currently online users, first-unused first.
+ * Sorted ids make every client compute the same map from the same presence
+ * roster; a leaver's color is freed for the next joiner.
+ */
+export function assignColors(userIds: Iterable<string>): Map<string, string> {
+	const ids = [...new Set(userIds)].filter(Boolean).sort();
+	return new Map(
+		ids.map((id, i) => [id, COLORS[i % COLORS.length] ?? "#999999"]),
+	);
+}
 
 export const ICONS = ["🌱", "🌿", "🍃", "🪴", "🌊", "🧭", "📚", "🗒️"];
 
 export interface Identity {
 	email: string;
+	name: string;
+}
+
+/** Who the caret claims to be; color is the ephemeral presence assignment. */
+export interface CaretIdentity {
 	name: string;
 	color: string;
 }

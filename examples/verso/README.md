@@ -44,15 +44,18 @@ build static assets with `bun run demo:verso:build` and run `bun run demo:verso:
 with `VERSO_SAME_ORIGIN_WS=1` and `VERSO_DAILY_RESET_UTC_HOUR=4` (plus optional
 `VERSO_ASSETS_DIR`, `VERSO_DEPLOY`, and `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN`).
 
-The demo uses one workspace (`verso:main`) and one claimed identity per browser
-tab: open a second window, enter a different email, and you are a second person
-with your own caret. Same email in two tabs is the same person, and the two
-carets collapse into one — that is the presence semantics, not a bug.
+The demo uses one workspace (`verso:main`) and one claimed identity per browser:
+the identity persists in `localStorage`, so reopening the browser restores it.
+For a second person with their own caret, use a second browser profile, a
+private window, or another browser. Same email in two windows is the same
+person, and the two carets collapse into one — that is the presence semantics,
+not a bug.
 
 ## What to try
 
-1. Type in the welcome page from two windows at once. The text merges; the
-   titles do not (last write wins, on purpose).
+1. Type in the welcome page from two windows at once (two browser profiles, if
+   you want two people). The text merges; the titles do not (last write wins,
+   on purpose).
 2. Select a word: a floating toolbar appears with bold, italic, underline,
    strikethrough, and inline code. `⌘/Ctrl+B` and `**bold**` do the same thing.
 3. Put the caret at the start of a line and type `/` for headings, lists,
@@ -60,9 +63,9 @@ carets collapse into one — that is the presence semantics, not a bug.
 4. Use the `⋯` menu in the sidebar to nest, reorder, and delete pages.
 5. Press **History** and drag the slider: each step is the document as it
    existed after one committed change, labelled with who wrote it.
-6. Leave and re-enter with a different name in one window: the other window's
-   creator/editor line under the title updates without a reload, because the
-   profile lives in a users row.
+6. Leave and re-enter with a different name in one browser profile: another
+   profile's window sees its creator/editor line under the title update without
+   a reload, because the profile lives in a users row.
 7. Go offline (DevTools → Network → Offline), keep typing, come back. The body
    merges on reconnect.
 
@@ -72,7 +75,7 @@ A page is one row. Its body is a Yjs document; its metadata is columns on the
 same row:
 
 ```
-users            id, external_id, name, color (global: one row per person)
+users            id, external_id, name (global: one row per person)
 pages            id, title, icon, parent_id → pages (cascade), position,
                  compaction_version, current_snapshot_id, compacted_through
 page_changes     append-only Yjs updates, chunked, written by the provider
@@ -149,9 +152,11 @@ their `users.id` and the guard passes. Pages stay open to everyone on purpose.
 - Delete is immediate and cascades. There is no trash.
 - Tiptap is pinned to one caret extension and the free starter kit; no paid
   Tiptap features are used.
-- The user directory holds a display name and color only; your email stays in
-  the tab you typed it into. It is the global `users` table, so a database
-  shared by several workspaces pools profiles across them.
+- The user directory holds only a display name; your email stays in the browser
+  you typed it into. It is the global `users` table, so a database shared by
+  several workspaces pools profiles across them. Caret color is not stored at
+  all: it is dealt from the palette to whoever is present on the page, and
+  freed when they leave.
 - "Edited by" comes from the change log, so it tracks body edits. Renaming a
   page or changing its icon writes the row and does not create a change row.
   The seeded welcome page was written by the service account, which has no

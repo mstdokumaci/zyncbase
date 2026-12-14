@@ -93,6 +93,12 @@ test("joining opens the seeded welcome page in the editor", async () => {
 		{ timeout: 30_000 },
 	);
 	expect(screen.getByText("Ada Lovelace")).toBeTruthy();
+	// The identity persists in localStorage (not the token, not sessionStorage),
+	// so reopening the browser restores this session.
+	expect(localStorage.getItem("verso:identity")).toContain("ada@verso.test");
+	// Color is assigned from presence at runtime, never stored with identity.
+	expect(localStorage.getItem("verso:identity")).not.toContain('"color"');
+	expect(sessionStorage.getItem("verso:identity")).toBeNull();
 
 	// The local user is rendered once: awareness also carries this client.
 	await waitFor(
@@ -126,7 +132,6 @@ test("a reconnecting browser client asks the app for a fresh token", async () =>
 	const session = await joinWorkspace({
 		email: "grace@verso.test",
 		name: "Grace Hopper",
-		color: "#3d7ea6",
 	}).finally(recorder.restore);
 	try {
 		expect(sessionRequests).toBe(before + 1);
