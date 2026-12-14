@@ -359,6 +359,51 @@ test "buildDocPredicate nests logical_or inside logical_and as one clause" {
     try testing.expectEqual(@as(usize, 2), predicate.or_clauses.?[0].len);
 }
 
+test "multi-clause operands of logical_or are rejected at config validation" {
+    const allocator = std.testing.allocator;
+    // ((a or b) and (c or d)) or owner: flattening the multi-clause operand
+    // into the outer clause would widen it to a or b or c or d or owner.
+    const json =
+        \\{"namespaces":[],"store":[{"collection":"test","read":{"or":[{"and":[{"or":[{"$doc.visibility":{"eq":"a"}},{"$doc.visibility":{"eq":"b"}}]},{"or":[{"$doc.visibility":{"eq":"c"}},{"$doc.visibility":{"eq":"d"}}]}]},{"$doc.owner_id":{"eq":"$session.userId"}}]},"write":true}]}
+    ;
+    try testing.expectError(error.UnsupportedAuthorizationPredicate, auth_helpers.initTestConfig(allocator, json));
+}
+
+test "buildDocPredicate rejects multi-clause operands of logical_or" {
+    const allocator = std.testing.allocator;
+    var table = schema_helpers.makeSingleRuntimeTable(allocator, "test", &[_]schema_helpers.TestFieldDef{
+        .{ .name = "visibility", .field_type = .text },
+    });
+    defer table.deinit(allocator);
+
+    const eqVisibility = struct {
+        fn make(alloc: std.mem.Allocator, value: []const u8) !authorization_types.Condition {
+            return makeDocCond(alloc, "visibility", .eq, .{ .literal = .{ .scalar = .{ .text = try alloc.dupe(u8, value) } } });
+        }
+    }.make;
+
+    var ab = try allocator.alloc(authorization_types.Condition, 2);
+    ab[0] = try eqVisibility(allocator, "a");
+    ab[1] = try eqVisibility(allocator, "b");
+    var cd = try allocator.alloc(authorization_types.Condition, 2);
+    cd[0] = try eqVisibility(allocator, "c");
+    cd[1] = try eqVisibility(allocator, "d");
+    var and_conds = try allocator.alloc(authorization_types.Condition, 2);
+    and_conds[0] = .{ .logical_or = ab };
+    and_conds[1] = .{ .logical_or = cd };
+    var or_conds = try allocator.alloc(authorization_types.Condition, 2);
+    or_conds[0] = .{ .logical_and = and_conds };
+    or_conds[1] = try makeDocCond(allocator, "owner_id", .eq, .{ .context_var = .{ .scope = .session, .field = try allocator.dupe(u8, "userId") } });
+    const cond = authorization_types.Condition{ .logical_or = or_conds };
+    defer cond.deinit(allocator);
+
+    const eval_ctx = EvalContext{
+        .allocator = allocator,
+        .session_user_id = try typed_doc_id.generateUuidV7(std.testing.io),
+    };
+    try testing.expectError(error.UnsupportedAuthorizationPredicate, authorization_doc_predicate.buildDocPredicate(cond, eval_ctx, &table));
+}
+
 // ─── validateLiteralValue Tests ─────────────────────────────────────────────
 // These tests exercise validateLiteralValue indirectly via validateDocPredicate.
 // Each test constructs a doc-scoped comparison with a literal RHS and calls

@@ -284,7 +284,9 @@ fn validateOrShape(conds: []const types.Condition, table: *const schema_types.Ta
 }
 
 fn shapeAsOrTermCount(shape: Shape) DocPredicateError!usize {
-    if (shape.or_clauses > 0 and shape.conditions == 0) return shape.or_clauses;
+    // Only a single condition or a single-clause nested OR can be an OR
+    // operand; a multi-clause operand would need CNF distribution.
+    if (shape.or_clauses == 1 and shape.conditions == 0) return 1;
     if (shape.conditions == 1 and shape.or_clauses == 0) return 1;
     return error.UnsupportedAuthorizationPredicate;
 }
@@ -524,6 +526,7 @@ const PredicateBuilder = struct {
             filter.conditions = null;
         }
         if (filter.or_clauses) |clauses| {
+            if (clauses.len != 1) return error.UnsupportedAuthorizationPredicate;
             for (clauses) |clause| {
                 for (clause) |*c| {
                     var cond = takeCondition(c);
@@ -567,8 +570,10 @@ const PredicateBuilder = struct {
                 allocator.free(moved);
             }
             try self.or_clauses.append(allocator, moved);
-            allocator.free(clause);
         }
+        // Free the source buffers only after the whole loop succeeds: on
+        // error the source filter still owns them and its deinit frees them.
+        for (clauses) |clause| allocator.free(clause);
         allocator.free(clauses);
         filter.or_clauses = null;
     }

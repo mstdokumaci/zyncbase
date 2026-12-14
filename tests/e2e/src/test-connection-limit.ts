@@ -118,9 +118,13 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 		);
 
 		const over = await settle(client("limit-over").connect());
+		const overCode =
+			over.kind === "err"
+				? (over.error as { code?: unknown } | null)?.code
+				: undefined;
 		assert(
-			over.kind === "err",
-			`over-limit connect must be rejected promptly, got ${describe(over)}\n${log}`,
+			over.kind === "err" && overCode === "MAX_CONNECTIONS",
+			`over-limit connect must be rejected promptly with MAX_CONNECTIONS, got ${describe(over)} code=${String(overCode)}\n${log}`,
 		);
 
 		const writeAfter = await settle(
