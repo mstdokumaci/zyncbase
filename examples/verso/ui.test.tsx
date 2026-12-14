@@ -40,7 +40,9 @@ const { render, within, fireEvent, waitFor, cleanup } = await import(
 const screen = within(document.body);
 const { createElement } = await import("react");
 const { App } = await import("./app");
-const { joinWorkspace, leaveWorkspace } = await import("./session");
+const { joinWorkspace, leaveWorkspace, storedIdentity } = await import(
+	"./session"
+);
 
 let dev: Bun.Subprocess | undefined;
 
@@ -93,6 +95,12 @@ test("joining opens the seeded welcome page in the editor", async () => {
 		{ timeout: 30_000 },
 	);
 	expect(screen.getByText("Ada Lovelace")).toBeTruthy();
+	// The identity persists in localStorage (not the token, not sessionStorage),
+	// so reopening the browser restores this session.
+	expect(localStorage.getItem("verso:identity")).toContain("ada@verso.test");
+	// Color is assigned from presence at runtime, never stored with identity.
+	expect(localStorage.getItem("verso:identity")).not.toContain('"color"');
+	expect(sessionStorage.getItem("verso:identity")).toBeNull();
 
 	// The local user is rendered once: awareness also carries this client.
 	await waitFor(
@@ -126,7 +134,6 @@ test("a reconnecting browser client asks the app for a fresh token", async () =>
 	const session = await joinWorkspace({
 		email: "grace@verso.test",
 		name: "Grace Hopper",
-		color: "#3d7ea6",
 	}).finally(recorder.restore);
 	try {
 		expect(sessionRequests).toBe(before + 1);
@@ -143,6 +150,58 @@ test("a reconnecting browser client asks the app for a fresh token", async () =>
 	} finally {
 		leaveWorkspace(session);
 	}
+});
+
+test("blocked localStorage does not break joining, restoring, or leaving", async () => {
+	// defineProperty because happy-dom's proxied Storage ignores plain
+	// assignment/delete; counters prove the stubs ran (no vacuous pass).
+	// Covers throwing accessors only, not real browser storage errors.
+	const calls = { getItem: 0, setItem: 0, removeItem: 0 };
+	const denied = (method: keyof typeof calls) => (): never => {
+		calls[method] += 1;
+		throw new Error("denied");
+	};
+	const original = {
+		getItem: localStorage.getItem,
+		setItem: localStorage.setItem,
+		removeItem: localStorage.removeItem,
+	};
+	localStorage.clear();
+	for (const method of Object.keys(calls) as (keyof typeof calls)[]) {
+		Object.defineProperty(localStorage, method, {
+			value: denied(method),
+			configurable: true,
+			writable: true,
+		});
+	}
+	try {
+		// Restore reads storage first: a throw there means "no identity",
+		// not a wedged loading screen.
+		expect(storedIdentity()).toBeNull();
+		expect(calls.getItem).toBeGreaterThanOrEqual(1);
+		const session = await joinWorkspace({
+			email: "storage-blocked@verso.test",
+			name: "Blocked Storage",
+		});
+		expect(session.identity.email).toBe("storage-blocked@verso.test");
+		expect(session.client.status).toBe("connected");
+		// The only save attempt threw, so nothing was persisted — asserting
+		// that after leaveWorkspace could mask a save+remove pair.
+		expect(calls.setItem).toBeGreaterThanOrEqual(1);
+		leaveWorkspace(session);
+		expect(calls.removeItem).toBeGreaterThanOrEqual(1);
+		expect(session.client.status).not.toBe("connected");
+	} finally {
+		for (const method of Object.keys(calls) as (keyof typeof calls)[]) {
+			Object.defineProperty(localStorage, method, {
+				value: original[method],
+				configurable: true,
+				writable: true,
+			});
+		}
+	}
+	// The blocked save really did not persist anything.
+	expect(localStorage.getItem("verso:identity")).toBeNull();
 });
 
 test("opening with a missing page hash falls back to the seeded welcome page", async () => {

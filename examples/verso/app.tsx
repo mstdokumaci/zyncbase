@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import { limits } from "./schema-types";
 import {
-	fallbackColor,
 	joinWorkspace,
 	leaveWorkspace,
 	storedIdentity,
 	type VersoSession,
 } from "./session";
-import { COLORS, type Identity } from "./shared";
+import type { Identity } from "./shared";
 import { Workspace } from "./workspace";
 
 export function App() {
@@ -48,7 +47,6 @@ export function App() {
 function Join({ onJoined }: { onJoined: (session: VersoSession) => void }) {
 	const [email, setEmail] = useState("");
 	const [name, setName] = useState("");
-	const [color, setColor] = useState(fallbackColor);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
@@ -61,7 +59,6 @@ function Join({ onJoined }: { onJoined: (session: VersoSession) => void }) {
 			const identity: Identity = {
 				email: email.trim(),
 				name: name.trim() || email.trim().split("@")[0] || "Someone",
-				color,
 			};
 			onJoined(await joinWorkspace(identity));
 		} catch (cause) {
@@ -100,29 +97,14 @@ function Join({ onJoined }: { onJoined: (session: VersoSession) => void }) {
 						onChange={(event) => setName(event.target.value)}
 					/>
 				</label>
-				<div className="field">
-					<span>Caret color</span>
-					<div className="swatches">
-						{COLORS.map((value) => (
-							<button
-								key={value}
-								type="button"
-								aria-label={`Color ${value}`}
-								className={`swatch${value === color ? " is-active" : ""}`}
-								style={{ backgroundColor: value }}
-								onClick={() => setColor(value)}
-							/>
-						))}
-					</div>
-				</div>
 				{error ? <p className="notice notice--error">{error}</p> : null}
 				<button type="submit" className="primary" disabled={busy}>
 					{busy ? "Opening…" : "Enter workspace"}
 				</button>
 				<p className="fineprint">
 					Public sandbox · resets daily at 04:00 UTC. Identity here is claimed,
-					not verified: any email opens the same workspace under that name. Two
-					tabs with two emails are two people.
+					not verified: any email opens the same workspace under that name. Your
+					caret color is assigned automatically while you're online.
 				</p>
 				<footer className="demo-credit">
 					Built with{" "}
