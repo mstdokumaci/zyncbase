@@ -3,6 +3,13 @@ export type {
 	ZyncBaseYjsAwarenessOptions,
 } from "./awareness.js";
 export type {
+	WatchYjsDocumentOptions,
+	YjsDocumentPhase,
+	YjsDocumentState,
+	YjsDocumentWatch,
+} from "./document_watch.js";
+export { editorDocOf, watchYjsDocument } from "./document_watch.js";
+export type {
 	AwarenessCursor,
 	PresenceCursor,
 	PresencePosition,

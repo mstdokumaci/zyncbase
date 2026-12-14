@@ -1,6 +1,6 @@
 ---
 title: Yjs Collaboration
-description: End-to-end collaborative editing with @zyncbase/client/yjs, React useYjsDocument, ProseMirror/Tiptap awareness cursors, and @zyncbase/backend/yjs compaction.
+description: End-to-end collaborative editing with @zyncbase/client/yjs, watchYjsDocument and React useYjsDocument, ProseMirror/Tiptap awareness cursors, and @zyncbase/backend/yjs compaction.
 ---
 
 # Yjs Collaboration
@@ -121,31 +121,38 @@ Key provider semantics:
 - `provider.on("status" | "sync" | "connection-close" | "connection-error" | "error" | "destroy")` mirrors standard Yjs provider events; `provider.synced` and `provider.connected` are synchronous getters.
 - A non-retryable write failure (such as `PERMISSION_DENIED`) pauses later writes and keeps the failed payload queued; fix the cause and call `provider.flush()` to retry. Transient errors retry with backoff automatically.
 
-## 3. React Integration (`useYjsDocument`)
+## 3. Document Lifecycle (`watchYjsDocument`)
 
-`@zyncbase/client/yjs/react` manages the `Y.Doc` and `ZyncBaseYjsProvider` lifecycle for a component:
+`watchYjsDocument(client, documentId, options?)` owns the `Y.Doc` and the `ZyncBaseYjsProvider` for one document and reports where it is in its lifecycle. It takes the provider options without `connect`, plus `enabled` and `onError`:
 
-```tsx
-import { editorDocOf, useYjsDocument } from "@zyncbase/client/yjs/react";
+```ts
+import { editorDocOf, watchYjsDocument } from "@zyncbase/client/yjs";
 
-function PageEditor({ pageId }: { pageId: string | null }) {
-  const { phase, doc, provider, error } = useYjsDocument(pageId, {
-    // Pass `collections: yjsCollections` when metadata.zyncbase.yjs.collections is declared.
-    awareness: pageId
-      ? {
-          namespace: `page:${pageId}`,
-          // Or `preset: yjsAwarenessPreset` when metadata.zyncbase.yjs.awarenessPreset is declared.
-          preset: "prosemirror",
-        }
-      : false,
-  });
+const watch = watchYjsDocument(client, pageId, {
+  // Pass `collections: yjsCollections` when metadata.zyncbase.yjs.collections is declared.
+  awareness: {
+    namespace: `page:${pageId}`,
+    // Or `preset: yjsAwarenessPreset` when metadata.zyncbase.yjs.awarenessPreset is declared.
+    preset: "prosemirror",
+  },
+});
 
-  const activeDoc = editorDocOf(phase, doc);
-  // Render editor when activeDoc is non-null (stays mounted across reconnects)
-}
+watch.subscribe(({ phase, doc }) => {
+  // Mount the editor while this is non-null; it stays set through reconnects.
+  renderEditor(editorDocOf(phase, doc));
+});
+
+watch.dispose(); // destroys the provider and the document
 ```
 
-See [React API → Yjs Hook](../reference/react.md#yjs-hook-zyncbaseclientyjsreact) for phases, pausing, and options.
+- `getSnapshot()` returns `{ phase, doc, provider, error }`; `subscribe(callback)` delivers every change and returns its unsubscribe function.
+- `phase` is `loading` (first load pending), `ready` (synced), `reconnecting` (synced before; the connection dropped or is resyncing), `failed` (a load failure that cannot retry; `error` is set), or `idle` (paused or disposed). `doc` and `provider` are `null` while idle or failed and stay the same objects through reconnects. The raw connection status is `provider.status`.
+- `error` holds load and sync failures, and a later successful sync clears it. Failures while synced (writes, subscriptions, awareness) go to `options.onError`; they also surface through the provider's `error` event and `flush()`.
+- `setEnabled(false)` pauses: it disconnects the provider, keeps buffered edits, and resumes the same document on `setEnabled(true)`. Created with `enabled: false`, the watch never connects until enabled.
+- `editorDocOf(phase, doc)` returns `doc` for `ready` and `reconnecting` and `null` otherwise: the editor gate that stays mounted through reconnects.
+- The watch owns the provider and the document; do not destroy them yourself.
+
+In React, [`useYjsDocument`](../reference/react.md#yjs-hook-zyncbaseclientyjsreact) creates and disposes the watch for a component.
 
 ## 4. Awareness & ProseMirror / Tiptap Cursors
 
