@@ -92,13 +92,14 @@ export async function run(port: number = 3000): Promise<void> {
 			throw new Error("Final sort page unexpectedly has a cursor");
 
 		let limitedRows: JsonValue[] = [];
-		limited = await client.store.subscribe(
+		limited = client.store.subscribe(
 			"items",
 			{ ...OPTIONS, limit: 2 },
 			(rows) => {
 				limitedRows = rows;
 			},
 		);
+		await limited.ready;
 		await waitUntil(() => limitedRows.length === 2, "limited sort snapshot");
 		expectIds(limitedRows, [IDS[0], IDS[1]]);
 		await limited.loadMore();
@@ -107,13 +108,14 @@ export async function run(port: number = 3000): Promise<void> {
 		await limited.loadMore();
 		await waitUntil(() => limitedRows.length === 5, "second sorted loadMore");
 		expectIds(limitedRows, IDS);
-		await limited.unsubscribe();
+		limited.unsubscribe();
 		limited = null;
 
 		let liveRows: JsonValue[] = [];
-		live = await client.store.subscribe("items", OPTIONS, (rows) => {
+		live = client.store.subscribe("items", OPTIONS, (rows) => {
 			liveRows = rows;
 		});
+		await live.ready;
 		await waitUntil(() => liveRows.length === 5, "full sorted subscription");
 		expectIds(liveRows, IDS);
 
@@ -130,8 +132,8 @@ export async function run(port: number = 3000): Promise<void> {
 
 		console.log("E2E multi-field sorting and pagination passed.");
 	} finally {
-		await limited?.unsubscribe();
-		await live?.unsubscribe();
+		limited?.unsubscribe();
+		live?.unsubscribe();
 		client.close();
 	}
 }

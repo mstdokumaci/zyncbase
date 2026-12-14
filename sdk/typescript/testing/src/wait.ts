@@ -53,7 +53,8 @@ export interface RowsHandle<Row> {
 		predicate?: (rows: readonly Row[]) => boolean,
 		options?: WaitOptions,
 	): Promise<readonly Row[]>;
-	unsubscribe(): Promise<void>;
+	/** Detaches synchronously and rejects pending `next()` waiters. */
+	unsubscribe(): void;
 }
 
 /** Subscribes to a live query and exposes awaitable snapshots. */
@@ -99,10 +100,11 @@ export async function subscribeRows<
 		}
 	};
 
-	const handle = await client.store.subscribe(collection, options, (next) => {
+	const handle = client.store.subscribe(collection, options, (next) => {
 		rows = next as Row[];
 		settle();
 	});
+	await handle.ready;
 	rows = handle.getSnapshot() as Row[];
 
 	return {
@@ -133,7 +135,7 @@ export async function subscribeRows<
 				waiters.add(waiter);
 			});
 		},
-		async unsubscribe() {
+		unsubscribe() {
 			closed = true;
 			for (const waiter of waiters) {
 				clearTimeout(waiter.timer);
@@ -142,7 +144,7 @@ export async function subscribeRows<
 				);
 			}
 			waiters.clear();
-			await handle.unsubscribe();
+			handle.unsubscribe();
 		},
 	};
 }

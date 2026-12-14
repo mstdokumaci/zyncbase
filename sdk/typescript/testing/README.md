@@ -33,7 +33,7 @@ test("a write reaches the subscriber", async () => {
 
   const active = await rows.next((current) => current.length === 1);
   expect(active[0]).toMatchObject({ status: "active" });
-  await rows.unsubscribe();
+  rows.unsubscribe();
 });
 ```
 
@@ -54,7 +54,7 @@ explicit resource management.
 | `rt.anonymousAuth()` | Anonymous auth when the config enables it |
 | `rt.uniqueNamespace(prefix)` | `prefix:<uuid>` for isolated namespaces |
 | `rt.stop()` | Run `onStop` callbacks, disconnect clients, then stop the server (idempotent) |
-| `subscribeRows(client, collection, query?, { timeoutMs }?)` | Live-query handle with `rows`, `next()`, `unsubscribe()`; `timeoutMs` is the default for its `next()` calls |
+| `subscribeRows(client, collection, query?, { timeoutMs }?)` | Live-query handle with `rows`, `next()`, and a synchronous `unsubscribe(): void`; `timeoutMs` is the default for its `next()` calls |
 | `nextPresence(client, predicate?, options?)` | Resolve on the current or next matching presence snapshot from the server |
 | `once(client, event, options?)` | Resolve with a lifecycle event's args |
 | `eventually(label, check, timeout?)` | Poll until truthy |

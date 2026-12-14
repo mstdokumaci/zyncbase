@@ -58,6 +58,7 @@ export type {
 	Store,
 	SubscriptionHandle,
 	SubscriptionMeta,
+	SubscriptionOptions,
 	TicketResponse,
 	TypedOrderClause,
 	TypedQueryOptions,

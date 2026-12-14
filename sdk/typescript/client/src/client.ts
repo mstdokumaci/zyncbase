@@ -610,9 +610,10 @@ export class ZyncBaseClient<
 					// One denied replay must not abort the restore for every
 					// other subscription. Drop just this registration; the
 					// caller replaces the handle if it re-subscribes.
+					const error = toZyncError(err, "Subscription replay failed", false);
 					this.tracker.unregister(oldId);
-					this.storeImpl.dropRegistration(oldId);
-					this.emitError(toZyncError(err, "Subscription replay failed", false));
+					this.storeImpl.dropRegistration(oldId, error);
+					this.emitError(error);
 					return;
 				}
 				console.error(

@@ -42,6 +42,11 @@ Important: Project is still in early development stage. Give no consideration to
 - **`std.Io` casing:** Always use PascalCase `std.Io` (not lowercase `std.io`). Example: `var reader: std.Io.Reader = .fixed(bytes);`
 - Never add code to production just to accomodate tests. For that we have test helpers.
 
+## Bug Fixing
+- We do not fix theoretical bugs or cover for future potential bugs.
+- If a bug is user-reachable, we should first write a failing red test and reproduce it before fixing. If the test requires extensive mocking and faking, it is probably tested in the wrong place, or it is a bug not worth fixing.
+- If an improvement will reduce the complexity of the design or the code, we can accept it, but the code should really get simplified and lose lines.
+
 ## Linting and Formatting
 - **Linter:** Use `bun run lint` to maintain code quality and catch common pitfalls. `zsort` (import sorting), `zlint`, `zwanzig` (static analysis), plus `zig fmt`.
 - **Fixing imports:** Run `bun run lint:fix` to auto-sort imports (`zsort fix`) and reformat (`zig fmt`).

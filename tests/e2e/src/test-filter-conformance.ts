@@ -36,13 +36,10 @@ export async function run(port: number): Promise<void> {
 		await client.connect();
 		for (const vector of FILTER_VECTORS) {
 			handles.push(
-				await client.store.subscribe(
-					COLLECTION,
-					{ where: vector.where },
-					() => {},
-				),
+				client.store.subscribe(COLLECTION, { where: vector.where }, () => {}),
 			);
 		}
+		await Promise.all(handles.map((handle) => handle.ready));
 		for (const { id, ...value } of FILTER_VECTOR_RECORDS) {
 			await client.store.set([COLLECTION, id], value, { optimistic: false });
 		}
@@ -67,7 +64,7 @@ export async function run(port: number): Promise<void> {
 			`E2E filter conformance passed (${FILTER_VECTORS.length} vectors).`,
 		);
 	} finally {
-		await Promise.all(handles.map((handle) => handle.unsubscribe()));
+		for (const handle of handles) handle.unsubscribe();
 		client.close();
 	}
 }

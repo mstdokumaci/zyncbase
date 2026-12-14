@@ -363,11 +363,7 @@ export class ZyncBaseYjsProvider<
 		this.clearTimers();
 		this.detachClientListeners();
 		this.awarenessBridge?.stop();
-		const subscription = this.subscription;
-		this.subscription = null;
-		if (subscription !== null) {
-			void subscription.unsubscribe().catch(() => {});
-		}
+		this.clearSubscription();
 		this.setSynced(false);
 		this.setStatus("disconnected");
 	}
@@ -517,7 +513,7 @@ export class ZyncBaseYjsProvider<
 			}
 
 			if (this.subscription === null) {
-				const subscription = await this.store.subscribe(
+				const subscription = this.store.subscribe(
 					this.updatesCollection,
 					{
 						where: { document_id: this.documentId },
@@ -526,8 +522,10 @@ export class ZyncBaseYjsProvider<
 					},
 					this.handleSubscriptionRows,
 				);
+				// A rejected `ready` has already disposed the handle.
+				await subscription.ready;
 				if (generation !== this.generation) {
-					await subscription.unsubscribe();
+					subscription.unsubscribe();
 					throw abortedError();
 				}
 				this.subscription = subscription;
@@ -569,7 +567,7 @@ export class ZyncBaseYjsProvider<
 					this.setStatus("disconnected");
 					this.detachClientListeners();
 					this.awarenessBridge?.stop();
-					await this.clearSubscription();
+					this.clearSubscription();
 					this.emitError(error);
 				}
 			}
@@ -609,7 +607,7 @@ export class ZyncBaseYjsProvider<
 				this.setStatus("disconnected");
 				this.detachClientListeners();
 				this.awarenessBridge?.stop();
-				void this.clearSubscription();
+				this.clearSubscription();
 			});
 	}
 
@@ -1059,12 +1057,10 @@ export class ZyncBaseYjsProvider<
 
 	// ─── Helpers ─────────────────────────────────────────────────────────────
 
-	private async clearSubscription(): Promise<void> {
+	private clearSubscription(): void {
 		const subscription = this.subscription;
 		this.subscription = null;
-		if (subscription !== null) {
-			await subscription.unsubscribe().catch(() => {});
-		}
+		subscription?.unsubscribe();
 	}
 
 	private setStatus(status: YjsProviderStatus): void {

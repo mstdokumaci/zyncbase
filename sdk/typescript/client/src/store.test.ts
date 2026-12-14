@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { OutboundRequest } from "./connection_wire.js";
 import { ZyncBaseError } from "./errors.js";
 import { SchemaDictionary } from "./schema_dictionary.js";
@@ -143,10 +143,8 @@ describe("StoreImpl", () => {
 		]);
 		const values: JsonValue[] = [];
 
-		const handle = await store.listen("users.u1", (value) =>
-			values.push(value),
-		);
-		await flushPromises();
+		const handle = store.listen("users.u1", (value) => values.push(value));
+		await handle.ready;
 
 		expect(messages[0]).toEqual({
 			type: "StoreSubscribe",
@@ -155,7 +153,7 @@ describe("StoreImpl", () => {
 		});
 		expect(values).toEqual([{ id: "u1", name: "Ada" }]);
 
-		await handle.unlisten();
+		handle.unlisten();
 		// Local detach resolves immediately; the server unsubscribe lands
 		// after the grace window.
 		expect(messages).toHaveLength(1);
@@ -167,13 +165,13 @@ describe("StoreImpl", () => {
 		const { store, tracker, messages } = makeStore([
 			{ type: "ok", id: 1, subId: 7 },
 		]);
-		const handle = await store.listen("users.u1", () => {});
-		await flushPromises();
+		const handle = store.listen("users.u1", () => {});
+		await handle.ready;
 		expect(tracker.get(7)).toBeDefined();
 
 		// Reconnect replay assigns a fresh server subId and remaps the tracker.
 		tracker.reconnect(new Map([[7, 11]]));
-		await handle.unlisten();
+		handle.unlisten();
 		await new Promise((resolve) => setTimeout(resolve, 350));
 
 		expect(tracker.get(11)).toBeUndefined();
@@ -185,11 +183,12 @@ describe("StoreImpl", () => {
 			[{ type: "ok", id: 1, subId: 9, value: [] }],
 			await makeReadySchema(),
 		);
-		const handle = await store.subscribe("users", {}, () => {});
+		const handle = store.subscribe("users", {}, () => {});
+		await handle.ready;
 		expect(tracker.get(9)).toBeDefined();
 
 		tracker.reconnect(new Map([[9, 12]]));
-		await handle.unsubscribe();
+		handle.unsubscribe();
 		await new Promise((resolve) => setTimeout(resolve, 350));
 
 		expect(tracker.get(12)).toBeUndefined();
@@ -202,13 +201,14 @@ describe("StoreImpl", () => {
 			await makeReadySchema(),
 		);
 		const snapshots: JsonValue[][] = [];
-		const handle = await store.subscribe("users", {}, (value) =>
+		const handle = store.subscribe("users", {}, (value) =>
 			snapshots.push(value),
 		);
+		await handle.ready;
 
 		expect(snapshots).toEqual([[]]);
 		expect(handle.getSnapshot()).toEqual([]);
-		await handle.unsubscribe();
+		handle.unsubscribe();
 	});
 
 	test("subscribe registers collection view and loadMore dispatches cursor request", async () => {
@@ -234,11 +234,13 @@ describe("StoreImpl", () => {
 		);
 		const snapshots: JsonValue[][] = [];
 
-		const handle = await store.subscribe("users", {}, (value) =>
+		const handle = store.subscribe("users", {}, (value) =>
 			snapshots.push(value),
 		);
-		await flushTimers();
+		expect(handle.hasMore).toBe(false);
+		await handle.ready;
 
+		// The initial snapshot is delivered inside the ack, before `ready`.
 		expect(handle.hasMore).toBe(true);
 		expect(snapshots).toEqual([[{ id: "u1", name: "Ada" }]]);
 
@@ -270,7 +272,7 @@ describe("StoreImpl", () => {
 		expect(errors).toHaveLength(0);
 
 		await store.markSessionReady();
-		await pending;
+		await pending.ready;
 		expect(messages[0]).toMatchObject({
 			type: "StoreSubscribe",
 			table_index: "users",
@@ -282,13 +284,20 @@ describe("StoreImpl", () => {
 			ready: false,
 		});
 
-		const pending = store.subscribe("users", {}, () => {});
+		const onError: unknown[] = [];
+		const pending = store.subscribe("users", {}, () => {}, {
+			onError: (error) => onError.push(error),
+		});
 		store.rejectPending();
 
-		await expect(pending).rejects.toMatchObject({
+		await expect(pending.ready).rejects.toMatchObject({
 			code: "CONNECTION_FAILED",
 		});
+		expect(pending.disposed).toBe(true);
+		expect(pending.error).toMatchObject({ code: "CONNECTION_FAILED" });
+		expect(onError).toEqual([pending.error]);
 		expect(messages).toHaveLength(0);
+		// `disconnect()` is not an error event; only the handle hears it.
 		expect(errors).toHaveLength(0);
 		// The establishment loop must be woken so it can observe `closed`
 		// and exit, not parked on readySignal() forever.
@@ -309,8 +318,10 @@ describe("StoreImpl", () => {
 		const first: JsonValue[] = [];
 		const second: JsonValue[] = [];
 
-		const h1 = await store.listen("users.u1", (value) => first.push(value));
-		const h2 = await store.listen("users.u1", (value) => second.push(value));
+		const h1 = store.listen("users.u1", (value) => first.push(value));
+		await h1.ready;
+		const h2 = store.listen("users.u1", (value) => second.push(value));
+		await h2.ready;
 		await flushPromises();
 
 		expect(
@@ -320,10 +331,10 @@ describe("StoreImpl", () => {
 		expect(second).toEqual([{ id: "u1", name: "Ada" }]);
 		expect(tracker.get(7)?.callbacks).toHaveLength(2);
 
-		await h1.unlisten();
+		h1.unlisten();
 		expect(tracker.get(7)).toBeDefined();
 
-		await h2.unlisten();
+		h2.unlisten();
 		await new Promise((resolve) => setTimeout(resolve, 350));
 		expect(messages.at(-1)).toEqual({ type: "StoreUnsubscribe", subId: 7 });
 	});
@@ -337,13 +348,13 @@ describe("StoreImpl", () => {
 		const names: JsonValue[] = [];
 		const emails: JsonValue[] = [];
 
-		const nameHandle = await store.listen("users.u1.name", (value) =>
+		const nameHandle = store.listen("users.u1.name", (value) =>
 			names.push(value),
 		);
-		const emailHandle = await store.listen("users.u1.email", (value) =>
+		const emailHandle = store.listen("users.u1.email", (value) =>
 			emails.push(value),
 		);
-		await flushPromises();
+		await Promise.all([nameHandle.ready, emailHandle.ready]);
 
 		expect(
 			messages.filter((message) => message.type === "StoreSubscribe"),
@@ -353,8 +364,8 @@ describe("StoreImpl", () => {
 		expect(nameHandle.getSnapshot()).toBe("Ada");
 		expect(emailHandle.getSnapshot()).toBe("ada@example.com");
 
-		await nameHandle.unlisten();
-		await emailHandle.unlisten();
+		nameHandle.unlisten();
+		emailHandle.unlisten();
 	});
 
 	test("reattaching within the grace window cancels the unsubscribe", async () => {
@@ -367,21 +378,22 @@ describe("StoreImpl", () => {
 			},
 		]);
 		const values: JsonValue[] = [];
-		const subs = new Map<number, Promise<ListenHandle>>();
+		const subs = new Map<number, ListenHandle>();
 
-		const h1 = await store.listen("users.u1", () => {});
-		await h1.unlisten();
+		const h1 = store.listen("users.u1", () => {});
+		await h1.ready;
+		h1.unlisten();
 		await new Promise((resolve) => setTimeout(resolve, 50));
 
-		// The game's syncChunks guards with `if (!subs.has(key)) return`
-		// before it stores the entry — the retained value must not fire
-		// before store.listen() returns, or the guard eats it.
+		// The retained value must not fire before store.listen() returns: a
+		// caller that stores the handle first must still receive it.
 		const key = 1;
 		const h2 = store.listen("users.u1", (value) => {
 			if (!subs.has(key)) return;
 			values.push(value);
 		});
 		subs.set(key, h2);
+		await h2.ready;
 
 		// Past the original deadline the unsubscribe must never fire.
 		await new Promise((resolve) => setTimeout(resolve, 350));
@@ -390,7 +402,23 @@ describe("StoreImpl", () => {
 			messages.filter((message) => message.type === "StoreUnsubscribe"),
 		).toHaveLength(0);
 		expect(values).toEqual([{ id: "u1", name: "Ada" }]);
-		await (await h2).unlisten();
+		h2.unlisten();
+	});
+
+	test("an immediate detach after re-attach suppresses the retained value", async () => {
+		const { store } = makeStore([
+			{ type: "ok", id: 1, subId: 7, value: [{ id: "u1", name: "Ada" }] },
+		]);
+		const h1 = store.listen("users.u1", () => {});
+		await h1.ready;
+
+		const values: JsonValue[] = [];
+		const h2 = store.listen("users.u1", (value) => values.push(value));
+		h2.unlisten();
+		await flushPromises();
+
+		expect(values).toEqual([]);
+		h1.unlisten();
 	});
 
 	test("getSnapshot reads the retained value without a round trip", async () => {
@@ -414,9 +442,10 @@ describe("StoreImpl", () => {
 			await makeReadySchema(),
 		);
 
-		const listenHandle = await store.listen("users.u1", () => {});
-		const subscribeHandle = await store.subscribe("users", {}, () => {});
-		await flushTimers();
+		const listenHandle = store.listen("users.u1", () => {});
+		await listenHandle.ready;
+		const subscribeHandle = store.subscribe("users", {}, () => {});
+		await subscribeHandle.ready;
 
 		// A document listen snapshots the record itself; a collection
 		// subscribe snapshots the materialized row array.
@@ -444,10 +473,10 @@ describe("StoreImpl", () => {
 			schema,
 		);
 		const snapshots: JsonValue[][] = [];
-		const handle = await store.subscribe("users", {}, (value) =>
+		const handle = store.subscribe("users", {}, (value) =>
 			snapshots.push(value),
 		);
-		await flushTimers();
+		await handle.ready;
 
 		await expect(handle.loadMore()).rejects.toThrow(
 			"Invalid positional store record",
@@ -470,8 +499,8 @@ describe("StoreImpl", () => {
 			],
 			await makeReadySchema(),
 		);
-		const handle = await store.subscribe("users", {}, () => {});
-		await flushTimers();
+		const handle = store.subscribe("users", {}, () => {});
+		await handle.ready;
 		expect(handle.hasMore).toBe(true);
 
 		// Hold the page response so the reconnect remap can land first.
@@ -573,11 +602,12 @@ describe("StoreImpl", () => {
 			return { type: "ok", id: 1, subId: 7, value: [] };
 		};
 
-		const handle = await store.subscribe("users", {}, () => {});
+		const handle = store.subscribe("users", {}, () => {});
+		await handle.ready;
 		await flushTimers();
 
 		expect(handle.getSnapshot()).toEqual([{ id: "u1", name: "Ada" }]);
-		await handle.unsubscribe();
+		handle.unsubscribe();
 	});
 
 	test("an early delta for a subscription awaiting its ack is applied to the snapshot", async () => {
@@ -614,14 +644,14 @@ describe("StoreImpl", () => {
 		});
 
 		releaseFirst({ type: "ok", id: 1, subId: 7, value: [] });
-		const firstHandle = await first;
+		await first.ready;
 		releaseSecond({ type: "ok", id: 2, subId: 8, value: [] });
-		const secondHandle = await second;
+		await second.ready;
 		await flushTimers();
 
-		expect(secondHandle.getSnapshot()).toEqual([{ id: "u1", name: "Old" }]);
-		await firstHandle.unsubscribe();
-		await secondHandle.unsubscribe();
+		expect(second.getSnapshot()).toEqual([{ id: "u1", name: "Old" }]);
+		first.unsubscribe();
+		second.unsubscribe();
 	});
 
 	test("a resolved write has already delivered the deltas sent before it", async () => {
@@ -630,9 +660,10 @@ describe("StoreImpl", () => {
 			await makeReadySchema(),
 		);
 		const snapshots: JsonValue[][] = [];
-		const handle = await store.subscribe("users", {}, (value) =>
+		const handle = store.subscribe("users", {}, (value) =>
 			snapshots.push(value),
 		);
+		await handle.ready;
 		// The server pushes the write's delta, then its WriteCommitted.
 		conn.dispatchWrite = async () => {
 			tracker.dispatch({
@@ -652,7 +683,7 @@ describe("StoreImpl", () => {
 
 		expect(snapshots.at(-1)).toEqual([{ id: "u1", name: "Ada" }]);
 		expect(handle.getSnapshot()).toEqual([{ id: "u1", name: "Ada" }]);
-		await handle.unsubscribe();
+		handle.unsubscribe();
 	});
 
 	test("a write that fails to build rejects and emits on error", async () => {
@@ -1207,5 +1238,391 @@ describe("StoreImpl", () => {
 				tags: ["a", "keep"],
 			});
 		});
+	});
+});
+
+describe("StoreImpl subscription handles", () => {
+	function deferred<T>(): {
+		promise: Promise<T>;
+		resolve: (value: T) => void;
+	} {
+		let resolve!: (value: T) => void;
+		const promise = new Promise<T>((res) => {
+			resolve = res;
+		});
+		return { promise, resolve };
+	}
+
+	test("a pre-aborted signal returns an inert handle without registering", async () => {
+		const { store, messages } = makeStore();
+		const controller = new AbortController();
+		controller.abort();
+		const calls: unknown[] = [];
+		const controls = {
+			signal: controller.signal,
+			onError: (error: unknown) => calls.push(error),
+		};
+
+		const sub = store.subscribe("users", {}, () => calls.push("cb"), controls);
+		const listen = store.listen("users.u1", () => calls.push("cb"), controls);
+		await sub.ready;
+		await listen.ready;
+		await sub.loadMore();
+		sub.unsubscribe();
+		listen.unlisten();
+		await flushTimers();
+
+		expect(sub).toMatchObject({ disposed: true, error: null, hasMore: false });
+		expect(sub.getSnapshot()).toEqual([]);
+		expect(sub.pendingIds.size).toBe(0);
+		expect(listen).toMatchObject({
+			disposed: true,
+			error: null,
+			isPending: false,
+		});
+		expect(listen.getSnapshot()).toBeUndefined();
+		expect(messages).toEqual([]);
+		expect((store as unknown as { keys: Map<string, unknown> }).keys.size).toBe(
+			0,
+		);
+		expect(calls).toEqual([]);
+		// Input validation still runs first.
+		expect(() => store.listen("users", () => {}, controls)).toThrow();
+	});
+
+	test("aborting mid-flight detaches, resolves ready, and frees the late ack", async () => {
+		const ack = deferred<OkResponse>();
+		const { store, messages, errors } = makeStore([ack.promise]);
+		const controller = new AbortController();
+		const onError: unknown[] = [];
+		const values: JsonValue[] = [];
+		const handle = store.listen("users.u1", (value) => values.push(value), {
+			signal: controller.signal,
+			onError: (error) => onError.push(error),
+		});
+		await flushPromises();
+
+		controller.abort();
+		expect(handle.disposed).toBe(true);
+		await handle.ready;
+		ack.resolve({
+			type: "ok",
+			id: 1,
+			subId: 7,
+			value: [{ id: "u1", name: "Ada" }],
+		});
+		await flushTimers();
+
+		expect(values).toEqual([]);
+		expect(onError).toEqual([]);
+		expect(errors).toEqual([]);
+		expect(handle.error).toBeNull();
+		// Nobody is left on the key, so the late ack's subscription is freed.
+		expect(messages.at(-1)).toEqual({ type: "StoreUnsubscribe", subId: 7 });
+	});
+
+	test("unsubscribe before the ack resolves ready without onError", async () => {
+		const ack = deferred<OkResponse>();
+		const { store } = makeStore([ack.promise], await makeReadySchema());
+		const onError: unknown[] = [];
+		const handle = store.subscribe("users", {}, () => {}, {
+			onError: (error) => onError.push(error),
+		});
+
+		handle.unsubscribe();
+		handle.unsubscribe();
+		await handle.ready;
+
+		expect(handle.disposed).toBe(true);
+		expect(handle.error).toBeNull();
+		expect(onError).toEqual([]);
+	});
+
+	test("the same callback passed twice yields independent handles", async () => {
+		const { store, tracker } = makeStore([
+			{ type: "ok", id: 1, subId: 7, value: [{ id: "u1", name: "Ada" }] },
+		]);
+		const values: JsonValue[] = [];
+		const callback = (value: JsonValue) => values.push(value);
+		const first = store.listen("users.u1", callback);
+		await first.ready;
+		const second = store.listen("users.u1", callback);
+		await second.ready;
+		await flushPromises();
+		expect(values).toHaveLength(2);
+
+		first.unlisten();
+		expect(first.disposed).toBe(true);
+		expect(second.disposed).toBe(false);
+		expect(tracker.get(7)?.callbacks).toHaveLength(1);
+		tracker.dispatch({
+			type: "StoreDelta",
+			subId: 7,
+			ops: [
+				{
+					op: "set",
+					path: ["users", "u1"],
+					value: { id: "u1", name: "Grace" },
+				},
+			],
+		});
+
+		expect(values).toHaveLength(3);
+		expect(values.at(-1)).toEqual({ id: "u1", name: "Grace" });
+		second.unlisten();
+	});
+
+	test("a write in the attach tick is not overtaken by the retained snapshot", async () => {
+		const { store, conn } = makeStore(
+			[{ type: "ok", id: 1, subId: 9, value: [{ id: "u1", name: "Ada" }] }],
+			await makeReadySchema(),
+		);
+		// Keep the write pending so only its optimistic delivery is in play.
+		conn.dispatchWrite = () => new Promise<void>(() => {});
+		const first = store.subscribe("users", {}, () => {});
+		await first.ready;
+
+		const seen: unknown[] = [];
+		const second = store.subscribe("users", {}, (rows) =>
+			seen.push((rows[0] as { name?: unknown } | undefined)?.name),
+		);
+		void store.set("users.u1", { name: "Grace" });
+		await flushPromises();
+
+		expect(seen).toEqual(["Grace"]);
+		expect(second.getSnapshot()).toMatchObject([{ name: "Grace" }]);
+	});
+
+	test("a definitive failure disposes live handles once and isolates onError", async () => {
+		const ack = deferred<OkResponse | Error>();
+		const { store, errors } = makeStore([ack.promise]);
+		const seen: unknown[] = [];
+		const first = store.listen("users.u1", () => {}, {
+			onError: (error) => {
+				seen.push(error);
+				throw new Error("listener bug");
+			},
+		});
+		const second = store.listen("users.u1", () => {}, {
+			onError: (error) => seen.push(error),
+		});
+		const detached = store.listen("users.u1", () => {}, {
+			onError: (error) => seen.push(error),
+		});
+		detached.unlisten();
+		const logged = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			ack.resolve(new Error("denied"));
+			await expect(first.ready).rejects.toMatchObject({ message: "denied" });
+			await expect(second.ready).rejects.toMatchObject({ message: "denied" });
+			expect(logged).toHaveBeenCalledTimes(1);
+		} finally {
+			logged.mockRestore();
+		}
+
+		expect(first).toMatchObject({ disposed: true });
+		expect(first.error).toMatchObject({ message: "denied" });
+		expect(seen).toEqual([first.error, second.error]);
+		// `client.on("error")` still hears one report per consumer.
+		expect(errors).toHaveLength(2);
+		await detached.ready;
+		expect(detached.error).toBeNull();
+	});
+
+	test("a transient failure across a scope bump keeps ready pending and retries", async () => {
+		const firstAck = deferred<OkResponse | Error>();
+		const { store, messages, errors } = makeStore([
+			firstAck.promise,
+			{ type: "ok", id: 2, subId: 8, value: [{ id: "u1", name: "Ada" }] },
+		]);
+		const onError: unknown[] = [];
+		const values: JsonValue[] = [];
+		const handle = store.listen("users.u1", (value) => values.push(value), {
+			onError: (error) => onError.push(error),
+		});
+		let settled = false;
+		void handle.ready.then(
+			() => {
+				settled = true;
+			},
+			() => {},
+		);
+		await flushPromises();
+
+		store.markNotReady();
+		firstAck.resolve(new Error("connection lost"));
+		await flushTimers();
+		expect(settled).toBe(false);
+		expect(handle.disposed).toBe(false);
+
+		await store.markSessionReady();
+		await handle.ready;
+		expect(values).toEqual([{ id: "u1", name: "Ada" }]);
+		expect(onError).toEqual([]);
+		expect(errors).toEqual([]);
+		expect(
+			messages.filter((message) => message.type === "StoreSubscribe"),
+		).toHaveLength(2);
+	});
+
+	test("a non-empty initial snapshot is delivered before ready resolves", async () => {
+		const { store } = makeStore(
+			[{ type: "ok", id: 1, subId: 9, value: [{ id: "u1", name: "Ada" }] }],
+			await makeReadySchema(),
+		);
+		const order: string[] = [];
+		const handle = store.subscribe("users", {}, (rows) =>
+			order.push(`rows:${rows.length}`),
+		);
+
+		await handle.ready.then(() => order.push("ready"));
+
+		expect(order).toEqual(["rows:1", "ready"]);
+		expect(handle.getSnapshot()).toEqual([{ id: "u1", name: "Ada" }]);
+	});
+
+	test("loadMore before the ack waits for ready", async () => {
+		const ack = deferred<OkResponse>();
+		const { store, messages } = makeStore(
+			[
+				ack.promise,
+				{
+					type: "ok",
+					id: 2,
+					value: [{ id: "u2", name: "Grace" }],
+					hasMore: false,
+					nextCursor: null,
+				},
+			],
+			await makeReadySchema(),
+		);
+		const handle = store.subscribe("users", {}, () => {});
+
+		const loading = handle.loadMore();
+		ack.resolve({
+			type: "ok",
+			id: 1,
+			subId: 9,
+			value: [{ id: "u1", name: "Ada" }],
+			hasMore: true,
+			nextCursor: "next",
+		});
+		await loading;
+
+		expect(messages[1]).toEqual({
+			type: "StoreLoadMore",
+			subId: 9,
+			nextCursor: "next",
+		});
+		expect(handle.hasMore).toBe(false);
+	});
+
+	test("loadMore before the ack rejects with the registration failure", async () => {
+		const { store } = makeStore([new Error("denied")], await makeReadySchema());
+		const handle = store.subscribe("users", {}, () => {});
+
+		await expect(handle.loadMore()).rejects.toMatchObject({
+			message: "denied",
+		});
+		expect(handle.disposed).toBe(true);
+	});
+
+	test("a consumer detaching inside its callback does not starve the next one", async () => {
+		const { store, tracker } = makeStore([
+			{ type: "ok", id: 1, subId: 7, value: [{ id: "u1", name: "Ada" }] },
+		]);
+		const second: JsonValue[] = [];
+		const first: ListenHandle = store.listen("users.u1", (value) => {
+			if ((value as { name?: string } | null)?.name === "Grace") {
+				first.unlisten();
+			}
+		});
+		await first.ready;
+		const other = store.listen("users.u1", (value) => second.push(value));
+		await other.ready;
+		await flushPromises();
+
+		tracker.dispatch({
+			type: "StoreDelta",
+			subId: 7,
+			ops: [
+				{
+					op: "set",
+					path: ["users", "u1"],
+					value: { id: "u1", name: "Grace" },
+				},
+			],
+		});
+
+		expect(first.disposed).toBe(true);
+		expect(second.at(-1)).toEqual({ id: "u1", name: "Grace" });
+		other.unlisten();
+	});
+
+	test("loadMore after dispose is a no-op", async () => {
+		const { store, messages } = makeStore(
+			[
+				{
+					type: "ok",
+					id: 1,
+					subId: 9,
+					value: [],
+					hasMore: true,
+					nextCursor: "next",
+				},
+			],
+			await makeReadySchema(),
+		);
+		const handle = store.subscribe("users", {}, () => {});
+		await handle.ready;
+		handle.unsubscribe();
+
+		await handle.loadMore();
+
+		expect(
+			messages.filter((message) => message.type === "StoreLoadMore"),
+		).toHaveLength(0);
+	});
+
+	test("an onError-only failed registration raises no unhandled rejection", async () => {
+		const { store } = makeStore([new Error("denied")]);
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => unhandled.push(reason);
+		const onError: unknown[] = [];
+		process.on("unhandledRejection", onUnhandled);
+		try {
+			store.listen("users.u1", () => {}, {
+				onError: (error) => onError.push(error),
+			});
+			await flushTimers();
+		} finally {
+			process.off("unhandledRejection", onUnhandled);
+		}
+
+		expect(unhandled).toEqual([]);
+		expect(onError).toHaveLength(1);
+	});
+
+	test("dropRegistration disposes the key's live handles with the error", async () => {
+		const { store } = makeStore([
+			{ type: "ok", id: 1, subId: 7, value: [{ id: "u1", name: "Ada" }] },
+		]);
+		const onError: unknown[] = [];
+		const handle = store.listen("users.u1", () => {}, {
+			onError: (error) => onError.push(error),
+		});
+		await handle.ready;
+		const error = new ZyncBaseError("revoked", {
+			code: "PERMISSION_DENIED",
+			category: "authorization",
+			retryable: false,
+		});
+
+		store.dropRegistration(7, error);
+
+		expect(handle.disposed).toBe(true);
+		expect(handle.error).toBe(error);
+		expect(handle.getSnapshot()).toBeUndefined();
+		expect(onError).toEqual([error]);
 	});
 });

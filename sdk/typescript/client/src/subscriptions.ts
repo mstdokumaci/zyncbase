@@ -275,11 +275,22 @@ export class SubscriptionTracker {
 		value: JsonValue,
 	): void {
 		const delta = createInitialSnapshotDelta(subId, segments, value);
+		const entry = this.subscriptions.get(subId);
 		if (delta.ops.length > 0) {
-			this.dispatch(delta);
+			// A view's first snapshot (initial or replay) applies now, inside the
+			// ack, so subscribers see it before `ready` resolves and before queued
+			// deltas drain. Later pages keep the per-tick batching.
+			if (
+				entry?.materializedView &&
+				this.connected &&
+				entry.deliveredValue === undefined
+			) {
+				this._applyToSubscription(entry, [delta]);
+			} else {
+				this.dispatch(delta);
+			}
 			return;
 		}
-		const entry = this.subscriptions.get(subId);
 		if (entry === undefined) return;
 		if (!entry.materializedView) {
 			// The listened document does not exist; a local create can still show.
@@ -460,7 +471,10 @@ export class SubscriptionTracker {
 		entry.deliveredValue = value;
 		entry.deliveredPending = pending;
 		const meta: DeliveryMeta = { pending };
-		for (const cb of entry.callbacks) {
+		// Iterate a copy: a callback that detaches itself must not make the
+		// next consumer skip this delivery, and a detached one must not fire.
+		for (const cb of [...entry.callbacks]) {
+			if (!entry.callbacks.includes(cb)) continue;
 			try {
 				cb(value, meta);
 			} catch (err) {
