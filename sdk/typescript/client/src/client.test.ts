@@ -2224,6 +2224,8 @@ describe("ZyncBaseClient", () => {
 		client.on("syncStatus", ({ synced }) => {
 			if (synced) client.disconnect();
 		});
+		const seen: unknown[] = [];
+		client.on("syncStatus", (status) => seen.push(status));
 
 		const connected = client.connect();
 		await new Promise((r) => setTimeout(r, 0));
@@ -2236,6 +2238,8 @@ describe("ZyncBaseClient", () => {
 		await new Promise((r) => setTimeout(r, 0));
 		expect(synced).toEqual([]);
 		expect(client.status).toBe("disconnected");
+		// The nested emission superseded the outer one for later listeners.
+		expect(seen.at(-1)).toEqual({ status: "disconnected", synced: false });
 		restoreWebSocket();
 	});
 

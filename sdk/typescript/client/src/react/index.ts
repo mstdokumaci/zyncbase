@@ -188,7 +188,11 @@ export function createZyncBaseReact<
 						}),
 				},
 			);
-			return () => handle.unsubscribe();
+			return () => {
+				handle.unsubscribe();
+				// Results belong to this registration; a later one for the key starts loading.
+				setState(null);
+			};
 		}, [client, key]);
 
 		// Loading ends on the first delivery: the store delivers before `ready`.
@@ -235,7 +239,10 @@ export function createZyncBaseReact<
 						}),
 				},
 			);
-			return () => handle.unlisten();
+			return () => {
+				handle.unlisten();
+				setState(null);
+			};
 		}, [client, key]);
 
 		if (state?.client === client && state.key === key) {

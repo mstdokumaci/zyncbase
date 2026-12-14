@@ -523,6 +523,8 @@ export class ZyncBaseClient<
 		const handlers = this.localListeners.get(event);
 		if (!handlers) return;
 		for (const handler of [...handlers]) {
+			// A handler that changed the status already delivered the newer one.
+			if (event === "syncStatus" && args[0] !== this.lastSyncStatus) return;
 			try {
 				handler(...args);
 			} catch (err) {

@@ -34,18 +34,22 @@ export async function run(port: number = 3000) {
 
 		console.log("Running batch operations...");
 
-		await client.store.batch([
-			{
-				op: "set",
-				path: ["tasks", batch1Id],
-				value: { title: "Batch Task 1", tags: ["batch"] },
-			},
-			{
-				op: "set",
-				path: ["tasks", batch2Id],
-				value: { title: "Batch Task 2", tags: ["batch"] },
-			},
-		]);
+		// Not optimistic: the rows asserted below must come from the server.
+		await client.store.batch(
+			[
+				{
+					op: "set",
+					path: ["tasks", batch1Id],
+					value: { title: "Batch Task 1", tags: ["batch"] },
+				},
+				{
+					op: "set",
+					path: ["tasks", batch2Id],
+					value: { title: "Batch Task 2", tags: ["batch"] },
+				},
+			],
+			{ optimistic: false },
+		);
 
 		await tasks.next(
 			(rows) =>
@@ -55,17 +59,20 @@ export async function run(port: number = 3000) {
 
 		console.log("Batch operations successful.");
 
-		await client.store.batch([
-			{
-				op: "remove",
-				path: ["tasks", batch1Id],
-			},
-			{
-				op: "set",
-				path: ["tasks", batch2Id],
-				value: { title: "Batch Task 2 Updated", tags: ["updated"] },
-			},
-		]);
+		await client.store.batch(
+			[
+				{
+					op: "remove",
+					path: ["tasks", batch1Id],
+				},
+				{
+					op: "set",
+					path: ["tasks", batch2Id],
+					value: { title: "Batch Task 2 Updated", tags: ["updated"] },
+				},
+			],
+			{ optimistic: false },
+		);
 
 		await tasks.next(
 			(rows) =>

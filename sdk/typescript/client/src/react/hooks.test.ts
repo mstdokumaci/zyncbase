@@ -373,6 +373,22 @@ describe("useQuery", () => {
 		await waitFor(() => expect(querySubs[0].unsubscribed).toBe(1));
 	});
 
+	test("re-enabling after skip loads instead of showing the old rows", async () => {
+		const { client, querySubs } = makeClient();
+		const { result, rerender } = renderHook(
+			({ skip }: { skip: boolean }) => useQuery("tasks", skip ? "skip" : {}),
+			{ wrapper: wrapperFor(client), initialProps: { skip: false } },
+		);
+		await waitFor(() => expect(querySubs.length).toBe(1));
+		act(() => {
+			querySubs[0].push([{ id: "a" }]);
+		});
+
+		rerender({ skip: true });
+		rerender({ skip: false });
+		expect(result.current).toMatchObject({ data: [], isLoading: true });
+	});
+
 	test("unmount unsubscribes the handle", async () => {
 		const { client, querySubs } = makeClient();
 		const { unmount } = renderHook(() => useQuery("tasks", {}), {
@@ -527,6 +543,25 @@ describe("useListen", () => {
 			listenSubs[1].listener.push("new-value");
 		});
 		expect(result.current.value).toBe("new-value");
+	});
+
+	test("switching back to a path loads instead of showing its old value", async () => {
+		const { client, listenSubs } = makeClient();
+		const { result, rerender } = renderHook(
+			({ path }: { path: string }) => useListen(path),
+			{ wrapper: wrapperFor(client), initialProps: { path: "a" } },
+		);
+		await waitFor(() => expect(listenSubs.length).toBe(1));
+		act(() => {
+			listenSubs[0].listener.push("old-value");
+		});
+
+		rerender({ path: "b" });
+		rerender({ path: "a" });
+		expect(result.current).toMatchObject({
+			value: undefined,
+			isLoading: true,
+		});
 	});
 
 	test("client swap resets the value", async () => {

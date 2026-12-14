@@ -94,14 +94,15 @@ async function testNamespaceSwitch(
 	await clientA.presence.set({ name: "Alice" });
 	await nextPresence(clientB, (users) => users.length === 1);
 
+	// A stays in "public": only B's switch can empty B's cache.
 	const initialLen = bUsers.length;
-	await clientA.setPresenceNamespace("other-room");
 	await clientB.setPresenceNamespace("other-room");
 
 	await eventually(
 		"an empty replacement snapshot after namespace switch",
 		() => bUsers.length > initialLen && bUsers.at(-1)?.length === 0,
 	);
+	await clientA.setPresenceNamespace("other-room");
 	console.log(
 		"  Subscription received replacement snapshot after namespace switch.",
 	);
