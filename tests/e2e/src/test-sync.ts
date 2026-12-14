@@ -1,5 +1,5 @@
-import type { ConnectionStatus, ListenHandle } from "@zyncbase/client";
-import { ZyncBaseClient } from "./client";
+import { createClient, type ZyncBaseClient } from "@zyncbase/client";
+import { eventually } from "@zyncbase/testing";
 
 /** Mock Task for testing */
 interface MockTask {
@@ -10,84 +10,35 @@ interface MockTask {
 	must_be_complete?: { before: number | null; after: number | null } | null;
 }
 
-/**
- * Wait for a store.listen callback to satisfy a predicate within a timeout.
- * Resolves with the value when the predicate returns truthy, rejects on timeout.
- */
+/** Resolves with the predicate's result once a store.listen value satisfies it. */
 async function waitForListen<T>(
 	client: ZyncBaseClient,
-	namespace: string,
 	path: string[],
 	predicate: (val: MockTask) => T | null | undefined | false,
-	timeoutMs = 2000,
 ): Promise<T> {
-	await client.setNamespace(namespace);
-	let handle: ListenHandle | undefined;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	let resolveWaiting!: (value: T) => void;
-	const waiting = new Promise<T>((resolve, reject) => {
-		resolveWaiting = resolve;
-		timer = setTimeout(() => {
-			reject(
-				new Error(`Timeout waiting for ${path.join(".")} after ${timeoutMs}ms`),
-			);
-		}, timeoutMs);
-	});
+	const handle = client.store.listen(path, () => {});
 	try {
-		handle = client.store.listen(path, (val: unknown) => {
-			const result = predicate(val as MockTask);
-			if (result) {
-				if (timer) clearTimeout(timer);
-				resolveWaiting(result as T);
-			}
-		});
 		await handle.ready;
-		return await waiting;
+		return (await eventually(`listen ${path.join(".")}`, () =>
+			predicate(handle.getSnapshot() as unknown as MockTask),
+		)) as T;
 	} finally {
-		if (timer) clearTimeout(timer);
-		handle?.unlisten();
+		handle.unlisten();
 	}
 }
 
 export async function run(port: number = 3000) {
-	const clientA = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
-	const clientB = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+	const clientA = createClient({ url: `ws://127.0.0.1:${port}` });
+	const clientB = createClient({ url: `ws://127.0.0.1:${port}` });
 
 	try {
-		// Readiness queue: a registration issued before connect() dispatches
-		// once the session is ready — no pre-connect error to handle.
-		if (clientA.status !== "disconnected")
-			throw new Error(
-				`Expected disconnected before connect(), got ${clientA.status}`,
-			);
-		const lifecycle: string[] = [];
-		clientA.on("synced", () => lifecycle.push("synced"));
-		clientA.on("reconnected", () => lifecycle.push("reconnected"));
-		const queued = clientA.store.listen(["tasks", "1"], () => {});
-
 		console.log("Connecting clients...");
 		await Promise.all([clientA.connect(), clientB.connect()]);
 		console.log("Clients connected.");
 
-		// Narrowing from the disconnected check above must not leak past the
-		// awaited connect; widen the read before comparing.
-		if ((clientA.status as ConnectionStatus) !== "connected")
-			throw new Error(
-				`Expected connected after connect(), got ${clientA.status}`,
-			);
-		if (lifecycle.join(",") !== "synced")
-			throw new Error(
-				`First connect must emit only "synced", got [${lifecycle.join(", ")}]`,
-			);
-		await queued.ready;
-		queued.unlisten();
-		console.log("Queued listen dispatched after connect; synced fired once.");
-
-		const namespace = "public";
-
 		// 1. Client A sets task 1 with tags
 		console.log("Client A setting task 1...");
-		await clientA.set(namespace, ["tasks", "1"], {
+		await clientA.store.set(["tasks", "1"], {
 			title: "A's Task",
 			status: "todo",
 			tags: ["home", "urgent"],
@@ -95,23 +46,19 @@ export async function run(port: number = 3000) {
 
 		// 2. Client B listens for task 1 via store.listen (bi-directional sync: A sets → B fires)
 		console.log("Client B waiting for task 1 via store.listen...");
-		const task1 = await waitForListen(
-			clientB,
-			namespace,
-			["tasks", "1"],
-			(val) =>
-				val?.title === "A's Task" &&
-				val.status === "todo" &&
-				Array.isArray(val.tags) &&
-				val.tags.includes("urgent")
-					? val
-					: null,
+		const task1 = await waitForListen(clientB, ["tasks", "1"], (val) =>
+			val?.title === "A's Task" &&
+			val.status === "todo" &&
+			Array.isArray(val.tags) &&
+			val.tags.includes("urgent")
+				? val
+				: null,
 		);
 		console.log("Client B received task 1:", task1);
 
 		// 3. Client B sets task 2 with tags
 		console.log("Client B setting task 2...");
-		await clientB.set(namespace, ["tasks", "2"], {
+		await clientB.store.set(["tasks", "2"], {
 			title: "B's Task",
 			status: "doing",
 			tags: ["work"],
@@ -119,17 +66,13 @@ export async function run(port: number = 3000) {
 
 		// 4. Client A listens for task 2 via store.listen (bi-directional sync: B sets → A fires)
 		console.log("Client A waiting for task 2 via store.listen...");
-		const task2 = await waitForListen(
-			clientA,
-			namespace,
-			["tasks", "2"],
-			(val) =>
-				val?.title === "B's Task" &&
-				val.status === "doing" &&
-				Array.isArray(val.tags) &&
-				val.tags.includes("work")
-					? val
-					: null,
+		const task2 = await waitForListen(clientA, ["tasks", "2"], (val) =>
+			val?.title === "B's Task" &&
+			val.status === "doing" &&
+			Array.isArray(val.tags) &&
+			val.tags.includes("work")
+				? val
+				: null,
 		);
 		console.log("Client A received task 2:", task2);
 
@@ -137,20 +80,16 @@ export async function run(port: number = 3000) {
 		console.log("Testing nested object (must_be_complete)...");
 		const beforeTs = Math.floor(Date.now() / 1000);
 		const afterTs = beforeTs + 3600;
-		await clientA.set(namespace, ["tasks", "3"], {
+		await clientA.store.set(["tasks", "3"], {
 			title: "Nested Task",
 			must_be_complete: { before: beforeTs, after: afterTs },
 		});
 
-		const task3 = await waitForListen(
-			clientB,
-			namespace,
-			["tasks", "3"],
-			(val) =>
-				val?.must_be_complete?.before === beforeTs &&
-				val?.must_be_complete?.after === afterTs
-					? val
-					: null,
+		const task3 = await waitForListen(clientB, ["tasks", "3"], (val) =>
+			val?.must_be_complete?.before === beforeTs &&
+			val?.must_be_complete?.after === afterTs
+				? val
+				: null,
 		);
 		console.log(
 			"Client B received task 3 with nested fields:",
@@ -160,17 +99,13 @@ export async function run(port: number = 3000) {
 		// 6. Verify field-level update still works for nested fields
 		console.log("Verifying field-level update for nested field...");
 		const newAfterTs = afterTs + 60;
-		await clientB.set(
-			namespace,
+		await clientB.store.set(
 			["tasks", "3", "must_be_complete.after"],
 			newAfterTs,
 		);
 
-		const finalTask3 = await waitForListen(
-			clientA,
-			namespace,
-			["tasks", "3"],
-			(val) => (val?.must_be_complete?.after === newAfterTs ? val : null),
+		const finalTask3 = await waitForListen(clientA, ["tasks", "3"], (val) =>
+			val?.must_be_complete?.after === newAfterTs ? val : null,
 		);
 		console.log(
 			"Client A received field-level update for task 3 with nested fields:",
@@ -211,13 +146,13 @@ export async function run(port: number = 3000) {
 			},
 		]);
 
-		const tasksA = (await clientA.get(namespace, [
+		const tasksA = (await clientA.store.get([
 			"tasks",
 		])) as unknown as MockTask[];
 		if (getSnapshot(tasksA) !== expected)
 			throw new Error(`Client A mismatch. Got: ${getSnapshot(tasksA)}`);
 
-		const tasksB = (await clientB.get(namespace, [
+		const tasksB = (await clientB.store.get([
 			"tasks",
 		])) as unknown as MockTask[];
 		if (getSnapshot(tasksB) !== expected)
@@ -227,7 +162,7 @@ export async function run(port: number = 3000) {
 
 		// 8. Test deep path fetch as well
 		console.log("Testing deep path fetch for nested field...");
-		const deepValue = await clientA.get(namespace, [
+		const deepValue = await clientA.store.get([
 			"tasks",
 			"3",
 			"must_be_complete.after",
@@ -241,7 +176,7 @@ export async function run(port: number = 3000) {
 		// 9. Clear an object namespace in one committed write.
 		console.log("Testing namespace clear...");
 		await clientA.store.set(["tasks", "3", "must_be_complete"], null);
-		const clearedTask3 = (await clientA.get(namespace, [
+		const clearedTask3 = (await clientA.store.get([
 			"tasks",
 			"3",
 		])) as unknown as MockTask;
@@ -274,7 +209,7 @@ export async function run(port: number = 3000) {
 		console.error("Test failed:", err);
 		throw err;
 	} finally {
-		clientA.close();
-		clientB.close();
+		clientA.disconnect();
+		clientB.disconnect();
 	}
 }

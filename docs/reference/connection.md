@@ -32,7 +32,7 @@ const client = createClient({
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `url` | string | *(required)* | WebSocket server URL |
+| `url` | string | *(required)* | WebSocket server URL. In a browser it may be relative (`'/ws'`) when a dev server or proxy forwards `/ws` and `/auth/ticket` to ZyncBase |
 | `auth` | `{ token }` \| `{ tokenProvider, token? }` \| `{ anonymous: true }` | `{ anonymous: true }` | External JWT, a [token provider](#token-providers), or an SDK-generated anonymous subject |
 | `storeNamespace` | string | `'public'` | Namespace for store operations. Can also be derived from JWT on the server. |
 | `presenceNamespace` | string | same as `storeNamespace` | Namespace for presence. Usually more specific (e.g., document-scoped). |
@@ -291,7 +291,7 @@ client.on('tokenExpired', async () => {
 | `connected` | `() => void` | WebSocket established and initial required scopes are ready |
 | `reconnected` | `() => void` | The same, after a previous connection in this process. Does not fire on a first connect |
 | `synced` | `() => void` | Subscriptions and action registrations fully replayed; the client is safe to use |
-| `syncStatus` | `(status: SyncStatus) => void` | `{ status, synced }` changed: the values of `client.status` and `client.synced`, one listener for both. A reconnect emits `{ status: 'connected', synced: false }`, then `synced: true` at [Recovery Complete](#recovery-complete) |
+| `syncStatus` | `(status: SyncStatus) => void` | `{ status, synced }` changed: the values of `client.status` and `client.synced`, one listener for both. `client.syncStatus` returns the latest object, replaced only on change. A reconnect emits `{ status: 'connected', synced: false }`, then `synced: true` at [Recovery Complete](#recovery-complete) |
 | `disconnected` | `(detail: DisconnectDetail) => void` | Connection closed. `detail` says why and whether reconnecting is worthwhile |
 | `reconnecting` | `(attempt: number, delayMs: number) => void` | Attempting to reconnect after unexpected disconnect |
 | `schemaChange` | `(detail: SchemaChangeDetail) => void` | The server schema changed while the client was connected. Subscriptions and requests continue with the new schema. `detail` is `{ previousVersion, version }`; reload the app when the major version changes. |

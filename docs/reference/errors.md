@@ -86,14 +86,7 @@ A write the SDK showed optimistically reverts when it fails, whatever the failur
 
 ### 4. React hooks
 
-`@zyncbase/client/react` hooks populate an `error` field in their return value for `useQuery` and `useListen`, while `<ZyncBaseProvider client={client} onError={...}>` subscribes to client-level errors (see [React API](./react.md)):
-
-```tsx
-const { data, isLoading, error } = useQuery("tasks", {
-  where: { status: { eq: "active" } },
-});
-if (error) { /* render subscription error state */ }
-```
+`useQuery` and `useListen` return subscription errors in their `error` field, and `<ZyncBaseProvider onError>` subscribes to client-level errors. See [React API](./react.md#loading-and-errors).
 
 ---
 

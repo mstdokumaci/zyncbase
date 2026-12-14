@@ -16,7 +16,6 @@ import {
 	createTestRuntime,
 	decodeJwt,
 	dropSockets,
-	eventually,
 	nextPresence,
 	once,
 	recordWebSockets,
@@ -237,14 +236,11 @@ test("dropSockets disconnects and the client reconnects", async () => {
 			reconnectDelay: 50,
 		});
 		const disconnected = once(client, "disconnected", { timeoutMs: 5_000 });
+		const synced = once(client, "synced");
 		dropSockets(recorder);
 		const [detail] = await disconnected;
 		expect(detail.code).toBeTruthy();
-		await eventually(
-			"reconnected",
-			() => client.status === "connected",
-			10_000,
-		);
+		await synced;
 	} finally {
 		recorder.restore();
 	}

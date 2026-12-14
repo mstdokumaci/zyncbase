@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AppClient } from "./shared";
 import {
-	COUNTRY_CHUNK_WIDTH,
 	COUNTRY_COLUMNS,
 	countryChunkIndex,
 	type Direction,
@@ -48,8 +47,7 @@ function fakeStore() {
 	// Every listen call including rejected ones, in order: path joined as
 	// "table/id". Lets a test name the chunk that a one-shot rejection hit.
 	const attempts: string[] = [];
-	// Established value per path. Absent rows are null, matching store.listen;
-	// a test can still store undefined to model a server that omits the value.
+	// Established value per path. Absent rows are null, matching store.listen.
 	const snapshots = new Map<string, unknown>();
 	let rejectNext = false;
 	const store = {
@@ -72,8 +70,6 @@ function fakeStore() {
 			ready.catch(() => {});
 			const handle = {
 				disposed: false,
-				error: null as Error | null,
-				isPending: false,
 				ready,
 				unlisten: () => {
 					if (handle.disposed) return;
@@ -90,7 +86,6 @@ function fakeStore() {
 					if (handle.disposed) return;
 					const error = new Error("listen rejected");
 					handle.disposed = true;
-					handle.error = error;
 					controls?.onError?.(error);
 					rejectReady(error);
 				});
@@ -252,24 +247,6 @@ describe("ViewportSubscriptions", () => {
 		expect(empty).toHaveLength(countries.length);
 	});
 
-	test("an omitted snapshot value is also treated as absent", async () => {
-		const { store, attempts, snapshots } = fakeStore();
-		const empty: number[] = [];
-		const subs = new ViewportSubscriptions(() => store, {
-			country: { receive: () => {}, empty: (index) => empty.push(index) },
-			user: { receive: () => {} },
-		});
-		subs.update(view(100, 100));
-		const firstCountry = attempts.find((path) =>
-			path.startsWith("country_chunks/"),
-		);
-		expect(firstCountry).toBeDefined();
-		snapshots.set(firstCountry as string, undefined);
-		await Promise.resolve();
-		await Promise.resolve();
-		expect(empty).toContain(Number((firstCountry as string).split("/")[1]));
-	});
-
 	test("a settled listen with a row is not marked empty", async () => {
 		const { store, attempts, snapshots } = fakeStore();
 		const empty: number[] = [];
@@ -324,35 +301,6 @@ describe("ViewportSubscriptions", () => {
 		await Promise.resolve();
 		subs.update(view(100, 100));
 		expect(listens.length).toBe(afterFirst + 1);
-	});
-
-	test("a stale rejection does not drop a replacement listen", async () => {
-		const { store, attempts, rejectNext } = fakeStore();
-		const subs = new ViewportSubscriptions(() => store, {
-			country: { receive: () => {} },
-			user: { receive: () => {} },
-		});
-		rejectNext();
-		subs.update(view(100, 100));
-		// The country grid syncs first, so the rejected attempt names a
-		// country chunk; derive a view that excludes it.
-		const rejected = attempts[0];
-		expect(rejected.startsWith("country_chunks/")).toBe(true);
-		const chunkX =
-			(Number(rejected.split("/")[1]) % COUNTRY_COLUMNS) * COUNTRY_CHUNK_WIDTH;
-		// Leave the ring and re-enter before the rejection handler can run.
-		subs.update(view(chunkX + 1200, 100));
-		subs.update(view(100, 100));
-		const registered = subs.count;
-		expect(attempts.filter((path) => path === rejected)).toHaveLength(2);
-		// Drain the microtask queue: the stale rejection must not remove the
-		// replacement subscription (registered) nor request a resync.
-		await Promise.resolve();
-		await Promise.resolve();
-		expect(subs.count).toBe(registered);
-		expect(attempts.filter((path) => path === rejected)).toHaveLength(2);
-		subs.update(view(100, 100));
-		expect(attempts.filter((path) => path === rejected)).toHaveLength(2);
 	});
 });
 

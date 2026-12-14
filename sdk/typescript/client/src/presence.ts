@@ -516,7 +516,8 @@ export class PresenceImpl implements Presence {
 
 		let ready: Promise<void>;
 		try {
-			ready = start();
+			// Before the session is live, the restore at `synced` establishes it.
+			ready = this.conn.status === "connected" ? start() : Promise.resolve();
 		} catch (err) {
 			ready = Promise.reject(err);
 		}

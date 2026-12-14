@@ -395,7 +395,7 @@ export class ConnectionWireCodec {
 	/**
 	 * Decode all complete messages in a frame. The server concatenates
 	 * complete MessagePack messages back-to-back into a single binary frame;
-	 * a lone message decodes to a single-element array (backward compatible).
+	 * a lone message decodes to a single-element array.
 	 * Malformed/incomplete frames return whatever decoded before the error.
 	 */
 	decodeMulti(data: ArrayBuffer | Uint8Array): InboundMessage[] {

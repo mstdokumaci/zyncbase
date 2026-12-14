@@ -96,7 +96,7 @@ interface PresenceEntry {
 
 Each callback receives a fresh snapshot array. Presence entries are unordered; array order is not stable across updates.
 
-**Returns**: `Promise<() => Promise<void>>`. The promise resolves when the server accepts the subscription. The callback receives snapshots and subsequent updates. Calling the returned function unsubscribes; await it to wait for the server's acknowledgement.
+**Returns**: `Promise<() => Promise<void>>`. The promise resolves when the server accepts the subscription. While the client is not connected, it resolves at once and the subscription is established at `synced`. The callback receives snapshots and subsequent updates. Calling the returned function unsubscribes; await it to wait for the server's acknowledgement.
 
 ---
 

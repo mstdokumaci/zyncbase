@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { ZyncBaseClient } from "./client";
+import { createClient } from "@zyncbase/client";
 
 export const STATS_TOKEN = "e2e-stats-token-0123456789abcdef";
 
@@ -139,7 +139,7 @@ export async function run(port: number): Promise<void> {
 	);
 
 	// 5. Connect a client and verify both reports reflect activity.
-	const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+	const client = createClient({ url: `ws://127.0.0.1:${port}` });
 	await client.connect();
 
 	// Wait briefly for server state to update
@@ -161,7 +161,7 @@ export async function run(port: number): Promise<void> {
 		initialMetricsSent,
 	);
 
-	await client.close();
+	client.disconnect();
 
 	// Poll until the close callback is processed instead of assuming a delay.
 	const deadline = Date.now() + 2_000;

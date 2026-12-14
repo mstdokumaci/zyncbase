@@ -1121,14 +1121,14 @@ export interface Presence<P = never> {
 	/** Merge fields into namespace-level shared state. Resolves when the server accepts it. */
 	setShared(data: PresenceSharedOf<P>): Promise<void>;
 	/**
-	 * Subscribe to unordered user presence snapshots. Fires with a fresh snapshot when
-	 * another user joins, updates, or leaves; self-only broadcasts do not fire. Resolves
-	 * with an unsubscribe function after server acknowledgement.
+	 * Subscribe to unordered user presence snapshots, excluding self. Fires when any
+	 * user joins, updates, or leaves. Resolves with an unsubscribe function after server
+	 * acknowledgement, or at once while not connected (established at `synced`).
 	 */
 	subscribe(
 		callback: (users: PresenceEntry<P>[]) => void,
 	): Promise<() => Promise<void>>;
-	/** Subscribe to shared state changes; resolves with an unsubscribe function after server acknowledgement. */
+	/** Subscribe to shared state changes; resolves like `subscribe`. */
 	subscribeShared(
 		callback: (shared: PresenceSharedOf<P> | null) => void,
 	): Promise<() => Promise<void>>;

@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { createHmac } from "node:crypto";
 import { mintServiceToken, serviceAuth } from "@zyncbase/backend";
-import { ZyncBaseClient } from "./client";
+import { createClient } from "@zyncbase/client";
 import { createTestJwt, E2E_SERVICE_SECRET } from "./harness";
 
 /** An HS256 user token signed without `mintToken`'s subject checks. */
@@ -44,12 +44,12 @@ export async function run(port: number, jwtSecret: string): Promise<void> {
 		await ticketStatus(port, rawUserToken(jwtSecret, `anon:${"0".repeat(32)}`)),
 	).toBe(401);
 
-	const service = new ZyncBaseClient({
+	const service = createClient({
 		url,
 		auth: serviceAuth({ secret: E2E_SERVICE_SECRET, sub }),
 	});
 	// A user token carrying every mapped claim is still not a service.
-	const user = new ZyncBaseClient({
+	const user = createClient({
 		url,
 		auth: {
 			token: createTestJwt(jwtSecret, "service-auth-user", { role: "admin" }),
@@ -78,7 +78,7 @@ export async function run(port: number, jwtSecret: string): Promise<void> {
 		expect((await closed).code).toBe("AUTH_FAILED");
 		console.log("E2E service auth passed.");
 	} finally {
-		service.close();
-		user.close();
+		service.disconnect();
+		user.disconnect();
 	}
 }

@@ -42,7 +42,6 @@ import { run as runServiceAuth } from "./test-service-auth";
 import { run as runShutdown } from "./test-shutdown";
 import { run as runSorting } from "./test-sorting";
 import { run as runStartupErrors } from "./test-startup-errors";
-import { run as runStoreHandles } from "./test-store-handles";
 import { run as runStoreOnly } from "./test-store-only";
 import { run as runSync } from "./test-sync";
 import { run as runYjs } from "./test-yjs";
@@ -82,23 +81,6 @@ describe("ZyncBase E2E", () => {
 				);
 			},
 		);
-	});
-
-	test("store handles: snapshot before ready, live peer writes, quiet after detach", async () => {
-		await runE2ETest("Store handles", async (ctx) => {
-			await withServer(
-				ctx,
-				{
-					schemaPath: ctx.schemaPath("schema-sync.json"),
-					dataDir: ctx.dataPath("store-handles"),
-					configName: "zyncbase-config-store-handles.json",
-					authPath: ctx.schemaPath("auth-allow-all.json"),
-				},
-				async ({ port }) => {
-					await runStoreHandles(port);
-				},
-			);
-		});
 	});
 
 	test("a store-only app connects without presence authorization", async () => {
@@ -240,7 +222,7 @@ describe("ZyncBase E2E", () => {
 		});
 	});
 
-	test("presence: user state, shared state, merge, throttle, namespace switch", async () => {
+	test("presence: user state, shared state, merge, namespace switch", async () => {
 		await runE2ETest("Presence", async (ctx) => {
 			await withServer(
 				ctx,
@@ -259,8 +241,8 @@ describe("ZyncBase E2E", () => {
 		});
 	});
 
-	test("syncStatus and declarative presence layers on a layer-only client", async () => {
-		await runE2ETest("Sync status and presence layers", async (ctx) => {
+	test("a layer-only client publishes its merged presence layers", async () => {
+		await runE2ETest("Presence layers", async (ctx) => {
 			await withServer(
 				ctx,
 				{

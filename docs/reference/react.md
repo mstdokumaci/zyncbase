@@ -51,7 +51,7 @@ const skipped = useQuery("tasks", "skip");
 ```
 
 - `data` contains the current matching records. It is empty before the first result and while skipped.
-- `pending` contains the IDs of records whose displayed values include uncommitted writes. It is empty before the first result and while skipped.
+- `pending` contains the IDs of records showing [uncommitted writes](./store.md#optimistic-writes).
 - `isLoading` is true until the first result arrives. It is false while skipped.
 - `error` is a `ZyncBaseError` when the subscription could not be created or was dropped ([Loading and Errors](#loading-and-errors)); otherwise it is `null`.
 - The `"skip"` argument disables the query while keeping the hook call unconditional.
@@ -67,7 +67,7 @@ const { value, isPending, isLoading, error } = useListen("users.alice.status");
 ```
 
 - `value` is `undefined` until the first result arrives.
-- `isPending` is true when the displayed value includes an uncommitted write.
+- `isPending` is true when `value` shows an [uncommitted write](./store.md#optimistic-writes).
 - `isLoading` and `error` follow the same rules as `useQuery`.
 - When `path` changes, the hook listens to the new path.
 
@@ -84,27 +84,23 @@ The function returns the action result and rejects when the call fails. Handle l
 
 ### `usePresence(state?)`
 
-Reads peer presence, declares the current user's presence, and publishes ad-hoc updates.
+Reads peer presence and declares the current user's presence.
 
 ```tsx
-const { mine, peers, publish } = usePresence({ status: "typing" });
+const { mine, peers } = usePresence({ status: "typing" });
 ```
 
 - `mine` is the current user's `PresenceEntry`, or `undefined` before presence is available.
 - `peers` contains other users' presence entries.
 - `state` is declarative: each mounted component owns one [`presence.layer()`](./presence.md#presencelayerinitial), so later-mounted components win per key and unmounting clears what the component declared. Changing `state` keeps the component's precedence.
-- A self-only presence broadcast also refreshes the hook, so `mine` updates without an unrelated render.
-- `publish(data)` updates the current user's presence immediately using the merge behavior of `presence.set`. It resolves even when the write fails; the failure is reported through the client's `error` event, except a `REQUEST_SUPERSEDED` cancellation, which rejects.
 
 ### `useSyncStatus()`
 
-Returns the client's connection state and whether the session has synchronized.
+Returns the client's [`syncStatus`](./connection.md#events): `{ status, synced }`.
 
 ```tsx
 const { status, synced } = useSyncStatus();
 ```
-
-The hook follows the client's [`syncStatus`](./connection.md#events) event. `status` is one of `"connecting"`, `"connected"`, `"reconnecting"`, or `"disconnected"`. `synced` becomes true after synchronization and returns to false when the connection leaves the connected state. For disconnect details, listen to the client's `disconnected` event.
 
 ### `useClient()`
 
@@ -174,7 +170,7 @@ The factory provides typed versions of the same provider and hooks.
 
 ## Loading and Errors
 
-`useQuery` and `useListen` report initial loading and subscription errors in their return values. They do not suspend or throw those errors during rendering. Action calls return promises and reject on failure. See [Error Handling](./errors.md) for error types and codes.
+`useQuery` and `useListen` report initial loading and subscription errors in their return values. They do not suspend or throw those errors during rendering. See [Error Handling](./errors.md) for error types and codes.
 
 - An error that ends the subscription — a registration failure or a [replay drop](./store.md#handles-and-ready) after reconnect — clears `data` to `[]` and `value` to `undefined` along with setting `error`, so a component never keeps showing data the user may no longer read.
 

@@ -163,6 +163,14 @@ export class ZyncBaseClient<
 	}
 
 	/**
+	 * `{ status, synced }` as last emitted by `syncStatus`. The object is
+	 * replaced only when a field changes, so it can be compared by reference.
+	 */
+	get syncStatus(): SyncStatus {
+		return this.lastSyncStatus;
+	}
+
+	/**
 	 * The server's schema version (`schema.json` `version`) from the latest
 	 * SchemaSync, or null before the first connection.
 	 */

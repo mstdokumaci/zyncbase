@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { ZyncBaseClient } from "./client";
+import { createClient } from "@zyncbase/client";
 import { type E2ETestContext, expectOk, runCli, withServer } from "./harness";
 
 export async function run(ctx: E2ETestContext): Promise<void> {
@@ -14,7 +14,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 	};
 
 	await withServer(ctx, serverOptions, async ({ port, configPath }) => {
-		const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+		const client = createClient({ url: `ws://127.0.0.1:${port}` });
 		await client.connect();
 		try {
 			await client.store.set(["persistence", "before"], {
@@ -56,7 +56,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 				timestamp: 3,
 			});
 		} finally {
-			client.close();
+			client.disconnect();
 		}
 	});
 
@@ -66,19 +66,19 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 	);
 
 	await withServer(ctx, serverOptions, async ({ port }) => {
-		const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+		const client = createClient({ url: `ws://127.0.0.1:${port}` });
 		await client.connect();
 		try {
-			const before = await client.get("public", ["persistence", "before"]);
-			const after = await client.get("public", ["persistence", "after"]);
-			const newer = await client.get("public", ["persistence", "newer"]);
+			const before = await client.store.get(["persistence", "before"]);
+			const after = await client.store.get(["persistence", "after"]);
+			const newer = await client.store.get(["persistence", "newer"]);
 
 			if (!before) throw new Error("snapshot record missing after restore");
 			if (!after)
 				throw new Error("second snapshot record missing after restore");
 			if (newer) throw new Error("post-snapshot record present after restore");
 		} finally {
-			client.close();
+			client.disconnect();
 		}
 	});
 
@@ -106,12 +106,12 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 
 	// The rejected restore must leave the stopped server's existing data intact.
 	await withServer(ctx, serverOptions, async ({ port }) => {
-		const client = new ZyncBaseClient(`ws://127.0.0.1:${port}`);
+		const client = createClient({ url: `ws://127.0.0.1:${port}` });
 		await client.connect();
 		try {
-			const before = await client.get("public", ["persistence", "before"]);
-			const after = await client.get("public", ["persistence", "after"]);
-			const newer = await client.get("public", ["persistence", "newer"]);
+			const before = await client.store.get(["persistence", "before"]);
+			const after = await client.store.get(["persistence", "after"]);
+			const newer = await client.store.get(["persistence", "newer"]);
 
 			if (!before)
 				throw new Error("record lost after rejected corrupt restore");
@@ -122,7 +122,7 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 					"post-snapshot record reappeared after rejected restore",
 				);
 		} finally {
-			client.close();
+			client.disconnect();
 		}
 	});
 }

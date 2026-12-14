@@ -2,9 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { compareDocIds, packDocId, unpackDocId } from "./doc_id";
 
 /**
- * Pure unit benchmark for the doc-id decode hot path — the per-delta id
- * decode that used to run through BigInt (bytesToBigInt → decodeUuidV7DocId
- * → formatUuidBytes). Now byte-level with a bounded decode cache and LUT.
+ * Pure unit benchmark for the per-delta doc-id decode hot path (byte-level,
+ * with a bounded decode cache and LUT).
  */
 describe("doc_id performance", () => {
 	test("500k unpackDocId calls stay within budget", () => {

@@ -11,13 +11,13 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
-	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 
 import type { ZyncBaseClient } from "../client.js";
-import { ErrorCodes, type ZyncBaseError } from "../errors.js";
+import type { ZyncBaseError } from "../errors.js";
 import { stableStringify } from "../stable_stringify.js";
 import type {
 	ActionCallOptions,
@@ -84,13 +84,6 @@ type PresenceData<P> = Parameters<Presence<P>["set"]>[0];
 
 const EMPTY_ROWS: never[] = [];
 const NO_PENDING: ReadonlySet<string> = new Set();
-const noop = (): void => {};
-
-// ─── Canonical option keying ─────────────────────────────────────────────────
-
-function queryKey(collection: string, options: unknown): string {
-	return `${collection}\u0000${stableStringify(options)}`;
-}
 
 // ─── Shared provider context ────────────────────────────────────────────────
 
@@ -165,17 +158,15 @@ export function createZyncBaseReact<
 		options: SubscribeOptions<S, C> | "skip",
 	): QueryState<QueryRows<S, C>> {
 		const client = useClient();
-		const skipped = options === "skip";
-		const key = skipped ? null : queryKey(collection, options);
+		const key =
+			options === "skip" ? null : stableStringify([collection, options]);
 		const [state, setState] = useState<{
 			client: Client;
 			key: string;
 			data: QueryRows<S, C>;
 			pending: ReadonlySet<string>;
-			isLoading: boolean;
 			error: ZyncBaseError | null;
 		} | null>(null);
-		const empty = useMemo(() => EMPTY_ROWS as unknown as QueryRows<S, C>, []);
 
 		// biome-ignore lint/correctness/useExhaustiveDependencies: canonical key fully describes the subscription; object identity must not re-subscribe.
 		useEffect(() => {
@@ -183,70 +174,33 @@ export function createZyncBaseReact<
 			const handle = client.store.subscribe(
 				collection,
 				options as SubscribeOptions<S, C>,
-				(rows, { pending }) => {
-					setState({
-						client,
-						key,
-						data: rows,
-						pending,
-						isLoading: false,
-						error: null,
-					});
-				},
+				(data, { pending }) =>
+					setState({ client, key, data, pending, error: null }),
 				{
 					// Registration failure or a replay drop: stale rows must go.
-					onError: (error) => {
+					onError: (error) =>
 						setState({
 							client,
 							key,
-							data: empty,
+							data: EMPTY_ROWS,
 							pending: NO_PENDING,
-							isLoading: false,
 							error,
-						});
-					},
+						}),
 				},
 			);
-			// An ack that delivered nothing still ends loading.
-			handle.ready.then(() => {
-				if (handle.disposed) return;
-				setState((prev) =>
-					prev === null ||
-					prev.client !== client ||
-					prev.key !== key ||
-					prev.isLoading
-						? {
-								client,
-								key,
-								data: handle.getSnapshot(),
-								pending: handle.pendingIds,
-								isLoading: false,
-								error: null,
-							}
-						: prev,
-				);
-			}, noop);
 			return () => handle.unsubscribe();
-			// The canonical key fully describes the subscription inputs.
 		}, [client, key]);
 
-		if (key === null) {
-			return {
-				data: empty,
-				pending: NO_PENDING,
-				isLoading: false,
-				error: null,
-			};
+		if (state?.client === client && state.key === key) {
+			const { data, pending, error } = state;
+			return { data, pending, isLoading: false, error };
 		}
-		if (state !== null && state.client === client && state.key === key) {
-			return {
-				data: state.data,
-				pending: state.pending,
-				isLoading: state.isLoading,
-				error: state.error,
-			};
-		}
-		return { data: empty, pending: NO_PENDING, isLoading: true, error: null };
+		return {
+			data: EMPTY_ROWS,
+			pending: NO_PENDING,
+			isLoading: key !== null,
+			error: null,
+		};
 	}
 
 	function useListen<const Pth extends Parameters<Store<S>["listen"]>[0]>(
@@ -259,7 +213,6 @@ export function createZyncBaseReact<
 			key: string;
 			value: ListenValue<S, Pth>;
 			isPending: boolean;
-			isLoading: boolean;
 			error: ZyncBaseError | null;
 		} | null>(null);
 
@@ -267,67 +220,28 @@ export function createZyncBaseReact<
 		useEffect(() => {
 			const handle = client.store.listen(
 				path,
-				(value, { pending }) => {
-					setState({
-						client,
-						key,
-						value,
-						isPending: pending,
-						isLoading: false,
-						error: null,
-					});
-				},
+				(value, { pending }) =>
+					setState({ client, key, value, isPending: pending, error: null }),
 				{
 					// Registration failure or a replay drop: the stale value must go.
-					onError: (error) => {
+					onError: (error) =>
 						setState({
 							client,
 							key,
-							value: undefined as ListenValue<S, Pth>,
+							value: undefined,
 							isPending: false,
-							isLoading: false,
 							error,
-						});
-					},
+						}),
 				},
 			);
-			// An ack that delivered nothing still ends loading.
-			handle.ready.then(() => {
-				if (handle.disposed) return;
-				setState((prev) =>
-					prev === null ||
-					prev.client !== client ||
-					prev.key !== key ||
-					prev.isLoading
-						? {
-								client,
-								key,
-								value: handle.getSnapshot(),
-								isPending: handle.isPending,
-								isLoading: false,
-								error: null,
-							}
-						: prev,
-				);
-			}, noop);
 			return () => handle.unlisten();
-			// The serialized path fully describes the registration inputs.
 		}, [client, key]);
 
-		if (state !== null && state.client === client && state.key === key) {
-			return {
-				value: state.value,
-				isPending: state.isPending,
-				isLoading: state.isLoading,
-				error: state.error,
-			};
+		if (state?.client === client && state.key === key) {
+			const { value, isPending, error } = state;
+			return { value, isPending, isLoading: false, error };
 		}
-		return {
-			value: undefined as ListenValue<S, Pth>,
-			isPending: false,
-			isLoading: true,
-			error: null,
-		};
+		return { value: undefined, isPending: false, isLoading: true, error: null };
 	}
 
 	function useAction<K extends ActionName<A>>(
@@ -359,7 +273,6 @@ export function createZyncBaseReact<
 	function usePresence(state?: PresenceData<P>): {
 		mine: PresenceEntry<P> | undefined;
 		peers: PresenceEntry<P>[];
-		publish: (data: PresenceData<P>) => Promise<void>;
 	} {
 		const client = useClient();
 		// Client-tagged, so a provider swap never shows the previous client's peers.
@@ -367,7 +280,6 @@ export function createZyncBaseReact<
 			client: Client;
 			peers: PresenceEntry<P>[];
 		} | null>(null);
-		const [, bump] = useState(0);
 		const stateRef = useRef(state);
 		stateRef.current = state;
 		const stateKey = state === undefined ? null : stableStringify(state);
@@ -376,27 +288,20 @@ export function createZyncBaseReact<
 		useEffect(() => {
 			let disposed = false;
 			let unsubscribe: (() => Promise<void>) | null = null;
-			const start = () => {
-				client.off("synced", start);
-				client.presence
-					.subscribe((peers) => {
-						if (!disposed) setSnapshot({ client, peers });
-					})
-					.then(
-						(stop) => {
-							if (disposed) void stop().catch(() => {});
-							else unsubscribe = stop;
-						},
-						() => {
-							// A mount before connect() fails; retry once the session is live.
-							if (!disposed) client.on("synced", start);
-						},
-					);
-			};
-			start();
+			client.presence
+				.subscribe((peers) => {
+					if (!disposed) setSnapshot({ client, peers });
+				})
+				.then(
+					(stop) => {
+						if (disposed) void stop().catch(() => {});
+						else unsubscribe = stop;
+					},
+					// Already reported on the client's `error` event.
+					() => {},
+				);
 			return () => {
 				disposed = true;
-				client.off("synced", start);
 				void unsubscribe?.().catch(() => {});
 			};
 		}, [client]);
@@ -413,58 +318,25 @@ export function createZyncBaseReact<
 			layerRef.current?.set(stateKey === null ? undefined : stateRef.current);
 		}, [stateKey]);
 
-		const publish = useCallback(
-			async (data: PresenceData<P>) => {
-				try {
-					await client.presence.set(data);
-					// Re-render so `mine` reflects the publish.
-					bump((count) => count + 1);
-				} catch (error) {
-					// Scope changes reject without emitting; every other failure is
-					// already reported by PresenceImpl/dispatchAccepted.
-					if (
-						typeof error === "object" &&
-						error !== null &&
-						"code" in error &&
-						error.code === ErrorCodes.REQUEST_SUPERSEDED
-					) {
-						throw error;
-					}
-				}
-			},
-			[client],
-		);
-
 		const localUserId = client.presence.localUserId;
 		const mine =
 			localUserId === null ? undefined : client.presence.get(localUserId);
 		const peers = snapshot?.client === client ? snapshot.peers : EMPTY_ROWS;
 
-		return { mine, peers, publish };
+		return { mine, peers };
 	}
 
 	function useSyncStatus(): SyncStatus {
 		const client = useClient();
-		const [state, setState] = useState<SyncStatus>(() => ({
-			status: client.status,
-			synced: client.synced,
-		}));
-
-		useEffect(() => {
-			const update = (next: SyncStatus) =>
-				setState((previous) =>
-					previous.status === next.status && previous.synced === next.synced
-						? previous
-						: next,
-				);
-			client.on("syncStatus", update);
-			// State may have moved between render and subscription, or the
-			// provider may have switched clients: re-read the getters.
-			update({ status: client.status, synced: client.synced });
-			return () => client.off("syncStatus", update);
-		}, [client]);
-
-		return state;
+		const subscribe = useCallback(
+			(notify: () => void) => {
+				client.on("syncStatus", notify);
+				return () => client.off("syncStatus", notify);
+			},
+			[client],
+		);
+		const read = () => client.syncStatus;
+		return useSyncExternalStore(subscribe, read, read);
 	}
 
 	return {

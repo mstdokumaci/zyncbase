@@ -145,10 +145,7 @@ function PageEditor({ pageId }: { pageId: string | null }) {
 }
 ```
 
-- `phase` transitions through `"idle"` | `"loading"` | `"ready"` | `"reconnecting"` | `"failed"`.
-- `editorDocOf(phase, doc)` returns `doc` for both `"ready"` and `"reconnecting"`, keeping the editor mounted through brief network drops.
-- Pass `enabled: false` (or a `null`/empty `documentId`) to pause without destroying buffered edits.
-- Do **not** destroy `doc` or `provider` manually; `useYjsDocument` owns their lifetime. See [React API → Yjs Hook](../reference/react.md#yjs-hook-zyncbaseclientyjsreact) for full option details.
+See [React API → Yjs Hook](../reference/react.md#yjs-hook-zyncbaseclientyjsreact) for phases, pausing, and options.
 
 ## 4. Awareness & ProseMirror / Tiptap Cursors
 

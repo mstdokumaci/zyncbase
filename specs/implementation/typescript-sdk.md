@@ -8,7 +8,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 
 | File | Responsibility |
 |------|----------------|
-| `sdk/typescript/client/src/client.ts` | Public `ZyncBaseClient` composition, recovery orchestration (`connect()` resolves at `synced`, after replay), and `createClient`. A replay rejected for good builds one error, passes it to `StoreImpl.dropRegistration(subId, error)`, and emits it once on `error`. Derives `syncStatus` from `statusChange` and restore completion, and calls `PresenceImpl.reapplyLayers()` at `synced` and after a successful presence namespace switch. |
+| `sdk/typescript/client/src/client.ts` | Public `ZyncBaseClient` composition, recovery orchestration (`connect()` resolves at `synced`, after replay), and `createClient`. A replay rejected for good builds one error, passes it to `StoreImpl.dropRegistration(subId, error)`, and emits it once on `error`. Derives `syncStatus` (event and getter) from `statusChange` and restore completion, and calls `PresenceImpl.reapplyLayers()` at `synced` and after a successful presence namespace switch. |
 | `sdk/typescript/client/src/connection.ts` | WebSocket lifecycle, auth ticket acquisition, reconnect, namespace coordination, and outbound dispatch. |
 | `sdk/typescript/client/src/connection_wire.ts` | MessagePack wire encoding/decoding, request ids, response demux, and server push handling. |
 | `sdk/typescript/client/src/pending_requests.ts` | Pending request registry, timeout handling, and write-outcome correlation. |
@@ -20,7 +20,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/src/optimistic.ts` | Pending local writes (`PendingWrites`): overlay ops built from sent write messages, apply and settle rules. |
 | `sdk/typescript/client/src/filter_eval.ts` | Client filter evaluator deciding overlay membership in views; vectors in `filter_eval.vectors.ts`. |
 | `sdk/typescript/client/src/value_order.ts` | Server value order: UTF-8 text, packed doc ids, sorted-set arrays. |
-| `sdk/typescript/client/src/presence.ts` | Public presence API, user/shared subscriptions, presence event delivery, and declarative layers (`layer()`): merge, leaf-null diff against the last settled state, single-flight writes, and `reapplyLayers()`. |
+| `sdk/typescript/client/src/presence.ts` | Public presence API, user/shared subscriptions (registered locally while not connected and established by the restore at `synced`), presence event delivery, and declarative layers (`layer()`): merge, leaf-null diff against the last settled state, single-flight writes, and `reapplyLayers()`. |
 | `sdk/typescript/client/src/schema_dictionary.ts` | `SchemaSync` dictionary decoding and integer table/field lookup. |
 | `sdk/typescript/client/src/errors.ts` | SDK `ErrorCodes`, `ZyncBaseError`, category derivation, retryability, and the `isConflict`/`isUniqueViolation` predicates. |
 | `sdk/typescript/client/src/retry_policy.ts` | Reconnect/request retry policy. |
@@ -28,7 +28,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/src/doc_id.ts`, `sdk/typescript/client/src/uuid.ts` | Document id validation, packing/unpacking, and UUIDv7 generation. |
 | `sdk/typescript/client/src/auth.ts`, `sdk/typescript/client/src/anonymous.ts` | Auth endpoint derivation and anonymous subject helpers. |
 | `sdk/typescript/client/src/react/index.ts` | React provider (one shared context across factories, optional `onError`), hook factory, query/listen hooks over synchronous store handles, action binding, `usePresence` over `presence.subscribe` and `presence.layer`, and `useSyncStatus` over `syncStatus`. Public hook behavior is defined in [React API](../../docs/reference/react.md). |
-| `sdk/typescript/client/src/react/hooks.test.ts` | React hook lifecycle and behavior tests. |
+| `sdk/typescript/client/src/react/hooks.test.ts` | React provider and hook-to-client wiring tests. |
 | `sdk/typescript/client/src/yjs/prosemirror.ts` | Tiptap/ProseMirror cursor mapping (`preset: "prosemirror"`), `cursorToPresence`/`cursorFromPresence`, and the `prosemirrorPresenceSchema` fragment. |
 | `sdk/typescript/client/src/yjs/react/index.ts` | `useYjsDocument` hook: owns the `Y.Doc` and provider for one document, resolves the client from options or context, and compares option fields so inline objects do not recreate the document. |
 | `sdk/typescript/client/src/yjs/react/hooks.test.ts` | Yjs hook lifecycle, option stability, StrictMode, and error tests. |
@@ -45,7 +45,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `ConnectionManager` | WebSocket, fetch, `PendingRequests`, `ConnectionWireCodec`, `RetryPolicy` | Owns transport state, reconnect, auth ticket exchange, and request dispatch. |
 | `ConnectionWireCodec` | MessagePack, schema dictionary, errors | Converts SDK commands to wire messages and server messages back to SDK events/errors. |
 | `PendingRequests` | timers, request ids | Resolves/rejects request promises, including store writes by request id, and enforces the write timeout. |
-| `StoreImpl` | `StoreCommand`, subscriptions, connection | Implements store reads (`query`, `queryOne`, cursor-paginated `queryAll`), writes, batches, listens, load-more behavior, and the keyed subscription registry. The registry shares one server subscription per key across consumers and sits above `SubscriptionTracker` (which remains the subId→entry layer). |
+| `StoreImpl` | `StoreCommand`, subscriptions, connection | Implements store reads (`query`, `queryOne`, cursor-paginated `queryAll`), writes, batches, listens, load-more behavior, and the keyed subscription registry. The registry shares one server subscription per key across consumers and sits above `SubscriptionTracker` (the subId→entry layer). |
 | `PresenceImpl` | connection, schema dictionary | Implements user and shared presence APIs and declarative layers. |
 | `SubscriptionTracker` | materialized view, comparator, cursor state, `PendingWrites` | Tracks local subscription state, applies `StoreDelta` pushes, and delivers committed state with pending writes applied. |
 | `PendingWrites` | overlay ops | Pending writes per document in send order; applies them over committed records and settles them. |
@@ -87,11 +87,11 @@ belong to `zyncbase/dev` and the application.
 ## React Bindings
 
 - `createZyncBaseReact<S, A, P>()` creates a typed provider and hooks; the module-level exports use the fallback types.
-- The provider stores the client in React context. `useQuery`/`useListen` create the synchronous store handle in an effect and return `unsubscribe`/`unlisten` as its cleanup; the store stops deliveries at detach, so the hooks need no disposed guard. `onError` resets the data and sets `error`; `ready` (with its own rejection handler) ends loading when the ack delivered nothing.
+- The provider stores the client in React context. `useQuery`/`useListen` create the synchronous store handle in an effect and return `unsubscribe`/`unlisten` as its cleanup; the store stops deliveries at detach, so the hooks need no disposed guard. The first delivery ends loading; `onError` resets the data and sets `error`.
 - Query options and listen paths are keyed with `stableStringify` (`src/stable_stringify.ts`) so equivalent inline objects stay on the same subscription.
-- `usePresence` holds no shared state: each mount calls `presence.subscribe()` (which `PresenceImpl` already shares on the wire) and owns one `presence.layer()` registered once per client, so value updates keep its precedence. A subscribe that fails before connect retries on the next `synced`. Layer writes, reapply, and their failure handling live in `PresenceImpl`.
-- `useSyncStatus` listens to `syncStatus` and re-reads `client.status`/`client.synced` after subscribing, which also covers a provider client swap.
-- `hooks.test.ts` covers provider usage and adapter wiring; layer behavior is tested in `presence.test.ts`.
+- `usePresence` holds no shared state: each mount calls `presence.subscribe()` and owns one `presence.layer()` registered once per client, so value updates keep its precedence. Layer writes, reapply, and their failure handling live in `PresenceImpl`.
+- `useSyncStatus` is `useSyncExternalStore` over the `syncStatus` event and the `client.syncStatus` getter.
+- `hooks.test.ts` covers provider usage and adapter wiring only; store, presence, and layer behavior is tested with the core.
 
 ## Ownership Boundaries
 
@@ -143,7 +143,7 @@ Contract: [ADR-018](../architecture/adrs.md#adr-018-mutation-outcomes-and-optimi
 
 - `store.subscribe` callbacks receive the current full snapshot of matching records and fire **at most once per event-loop tick** while deltas arrive. Local writes add a synchronous delivery from the write call (and one when they settle). Deltas within a tick are applied to the local materialized view in arrival order, then one snapshot is delivered. A tick whose ops applied nothing (e.g. removes of absent records) fires no callback. The view state read inside a callback is always current; only the callback timing is batched (≈1 tick, sub-ms to a few ms under load). Unchanged records keep their object reference across snapshots.
 - `store.listen` callbacks are synchronous per emitted committed delta within the message handling task (single-record projection, O(1) per delta). A field-path delta whose projected value is deep-equal to the last delivered value is not delivered; document-level listens deliver each updated record. A delta represents one record's transaction endpoints, not one write: repeated writes to a record in one writer transaction may yield one callback, and create-then-delete may yield none.
-- **First snapshot.** `SubscriptionTracker.dispatchInitialSnapshot` applies a view's non-empty snapshot synchronously (`_applyToSubscription`) when the tracker is connected and the entry has no `deliveredValue` yet: inside `acceptAck`, so the callback has it before `ready` resolves, and inside `reconnect()`'s `beforeDrain`, so a replay snapshot lands before queued deltas drain. `loadMore` pages and disconnected-queue snapshots go through `dispatch` and keep the per-tick batching. Empty views (`[]`) and absent listens (`null`) were already delivered synchronously.
+- **First snapshot.** `SubscriptionTracker.dispatchInitialSnapshot` applies a view's non-empty snapshot synchronously (`_applyToSubscription`) when the tracker is connected and the entry has no `deliveredValue` yet: inside `acceptAck`, so the callback has it before `ready` resolves, and inside `reconnect()`'s `beforeDrain`, so a replay snapshot lands before queued deltas drain. `loadMore` pages and disconnected-queue snapshots go through `dispatch` and keep the per-tick batching. Empty views (`[]`) and absent listens (`null`) are also delivered synchronously.
 - Both preserve per-subscription arrival order; there is no cross-subscription ordering contract.
 - Delivery is per server subscription, not per consumer: all consumers of a shared key observe the same snapshots at the same times, without per-consumer buffering or divergence. `_deliver` iterates a copy of the key's callbacks and skips any detached during the loop, so a consumer that detaches inside its callback neither fires again nor makes the next consumer miss the delivery.
 
