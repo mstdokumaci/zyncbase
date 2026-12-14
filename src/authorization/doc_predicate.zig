@@ -279,7 +279,7 @@ fn validateOrShape(conds: []const types.Condition, table: *const schema_types.Ta
         or_terms += try shapeAsOrTermCount(child);
     }
 
-    if (or_terms > 0) return .{ .or_clauses = or_terms };
+    if (or_terms > 0) return .{ .or_clauses = 1 };
     return first orelse Shape{};
 }
 
@@ -509,22 +509,50 @@ const PredicateBuilder = struct {
         allocator: Allocator,
         filter: *query_ast.FilterPredicate,
     ) !void {
-        // Each filter being ORed becomes a single OrClause.
-        // AND conditions: each becomes a single-condition OrClause.
-        // OR clauses: each appended as-is.
-        if (filter.conditions) |mutable_conds| {
-            for (mutable_conds) |*cond| {
-                const single = try allocator.alloc(query_ast.Condition, 1);
-                errdefer allocator.free(single);
-                single[0] = takeCondition(cond);
-                errdefer single[0].deinit(allocator);
-                try self.or_clauses.append(allocator, single);
-            }
-            allocator.free(mutable_conds);
+        // Every OR operand merges into the builder's single clause:
+        // or_clauses are ANDed together when rendered (CNF), so one clause
+        // per operand would silently turn OR into AND. Validated shapes
+        // allow a single condition or a nested OR per operand; wider
+        // operands cannot be represented without distributing.
+        if (filter.conditions != null and filter.or_clauses != null) return error.UnsupportedAuthorizationPredicate;
+        if (filter.conditions) |conds| {
+            if (conds.len != 1) return error.UnsupportedAuthorizationPredicate;
+            var cond = takeCondition(&conds[0]);
+            errdefer cond.deinit(allocator);
+            try self.appendOrTerm(allocator, &cond);
+            allocator.free(conds);
             filter.conditions = null;
         }
+        if (filter.or_clauses) |clauses| {
+            for (clauses) |clause| {
+                for (clause) |*c| {
+                    var cond = takeCondition(c);
+                    errdefer cond.deinit(allocator);
+                    try self.appendOrTerm(allocator, &cond);
+                }
+            }
+            for (clauses) |clause| allocator.free(clause);
+            allocator.free(clauses);
+            filter.or_clauses = null;
+        }
+    }
 
-        try self.moveOrClauses(allocator, filter);
+    /// Append one moved condition to the builder's single OR clause.
+    /// Takes ownership of `cond` on success.
+    fn appendOrTerm(self: *PredicateBuilder, allocator: Allocator, cond: *query_ast.Condition) !void {
+        if (self.or_clauses.items.len == 0) {
+            const single = try allocator.alloc(query_ast.Condition, 1);
+            single[0] = cond.*;
+            try self.or_clauses.append(allocator, single);
+            return;
+        }
+        const existing = self.or_clauses.items[0];
+        const grown = try allocator.alloc(query_ast.Condition, existing.len + 1);
+        errdefer allocator.free(grown);
+        @memcpy(grown[0..existing.len], existing);
+        grown[existing.len] = cond.*;
+        allocator.free(existing);
+        self.or_clauses.items[0] = grown;
     }
 
     fn moveOrClauses(self: *PredicateBuilder, allocator: Allocator, filter: *query_ast.FilterPredicate) !void {
@@ -539,6 +567,7 @@ const PredicateBuilder = struct {
                 allocator.free(moved);
             }
             try self.or_clauses.append(allocator, moved);
+            allocator.free(clause);
         }
         allocator.free(clauses);
         filter.or_clauses = null;

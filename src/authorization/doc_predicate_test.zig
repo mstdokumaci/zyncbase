@@ -5,6 +5,7 @@ const msgpack = @import("msgpack");
 const query_ast = @import("../query/ast.zig");
 const schema_system = @import("../schema/system.zig");
 const schema_helpers = @import("../schema/test_helpers.zig");
+const filter_sql = @import("../storage_engine/filter_sql.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const typed = @import("../typed/types.zig");
 const authorization_doc_predicate = @import("doc_predicate.zig");
@@ -310,14 +311,52 @@ test "buildDocPredicate preserves logical_or predicate" {
 
     try testing.expect(predicate.conditions == null);
     try testing.expect(predicate.or_clauses != null);
-    try testing.expectEqual(@as(usize, 2), predicate.or_clauses.?.len);
-    try testing.expectEqual(@as(usize, 1), predicate.or_clauses.?[0].len);
+    // One clause, internally ORed: or_clauses are ANDed together when
+    // rendered (CNF), so two single-condition clauses would mean AND.
+    try testing.expectEqual(@as(usize, 1), predicate.or_clauses.?.len);
+    try testing.expectEqual(@as(usize, 2), predicate.or_clauses.?[0].len);
     try testing.expectEqual(schema_system.owner_id_field_index, predicate.or_clauses.?[0][0].field_index);
     try testing.expectEqual(query_ast.Operator.eq, predicate.or_clauses.?[0][0].op);
-    try testing.expectEqual(@as(usize, 1), predicate.or_clauses.?[1].len);
-    try testing.expectEqual(query_ast.Operator.eq, predicate.or_clauses.?[1][0].op);
-    try testing.expect(predicate.or_clauses.?[1][0].value.?.scalar == .text);
-    try testing.expectEqualStrings("public", predicate.or_clauses.?[1][0].value.?.scalar.text);
+    try testing.expectEqual(query_ast.Operator.eq, predicate.or_clauses.?[0][1].op);
+    try testing.expect(predicate.or_clauses.?[0][1].value.?.scalar == .text);
+    try testing.expectEqualStrings("public", predicate.or_clauses.?[0][1].value.?.scalar.text);
+
+    // The rendered SQL must be a single OR group, not two ANDed groups.
+    var rendered = (try filter_sql.renderAndClause(allocator, &table, &predicate)) orelse return error.TestExpectedValue;
+    defer rendered.deinit(allocator);
+    try testing.expect(std.mem.indexOf(u8, rendered.sql, " OR ") != null);
+    try testing.expect(std.mem.indexOf(u8, rendered.sql, ") AND (") == null);
+    try testing.expectEqual(@as(usize, 2), rendered.values.len);
+}
+
+test "buildDocPredicate nests logical_or inside logical_and as one clause" {
+    const allocator = std.testing.allocator;
+    const json =
+        \\{"namespaces":[],"store":[{"collection":"test","read":{"and":[{"or":[{"$doc.visibility":{"eq":"a"}},{"$doc.visibility":{"eq":"b"}}]},{"$doc.owner_id":{"eq":"$session.userId"}}]},"write":true}]}
+    ;
+    var config = try auth_helpers.initTestConfig(allocator, json);
+    defer config.deinit();
+
+    var table = schema_helpers.makeSingleRuntimeTable(allocator, "test", &[_]schema_helpers.TestFieldDef{
+        .{ .name = "visibility", .field_type = .text },
+    });
+    defer table.deinit(allocator);
+
+    const test_id = try typed_doc_id.generateUuidV7(std.testing.io);
+    const eval_ctx = EvalContext{
+        .allocator = allocator,
+        .session_user_id = test_id,
+    };
+
+    var predicate = (try authorization_doc_predicate.buildDocPredicate(config.store_rules[0].read, eval_ctx, &table)) orelse return error.TestExpectedValue;
+    defer predicate.deinit(allocator);
+
+    try testing.expect(predicate.conditions != null);
+    try testing.expectEqual(@as(usize, 1), predicate.conditions.?.len);
+    try testing.expectEqual(schema_system.owner_id_field_index, predicate.conditions.?[0].field_index);
+    try testing.expect(predicate.or_clauses != null);
+    try testing.expectEqual(@as(usize, 1), predicate.or_clauses.?.len);
+    try testing.expectEqual(@as(usize, 2), predicate.or_clauses.?[0].len);
 }
 
 // ─── validateLiteralValue Tests ─────────────────────────────────────────────
