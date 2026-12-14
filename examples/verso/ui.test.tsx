@@ -153,7 +153,12 @@ test("a reconnecting browser client asks the app for a fresh token", async () =>
 });
 
 test("blocked localStorage does not break joining, restoring, or leaving", async () => {
-	const denied = () => {
+	// defineProperty because happy-dom's proxied Storage ignores plain
+	// assignment/delete; counters prove the stubs ran (no vacuous pass).
+	// Covers throwing accessors only, not real browser storage errors.
+	const calls = { getItem: 0, setItem: 0, removeItem: 0 };
+	const denied = (method: keyof typeof calls) => (): never => {
+		calls[method] += 1;
 		throw new Error("denied");
 	};
 	const original = {
@@ -161,25 +166,39 @@ test("blocked localStorage does not break joining, restoring, or leaving", async
 		setItem: localStorage.setItem,
 		removeItem: localStorage.removeItem,
 	};
-	localStorage.getItem = denied;
-	localStorage.setItem = denied;
-	localStorage.removeItem = denied;
+	localStorage.clear();
+	for (const method of Object.keys(calls) as (keyof typeof calls)[]) {
+		Object.defineProperty(localStorage, method, {
+			value: denied(method),
+			configurable: true,
+			writable: true,
+		});
+	}
 	try {
 		// Restore reads storage first: a throw there means "no identity",
 		// not a wedged loading screen.
 		expect(storedIdentity()).toBeNull();
+		expect(calls.getItem).toBeGreaterThanOrEqual(1);
 		const session = await joinWorkspace({
 			email: "storage-blocked@verso.test",
 			name: "Blocked Storage",
 		});
 		expect(session.identity.email).toBe("storage-blocked@verso.test");
 		expect(session.client.status).toBe("connected");
+		// The only save attempt threw, so nothing was persisted — asserting
+		// that after leaveWorkspace could mask a save+remove pair.
+		expect(calls.setItem).toBeGreaterThanOrEqual(1);
 		leaveWorkspace(session);
+		expect(calls.removeItem).toBeGreaterThanOrEqual(1);
 		expect(session.client.status).not.toBe("connected");
 	} finally {
-		localStorage.getItem = original.getItem;
-		localStorage.setItem = original.setItem;
-		localStorage.removeItem = original.removeItem;
+		for (const method of Object.keys(calls) as (keyof typeof calls)[]) {
+			Object.defineProperty(localStorage, method, {
+				value: original[method],
+				configurable: true,
+				writable: true,
+			});
+		}
 	}
 	// The blocked save really did not persist anything.
 	expect(localStorage.getItem("verso:identity")).toBeNull();
