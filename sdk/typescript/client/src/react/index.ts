@@ -191,6 +191,7 @@ export function createZyncBaseReact<
 			return () => handle.unsubscribe();
 		}, [client, key]);
 
+		// Loading ends on the first delivery: the store delivers before `ready`.
 		if (state?.client === client && state.key === key) {
 			const { data, pending, error } = state;
 			return { data, pending, isLoading: false, error };

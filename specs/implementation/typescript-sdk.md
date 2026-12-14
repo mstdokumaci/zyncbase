@@ -8,7 +8,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 
 | File | Responsibility |
 |------|----------------|
-| `sdk/typescript/client/src/client.ts` | Public `ZyncBaseClient` composition, recovery orchestration (`connect()` resolves at `synced`, after replay), and `createClient`. A replay rejected for good builds one error, passes it to `StoreImpl.dropRegistration(subId, error)`, and emits it once on `error`. Derives `syncStatus` (event and getter) from `statusChange` and restore completion, and calls `PresenceImpl.reapplyLayers()` at `synced` and after a successful presence namespace switch. |
+| `sdk/typescript/client/src/client.ts` | Public `ZyncBaseClient` composition, recovery orchestration (`connect()` resolves at `synced`, after replay), and `createClient`. A replay rejected for good builds one error, passes it to `StoreImpl.dropRegistration(subId, error)`, and emits it once on `error`. Derives `syncStatus` (event and getter) from `statusChange` and restore completion, and calls `PresenceImpl.reapplyLayers()` on restore completion (before `connect()` settles and the `syncStatus`/`synced` callbacks run) and after a successful presence namespace switch. |
 | `sdk/typescript/client/src/connection.ts` | WebSocket lifecycle, auth ticket acquisition, reconnect, namespace coordination, and outbound dispatch. |
 | `sdk/typescript/client/src/connection_wire.ts` | MessagePack wire encoding/decoding, request ids, response demux, and server push handling. |
 | `sdk/typescript/client/src/pending_requests.ts` | Pending request registry, timeout handling, and write-outcome correlation. |
@@ -20,7 +20,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/src/optimistic.ts` | Pending local writes (`PendingWrites`): overlay ops built from sent write messages, apply and settle rules. |
 | `sdk/typescript/client/src/filter_eval.ts` | Client filter evaluator deciding overlay membership in views; vectors in `filter_eval.vectors.ts`. |
 | `sdk/typescript/client/src/value_order.ts` | Server value order: UTF-8 text, packed doc ids, sorted-set arrays. |
-| `sdk/typescript/client/src/presence.ts` | Public presence API, user/shared subscriptions (registered locally while not connected and established by the restore at `synced`), presence event delivery, and declarative layers (`layer()`): merge, leaf-null diff against the last settled state, single-flight writes, and `reapplyLayers()`. |
+| `sdk/typescript/client/src/presence.ts` | Public presence API, user/shared subscriptions (kept registered while not connected or when the connection drops mid-subscribe, and established by the restore at `synced`), presence event delivery, and declarative layers (`layer()`): merge, leaf-null diff against the last settled state, single-flight writes, and `reapplyLayers()`. |
 | `sdk/typescript/client/src/schema_dictionary.ts` | `SchemaSync` dictionary decoding and integer table/field lookup. |
 | `sdk/typescript/client/src/errors.ts` | SDK `ErrorCodes`, `ZyncBaseError`, category derivation, retryability, and the `isConflict`/`isUniqueViolation` predicates. |
 | `sdk/typescript/client/src/retry_policy.ts` | Reconnect/request retry policy. |

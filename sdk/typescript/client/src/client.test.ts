@@ -2152,6 +2152,93 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("a presence.subscribe() cut off by a dropped connection is restored at synced", async () => {
+		installMockWebSocket();
+		const client = createClient({
+			...defaultOptions,
+			reconnect: true,
+			reconnectDelay: 10,
+		});
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await connected;
+
+		// Answers presence scope always, PresenceSubscribe only once `serve` is set.
+		let serve = false;
+		const answered = new Set<number>();
+		const subscribeIds = () =>
+			mockWs.sentMessages
+				.map((raw) => decodeSent(raw) as { id: number; type: number })
+				.filter((msg) => msg.type === WireMessageType.PresenceSubscribe)
+				.map((msg) => msg.id);
+		const replyTo = (msg: { id: number; type: number }) => {
+			if (msg.type === WireMessageType.PresenceSetNamespace) {
+				return { type: "ok", id: msg.id, userId: packDocId(TEST_USER_ID) };
+			}
+			if (msg.type !== WireMessageType.PresenceSubscribe || !serve) return null;
+			return { type: "ok", id: msg.id, subId: 7, users: [] };
+		};
+		const pump = (until: () => boolean) =>
+			waitFor(() => {
+				for (const raw of mockWs.sentMessages) {
+					const msg = decodeSent(raw) as { id: number; type: number };
+					const reply = answered.has(msg.id) ? null : replyTo(msg);
+					if (reply === null) continue;
+					answered.add(msg.id);
+					mockWs.triggerMessage(encodeToBuffer(reply));
+				}
+				return until();
+			}, 1_000);
+
+		const deliveries: unknown[][] = [];
+		const subscribed = client.presence.subscribe((users) =>
+			deliveries.push(users),
+		);
+		subscribed.catch(() => {});
+		await pump(() => subscribeIds().length === 1);
+		for (const id of subscribeIds()) answered.add(id);
+
+		mockWs.triggerClose(1006, "Abnormal closure");
+		await waitFor(() => client.status === "connecting");
+		await new Promise((r) => setTimeout(r, 10));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		serve = true;
+		await pump(() => deliveries.length > 0);
+
+		await expect(subscribed).resolves.toBeFunction();
+		expect(deliveries).toEqual([[]]);
+		client.disconnect();
+		restoreWebSocket();
+	});
+
+	test("a syncStatus handler that disconnects ends the synced path", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const synced: unknown[] = [];
+		client.on("synced", () => synced.push(true));
+		client.on("syncStatus", ({ synced }) => {
+			if (synced) client.disconnect();
+		});
+
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		triggerSchemaSync(mockWs);
+
+		// The session synced before the handler ran: connect() succeeded.
+		await expect(connected).resolves.toBeUndefined();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(synced).toEqual([]);
+		expect(client.status).toBe("disconnected");
+		restoreWebSocket();
+	});
+
 	test("presence layers are resent after a reconnect and a namespace switch, not after a denied one", async () => {
 		installMockWebSocket();
 		const client = createClient({

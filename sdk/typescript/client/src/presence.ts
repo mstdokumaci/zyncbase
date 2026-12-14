@@ -58,7 +58,11 @@ function withoutUndefined(
 	const result: Record<string, unknown> = {};
 	for (const [key, entry] of Object.entries(value)) {
 		if (entry === undefined) continue;
-		result[key] = isMergeableObject(entry) ? withoutUndefined(entry) : entry;
+		result[key] = isMergeableObject(entry)
+			? withoutUndefined(entry)
+			: Array.isArray(entry)
+				? structuredClone(entry)
+				: entry;
 	}
 	return result;
 }
@@ -522,21 +526,22 @@ export class PresenceImpl implements Presence {
 			ready = Promise.reject(err);
 		}
 
+		let closing: Promise<void> | null = null;
+		const unsubscribe = () => {
+			if (closing) return closing;
+			closed = true;
+			callbacks.delete(listener);
+			if (flushTimer !== null) clearTimeout(flushTimer);
+			pending.length = 0;
+			closing = cleanup();
+			closing.catch(() => {});
+			return closing;
+		};
 		const result = ready.then(
-			() => {
-				let closing: Promise<void> | null = null;
-				return () => {
-					if (closing) return closing;
-					closed = true;
-					callbacks.delete(listener);
-					if (flushTimer !== null) clearTimeout(flushTimer);
-					pending.length = 0;
-					closing = cleanup();
-					closing.catch(() => {});
-					return closing;
-				};
-			},
+			() => unsubscribe,
 			(err) => {
+				// The connection dropped first: like before connect, `synced` restores it.
+				if (this.conn.status !== "connected") return unsubscribe;
 				closed = true;
 				callbacks.delete(listener);
 				if (flushTimer !== null) clearTimeout(flushTimer);
@@ -597,6 +602,8 @@ export class PresenceImpl implements Presence {
 				retryable: false,
 			}),
 		);
+		// The server forgets every key: the next layer write resends them all.
+		this.layerReapply = true;
 		return this.dispatchAccepted(
 			{ type: "PresenceRemove" },
 			"Presence remove failed",

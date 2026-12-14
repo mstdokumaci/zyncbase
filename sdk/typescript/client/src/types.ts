@@ -1123,7 +1123,8 @@ export interface Presence<P = never> {
 	/**
 	 * Subscribe to unordered user presence snapshots, excluding self. Fires when any
 	 * user joins, updates, or leaves. Resolves with an unsubscribe function after server
-	 * acknowledgement, or at once while not connected (established at `synced`).
+	 * acknowledgement; while not connected, or if the connection drops first, it
+	 * resolves and the subscription is established at `synced`.
 	 */
 	subscribe(
 		callback: (users: PresenceEntry<P>[]) => void,

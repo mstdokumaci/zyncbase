@@ -1602,6 +1602,30 @@ describe("PresenceImpl layers", () => {
 		});
 	});
 
+	test("an array mutated in place is sent again", async () => {
+		const { presence, writes } = setup();
+		const tags = ["a"];
+		const layer = presence.layer({ tags });
+		await tick();
+
+		tags.push("b");
+		layer.set({ tags });
+		await tick();
+		expect(writes).toEqual([{ tags: ["a"] }, { tags: ["a", "b"] }]);
+	});
+
+	test("after remove(), the next layer write resends every declared key", async () => {
+		const { presence, writes } = setup();
+		presence.layer({ mode: "edit" });
+		const label = presence.layer({ label: "a" });
+		await tick();
+
+		await presence.remove();
+		label.set({ label: "b" });
+		await tick();
+		expect(writes.at(-1)).toEqual({ mode: "edit", label: "b" });
+	});
+
 	test("invalidate() waits for reapplyLayers() instead of flushing", async () => {
 		const { presence, writes } = setup();
 		presence.layer({ mode: "edit" });

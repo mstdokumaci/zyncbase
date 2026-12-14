@@ -65,7 +65,7 @@ status.dispose() // clears status unless another layer still declares it
 
 Removed keys are cleared leaf by leaf: going from `{ cursor: { x, y } }` to `{ cursor: { x } }` sends `{ cursor: { y: null } }`. Changes within one tick become one write, and a change made while a write is pending is sent after it settles. Layers are resent after a reconnect and after `setPresenceNamespace`, on clients that never call `presence.subscribe()` too. A failed write is not retried on its own; the next change, reconnect, or namespace switch reconciles it.
 
-`presence.set()` and `presence.remove()` write directly. For the keys layers declare, the next layer write can overwrite what they set.
+`presence.set()` and `presence.remove()` write directly. For the keys layers declare, the next layer write can overwrite what they set; after `remove()`, it resends every declared key.
 
 ---
 
@@ -96,7 +96,7 @@ interface PresenceEntry {
 
 Each callback receives a fresh snapshot array. Presence entries are unordered; array order is not stable across updates.
 
-**Returns**: `Promise<() => Promise<void>>`. The promise resolves when the server accepts the subscription. While the client is not connected, it resolves at once and the subscription is established at `synced`. The callback receives snapshots and subsequent updates. Calling the returned function unsubscribes; await it to wait for the server's acknowledgement.
+**Returns**: `Promise<() => Promise<void>>`. The promise resolves when the server accepts the subscription. While the client is not connected, or when the connection drops before the server accepts it, the promise resolves and the subscription is established at `synced`. The callback receives snapshots and subsequent updates. Calling the returned function unsubscribes; await it to wait for the server's acknowledgement.
 
 ---
 

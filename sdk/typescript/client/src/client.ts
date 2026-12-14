@@ -336,11 +336,12 @@ export class ZyncBaseClient<
 				}
 				this.restoreAttempt = 0;
 				this.restoreComplete = true;
-				this.emitSyncStatus();
 				// Presence is per connection: resend declared layers.
 				this.presenceImpl.reapplyLayers();
 				this.connectLifecycle?.succeed();
-				this.emitLocal("synced");
+				this.emitSyncStatus();
+				// A syncStatus handler may have disconnected.
+				if (this.conn.status === "connected") this.emitLocal("synced");
 			})
 			.catch((err: unknown) => {
 				// A replay cancelled by a newer connection is not a restore
