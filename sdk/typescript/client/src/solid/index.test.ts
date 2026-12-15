@@ -1,8 +1,10 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
-GlobalRegistrator.register();
+if (!GlobalRegistrator.isRegistered) {
+	GlobalRegistrator.register();
+}
 
-import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -243,10 +245,6 @@ function mount(
 afterEach(() => {
 	while (mounted.length > 0) mounted.pop()?.();
 	flush();
-});
-
-afterAll(() => {
-	GlobalRegistrator.unregister();
 });
 
 // ─── Provider ────────────────────────────────────────────────────────────────
