@@ -204,6 +204,16 @@ bun run demo:quorum:build
 bun run demo:verso:build
 ```
 
+All three production bundles are built with `Bun.build`, not `vite build`.
+Vite 8 builds on Rolldown, and there is no `@rolldown/binding-freebsd-arm64`
+package (nor a FreeBSD arm64 LightningCSS/OXC binding); the loader's WASM
+fallback binding is not installed by a normal `bun install` either, so
+`bun x vite build` dies on this VM with `Cannot find native binding` /
+`Cannot find module '@rolldown/binding-freebsd-arm64'`. `Bun.build` needs no
+native bindings, and Verso's Solid JSX transform (Babel) is pure JS, so the
+same commands work unchanged. Vite is used only for local development on
+macOS/Linux.
+
 Create persistent runtime directories outside the git checkout so updates never touch live data:
 
 ```sh

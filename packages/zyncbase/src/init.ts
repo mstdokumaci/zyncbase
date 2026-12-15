@@ -18,6 +18,7 @@ export const INIT_USAGE = [
 	"",
 	"Options:",
 	"  --react    Include --react src/zyncbase-bindings.ts in typegen scripts",
+	"  --solid    Include --solid src/zyncbase-bindings.ts in typegen scripts",
 	"  --force    Replace files in an existing non-empty directory",
 	"  -h, --help Show this help text",
 ].join("\n");
@@ -26,6 +27,7 @@ export interface InitOptions {
 	dir?: string;
 	cwd?: string;
 	react?: boolean;
+	solid?: boolean;
 	force?: boolean;
 }
 
@@ -38,6 +40,7 @@ export interface InitResult {
 interface ParsedInitArgs {
 	dir: string;
 	react: boolean;
+	solid: boolean;
 	force: boolean;
 	help: boolean;
 }
@@ -46,9 +49,11 @@ interface NavManifest {
 	sections: Array<{ title: string; items: string[] }>;
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: flat CLI option parsing.
 function parseInitArgs(argv: string[]): ParsedInitArgs {
 	let dir: string | undefined;
 	let react = false;
+	let solid = false;
 	let force = false;
 	let help = false;
 
@@ -57,6 +62,8 @@ function parseInitArgs(argv: string[]): ParsedInitArgs {
 			help = true;
 		} else if (arg === "--react") {
 			react = true;
+		} else if (arg === "--solid") {
+			solid = true;
 		} else if (arg === "--force") {
 			force = true;
 		} else if (arg.startsWith("-")) {
@@ -68,7 +75,13 @@ function parseInitArgs(argv: string[]): ParsedInitArgs {
 		}
 	}
 
-	return { dir: dir ?? ".", react, force, help };
+	if (react && solid) {
+		throw new Error(
+			`--react and --solid are mutually exclusive\n\n${INIT_USAGE}`,
+		);
+	}
+
+	return { dir: dir ?? ".", react, solid, force, help };
 }
 
 function readPackageVersion(): string {
@@ -106,7 +119,7 @@ function formatJson(value: unknown): string {
 	return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function buildTsConfig(react: boolean): string {
+function buildTsConfig(react: boolean, solid: boolean): string {
 	return formatJson({
 		compilerOptions: {
 			target: "ESNext",
@@ -115,7 +128,11 @@ function buildTsConfig(react: boolean): string {
 			moduleResolution: "bundler",
 			lib: ["ESNext", "DOM", "DOM.Iterable"],
 			types: ["bun", "node"],
-			...(react ? { jsx: "react-jsx" } : {}),
+			...(react
+				? { jsx: "react-jsx" }
+				: solid
+					? { jsx: "preserve", jsxImportSource: "@solidjs/web" }
+					: {}),
 			noEmit: true,
 			strict: true,
 			skipLibCheck: true,
@@ -128,8 +145,13 @@ function buildPackageJson(
 	appName: string,
 	version: string,
 	react: boolean,
+	solid: boolean,
 ): string {
-	const reactFlag = react ? " --react src/zyncbase-bindings.ts" : "";
+	const reactFlag = react
+		? " --react src/zyncbase-bindings.ts"
+		: solid
+			? " --solid src/zyncbase-bindings.ts"
+			: "";
 	return formatJson({
 		name: appName,
 		private: true,
@@ -239,6 +261,10 @@ export function initProject(options: InitOptions = {}): InitResult {
 	const dirArg = options.dir ?? ".";
 	const cwd = options.cwd ?? process.cwd();
 	const react = options.react === true;
+	const solid = options.solid === true;
+	if (react && solid) {
+		throw new Error("--react and --solid are mutually exclusive");
+	}
 	const force = options.force === true;
 	const targetDir = path.resolve(cwd, dirArg);
 
@@ -278,8 +304,8 @@ export function initProject(options: InitOptions = {}): InitResult {
 				actions: [],
 			}),
 		],
-		["package.json", buildPackageJson(appName, version, react)],
-		["tsconfig.json", buildTsConfig(react)],
+		["package.json", buildPackageJson(appName, version, react, solid)],
+		["tsconfig.json", buildTsConfig(react, solid)],
 		[
 			".gitignore",
 			["data/", "node_modules/", ".env", ".env.*", "!.env.example", ""].join(
@@ -321,6 +347,7 @@ export async function runInitCli(
 		dir: parsed.dir,
 		cwd,
 		react: parsed.react,
+		solid: parsed.solid,
 		force: parsed.force,
 	});
 

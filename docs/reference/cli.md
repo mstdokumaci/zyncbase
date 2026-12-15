@@ -40,13 +40,14 @@ See [Schema Migrations](./migrations.md) and [Backups and Restore](../operations
 `zyncbase init` scaffolds a new project directory in JavaScript without downloading the native binary:
 
 ```sh
-bunx zyncbase init my-app [--react] [--force]
+bunx zyncbase init my-app [--react | --solid] [--force]
 ```
 
 | Argument / Flag | Purpose |
 |---|---|
 | `[dir]` | Target directory (defaults to `.`). Fails if the directory already exists and is non-empty unless `--force` is passed. |
 | `--react` | Add `--react src/zyncbase-bindings.ts` to the generated `types` and `types:check` scripts, and set `"jsx": "react-jsx"` in `tsconfig.json`. |
+| `--solid` | Add `--solid src/zyncbase-bindings.ts` to the generated `types` and `types:check` scripts, and set `"jsxImportSource": "@solidjs/web"` (with `"jsx": "preserve"`) in `tsconfig.json`. Mutually exclusive with `--react`. |
 | `--force` | Replace generated files in an existing non-empty directory. `package.json` and `.gitignore` are overwritten entirely, so their existing dependencies, scripts, and ignore rules are lost; commit or back up existing files first. |
 
 ### Files Created
@@ -124,6 +125,7 @@ bunx -p @zyncbase/client zyncbase-generate --schema schema.json --out src/zyncba
 | `--schema <path>` | Yes | Path to `schema.json`. |
 | `--out <path>` | Yes | Output path for the generated TypeScript module (must differ from `--schema`). |
 | `--react <path>` | No | Output path for a `"use client"` typed React hooks module bound via `createZyncBaseReact`. |
+| `--solid <path>` | No | Output path for a typed Solid bindings module bound via `createZyncBaseSolid`. See [Solid API](./solid.md). |
 | `--watch` | No | Watch `schema.json` and regenerate on save. |
 | `--check` | No | Exit non-zero if the checked-in generated file(s) are out of date (for CI). |
 

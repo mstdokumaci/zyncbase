@@ -32,14 +32,24 @@ globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 	return NativeFetch(input, init);
 }) as typeof fetch;
 
-const { render, within, fireEvent, waitFor, cleanup } = await import(
-	"@testing-library/react"
-);
+const { within, fireEvent, waitFor } = await import("@testing-library/dom");
 // `screen` binds to the body of the first DOM registered in this process;
 // bind queries to the body this test file just registered instead.
 const screen = within(document.body);
-const { createElement } = await import("react");
+const { render } = await import("@solidjs/web");
+const { flush } = await import("solid-js");
 const { App } = await import("./app");
+
+const disposers: Array<() => void> = [];
+function renderApp(): void {
+	const dispose = render(() => <App />, document.body);
+	flush();
+	disposers.push(dispose);
+}
+function cleanup(): void {
+	while (disposers.length > 0) disposers.pop()?.();
+	flush();
+}
 const { joinWorkspace, leaveWorkspace, storedIdentity } = await import(
 	"./session"
 );
@@ -47,7 +57,10 @@ const { joinWorkspace, leaveWorkspace, storedIdentity } = await import(
 let dev: Bun.Subprocess | undefined;
 
 beforeAll(async () => {
-	dev = Bun.spawn(["bun", "examples/verso/dev.ts"], {
+	const { buildBrowser } = await import("./build");
+	const assetsDir = join(DATA_DIR, "assets");
+	await buildBrowser(assetsDir);
+	dev = Bun.spawn(["bun", "examples/verso/server.ts"], {
 		cwd: process.cwd(),
 		env: isolatedRuntimeEnv({
 			PORT: String(APP_PORT),
@@ -55,6 +68,7 @@ beforeAll(async () => {
 			ORIGINS: `http://localhost:${APP_PORT}`,
 			ZYNCBASE_PORT: "0",
 			ZYNCBASE_DATA_DIR: DATA_DIR,
+			VERSO_ASSETS_DIR: assetsDir,
 		}),
 		stdout: "ignore",
 		stderr: "ignore",
@@ -74,13 +88,16 @@ afterAll(async () => {
 });
 
 test("joining opens the seeded welcome page in the editor", async () => {
-	render(createElement(App));
-	fireEvent.change(screen.getByPlaceholderText("you@example.com"), {
+	renderApp();
+	// Solid controlled inputs listen to the native input event; fireEvent.change does not dispatch one here.
+	fireEvent.input(screen.getByPlaceholderText("you@example.com"), {
 		target: { value: "ada@verso.test" },
 	});
-	fireEvent.change(screen.getByPlaceholderText("Ada"), {
+	flush();
+	fireEvent.input(screen.getByPlaceholderText("Ada"), {
 		target: { value: "Ada Lovelace" },
 	});
+	flush();
 	fireEvent.click(screen.getByRole("button", { name: "Enter workspace" }));
 
 	await waitFor(
@@ -207,10 +224,11 @@ test("blocked localStorage does not break joining, restoring, or leaving", async
 test("opening with a missing page hash falls back to the seeded welcome page", async () => {
 	localStorage.clear();
 	location.hash = "#/missing-after-reset";
-	render(createElement(App));
-	fireEvent.change(screen.getByPlaceholderText("you@example.com"), {
+	renderApp();
+	fireEvent.input(screen.getByPlaceholderText("you@example.com"), {
 		target: { value: "reset-check@verso.test" },
 	});
+	flush();
 	fireEvent.click(screen.getByRole("button", { name: "Enter workspace" }));
 
 	await waitFor(

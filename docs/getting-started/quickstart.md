@@ -162,6 +162,8 @@ export function App() {
 }
 ```
 
+Using Solid 2 instead? `@zyncbase/client/solid` provides the same provider and typed bindings as accessors (`createQuery`, `createListen`, `createPresence`, `createSyncStatus`) over the same connected client. See the [Solid API](../reference/solid.md).
+
 ## Next Steps
 
 - [Local Development](./local-development.md) — Watch mode, `--run` process supervision, and dev secrets.

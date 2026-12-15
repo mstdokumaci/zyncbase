@@ -53,6 +53,21 @@
 			}
 		}
 	},
+	"overrides": [
+		{
+			"includes": [
+				"sdk/typescript/client/src/solid/**",
+				"sdk/typescript/client/src/yjs/solid/**"
+			],
+			"linter": {
+				"rules": {
+					"correctness": {
+						"useHookAtTopLevel": "off"
+					}
+				}
+			}
+		}
+	],
 	"javascript": {
 		"formatter": {
 			"quoteStyle": "double"

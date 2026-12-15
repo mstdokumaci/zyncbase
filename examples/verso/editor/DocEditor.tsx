@@ -1,16 +1,17 @@
+import { Editor } from "@tiptap/core";
+import BubbleMenu from "@tiptap/extension-bubble-menu";
 import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import Placeholder from "@tiptap/extension-placeholder";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
-import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import type { ZyncBaseYjsProvider } from "@zyncbase/client/yjs";
-import { useEffect, useMemo, useRef } from "react";
+import { createEffect, createSignal, Show } from "solid-js";
 import type * as Y from "yjs";
 import type { ZyncBasePresence, ZyncBaseSchema } from "../schema-types";
 import type { CaretIdentity, PageRow } from "../shared";
-import { BubbleToolbar } from "./BubbleToolbar";
+import { MarkButtons } from "./MarkButtons";
 import { SlashCommand, SlashMenu, SlashMenuController } from "./slash";
 import { publishPageTitles, SubPage } from "./subpage";
 
@@ -43,91 +44,125 @@ function caretElement(user: Record<string, unknown>): HTMLElement {
 	return caret;
 }
 
-export function DocEditor({
-	doc,
-	provider,
-	pages,
-	identity,
-	readOnly = false,
-	onNavigate,
-	createSubPage,
-	onError,
-}: DocEditorProps) {
-	const controller = useMemo(() => new SlashMenuController(), []);
-	// The assigned color changes whenever the presence roster changes. Keep it
-	// in a ref so a recolor updates awareness in place (updateUser below)
-	// instead of rebuilding the editor through the extensions memo.
-	const userRef = useRef(identity);
-	userRef.current = identity;
+export function DocEditor(props: DocEditorProps) {
+	const controller = new SlashMenuController();
+	let editorMount: HTMLDivElement | undefined;
+	let bubbleMount: HTMLDivElement | undefined;
+	const [editor, setEditor] = createSignal<Editor | null>(null);
 
-	const extensions = useMemo(() => {
-		const base = [
-			StarterKit.configure({
-				// Yjs owns undo history; a second history stack would diverge.
-				undoRedo: false,
-				heading: { levels: [1, 2, 3] },
-				// Clicking a link while editing should place the caret, not navigate.
-				link: { openOnClick: false },
-			}),
-			TaskList,
-			TaskItem.configure({ nested: true }),
-			Collaboration.configure({ document: doc }),
-			SubPage.configure({ onNavigate }),
-		];
-		if (readOnly) return base;
-		return [
-			...base,
-			Placeholder.configure({
-				placeholder: "Write something, or type / for a block",
-			}),
-			SlashCommand.configure({
-				controller,
-				createSubPage,
-				onError,
-			}),
-			...(provider?.awareness
-				? [
-						CollaborationCaret.configure({
-							provider,
-							user: { ...userRef.current },
-							render: caretElement,
-							selectionRender: (user: Record<string, unknown>) => ({
-								class: "caret-selection",
-								style: `background-color: ${String(user.color ?? "#999")}26`,
-							}),
+	// The editor is rebuilt when its document, provider, or editability
+	// changes; the previous instance is destroyed by the effect cleanup.
+	// Callbacks are read through props at call time, so their identity never
+	// forces a rebuild. The assigned color changes whenever the presence
+	// roster changes, and recolors in place via updateUser below.
+	createEffect(
+		() => [props.doc, props.provider, props.readOnly ?? false] as const,
+		([doc, provider, readOnly]) => {
+			if (!editorMount) return;
+			const base = [
+				StarterKit.configure({
+					// Yjs owns undo history; a second history stack would diverge.
+					undoRedo: false,
+					heading: { levels: [1, 2, 3] },
+					// Clicking a link while editing should place the caret, not navigate.
+					link: { openOnClick: false },
+				}),
+				TaskList,
+				TaskItem.configure({ nested: true }),
+				Collaboration.configure({ document: doc }),
+				SubPage.configure({
+					onNavigate: (pageId: string) => props.onNavigate(pageId),
+				}),
+			];
+			const extensions = readOnly
+				? base
+				: [
+						...base,
+						Placeholder.configure({
+							placeholder: "Write something, or type / for a block",
 						}),
-					]
-				: []),
-		];
-	}, [doc, provider, readOnly, controller, onNavigate, createSubPage, onError]);
-
-	const editor = useEditor(
-		{
-			extensions,
-			editable: !readOnly,
-			immediatelyRender: false,
-			editorProps: { attributes: { class: "prose" } },
+						SlashCommand.configure({
+							controller,
+							createSubPage: () => props.createSubPage(),
+							onError: (error) => props.onError(error),
+						}),
+						...(provider?.awareness
+							? [
+									CollaborationCaret.configure({
+										provider,
+										user: { ...props.identity },
+										render: caretElement,
+										selectionRender: (user: Record<string, unknown>) => ({
+											class: "caret-selection",
+											style: `background-color: ${String(user.color ?? "#999")}26`,
+										}),
+									}),
+								]
+							: []),
+						// The bubble menu element is rendered below and is mounted by
+						// the time effects run; the core extension positions and hides it.
+						...(bubbleMount
+							? [
+									BubbleMenu.configure({
+										element: bubbleMount,
+										updateDelay: 80,
+									}),
+								]
+							: []),
+					];
+			const instance = new Editor({
+				element: editorMount,
+				extensions,
+				editable: !readOnly,
+				editorProps: { attributes: { class: "prose" } },
+			});
+			setEditor(instance);
+			return () => {
+				instance.destroy();
+				setEditor(null);
+			};
 		},
-		[extensions],
+		{ ssrSource: "client" },
 	);
 
-	useEffect(() => {
-		publishPageTitles(pages);
-	}, [pages]);
+	createEffect(
+		() => props.pages,
+		(pages) => {
+			publishPageTitles(pages);
+		},
+	);
 
-	useEffect(() => {
-		if (readOnly) return;
-		editor?.commands.updateUser({
-			name: identity.name,
-			color: identity.color,
-		});
-	}, [editor, identity.name, identity.color, readOnly]);
+	createEffect(
+		() =>
+			[
+				props.identity.name,
+				props.identity.color,
+				props.readOnly ?? false,
+			] as const,
+		([name, color, readOnly]) => {
+			if (readOnly) return;
+			editor()?.commands.updateUser({ name, color });
+		},
+	);
 
 	return (
 		<>
-			<EditorContent editor={editor} />
-			{readOnly ? null : <SlashMenu controller={controller} />}
-			{editor && !readOnly ? <BubbleToolbar editor={editor} /> : null}
+			<div
+				ref={(element) => {
+					editorMount = element;
+				}}
+			/>
+			<Show when={!(props.readOnly ?? false)}>
+				<SlashMenu controller={controller} />
+				<div
+					class="bubble"
+					ref={(element) => {
+						bubbleMount = element;
+					}}
+				>
+					<MarkButtons editor={editor} />
+				</div>
+			</Show>
 		</>
 	);
 }

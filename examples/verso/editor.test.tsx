@@ -11,9 +11,10 @@ const { default: Collaboration } = await import(
 const { default: TaskList } = await import("@tiptap/extension-task-list");
 const { default: TaskItem } = await import("@tiptap/extension-task-item");
 const { publishPageTitles, SubPage } = await import("./editor/subpage");
-const { MarkButtons } = await import("./editor/BubbleToolbar");
-const { render, fireEvent, cleanup } = await import("@testing-library/react");
-const { createElement } = await import("react");
+const { MarkButtons } = await import("./editor/MarkButtons");
+const { render } = await import("@solidjs/web");
+const { createComponent, flush } = await import("solid-js");
+const { fireEvent } = await import("@testing-library/dom");
 const { cursorFromPresence, cursorToPresence } = await import(
 	"@zyncbase/client/yjs"
 );
@@ -179,9 +180,15 @@ describe("editor wiring", () => {
 		editor.commands.setContent("<p>Hello world</p>");
 		editor.commands.selectAll();
 
-		const view = render(createElement(MarkButtons, { editor }));
+		const host = document.createElement("div");
+		document.body.append(host);
+		const dispose = render(
+			() => createComponent(MarkButtons, { editor: () => editor }),
+			host,
+		);
+		flush();
 		const buttons = [
-			...view.container.querySelectorAll<HTMLButtonElement>(".bubble__button"),
+			...host.querySelectorAll<HTMLButtonElement>(".bubble__button"),
 		];
 		expect(buttons.map((button) => button.title)).toEqual([
 			"Bold (⌘B)",
@@ -202,7 +209,8 @@ describe("editor wiring", () => {
 		expect(marks).toContain("bold");
 		expect(marks).toContain("italic");
 
-		cleanup();
+		dispose();
+		host.remove();
 		editor.destroy();
 		doc.destroy();
 	});
