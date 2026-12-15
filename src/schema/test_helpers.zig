@@ -379,7 +379,7 @@ pub fn schemaJsonForTest(allocator: std.mem.Allocator, schema: *const Schema) ![
 
 const FieldNode = struct {
     field: ?*const schema_types.Field = null,
-    children: std.StringArrayHashMapUnmanaged(*FieldNode) = .empty,
+    children: std.array_hash_map.String(*FieldNode) = .empty,
 };
 
 /// Builds the user-facing field tree: internal `__` paths become nested objects.
@@ -506,7 +506,7 @@ fn writeTestPresence(w: *std.json.Stringify, arena: std.mem.Allocator, fields: [
 
 const PresenceNode = struct {
     field: ?*const schema_types.PresenceField = null,
-    children: std.StringArrayHashMapUnmanaged(*PresenceNode) = .empty,
+    children: std.array_hash_map.String(*PresenceNode) = .empty,
 };
 
 /// Presence names use the same `__` nesting as store fields; emit them nested.
@@ -605,7 +605,7 @@ pub fn setupTestEngineWithJson(
 /// every managed index. Production creates tables and indexes as separate steps.
 pub fn fullDDL(allocator: std.mem.Allocator, table: schema_types.Table) ![]u8 {
     var gen = ddl.DDLGenerator.init(allocator);
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
     const create = try gen.generateCreateTable(table);
     defer allocator.free(create);

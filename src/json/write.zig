@@ -21,7 +21,7 @@ const escape_table = blk: {
 };
 
 pub const Writer = struct {
-    buf: *std.ArrayListUnmanaged(u8),
+    buf: *std.ArrayList(u8),
     allocator: Allocator,
     is_first: bool = true,
 

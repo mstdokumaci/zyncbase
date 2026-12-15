@@ -85,7 +85,7 @@ const PlannedStep = struct {
 
 const Plan = struct {
     allocator: Allocator,
-    steps: std.ArrayListUnmanaged(PlannedStep) = .empty,
+    steps: std.ArrayList(PlannedStep) = .empty,
     /// Migrations recorded as baseline (fresh databases only).
     baseline: []const source.Migration = &.{},
     repair: []const []const u8 = &.{},
@@ -143,7 +143,7 @@ pub fn run(io: std.Io, allocator: Allocator, db: *sqlite.Db, target: Target, opt
             break :blk &applied_schema.?;
         };
 
-        var repair = std.ArrayListUnmanaged([]const u8).empty;
+        var repair = std.ArrayList([]const u8).empty;
         try checkDrift(arena, allocator, db, applied_from, &repair, diag);
         plan.repair = repair.items;
         try planExisting(arena, allocator, db, &plan, applied_from, applied.hash, target, options, diag);
@@ -302,7 +302,7 @@ fn checkHistory(
     }
 
     const newest: ?[]const u8 = if (ledger.len > 0) ledger[ledger.len - 1].id else null;
-    var pending = std.ArrayListUnmanaged(*const source.Migration).empty;
+    var pending = std.ArrayList(*const source.Migration).empty;
     var out_of_order = false;
     for (migrations) |*m| {
         if (inLedger(ledger, m.id)) continue;
@@ -350,7 +350,7 @@ fn checkDrift(
     allocator: Allocator,
     db: *sqlite.Db,
     applied: *const Schema,
-    repair: *std.ArrayListUnmanaged([]const u8),
+    repair: *std.ArrayList([]const u8),
     diag: *Diagnostics,
 ) !void {
     var details = Diagnostics.init(allocator);
@@ -443,7 +443,7 @@ fn runTransaction(
     try state.ensureSystemTables(db);
     const batch_first = plan.firstMigrationId() orelse "";
     const StepLog = struct { label: []const u8, result: step.StepReport };
-    var logs = std.ArrayListUnmanaged(StepLog).empty;
+    var logs = std.ArrayList(StepLog).empty;
     for (plan.steps.items, 0..) |*planned, i| {
         var developer: ?DeveloperRun = if (planned.migration) |m| .{ .io = io, .allocator = allocator, .migration = m } else null;
         const fill: step.Fill = if (developer) |*d|

@@ -196,7 +196,7 @@ fn fileExists(io: std.Io, path: []const u8) !bool {
 
 fn openFile(allocator: Allocator, path: []const u8, write: bool, create: bool) !sqlite.Db {
     // zwanzig-disable-next-line: sentinel-alloc
-    const path_z = try allocator.dupeZ(u8, path);
+    const path_z = try allocator.dupeSentinel(u8, path, 0);
     defer allocator.free(path_z);
     var db = try sqlite.Db.init(.{ .mode = .{ .File = path_z }, .open_flags = .{ .write = write, .create = create } });
     errdefer db.deinit();
@@ -883,7 +883,7 @@ fn amend(ctx: Context, cmd: Command) !void {
         .after_hash = &project.target.identity.hash,
         .diff = &d,
     });
-    var sql = std.ArrayListUnmanaged(u8).empty;
+    var sql = std.ArrayList(u8).empty;
     try sql.appendSlice(arena, generated);
     try sql.print(arena, "\n-- Previous migration.sql of {s}, kept by --amend for reference:\n", .{last.id});
     var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, last.sql, "\n"), '\n');

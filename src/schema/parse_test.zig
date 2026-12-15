@@ -1033,7 +1033,7 @@ test "schema_parse: rejects malformed action claims" {
 test "schema_parse: caps action params and returns at 500 fields" {
     const allocator = std.testing.allocator;
 
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     try buf.appendSlice(allocator, "{\"version\":\"1.0.0\",\"store\":{},\"actions\":{\"a\":{\"params\":{");

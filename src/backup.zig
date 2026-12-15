@@ -68,7 +68,7 @@ pub fn create(
     defer allocator.free(partial_path);
 
     // zwanzig-disable-next-line: sentinel-alloc
-    const db_path_z = try allocator.dupeZ(u8, db_path);
+    const db_path_z = try allocator.dupeSentinel(u8, db_path, 0);
     defer allocator.free(db_path_z);
 
     var db = try sqlite.Db.init(.{
@@ -516,7 +516,7 @@ fn verifyFile(
     if (!try fileExists(io, path)) return error.BackupNotFound;
 
     // zwanzig-disable-next-line: sentinel-alloc
-    const path_z = try allocator.dupeZ(u8, path);
+    const path_z = try allocator.dupeSentinel(u8, path, 0);
     defer allocator.free(path_z);
 
     var db = try sqlite.Db.init(.{

@@ -46,7 +46,7 @@ pub fn initFromJson(
     const store_val = (json_read.getArray(diag, root.object, "store") catch return error.InvalidAuthConfig) orelse
         return fail(diag, error.MissingStore, "missing \"store\"", .{});
 
-    var namespace_rules = std.ArrayListUnmanaged(types.NamespaceRule).empty;
+    var namespace_rules = std.ArrayList(types.NamespaceRule).empty;
     errdefer {
         for (namespace_rules.items) |*rule| rule.deinit(allocator);
         namespace_rules.deinit(allocator);
@@ -59,7 +59,7 @@ pub fn initFromJson(
         try namespace_rules.append(allocator, rule);
     }
 
-    var store_rules = std.ArrayListUnmanaged(types.StoreRule).empty;
+    var store_rules = std.ArrayList(types.StoreRule).empty;
     errdefer {
         for (store_rules.items) |*rule| rule.deinit(allocator);
         store_rules.deinit(allocator);
@@ -76,7 +76,7 @@ pub fn initFromJson(
 
     const actions_val = (json_read.getArray(diag, root.object, "actions") catch return error.InvalidAuthConfig) orelse null;
 
-    var action_rules = std.ArrayListUnmanaged(types.ActionRule).empty;
+    var action_rules = std.ArrayList(types.ActionRule).empty;
     errdefer {
         for (action_rules.items) |*rule| rule.deinit(allocator);
         action_rules.deinit(allocator);

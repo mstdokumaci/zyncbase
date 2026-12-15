@@ -743,7 +743,7 @@ fn expectWriteCommitted(app: *AppTestContext, conn_id: u64, expected_ids: []cons
     const allocator = std.heap.smp_allocator;
     try app.storage_engine.flushPendingWrites();
 
-    var ids = std.ArrayListUnmanaged(u64).empty;
+    var ids = std.ArrayList(u64).empty;
     defer ids.deinit(allocator);
     while (app.test_context.send_queue.?.popFrom(0)) |entry| {
         defer entry.deinit();
@@ -982,7 +982,7 @@ test "message: concurrent routed requests release response allocations" {
     // Each thread writes from its own connection, so per-thread outcome order is
     // preserved but threads interleave; compare (conn_id, id) as a sorted set.
     try app.storage_engine.flushPendingWrites();
-    var outcomes = std.ArrayListUnmanaged(Outcome).empty;
+    var outcomes = std.ArrayList(Outcome).empty;
     defer outcomes.deinit(allocator);
     while (app.test_context.send_queue.?.popFrom(0)) |entry| {
         defer entry.deinit();

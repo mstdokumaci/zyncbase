@@ -140,7 +140,7 @@ pub const PredicateTrie = struct {
             .conditional => {},
         }
 
-        var path_buf: std.ArrayListUnmanaged(Condition) = .empty;
+        var path_buf: std.ArrayList(Condition) = .empty;
         defer path_buf.deinit(self.allocator);
         try buildPath(self.allocator, &filter.predicate, &path_buf);
 
@@ -181,7 +181,7 @@ pub const PredicateTrie = struct {
     pub fn collectMatches(
         self: *const PredicateTrie,
         record: *const Record,
-        out: *std.ArrayListUnmanaged(u64),
+        out: *std.ArrayList(u64),
         out_allocator: Allocator,
     ) !void {
         try collectFromNode(&self.root, record, out, out_allocator);
@@ -235,7 +235,7 @@ pub const PredicateTrie = struct {
 fn buildPath(
     allocator: Allocator,
     predicate: *const FilterPredicate,
-    out: *std.ArrayListUnmanaged(Condition),
+    out: *std.ArrayList(Condition),
 ) !void {
     out.clearRetainingCapacity();
     const conds = predicate.conditions orelse return;
@@ -293,7 +293,7 @@ fn removeAlongPath(
 fn collectFromNode(
     node: *const Node,
     record: *const Record,
-    out: *std.ArrayListUnmanaged(u64),
+    out: *std.ArrayList(u64),
     allocator: Allocator,
 ) !void {
     var leaf_it = node.leaf_groups.keyIterator();

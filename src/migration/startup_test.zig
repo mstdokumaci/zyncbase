@@ -453,14 +453,14 @@ test "validate: arrays must use the runtime encoding and booleans must be 0 or 1
     _ = try h.migrate(json);
 
     // The runtime write path: jsonb(<codec JSON>).
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
     var parsed = try std.json.parseFromSlice(std.json.Value, allocator, "[\"b\",\"a\",\"b\"]", .{});
     defer parsed.deinit();
     const value = try typed_codec.fromJson(allocator, .array, .text, parsed.value);
     defer value.deinit(allocator);
     try typed_codec.writeJsonToBuf(&buf, allocator, value);
-    var nums_buf = std.ArrayListUnmanaged(u8).empty;
+    var nums_buf = std.ArrayList(u8).empty;
     defer nums_buf.deinit(allocator);
     var nums_parsed = try std.json.parseFromSlice(std.json.Value, allocator, "[2.5,1]", .{});
     defer nums_parsed.deinit();

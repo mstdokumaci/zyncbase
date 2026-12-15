@@ -65,7 +65,7 @@ test "append helpers compose into a complete SELECT query" {
 
     var buf = buf_mod.SqlBuf.init();
     defer buf.deinit(allocator);
-    var values: std.ArrayListUnmanaged(typed.Value) = .empty;
+    var values: std.ArrayList(typed.Value) = .empty;
     defer {
         for (values.items) |v| v.deinit(allocator);
         values.deinit(allocator);
@@ -115,7 +115,7 @@ test "appendCursorPredicateSql emits null-safe forms for optional fields" {
 
     var buf = buf_mod.SqlBuf.init();
     defer buf.deinit(allocator);
-    var values: std.ArrayListUnmanaged(typed.Value) = .empty;
+    var values: std.ArrayList(typed.Value) = .empty;
     defer {
         for (values.items) |v| v.deinit(allocator);
         values.deinit(allocator);

@@ -937,7 +937,7 @@ test "StorageEngine: increment rejects NULL and overflowing results" {
 }
 
 fn drainOutcomes(sq: *send_queue_mod.SendQueue) ![]SendQueueEntry {
-    var entries = std.ArrayListUnmanaged(SendQueueEntry).empty;
+    var entries = std.ArrayList(SendQueueEntry).empty;
     errdefer {
         for (entries.items) |entry| entry.deinit();
         entries.deinit(std.heap.smp_allocator);
@@ -2442,7 +2442,7 @@ test "foreign key startup rejects legacy orphaned rows" {
     for (schema.tables) |table| {
         const ddl = try schema_helpers.fullDDL(allocator, table);
         defer allocator.free(ddl);
-        const ddl_z = try allocator.dupeZ(u8, ddl);
+        const ddl_z = try allocator.dupeSentinel(u8, ddl, 0);
         defer allocator.free(ddl_z);
         try sth.execSetupSQL(&engine, ddl_z);
     }

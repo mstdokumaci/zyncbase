@@ -154,9 +154,9 @@ pub const TicketExchange = struct {
         try self.io.randomSecure(&jti_bytes);
         const jti_hex = std.fmt.bytesToHex(jti_bytes, .lower);
 
-        var payload_buf = std.ArrayListUnmanaged(u8).empty;
+        var payload_buf = std.ArrayList(u8).empty;
         defer payload_buf.deinit(allocator);
-        var value_json_buf = std.ArrayListUnmanaged(u8).empty;
+        var value_json_buf = std.ArrayList(u8).empty;
         defer value_json_buf.deinit(allocator);
         var w = json_write.Writer{ .buf = &payload_buf, .allocator = allocator };
 
@@ -313,7 +313,7 @@ pub const RequestContext = struct {
     exchange: *TicketExchange,
     res: *c.uws_res_t,
     ssl: bool,
-    body: std.ArrayListUnmanaged(u8),
+    body: std.ArrayList(u8),
     auth_header: ?[]const u8,
     /// The allowed request Origin, echoed in CORS headers; null without one.
     origin: ?[]const u8 = null,
@@ -481,7 +481,7 @@ pub fn handleAuthTicket(res: ?*c.uws_res_t, req: ?*c.uws_req_t, user_data: ?*any
         .exchange = exchange,
         .res = res_nn,
         .ssl = exchange.ssl,
-        .body = std.ArrayListUnmanaged(u8).empty,
+        .body = std.ArrayList(u8).empty,
         .auth_header = auth_header_dup,
         .origin = origin_dup,
     };

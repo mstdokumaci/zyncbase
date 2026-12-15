@@ -359,7 +359,7 @@ pub fn parseJwks(allocator: Allocator, body: []const u8) ![]Jwk {
     );
     defer parsed.deinit();
 
-    var list = std.ArrayListUnmanaged(Jwk).empty;
+    var list = std.ArrayList(Jwk).empty;
     errdefer {
         for (list.items) |jwk| jwk.deinit(allocator);
         list.deinit(allocator);

@@ -87,7 +87,7 @@ pub const PresenceRecord = struct {
             idx: usize,
             value: typed.Value,
         };
-        var temp_updates = std.ArrayListUnmanaged(TempUpdate).empty;
+        var temp_updates = std.ArrayList(TempUpdate).empty;
         defer {
             for (temp_updates.items) |*update| update.value.deinit(allocator);
             temp_updates.deinit(allocator);

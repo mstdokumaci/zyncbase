@@ -83,8 +83,8 @@ pub fn execute(arena: Allocator, io: std.Io, db: *sqlite.Db, input: Input, diag:
     const diff = input.diff;
 
     var reports = try arena.alloc(TableReport, diff.tables.len);
-    var writable = std.ArrayListUnmanaged([]const u8).empty;
-    var prev_tables = std.ArrayListUnmanaged([]const u8).empty;
+    var writable = std.ArrayList([]const u8).empty;
+    var prev_tables = std.ArrayList([]const u8).empty;
     var rebuilt = false;
 
     // ─── Staging ────────────────────────────────────────────────────────
@@ -238,7 +238,7 @@ fn containsName(names: []const []const u8, name: []const u8) bool {
 }
 
 fn tightenedFields(arena: Allocator, t: *const TableDiff) ![]const []const u8 {
-    var names = std.ArrayListUnmanaged([]const u8).empty;
+    var names = std.ArrayList([]const u8).empty;
     for (t.field_changes) |change| {
         if (change.kind == .constraint_tightened) try names.append(arena, change.name);
     }
@@ -273,7 +273,7 @@ fn generatedFill(arena: Allocator, db: *sqlite.Db, diff: *const SchemaDiff, repo
         }
 
         const columns = try catalog.sharedColumnNames(arena, from, to);
-        var list = std.ArrayListUnmanaged(u8).empty;
+        var list = std.ArrayList(u8).empty;
         for (columns, 0..) |column, j| {
             if (j > 0) try list.appendSlice(arena, ", ");
             try list.append(arena, '"');
@@ -306,7 +306,7 @@ fn reportMissingRows(
 
     var stmt = try db.prepareDynamic(try std.fmt.allocPrint(arena, "SELECT \"id\" FROM \"{s}\" WHERE {s} LIMIT 5", .{ prev, condition }));
     defer stmt.deinit();
-    var samples = std.ArrayListUnmanaged(u8).empty;
+    var samples = std.ArrayList(u8).empty;
     while (c.sqlite3_step(stmt.stmt) == c.SQLITE_ROW) {
         const ptr = c.sqlite3_column_blob(stmt.stmt, 0);
         const len: usize = @intCast(c.sqlite3_column_bytes(stmt.stmt, 0));
@@ -359,10 +359,10 @@ fn reportDuplicates(arena: Allocator, db: *sqlite.Db, table: *const Table, manag
     const columns = try arena.alloc([]const u8, managed_index.columnCount(table));
     managed_index.columns(table, columns);
 
-    var group = std.ArrayListUnmanaged(u8).empty;
-    var rendered = std.ArrayListUnmanaged(u8).empty;
-    var where = std.ArrayListUnmanaged(u8).empty;
-    var dotted = std.ArrayListUnmanaged(u8).empty;
+    var group = std.ArrayList(u8).empty;
+    var rendered = std.ArrayList(u8).empty;
+    var where = std.ArrayList(u8).empty;
+    var dotted = std.ArrayList(u8).empty;
     for (columns, 0..) |column, i| {
         if (i > 0) {
             try group.appendSlice(arena, ", ");

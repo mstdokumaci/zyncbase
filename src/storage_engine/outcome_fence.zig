@@ -19,7 +19,7 @@ const WriteAck = @import("write_queue.zig").WriteAck;
 pub const OutcomeFence = struct {
     handle: ArenaHandle,
     pending: std.atomic.Value(u32),
-    entries: std.ArrayListUnmanaged(Outcome),
+    entries: std.ArrayList(Outcome),
     send_queue: *SendQueueType,
     notifier: Notifier,
 

@@ -29,7 +29,7 @@ pub const Input = struct {
 };
 
 pub fn generate(arena: Allocator, input: Input) ![]u8 {
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     const w = Writer{ .arena = arena, .out = &out };
 
     try writeHeader(w, input);
@@ -46,7 +46,7 @@ pub fn generate(arena: Allocator, input: Input) ![]u8 {
 
 const Writer = struct {
     arena: Allocator,
-    out: *std.ArrayListUnmanaged(u8),
+    out: *std.ArrayList(u8),
 
     fn line(self: Writer, comptime fmt: []const u8, args: anytype) !void {
         try self.out.print(self.arena, fmt ++ "\n", args);
@@ -106,7 +106,7 @@ fn writeTable(w: Writer, t: *const TableDiff) !bool {
             return true;
         },
         .alter => {
-            var names = std.ArrayListUnmanaged(u8).empty;
+            var names = std.ArrayList(u8).empty;
             for (t.field_changes) |change| {
                 if (change.kind != .added_optional) continue;
                 if (names.items.len > 0) try names.appendSlice(w.arena, ", ");
@@ -140,8 +140,8 @@ fn writeCheckedHints(w: Writer, t: *const TableDiff) !bool {
         const table = t.to orelse continue;
         try w.line("-- {s}: a unique constraint was added or changed; duplicates fail startup. Find them with:", .{t.name});
         for (table.unique_constraints) |constraint| {
-            var columns = std.ArrayListUnmanaged(u8).empty;
-            var where = std.ArrayListUnmanaged(u8).empty;
+            var columns = std.ArrayList(u8).empty;
+            var where = std.ArrayList(u8).empty;
             try columns.appendSlice(w.arena, "\"namespace_id\"");
             try where.appendSlice(w.arena, "\"namespace_id\" IS NOT NULL");
             for (constraint.field_indexes) |field_index| {
@@ -165,7 +165,7 @@ fn writeRebuild(w: Writer, t: *const TableDiff) !void {
     const renames = try renameCandidates(w.arena, t);
 
     try w.line("-- {s}: rebuilt", .{t.name});
-    var list = std.ArrayListUnmanaged(u8).empty;
+    var list = std.ArrayList(u8).empty;
     for (columns, 0..) |column, i| {
         if (i > 0) try list.appendSlice(w.arena, ", ");
         try list.print(w.arena, "\"{s}\"", .{column.name});
@@ -189,7 +189,7 @@ const Rename = struct { added: []const u8, removed: []const u8 };
 
 /// Pairs each added field with a removed field of the same type, in order.
 fn renameCandidates(arena: Allocator, t: *const TableDiff) ![]const Rename {
-    var pairs = std.ArrayListUnmanaged(Rename).empty;
+    var pairs = std.ArrayList(Rename).empty;
     for (t.field_changes) |added| {
         if (added.kind != .added_optional and added.kind != .added_required) continue;
         const to = added.to orelse continue;

@@ -542,7 +542,7 @@ test "PresenceManager - leave event after successful flush is preserved" {
     // Flush: drain pending batches to simulate a successful flush cycle
     // After drain, pending_user_updates is cleared.
     {
-        var user_batches = std.ArrayListUnmanaged(PresenceManager.UserUpdateBatch).empty;
+        var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
         defer {
             for (user_batches.items) |*batch| {
                 for (batch.updates.items) |*u| u.patch.free(allocator);
@@ -551,7 +551,7 @@ test "PresenceManager - leave event after successful flush is preserved" {
             }
             user_batches.deinit(allocator);
         }
-        var shared_batches = std.ArrayListUnmanaged(PresenceManager.SharedUpdateBatch).empty;
+        var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
         defer {
             for (shared_batches.items) |*batch| {
                 for (batch.updates.items) |*u| u.patch.free(allocator);
@@ -574,7 +574,7 @@ test "PresenceManager - leave event after successful flush is preserved" {
 
     // Second flush: leave should survive the cleanup and appear in the batch
     {
-        var user_batches = std.ArrayListUnmanaged(PresenceManager.UserUpdateBatch).empty;
+        var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
         defer {
             for (user_batches.items) |*batch| {
                 for (batch.updates.items) |*u| u.patch.free(allocator);
@@ -583,7 +583,7 @@ test "PresenceManager - leave event after successful flush is preserved" {
             }
             user_batches.deinit(allocator);
         }
-        var shared_batches = std.ArrayListUnmanaged(PresenceManager.SharedUpdateBatch).empty;
+        var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
         defer {
             for (shared_batches.items) |*batch| {
                 for (batch.updates.items) |*u| u.patch.free(allocator);
@@ -622,7 +622,7 @@ test "PresenceManager - leave event with leftover transferred item is preserved"
 
     // Flush successfully — pending_user_updates is cleared
     {
-        var user_batches = std.ArrayListUnmanaged(PresenceManager.UserUpdateBatch).empty;
+        var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
         defer {
             for (user_batches.items) |*batch| {
                 for (batch.updates.items) |*u| u.patch.free(allocator);
@@ -631,7 +631,7 @@ test "PresenceManager - leave event with leftover transferred item is preserved"
             }
             user_batches.deinit(allocator);
         }
-        var shared_batches = std.ArrayListUnmanaged(PresenceManager.SharedUpdateBatch).empty;
+        var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
         defer {
             for (shared_batches.items) |*batch| {
                 for (batch.updates.items) |*u| u.patch.free(allocator);
@@ -667,7 +667,7 @@ test "PresenceManager - leave event with leftover transferred item is preserved"
 
     // Next flush: the leave should survive the cleanup and appear in the batch
     {
-        var user_batches = std.ArrayListUnmanaged(PresenceManager.UserUpdateBatch).empty;
+        var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
         defer {
             for (user_batches.items) |*batch| {
                 for (batch.updates.items) |*u| u.patch.free(allocator);
@@ -676,7 +676,7 @@ test "PresenceManager - leave event with leftover transferred item is preserved"
             }
             user_batches.deinit(allocator);
         }
-        var shared_batches = std.ArrayListUnmanaged(PresenceManager.SharedUpdateBatch).empty;
+        var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
         defer {
             for (shared_batches.items) |*batch| {
                 for (batch.updates.items) |*u| u.patch.free(allocator);
@@ -714,7 +714,7 @@ test "PresenceManager - setUser after removeUser coalesce resets is_leave" {
 
     // Flush to clear pending
     {
-        var user_batches = std.ArrayListUnmanaged(PresenceManager.UserUpdateBatch).empty;
+        var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
         defer {
             for (user_batches.items) |*batch| {
                 for (batch.updates.items) |*u| u.patch.free(allocator);
@@ -723,7 +723,7 @@ test "PresenceManager - setUser after removeUser coalesce resets is_leave" {
             }
             user_batches.deinit(allocator);
         }
-        var shared_batches = std.ArrayListUnmanaged(PresenceManager.SharedUpdateBatch).empty;
+        var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
         defer {
             for (shared_batches.items) |*batch| {
                 for (batch.updates.items) |*u| u.patch.free(allocator);
@@ -947,7 +947,7 @@ test "PresenceManager - failed setUser keeps an existing connection registration
 }
 
 fn flushPending(manager: *PresenceManager, allocator: std.mem.Allocator) !void {
-    var user_batches = std.ArrayListUnmanaged(PresenceManager.UserUpdateBatch).empty;
+    var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
     defer {
         for (user_batches.items) |*batch| {
             for (batch.updates.items) |*update| update.patch.free(allocator);
@@ -956,7 +956,7 @@ fn flushPending(manager: *PresenceManager, allocator: std.mem.Allocator) !void {
         }
         user_batches.deinit(allocator);
     }
-    var shared_batches = std.ArrayListUnmanaged(PresenceManager.SharedUpdateBatch).empty;
+    var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
     defer {
         for (shared_batches.items) |*batch| {
             for (batch.updates.items) |*update| update.patch.free(allocator);

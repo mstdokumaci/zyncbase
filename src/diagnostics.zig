@@ -8,7 +8,7 @@ const Allocator = std.mem.Allocator;
 
 pub const Diagnostics = struct {
     allocator: Allocator,
-    lines: std.ArrayListUnmanaged([]u8) = .empty,
+    lines: std.ArrayList([]u8) = .empty,
     /// Set when a line could not be recorded; the error itself still propagates.
     truncated: bool = false,
 

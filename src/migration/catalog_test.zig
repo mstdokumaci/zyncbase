@@ -36,7 +36,7 @@ const Fixture = struct {
             const sql = try schema_helpers.fullDDL(allocator, table);
             defer allocator.free(sql);
             // zwanzig-disable-next-line: sentinel-alloc
-            const sql_z = try allocator.dupeZ(u8, sql);
+            const sql_z = try allocator.dupeSentinel(u8, sql, 0);
             defer allocator.free(sql_z);
             try db.execMulti(sql_z, .{});
         }
@@ -176,7 +176,7 @@ test "catalog: missing, wrong, partial, and obsolete managed indexes are index d
         var f = try Fixture.init();
         defer f.deinit();
         // zwanzig-disable-next-line: sentinel-alloc
-        const sql_z = try allocator.dupeZ(u8, sql);
+        const sql_z = try allocator.dupeSentinel(u8, sql, 0);
         defer allocator.free(sql_z);
         try f.db.execMulti(sql_z, .{});
         const drift = try f.check("children");

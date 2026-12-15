@@ -13,7 +13,7 @@ pub const Subscriber = struct {
 /// Handles its own lifecycle: empty lists are removed on last unsubscribe.
 /// Not thread-safe; the caller (PresenceManager) provides synchronization.
 pub const SubscriberTable = struct {
-    map: std.AutoHashMapUnmanaged(i64, std.ArrayListUnmanaged(Subscriber)) = .{},
+    map: std.AutoHashMapUnmanaged(i64, std.ArrayList(Subscriber)) = .{},
 
     pub fn deinit(self: *SubscriberTable, allocator: Allocator) void {
         var iter = self.map.iterator();

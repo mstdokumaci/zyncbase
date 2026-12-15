@@ -465,7 +465,7 @@ fn takeCondition(c: *query_ast.Condition) query_ast.Condition {
 
 fn appendMovedConditions(
     allocator: Allocator,
-    list: *std.ArrayListUnmanaged(query_ast.Condition),
+    list: *std.ArrayList(query_ast.Condition),
     conditions: ?[]query_ast.Condition,
 ) !void {
     const conds = conditions orelse return;
@@ -478,8 +478,8 @@ fn appendMovedConditions(
 }
 
 const PredicateBuilder = struct {
-    conditions: std.ArrayListUnmanaged(query_ast.Condition) = .empty,
-    or_clauses: std.ArrayListUnmanaged(query_ast.OrClause) = .empty,
+    conditions: std.ArrayList(query_ast.Condition) = .empty,
+    or_clauses: std.ArrayList(query_ast.OrClause) = .empty,
 
     fn isEmpty(self: PredicateBuilder) bool {
         return self.conditions.items.len == 0 and self.or_clauses.items.len == 0;

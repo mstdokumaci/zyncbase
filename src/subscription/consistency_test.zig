@@ -59,7 +59,7 @@ test "Subscription Consistency: write-before-subscribe is captured and delivered
 
     // 5) Drain captured changes and verify the queued write was captured.
     var change_queue = ctx.test_context.change_queue orelse return error.TestExpectedValue;
-    var drain_buf = std.ArrayListUnmanaged(OwnedRecordChange).empty;
+    var drain_buf = std.ArrayList(OwnedRecordChange).empty;
     defer {
         for (drain_buf.items) |*c| c.deinit(allocator);
         drain_buf.deinit(allocator);

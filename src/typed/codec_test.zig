@@ -11,7 +11,7 @@ const Value = @import("types.zig").Value;
 const testing = std.testing;
 
 fn jsonToOwnedSlice(allocator: std.mem.Allocator, value: Value) ![]u8 {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     errdefer buf.deinit(allocator);
     try typed.writeJsonToBuf(&buf, allocator, value);
     return try buf.toOwnedSlice(allocator);
@@ -27,7 +27,7 @@ test "writeJsonToBuf: arrays" {
         var arr = [_]msgpack.Payload{ .{ .int = 1 }, .{ .int = 2 }, .{ .int = 3 } };
         const tv = try typed.fromPayload(allocator, .array, .integer, .{ .arr = arr[0..] });
 
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, tv);
 
@@ -41,7 +41,7 @@ test "writeJsonToBuf: arrays" {
         var arr = [_]msgpack.Payload{ s1, s2 };
         const tv = try typed.fromPayload(allocator, .array, .text, .{ .arr = arr[0..] });
 
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, tv);
 
@@ -53,7 +53,7 @@ test "writeJsonToBuf: arrays" {
         var arr = [_]msgpack.Payload{ .{ .float = 2.5 }, .{ .float = 100.0 } };
         const tv = try typed.fromPayload(allocator, .array, .real, .{ .arr = arr[0..] });
 
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, tv);
 
@@ -71,7 +71,7 @@ test "writeJsonToBuf: arrays" {
         var arr = [_]msgpack.Payload{ bin1, bin2 };
         const tv = try typed.fromPayload(allocator, .array, .doc_id, .{ .arr = arr[0..] });
 
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, tv);
 
@@ -83,7 +83,7 @@ test "writeJsonToBuf: arrays" {
         var arr = [_]msgpack.Payload{};
         const tv = try typed.fromPayload(allocator, .array, .integer, .{ .arr = arr[0..] });
 
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, tv);
 
@@ -99,7 +99,7 @@ test "writeJsonToBuf: negative zero serializes as zero" {
     var arr = [_]msgpack.Payload{.{ .float = -0.0 }};
     const tv = try typed.fromPayload(allocator, .array, .real, .{ .arr = arr[0..] });
 
-    var buf: std.ArrayListUnmanaged(u8) = .empty;
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
     try typed.writeJsonToBuf(&buf, allocator, tv);
 
@@ -113,7 +113,7 @@ test "writeJsonToBuf: scalars and nil" {
 
     // nil
     {
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, .nil);
         try testing.expectEqualStrings("null", buf.items);
@@ -121,7 +121,7 @@ test "writeJsonToBuf: scalars and nil" {
 
     // integer
     {
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, .{ .scalar = .{ .integer = 42 } });
         try testing.expectEqualStrings("42", buf.items);
@@ -129,7 +129,7 @@ test "writeJsonToBuf: scalars and nil" {
 
     // text
     {
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, .{ .scalar = .{ .text = "hello" } });
         try testing.expectEqualStrings("\"hello\"", buf.items);
@@ -137,7 +137,7 @@ test "writeJsonToBuf: scalars and nil" {
 
     // boolean
     {
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, .{ .scalar = .{ .boolean = true } });
         try testing.expectEqualStrings("true", buf.items);
@@ -145,7 +145,7 @@ test "writeJsonToBuf: scalars and nil" {
 
     // real
     {
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, .{ .scalar = .{ .real = 100.0 } });
         try testing.expectEqualStrings("100.0", buf.items);
@@ -153,7 +153,7 @@ test "writeJsonToBuf: scalars and nil" {
 
     // binary
     {
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try typed.writeJsonToBuf(&buf, allocator, .{ .scalar = .{ .binary = "\x01\x23\xab\xcd" } });
         try testing.expectEqualStrings("\"0123abcd\"", buf.items);
@@ -163,7 +163,7 @@ test "writeJsonToBuf: scalars and nil" {
 test "writeJsonToBuf: buffer reuse retains capacity" {
     const allocator = std.heap.smp_allocator;
 
-    var buf: std.ArrayListUnmanaged(u8) = .empty;
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
 
     // First write allocates to hold the longer string

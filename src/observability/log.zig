@@ -47,7 +47,7 @@ fn writeJsonLog(
     const allocator = std.heap.smp_allocator;
 
     // Build the line before writing so a failure leaves no partial JSON behind.
-    var line: std.ArrayListUnmanaged(u8) = .empty;
+    var line: std.ArrayList(u8) = .empty;
     defer line.deinit(allocator);
     try line.ensureTotalCapacity(allocator, 256);
     try appendJsonLine(allocator, &line, level, scope, format, args);
@@ -58,7 +58,7 @@ fn writeJsonLog(
 /// Format one JSON log line (with trailing newline) into `line`.
 pub fn appendJsonLine(
     allocator: Allocator,
-    line: *std.ArrayListUnmanaged(u8),
+    line: *std.ArrayList(u8),
     comptime level: std.log.Level,
     comptime scope: @TypeOf(.enum_literal),
     comptime format: []const u8,
@@ -79,7 +79,7 @@ pub fn appendJsonLine(
 
 fn appendJsonObject(
     allocator: Allocator,
-    line: *std.ArrayListUnmanaged(u8),
+    line: *std.ArrayList(u8),
     comptime level: std.log.Level,
     comptime scope: @TypeOf(.enum_literal),
     msg: []const u8,

@@ -34,7 +34,7 @@ pub fn main(init: std.process.Init) !void {
     defer args.deinit();
     _ = args.skip();
 
-    var arg_list: std.ArrayListUnmanaged([]const u8) = .empty;
+    var arg_list: std.ArrayList([]const u8) = .empty;
     defer arg_list.deinit(allocator);
     while (args.next()) |arg| {
         try arg_list.append(allocator, arg);

@@ -3,7 +3,7 @@ const std = @import("std");
 const write_mod = @import("write.zig");
 
 test "writeEscapedString escapes special characters" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
     try w.writeEscapedString("hello \"world\"");
@@ -11,7 +11,7 @@ test "writeEscapedString escapes special characters" {
 }
 
 test "writeEscapedString escapes backslash and newline" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
     try w.writeEscapedString("a\\b\nc");
@@ -19,7 +19,7 @@ test "writeEscapedString escapes backslash and newline" {
 }
 
 test "writeEscapedString escapes backspace and form feed" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
     try w.writeEscapedString("a\x08b\x0cc");
@@ -27,7 +27,7 @@ test "writeEscapedString escapes backspace and form feed" {
 }
 
 test "writeEscapedString escapes null and other control chars" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
     try w.writeEscapedString("\x00\x01\x1f");
@@ -35,7 +35,7 @@ test "writeEscapedString escapes null and other control chars" {
 }
 
 test "writeEscapedString passes through high bytes" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
     try w.writeEscapedString("\xc3\xa9"); // é in UTF-8
@@ -43,7 +43,7 @@ test "writeEscapedString passes through high bytes" {
 }
 
 test "Writer builds array field" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
 
@@ -58,7 +58,7 @@ test "Writer builds array field" {
 }
 
 test "Writer rawField" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
 
@@ -71,7 +71,7 @@ test "Writer rawField" {
 }
 
 test "Writer intField" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
 
@@ -83,7 +83,7 @@ test "Writer intField" {
 }
 
 test "Writer floatValue appends .0 for whole numbers" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
 
@@ -96,7 +96,7 @@ test "Writer floatValue appends .0 for whole numbers" {
 }
 
 test "Writer complex nested JSON has correct commas" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
 
@@ -130,7 +130,7 @@ test "Writer complex nested JSON has correct commas" {
 }
 
 test "Writer conditional fields produce correct commas" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
 
@@ -154,7 +154,7 @@ test "Writer conditional fields produce correct commas" {
 }
 
 test "Writer empty object and array" {
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
     var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
 

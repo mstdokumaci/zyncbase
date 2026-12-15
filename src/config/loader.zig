@@ -111,7 +111,7 @@ pub const ConfigLoader = struct {
 
     fn substituteString(environ: *const std.process.Environ.Map, allocator: Allocator, content: []const u8) Allocator.Error![]const u8 {
         if (std.mem.indexOf(u8, content, "${") == null) return content;
-        var result: std.ArrayListUnmanaged(u8) = .empty;
+        var result: std.ArrayList(u8) = .empty;
         errdefer result.deinit(allocator);
 
         var i: usize = 0;
@@ -319,7 +319,7 @@ pub const ConfigLoader = struct {
 
         const origins_opt = try json_read.getArray(diag, security_obj, "allowedOrigins");
         if (origins_opt) |origins| {
-            var origin_list: std.ArrayListUnmanaged([]const u8) = .empty;
+            var origin_list: std.ArrayList([]const u8) = .empty;
             errdefer {
                 for (origin_list.items) |origin| {
                     allocator.free(origin);

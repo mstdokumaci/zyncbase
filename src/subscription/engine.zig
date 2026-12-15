@@ -169,7 +169,7 @@ pub const SubscriptionEngine = struct {
     /// group_id -> SubscriptionGroup
     groups: std.AutoHashMapUnmanaged(u64, SubscriptionGroup) = .empty,
     /// collection_key -> ArrayList(GroupId)
-    groups_by_collection: std.AutoHashMapUnmanaged(CollectionKey, std.ArrayListUnmanaged(u64)) = .empty,
+    groups_by_collection: std.AutoHashMapUnmanaged(CollectionKey, std.ArrayList(u64)) = .empty,
     /// collection_key -> condition-prefix trie used for change matching
     tries_by_collection: std.AutoHashMapUnmanaged(CollectionKey, PredicateTrie) = .empty,
     /// (conn_id, sub_id) -> group_id
@@ -252,7 +252,7 @@ pub const SubscriptionEngine = struct {
         const gop = try self.groups_by_collection.getOrPut(self.allocator, coll_key);
         var collection_created = false;
         if (!gop.found_existing) {
-            gop.value_ptr.* = std.ArrayListUnmanaged(u64).empty;
+            gop.value_ptr.* = std.ArrayList(u64).empty;
             collection_created = true;
         }
         errdefer if (collection_created) {
@@ -444,7 +444,7 @@ pub const SubscriptionEngine = struct {
         allocator: Allocator,
         matched_before: []const u64,
         matched_after: []const u64,
-        matches: *std.ArrayListUnmanaged(Match),
+        matches: *std.ArrayList(Match),
     ) !void {
         var after_set: std.AutoHashMapUnmanaged(u64, void) = .empty;
         defer after_set.deinit(allocator);
@@ -484,7 +484,7 @@ pub const SubscriptionEngine = struct {
         self.mutex.lockSharedUncancelable(self.io);
         defer self.mutex.unlockShared(self.io);
 
-        var matches = std.ArrayListUnmanaged(Match).empty;
+        var matches = std.ArrayList(Match).empty;
         errdefer matches.deinit(allocator);
 
         const key: CollectionKey = .{
@@ -494,9 +494,9 @@ pub const SubscriptionEngine = struct {
 
         const trie = self.tries_by_collection.getPtr(key) orelse return allocator.alloc(Match, 0);
 
-        var matched_before: std.ArrayListUnmanaged(u64) = .empty;
+        var matched_before: std.ArrayList(u64) = .empty;
         defer matched_before.deinit(allocator);
-        var matched_after: std.ArrayListUnmanaged(u64) = .empty;
+        var matched_after: std.ArrayList(u64) = .empty;
         defer matched_after.deinit(allocator);
 
         if (change.old_record) |old| {
@@ -516,7 +516,7 @@ pub const SubscriptionEngine = struct {
     /// Drop trie candidates whose residual OR clauses fail (AND path already proven).
     fn filterResidualMatches(
         self: *const SubscriptionEngine,
-        candidates: *std.ArrayListUnmanaged(u64),
+        candidates: *std.ArrayList(u64),
         record: *const Record,
     ) !void {
         var write: usize = 0;

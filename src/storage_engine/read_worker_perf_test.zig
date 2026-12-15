@@ -60,7 +60,7 @@ fn insertRow(
     val: i64,
 ) !void {
     const ww_alloc = ctx.engine.write_worker.allocator;
-    var batch = std.ArrayListUnmanaged(WriteOp).empty;
+    var batch = std.ArrayList(WriteOp).empty;
     defer {
         for (batch.items) |op| op.deinit(ww_alloc);
         batch.deinit(allocator);
@@ -125,7 +125,7 @@ fn insertQueryRows(
     table_metadata: *const sth.Table,
 ) !void {
     const ww_alloc = ctx.engine.write_worker.allocator;
-    var batch = std.ArrayListUnmanaged(WriteOp).empty;
+    var batch = std.ArrayList(WriteOp).empty;
     defer {
         for (batch.items) |op| op.deinit(ww_alloc);
         batch.deinit(allocator);

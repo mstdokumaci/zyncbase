@@ -36,7 +36,7 @@ pub fn buildSelectQuery(
 ) !QueryResult {
     var buf = SqlBuf.init();
     defer buf.deinit(allocator);
-    var values: std.ArrayListUnmanaged(Value) = .empty;
+    var values: std.ArrayList(Value) = .empty;
     errdefer {
         for (values.items) |v| v.deinit(allocator);
         values.deinit(allocator);
@@ -80,7 +80,7 @@ pub fn buildSelectQuery(
 fn appendWhereConditions(
     allocator: Allocator,
     buf: *SqlBuf,
-    values: *std.ArrayListUnmanaged(Value),
+    values: *std.ArrayList(Value),
     table_metadata: *const schema_types.Table,
     filter: *const query_ast.QueryFilter,
 ) !void {
@@ -179,7 +179,7 @@ pub fn execQuery(
         try sql.bindValue(v, db, stmt, @intCast(i + 1), json_buf);
     }
 
-    var records_list: std.ArrayListUnmanaged(Record) = .empty;
+    var records_list: std.ArrayList(Record) = .empty;
     errdefer {
         for (records_list.items) |r| r.deinit(allocator);
         records_list.deinit(allocator);

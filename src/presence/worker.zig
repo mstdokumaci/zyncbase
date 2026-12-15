@@ -322,10 +322,10 @@ pub const PresenceWorker = struct {
 
         pm.evictExpiredGracePeriods();
 
-        var user_batches = std.ArrayListUnmanaged(PresenceManager.UserUpdateBatch).empty;
+        var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
         defer deinitBatches(PresenceManager.UserUpdateBatch, &user_batches, pm.allocator);
 
-        var shared_batches = std.ArrayListUnmanaged(PresenceManager.SharedUpdateBatch).empty;
+        var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
         defer deinitBatches(PresenceManager.SharedUpdateBatch, &shared_batches, pm.allocator);
 
         pm.drainPendingBatches(&user_batches, &shared_batches) catch |err| {
@@ -353,7 +353,7 @@ pub const PresenceWorker = struct {
         }
     }
 
-    fn deinitBatches(comptime BatchT: type, batches: *std.ArrayListUnmanaged(BatchT), allocator: Allocator) void {
+    fn deinitBatches(comptime BatchT: type, batches: *std.ArrayList(BatchT), allocator: Allocator) void {
         for (batches.items) |*batch| {
             for (batch.updates.items) |*update| update.patch.free(allocator);
             batch.updates.deinit(allocator);
