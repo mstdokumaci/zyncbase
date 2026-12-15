@@ -15,7 +15,7 @@ const { DocEditor } = await import("./editor/DocEditor");
 const { MarkButtons } = await import("./editor/MarkButtons");
 const { render } = await import("@solidjs/web");
 const { createComponent, flush } = await import("solid-js");
-const { fireEvent } = await import("@testing-library/dom");
+const { fireEvent, waitFor } = await import("@testing-library/dom");
 const { cursorFromPresence, cursorToPresence } = await import(
 	"@zyncbase/client/yjs"
 );
@@ -242,9 +242,7 @@ describe("editor wiring", () => {
 		expect(bubble?.style.position).toBe("absolute");
 		expect(bubble?.style.width).toBe("max-content");
 
-		// BubbleMenu is configured with updateDelay 80; wait past it and the
-		// async positioning before asserting.
-		const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+		// BubbleMenu updates after updateDelay; poll instead of a fixed sleep.
 		const prose = host.querySelector<HTMLElement>(".prose");
 		prose?.focus();
 		const textNode = prose?.querySelector("p")?.firstChild as Text;
@@ -255,13 +253,17 @@ describe("editor wiring", () => {
 		selection?.removeAllRanges();
 		selection?.addRange(range);
 		document.dispatchEvent(new Event("selectionchange"));
-		await settle();
-		expect(bubble?.style.visibility).toBe("visible");
+		await waitFor(
+			() => expect(bubble?.style.visibility).toBe("visible"),
+			{ timeout: 1000 },
+		);
 
 		selection?.collapse(textNode, 5);
 		document.dispatchEvent(new Event("selectionchange"));
-		await settle();
-		expect(bubble?.style.visibility).toBe("hidden");
+		await waitFor(
+			() => expect(bubble?.style.visibility).toBe("hidden"),
+			{ timeout: 1000 },
+		);
 
 		dispose();
 		host.remove();

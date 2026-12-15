@@ -138,7 +138,7 @@ export function PageScreen(props: PageScreenProps) {
 	createEffect(
 		() => undefined,
 		() => () => {
-			if (pendingTitle !== null) clearTimeout(pendingTitle.timer);
+			saveTitle();
 		},
 	);
 
