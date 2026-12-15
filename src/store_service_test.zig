@@ -19,6 +19,33 @@ const wire_message_type = @import("wire/message_type.zig");
 const testing = std.testing;
 const StorageError = storage_mod.StorageError;
 
+test "StoreService: namespace names over 255 chars are rejected" {
+    const allocator = std.heap.smp_allocator;
+    var app: helpers.AppTestContext = undefined;
+    try app.init(allocator, "store-service-namespace-length", &.{
+        .{
+            .name = "people",
+            .fields = &.{"name"},
+            .types = &.{.text},
+        },
+    });
+    defer app.deinit();
+
+    const service = &app.store_service;
+
+    const at_limit = try allocator.alloc(u8, 255);
+    defer allocator.free(at_limit);
+    @memset(at_limit, 'a');
+    // At the limit: passes validation, cache miss resolves to null.
+    try testing.expect((try service.tryResolveScopeCached(at_limit, "user")) == null);
+
+    const over_limit = try allocator.alloc(u8, 256);
+    defer allocator.free(over_limit);
+    @memset(over_limit, 'a');
+    try testing.expectError(error.InvalidMessageFormat, service.tryResolveScopeCached(over_limit, "user"));
+    try testing.expectError(error.InvalidMessageFormat, service.enqueueResolveScope(1, 1, 0, 1, over_limit, "user", false));
+}
+
 fn writeCtx(namespace_id: i64) store_service.StoreService.WriteContext {
     return .{
         .request = .{

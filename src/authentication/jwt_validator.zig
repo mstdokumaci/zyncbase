@@ -450,7 +450,7 @@ pub const JwtValidator = struct {
         const sub = (try json_read.getString(null, decoded.payload.object, subject_claim)) orelse return error.SubjectClaimMissing;
         if (service) {
             if (!subjects.isService(sub) or sub.len == subjects.service_prefix.len) return error.InvalidSubject;
-        } else if (sub.len == 0 or subjects.isReserved(sub)) {
+        } else if (std.mem.trim(u8, sub, " \t\r\n").len == 0 or subjects.isReserved(sub)) {
             return error.InvalidSubject;
         }
         var claims = if (service)

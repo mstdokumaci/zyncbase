@@ -481,12 +481,19 @@ public:
             memcpy(src, wState->state.spill, wState->state.spillLength);
         }
         if (wState->state.wantsHead) {
+            /* Reject unmasked client frames as soon as the mask bit is
+             * readable, rather than waiting for a full header. */
+            if (isServer && length >= 2 && (((unsigned char *) src)[1] & 128) == 0) {
+                Impl::forceClose(wState, user, ERR_PROTOCOL);
+                return;
+            }
             parseNext:
             while (length >= SHORT_MESSAGE_HEADER) {
 
                 // invalid reserved bits / invalid opcodes / invalid control frames / set compressed frame
                 if ((rsv1(src) && !Impl::setCompressed(wState, user)) || rsv23(src) || (getOpCode(src) > 2 && getOpCode(src) < 8) ||
-                    getOpCode(src) > 10 || (getOpCode(src) > 2 && (!isFin(src) || payloadLength(src) > 125))) {
+                    getOpCode(src) > 10 || (getOpCode(src) > 2 && (!isFin(src) || payloadLength(src) > 125)) ||
+                    (isServer && (((unsigned char *) src)[1] & 128) == 0)) {
                     Impl::forceClose(wState, user, ERR_PROTOCOL);
                     return;
                 }
