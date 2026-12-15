@@ -156,6 +156,13 @@ export function DocEditor(props: DocEditorProps) {
 				<SlashMenu controller={controller} />
 				<div
 					class="bubble"
+					// Tiptap measures before setting position/width and only sets
+					// visibility after the first selection; start with the final layout.
+					style={{
+						visibility: "hidden",
+						position: "absolute",
+						width: "max-content",
+					}}
 					ref={(element) => {
 						bubbleMount = element;
 					}}

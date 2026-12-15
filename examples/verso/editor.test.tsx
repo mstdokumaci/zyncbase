@@ -11,6 +11,7 @@ const { default: Collaboration } = await import(
 const { default: TaskList } = await import("@tiptap/extension-task-list");
 const { default: TaskItem } = await import("@tiptap/extension-task-item");
 const { publishPageTitles, SubPage } = await import("./editor/subpage");
+const { DocEditor } = await import("./editor/DocEditor");
 const { MarkButtons } = await import("./editor/MarkButtons");
 const { render } = await import("@solidjs/web");
 const { createComponent, flush } = await import("solid-js");
@@ -212,6 +213,33 @@ describe("editor wiring", () => {
 		dispose();
 		host.remove();
 		editor.destroy();
+		doc.destroy();
+	});
+
+	test("the selection toolbar starts hidden and pre-sized before a selection", () => {
+		const doc = new Y.Doc();
+		const host = document.createElement("div");
+		document.body.append(host);
+		const dispose = render(
+			() =>
+				createComponent(DocEditor, {
+					doc,
+					provider: null,
+					pages: new Map(),
+					identity: { name: "Ada", color: "#c96a4b" },
+					onNavigate: () => {},
+					createSubPage: async () => null,
+					onError: () => {},
+				}),
+			host,
+		);
+		flush();
+		const bubble = host.querySelector<HTMLElement>(".bubble");
+		expect(bubble?.style.visibility).toBe("hidden");
+		expect(bubble?.style.position).toBe("absolute");
+		expect(bubble?.style.width).toBe("max-content");
+		dispose();
+		host.remove();
 		doc.destroy();
 	});
 });
