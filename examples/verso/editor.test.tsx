@@ -253,17 +253,15 @@ describe("editor wiring", () => {
 		selection?.removeAllRanges();
 		selection?.addRange(range);
 		document.dispatchEvent(new Event("selectionchange"));
-		await waitFor(
-			() => expect(bubble?.style.visibility).toBe("visible"),
-			{ timeout: 1000 },
-		);
+		await waitFor(() => expect(bubble?.style.visibility).toBe("visible"), {
+			timeout: 1000,
+		});
 
 		selection?.collapse(textNode, 5);
 		document.dispatchEvent(new Event("selectionchange"));
-		await waitFor(
-			() => expect(bubble?.style.visibility).toBe("hidden"),
-			{ timeout: 1000 },
-		);
+		await waitFor(() => expect(bubble?.style.visibility).toBe("hidden"), {
+			timeout: 1000,
+		});
 
 		dispose();
 		host.remove();
