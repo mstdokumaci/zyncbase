@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Zig 0.16.0's static libc++ archive defines __cxa_guard_acquire/release/abort as
+# Zig's static libc++ archive defines __cxa_guard_acquire/release/abort as
 # GLOBAL symbols in several members (iostream.o, ios.o, cxa_guard.o, ...). Linking
 # with -fsanitize=thread can pull those members out, colliding with libtsan.a's own
 # definitions -> "duplicate symbol definition: __cxa_guard_*" at link time. Whether

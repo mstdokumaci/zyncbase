@@ -37,7 +37,7 @@ fn decodeColumnsFromPairs(
 
     if (value.arr.len % 2 != 0) return error.InvalidPayload;
 
-    var seen = std.StaticBitSet(schema_parse.max_store_fields).initEmpty();
+    var seen = std.StaticBitSet(schema_parse.max_store_fields).empty;
     var i: usize = value.arr.len;
     while (i >= 2) {
         i -= 2;

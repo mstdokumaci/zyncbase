@@ -53,12 +53,12 @@ fn pathConditionLessThan(_: void, a: Condition, b: Condition) bool {
     const tb = conditionTier(b.op);
     if (ta != tb) return ta < tb;
     if (a.field_index != b.field_index) return a.field_index < b.field_index;
-    if (a.op != b.op) return @intFromEnum(a.op) < @intFromEnum(b.op);
-    if (a.field_type != b.field_type) return @intFromEnum(a.field_type) < @intFromEnum(b.field_type);
+    if (a.op != b.op) return @backingInt(a.op) < @backingInt(b.op);
+    if (a.field_type != b.field_type) return @backingInt(a.field_type) < @backingInt(b.field_type);
     if (a.items_type != b.items_type) {
         if (a.items_type == null) return true;
         if (b.items_type == null) return false;
-        return @intFromEnum(a.items_type.?) < @intFromEnum(b.items_type.?);
+        return @backingInt(a.items_type.?) < @backingInt(b.items_type.?);
     }
     return hash_context.conditionValueLessThan(a.value, b.value);
 }

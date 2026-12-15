@@ -259,8 +259,8 @@ fn testOnClose(ws: *WebSocket, code: i32, message: []const u8, user_data: ?*anyo
 }
 
 test "MessageType: enum values" {
-    try testing.expectEqual(@as(c_int, 1), @intFromEnum(MessageType.text));
-    try testing.expectEqual(@as(c_int, 2), @intFromEnum(MessageType.binary));
+    try testing.expectEqual(@as(c_int, 1), @backingInt(MessageType.text));
+    try testing.expectEqual(@as(c_int, 2), @backingInt(MessageType.binary));
 }
 
 fn runFullLifecycleTest(allocator: Allocator, config: WebSocketServer.Config, address: []const u8, is_ssl: bool) !void {
@@ -450,7 +450,7 @@ test "ws: message callback content and type" {
         .{ .content = "Hello, WebSocket!", .msg_type = .text },
         .{ .content = "Binary data \x00\x01\x02", .msg_type = .binary },
         .{ .content = "", .msg_type = .text }, // Empty message
-        .{ .content = "A" ** 1000, .msg_type = .binary }, // Large message
+        .{ .content = &@as([1000:0]u8, @splat('A')), .msg_type = .binary }, // Large message
     };
 
     for (message_tests) |mt| {

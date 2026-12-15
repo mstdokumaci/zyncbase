@@ -193,9 +193,9 @@ test "encodeSetDeltaSuffix: set operation" {
 
     try testing.expect(p == .arr);
     try testing.expectEqual(@as(usize, 5), p.arr.len);
-    try testing.expectEqual(@as(u64, @intFromEnum(MessageType.store_delta)), p.arr[0].uint);
+    try testing.expectEqual(@as(u64, @backingInt(MessageType.store_delta)), p.arr[0].uint);
     try testing.expectEqual(@as(u64, 42), p.arr[1].uint);
-    try testing.expectEqual(@as(u64, @intFromEnum(DeltaOp.set)), p.arr[2].uint);
+    try testing.expectEqual(@as(u64, @backingInt(DeltaOp.set)), p.arr[2].uint);
     try testing.expectEqual(@as(u64, 0), p.arr[3].uint);
     try testing.expect(p.arr[4] == .arr);
     try testing.expectEqual(@as(usize, 6), p.arr[4].arr.len);
@@ -217,7 +217,7 @@ test "encodeDeleteDeltaSuffix: delete operation" {
 
     try testing.expect(p == .arr);
     try testing.expectEqual(@as(usize, 5), p.arr.len);
-    try testing.expectEqual(@as(u64, @intFromEnum(DeltaOp.remove)), p.arr[2].uint);
+    try testing.expectEqual(@as(u64, @backingInt(DeltaOp.remove)), p.arr[2].uint);
     try testing.expectEqual(@as(u64, 0), p.arr[3].uint);
     try testing.expectEqual(@as(u64, 999), p.arr[4].uint);
 }
@@ -307,7 +307,7 @@ test "store_delta_header: decodes to StoreDelta type" {
     const writer = &buf.writer;
     try writer.writeAll(&wire_encode.store_delta_header);
     try msgpack.encode(msgpack.Payload.uintToPayload(42), writer);
-    try msgpack.encode(msgpack.Payload.uintToPayload(@intFromEnum(DeltaOp.remove)), writer);
+    try msgpack.encode(msgpack.Payload.uintToPayload(@backingInt(DeltaOp.remove)), writer);
     try msgpack.encode(msgpack.Payload.uintToPayload(0), writer);
     try msgpack.writeMsgPackStr(writer, "doc-1");
 
@@ -317,7 +317,7 @@ test "store_delta_header: decodes to StoreDelta type" {
 
     try testing.expect(p == .arr);
     try testing.expectEqual(@as(usize, 5), p.arr.len);
-    try testing.expectEqual(@as(u64, @intFromEnum(MessageType.store_delta)), p.arr[0].uint);
+    try testing.expectEqual(@as(u64, @backingInt(MessageType.store_delta)), p.arr[0].uint);
     try testing.expectEqual(@as(u64, 42), p.arr[1].uint);
 }
 
@@ -387,7 +387,7 @@ test "encodePresenceBroadcast - compact tuples preserve mixed entry order" {
 
     try testing.expect(decoded == .arr);
     try testing.expectEqual(@as(usize, 3), decoded.arr.len);
-    try testing.expectEqual(@as(u64, @intFromEnum(MessageType.presence_broadcast)), decoded.arr[0].uint);
+    try testing.expectEqual(@as(u64, @backingInt(MessageType.presence_broadcast)), decoded.arr[0].uint);
     try testing.expectEqual(@as(u64, 42), decoded.arr[1].uint);
     const entries = decoded.arr[2];
     try testing.expect(entries == .arr);
@@ -400,7 +400,7 @@ test "encodePresenceBroadcast - compact tuples preserve mixed entry order" {
     try testing.expectEqual(@as(usize, 16), join.arr[0].bin.value().len);
     const join_id = typed_doc_id.toBytes(user_ids[0]);
     try testing.expectEqualSlices(u8, &join_id, join.arr[0].bin.value());
-    try testing.expectEqual(@as(u64, @intFromEnum(PresenceEventTag.join)), join.arr[1].uint);
+    try testing.expectEqual(@as(u64, @backingInt(PresenceEventTag.join)), join.arr[1].uint);
     try testing.expectEqual(@as(usize, 2), join.arr[2].arr.len);
     try testing.expectEqual(@as(u64, 0), join.arr[2].arr[0].uint);
     try testing.expectEqual(@as(f64, 100.5), join.arr[2].arr[1].float);
@@ -413,7 +413,7 @@ test "encodePresenceBroadcast - compact tuples preserve mixed entry order" {
     try testing.expectEqual(@as(usize, 16), update.arr[0].bin.value().len);
     const update_id = typed_doc_id.toBytes(user_ids[1]);
     try testing.expectEqualSlices(u8, &update_id, update.arr[0].bin.value());
-    try testing.expectEqual(@as(u64, @intFromEnum(PresenceEventTag.update)), update.arr[1].uint);
+    try testing.expectEqual(@as(u64, @backingInt(PresenceEventTag.update)), update.arr[1].uint);
     try testing.expectEqual(@as(u64, 1), update.arr[2].arr[0].uint);
     try testing.expectEqual(@as(u64, 7), update.arr[2].arr[1].uint);
 
@@ -424,7 +424,7 @@ test "encodePresenceBroadcast - compact tuples preserve mixed entry order" {
     try testing.expectEqual(@as(usize, 16), leave.arr[0].bin.value().len);
     const leave_id = typed_doc_id.toBytes(user_ids[2]);
     try testing.expectEqualSlices(u8, &leave_id, leave.arr[0].bin.value());
-    try testing.expectEqual(@as(u64, @intFromEnum(PresenceEventTag.leave)), leave.arr[1].uint);
+    try testing.expectEqual(@as(u64, @backingInt(PresenceEventTag.leave)), leave.arr[1].uint);
 }
 
 test "encodeSharedStateBroadcast - compact tuple preserves patch order" {
@@ -456,7 +456,7 @@ test "encodeSharedStateBroadcast - compact tuple preserves patch order" {
 
     try testing.expect(decoded == .arr);
     try testing.expectEqual(@as(usize, 3), decoded.arr.len);
-    try testing.expectEqual(@as(u64, @intFromEnum(MessageType.shared_state_broadcast)), decoded.arr[0].uint);
+    try testing.expectEqual(@as(u64, @backingInt(MessageType.shared_state_broadcast)), decoded.arr[0].uint);
     try testing.expectEqual(@as(u64, 13), decoded.arr[1].uint);
     const patches = decoded.arr[2];
     try testing.expect(patches == .arr);

@@ -54,8 +54,8 @@ pub fn conditionValueLessThan(a: ?Value, b: ?Value) bool {
     if (b == null) return false;
     const av = a.?;
     const bv = b.?;
-    const at = @intFromEnum(std.meta.activeTag(av));
-    const bt = @intFromEnum(std.meta.activeTag(bv));
+    const at = @backingInt(std.meta.activeTag(av));
+    const bt = @backingInt(std.meta.activeTag(bv));
     if (at != bt) return at < bt;
     return switch (av) {
         .scalar => av.scalar.order(bv.scalar) == .lt,

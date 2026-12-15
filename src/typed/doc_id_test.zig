@@ -18,9 +18,9 @@ test "doc_id: byte and hex roundtrips" {
 
     // fromBytes error: wrong length
     {
-        const short = [_]u8{0} ** 8;
+        const short: [8]u8 = @splat(0);
         try testing.expectError(error.InvalidLength, doc_id.fromBytes(&short));
-        const long = [_]u8{0} ** 20;
+        const long: [20]u8 = @splat(0);
         try testing.expectError(error.InvalidLength, doc_id.fromBytes(&long));
     }
 
@@ -36,7 +36,7 @@ test "doc_id: byte and hex roundtrips" {
 
     // fromHex error: wrong length
     {
-        const short = [_]u8{'a'} ** 16;
+        const short: [16]u8 = @splat('a');
         try testing.expectError(error.InvalidLength, doc_id.fromHex(&short));
     }
 

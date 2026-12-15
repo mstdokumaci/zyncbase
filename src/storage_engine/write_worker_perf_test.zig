@@ -168,8 +168,8 @@ test "WriteWorker: flushBatch throughput" {
     });
     defer ctx.deinit();
 
-    const is_debug = builtin.mode == .Debug;
-    const is_release_safe = builtin.mode == .ReleaseSafe;
+    const is_debug = builtin.mode == .debug;
+    const is_release_safe = builtin.mode == .safe;
     const is_tsan = builtin.sanitize_thread;
 
     // batch_len=10
@@ -251,6 +251,6 @@ test "WriteWorker: session resolutions commit in batches" {
     try testing.expect(ctx.engine.cachedUserId(schema_system.global_namespace_id, "resolve-user-1999") != null);
 
     // Unbatched this is one namespace + one user commit per client (~4k fsyncs).
-    const target_ms: f64 = if (builtin.sanitize_thread) 1200 else if (builtin.mode == .Debug) 1000 else 600;
+    const target_ms: f64 = if (builtin.sanitize_thread) 1200 else if (builtin.mode == .debug) 1000 else 600;
     try testing.expect(elapsed_ms < target_ms);
 }

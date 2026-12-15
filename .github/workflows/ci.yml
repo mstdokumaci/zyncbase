@@ -27,22 +27,22 @@ jobs:
           # SHA-256 pins computed from release assets (upstreams publish no checksums).
           # Update these when bumping linter versions.
           curl -fsSL -o /tmp/zlint \
-            "https://github.com/DonIsaac/zlint/releases/download/v0.9.1/zlint-linux-x86_64"
-          echo "3290bd511d37e4f6ccca3621b9894cd6c378195cdaac27520d0bd894058b2b9b  /tmp/zlint" | sha256sum -c -
+            "https://github.com/DonIsaac/zlint/releases/download/v0.10.0/zlint-linux-x86_64"
+          echo "0b331646d5e40bec3cfcb0694c5da0b13b9de8b10af12937a777ab3144b70b65  /tmp/zlint" | sha256sum -c -
           chmod +x /tmp/zlint
           sudo mv /tmp/zlint /usr/local/bin/zlint
 
           mkdir -p /tmp/zsort
           curl -fsSL -o /tmp/zsort.tar.gz \
-            "https://github.com/mstdokumaci/zsort/releases/download/v0.8.0/zsort-x86_64-linux.tar.gz"
-          echo "891832d3e96862195f842ca02c246751efbaaffb277e949c0226db6aade67181  /tmp/zsort.tar.gz" | sha256sum -c -
+            "https://github.com/mstdokumaci/zsort/releases/download/v0.9.0/zsort-x86_64-linux.tar.gz"
+          echo "402571b5fb9babde74ecba87eb71251cfebf220b3aabe81f2ac7ae8ee4761465  /tmp/zsort.tar.gz" | sha256sum -c -
           tar -xzf /tmp/zsort.tar.gz -C /tmp/zsort
           sudo mv /tmp/zsort/zsort /usr/local/bin/zsort
 
           mkdir -p /tmp/zwanzig
           curl -fsSL -o /tmp/zwanzig.tar.gz \
-            "https://github.com/forketyfork/zwanzig/releases/download/v0.15.1/zwanzig-v0.15.1-zig-0.16.0-linux-x86_64.tar.gz"
-          echo "8e39619834f0283379dd91824701793f665c887b2c78d9b1863bad624ef4fd61  /tmp/zwanzig.tar.gz" | sha256sum -c -
+            "https://github.com/forketyfork/zwanzig/releases/download/v0.18.0/zwanzig-v0.18.0-zig-0.17.1-linux-x86_64.tar.gz"
+          echo "9870cd569e3380651c87e5107cc2dd7f341bf12eca8fcd155ef4cea94fc119f7  /tmp/zwanzig.tar.gz" | sha256sum -c -
           tar -xzf /tmp/zwanzig.tar.gz -C /tmp/zwanzig
           sudo mv /tmp/zwanzig/zwanzig /usr/local/bin/zwanzig
 
@@ -91,7 +91,7 @@ jobs:
       - name: Run tests with ThreadSanitizer
         run: zig build test -Dsanitize=thread --summary all
         env:
-          # LLVM's symbolizer can parse Zig 0.16 DWARF; binutils addr2line cannot.
+          # LLVM's symbolizer can parse Zig 0.17 DWARF; binutils addr2line cannot.
           TSAN_OPTIONS: second_deadlock_stack=1:history_size=7:external_symbolizer_path=/usr/lib/llvm-18/bin/llvm-symbolizer
 
   build:

@@ -58,7 +58,7 @@ test "OriginPolicy: localhost on any port and scheme only when enabled" {
 }
 
 test "OriginPolicy: over-long origins are rejected" {
-    const long = "https://" ++ "a" ** (origin_policy.max_origin_len - "https://".len + 1);
+    const long = "https://" ++ &@as([(origin_policy.max_origin_len - "https://".len + 1):0]u8, @splat('a'));
     const policy: OriginPolicy = .{ .allowed = &.{long}, .allow_localhost = true };
     try testing.expect(!policy.allows(long));
 }

@@ -1,5 +1,7 @@
 const std = @import("std");
 
+const Translator = @import("translate_c").Translator;
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -19,6 +21,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     const sqlite_module = sqlite_dep.module("sqliteext");
+    sqlite_module.addImport("sqlite3_c", translateSqliteC(b, sqlite_dep, sqlite_amalgamation_dep, target, optimize));
     sqlite_module.addIncludePath(sqlite_amalgamation_dep.path("."));
     sqlite_module.linkLibrary(sqlite_lib);
 
@@ -46,7 +49,7 @@ pub fn build(b: *std.Build) void {
         }
     }
     exe.stack_size = 8 * 1024 * 1024;
-    if (optimize == .ReleaseFast) {
+    if (optimize == .fast) {
         exe.root_module.strip = true;
     }
     linkUWS(b, exe, sanitize, sqlite_lib);
@@ -89,7 +92,7 @@ pub fn build(b: *std.Build) void {
 fn setupTest(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     sqlite_lib: *std.Build.Step.Compile,
     sqlite_module: *std.Build.Module,
     msgpack_module: *std.Build.Module,
@@ -130,7 +133,7 @@ fn buildSqliteLib(
     b: *std.Build,
     sqlite_amalgamation_dep: *std.Build.Dependency,
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
 ) *std.Build.Step.Compile {
     const mod = b.createModule(.{
         .target = target,
@@ -160,6 +163,7 @@ fn linkUWS(
     sqlite_lib: *std.Build.Step.Compile,
 ) void {
     const target = step.root_module.resolved_target.?.result;
+    step.root_module.addImport("uws_c", translateUws(b, step.root_module.resolved_target.?, step.root_module.optimize.?));
     step.root_module.link_libcpp = true;
     step.root_module.linkSystemLibrary("pthread", .{});
 
@@ -250,4 +254,38 @@ fn linkUWS(
     });
 
     step.root_module.link_libc = true;
+}
+
+fn translateUws(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {
+    const tc = b.dependency("translate_c", .{});
+    const t: Translator = .init(tc, .{
+        .name = "uws_c",
+        .c_source_file = b.path("src/uws_wrapper.h"),
+        .target = target,
+        .optimize = optimize,
+        .default_init = true,
+        .extra_args = &.{
+            "-I",            "vendor/uwebsockets",
+            "-I",            "vendor/usockets",
+            "-I",            "src",
+            "-DUWS_NO_ZLIB", "-DLIBUS_USE_OPENSSL=1",
+        },
+    });
+    return t.mod;
+}
+
+fn translateSqliteC(b: *std.Build, sqlite_dep: *std.Build.Dependency, amalgamation_dep: *std.Build.Dependency, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {
+    const tc = b.dependency("translate_c", .{});
+    const t: Translator = .init(tc, .{
+        .name = "sqlite3_c",
+        .c_source_file = sqlite_dep.path("c/sqlite3_c.h"),
+        .target = target,
+        .optimize = optimize,
+        .default_init = true,
+    });
+    // Project's 3.55 amalgamation first; zig-sqlite's bundled header is only a fallback.
+    t.addIncludePath(amalgamation_dep.path("."));
+    t.addIncludePath(sqlite_dep.path("c"));
+    t.addIncludePath(sqlite_dep.path("."));
+    return t.mod;
 }

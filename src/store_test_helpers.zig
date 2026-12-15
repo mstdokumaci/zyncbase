@@ -20,7 +20,7 @@ pub fn createStoreSetMessageWithPayload(
     const writer = &buf.writer;
 
     try writer.writeByte(0x95); // fixarray(5): [type, id, path, value, if]
-    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@intFromEnum(MessageType.store_set)), writer);
+    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@backingInt(MessageType.store_set)), writer);
 
     try writer.writeByte(0xcf); // uint64
     try writer.writeInt(u64, id, .big);
@@ -58,7 +58,7 @@ pub fn createStoreQueryMessageWithFilterKey(
     const writer = &buf.writer;
 
     try writer.writeByte(0x98); // fixarray(8)
-    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@intFromEnum(MessageType.store_query)), writer);
+    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@backingInt(MessageType.store_query)), writer);
     try writer.writeByte(0xcf);
     try writer.writeInt(u64, id, .big);
     try writer.writeByte(0xcf);
@@ -97,7 +97,7 @@ pub fn createStoreSubscribeMessage(
     const writer = &buf.writer;
 
     try writer.writeByte(0x98); // fixarray(8)
-    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@intFromEnum(MessageType.store_subscribe)), writer);
+    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@backingInt(MessageType.store_subscribe)), writer);
     try writer.writeByte(0xcf);
     try writer.writeInt(u64, id, .big);
     try writer.writeByte(0xcf);
@@ -140,7 +140,7 @@ pub fn createInvalidStoreSetMessageMissingId(
     errdefer buf.deinit();
     const writer = &buf.writer;
     try writer.writeByte(0x91); // fixarray(1): missing id
-    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@intFromEnum(MessageType.store_set)), writer);
+    try msgpack_utils.encode(msgpack_utils.Payload.uintToPayload(@backingInt(MessageType.store_set)), writer);
     return buf.toOwnedSlice();
 }
 
@@ -152,11 +152,11 @@ pub fn createDocumentMapPayload(allocator: std.mem.Allocator, tbl: *const schema
     defer buf.deinit();
     const writer = &buf.writer;
 
-    const fields_info = @typeInfo(@TypeOf(fields)).@"struct".fields;
+    const fields_info = @typeInfo(@TypeOf(fields)).@"struct".field_names;
     try msgpack_utils.encodeArrayHeader(writer, fields_info.len * 2);
 
-    inline for (fields_info) |f| {
-        const entry = @field(fields, f.name);
+    inline for (fields_info) |name| {
+        const entry = @field(fields, name);
         const raw_field = entry[0];
         const val = entry[1];
 

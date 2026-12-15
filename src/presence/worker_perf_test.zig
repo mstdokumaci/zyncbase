@@ -205,7 +205,7 @@ test "PresenceWorker: batched user update fanout throughput" {
         try expectWorkload(result);
     }
 
-    const iterations: usize = if (builtin.sanitize_thread) 50 else if (builtin.mode == .Debug) 100 else 500;
+    const iterations: usize = if (builtin.sanitize_thread) 50 else if (builtin.mode == .debug) 100 else 500;
     var total_update: u64 = 0;
     var total_batch: u64 = 0;
     var total_dispatch: u64 = 0;
@@ -233,7 +233,7 @@ test "PresenceWorker: batched user update fanout throughput" {
         .{ avg_update, avg_batch, avg_dispatch, avg_drain, avg_total },
     );
 
-    const is_debug = builtin.mode == .Debug;
+    const is_debug = builtin.mode == .debug;
     const is_tsan = builtin.sanitize_thread;
     // 3x local median (CI variance budget), release bucket sized for ReleaseSafe.
     const target_update: f64 = if (is_tsan) 0.13 else if (is_debug) 0.12 else 0.022;
@@ -292,7 +292,7 @@ test "PresenceWorker: sparse update latency" {
     });
     defer patch.free(allocator);
 
-    const iterations: usize = if (builtin.sanitize_thread) 10 else if (builtin.mode == .Debug) 20 else 100;
+    const iterations: usize = if (builtin.sanitize_thread) 10 else if (builtin.mode == .debug) 20 else 100;
     var samples: [iterations]u64 = undefined;
     const timeout: std.Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } };
 

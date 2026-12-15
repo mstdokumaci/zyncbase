@@ -19,7 +19,7 @@ const Entry = struct {
 /// collision only evicts an entry and forces a later re-encode. It never owns
 /// the message bytes, which live in the change arena.
 pub const MessageCache = struct {
-    entries: [slots]Entry = [_]Entry{.{}} ** slots,
+    entries: [slots]Entry = @splat(.{}),
     last_sub_id: ?u64 = null,
     last_op: MatchOp = .set_op,
     last_msg: []const u8 = &.{},
@@ -53,5 +53,5 @@ pub const MessageCache = struct {
 };
 
 fn slotIndex(sub_id: u64, op: MatchOp) usize {
-    return @intCast(((sub_id *% 2) +% @intFromEnum(op)) & (slots - 1));
+    return @intCast(((sub_id *% 2) +% @backingInt(op)) & (slots - 1));
 }

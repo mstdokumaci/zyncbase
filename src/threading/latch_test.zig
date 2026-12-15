@@ -65,8 +65,8 @@ test "latch(u32): reject propagates error" {
 
 test "latch: multiple waiters all unblock on resolve" {
     var l = latch(u64).init(testing.io);
-    var results = [_]u64{0} ** 4;
-    var done = [_]bool{false} ** 4;
+    var results: [4]u64 = @splat(0);
+    var done: [4]bool = @splat(false);
 
     const Waiter = struct {
         fn run(l_ptr: *latch(u64), out: *u64, flag: *bool) void {

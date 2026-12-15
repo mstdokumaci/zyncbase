@@ -890,7 +890,7 @@ fn batchSetTuple(
     errdefer cloned_value.free(allocator);
 
     const arr = try allocator.alloc(msgpack.Payload, 3);
-    arr[0] = msgpack.Payload.uintToPayload(@intFromEnum(wire_message_type.StoreBatchOp.set));
+    arr[0] = msgpack.Payload.uintToPayload(@backingInt(wire_message_type.StoreBatchOp.set));
     arr[1] = path;
     arr[2] = cloned_value;
     return .{ .arr = arr };
@@ -918,7 +918,7 @@ fn batchRemoveTuple(
     errdefer path.free(allocator);
 
     const arr = try allocator.alloc(msgpack.Payload, 2);
-    arr[0] = msgpack.Payload.uintToPayload(@intFromEnum(wire_message_type.StoreBatchOp.remove));
+    arr[0] = msgpack.Payload.uintToPayload(@backingInt(wire_message_type.StoreBatchOp.remove));
     arr[1] = path;
     return .{ .arr = arr };
 }
@@ -1094,7 +1094,7 @@ test "StoreService: batchWrite coalesces transaction changes to first-old and la
     _ = try service.batchWrite(writeCtx(1), .{ .arr = ops });
     try app.storage_engine.flushPendingWrites();
 
-    var seen = [_]bool{false} ** 7;
+    var seen: [7]bool = @splat(false);
     var change_count: usize = 0;
     for (app.test_context.change_queue.?.shards) |*shard| {
         while (shard.popTimed(0)) |job| {
@@ -1249,7 +1249,7 @@ test "StoreService: batchWrite - rejects set with missing value" {
 
     const tuple_arr = try allocator.alloc(msgpack.Payload, 2);
     defer allocator.free(tuple_arr);
-    tuple_arr[0] = msgpack.Payload.uintToPayload(@intFromEnum(wire_message_type.StoreBatchOp.set));
+    tuple_arr[0] = msgpack.Payload.uintToPayload(@backingInt(wire_message_type.StoreBatchOp.set));
     tuple_arr[1] = path;
     const tuple = msgpack.Payload{ .arr = tuple_arr };
 
@@ -1501,7 +1501,7 @@ fn makePrecondition(
     const conds = try allocator.alloc(msgpack.Payload, 1);
     const tuple = try allocator.alloc(msgpack.Payload, 3);
     tuple[0] = msgpack.Payload.uintToPayload(field_index);
-    tuple[1] = msgpack.Payload.uintToPayload(@intFromEnum(op));
+    tuple[1] = msgpack.Payload.uintToPayload(@backingInt(op));
     tuple[2] = operand;
     conds[0] = .{ .arr = tuple };
 
@@ -1518,7 +1518,7 @@ fn makeIncrementOp(
     delta: i64,
 ) !msgpack.Payload {
     const tuple = try allocator.alloc(msgpack.Payload, 4);
-    tuple[0] = msgpack.Payload.uintToPayload(@intFromEnum(wire_message_type.StoreBatchOp.increment));
+    tuple[0] = msgpack.Payload.uintToPayload(@backingInt(wire_message_type.StoreBatchOp.increment));
     tuple[1] = path;
     tuple[2] = msgpack.Payload.uintToPayload(field_index);
     tuple[3] = msgpack.Payload.intToPayload(delta);

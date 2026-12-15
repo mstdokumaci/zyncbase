@@ -112,7 +112,7 @@ test "MessageHandler: Ping bypasses ordinary limit and uses its dedicated limit"
     sc.conn.ws.test_send_observer_ctx = &recorder;
 
     const ping = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.ping)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.ping)),
         msgpack.Payload.uintToPayload(10),
     });
     defer allocator.free(ping);
@@ -151,7 +151,7 @@ test "MessageHandler: rate-limited request is answered with its id" {
     sc.conn.ws.test_send_observer_ctx = &recorder;
 
     const bytes = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_query)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.store_query)),
         msgpack.Payload.uintToPayload(42),
     });
     defer allocator.free(bytes);
@@ -236,7 +236,7 @@ test "MessageHandler: invalid constrained presence value fails before acknowledg
     defer status_value.free(allocator);
     data[1] = status_value;
     const message = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.presence_set)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.presence_set)),
         msgpack.Payload.uintToPayload(1),
         .{ .arr = data },
     });
@@ -371,7 +371,7 @@ test "MessageHandler: empty StoreBatch commits synchronously" {
     const empty = try allocator.alloc(msgpack.Payload, 0);
     defer allocator.free(empty);
     const message = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_batch)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.store_batch)),
         msgpack.Payload.uintToPayload(9),
         .{ .arr = empty },
     });
@@ -390,7 +390,7 @@ fn createStoreSetNamespaceMessageBytes(allocator: std.mem.Allocator, id: u64, na
     const namespace_payload = try msgpack.Payload.strToPayload(namespace, allocator);
     defer namespace_payload.free(allocator);
     return try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_set_namespace)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.store_set_namespace)),
         msgpack.Payload.uintToPayload(id),
         namespace_payload,
     });
@@ -400,7 +400,7 @@ fn createPresenceSetNamespaceMessageBytes(allocator: std.mem.Allocator, id: u64,
     const namespace_payload = try msgpack.Payload.strToPayload(namespace, allocator);
     defer namespace_payload.free(allocator);
     return try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.presence_set_namespace)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.presence_set_namespace)),
         msgpack.Payload.uintToPayload(id),
         namespace_payload,
     });
@@ -413,7 +413,7 @@ fn expectScopeSuccess(response: []const u8, msg_id: u64, user_doc_id: typed_doc_
     defer parsed.free(allocator);
 
     const msg_type = (try parsed.mapGet("type")) orelse return error.MissingType;
-    try testing.expectEqual(@as(u64, @intFromEnum(MessageType.ok)), msg_type.uint);
+    try testing.expectEqual(@as(u64, @backingInt(MessageType.ok)), msg_type.uint);
     const id = (try parsed.mapGet("id")) orelse return error.MissingId;
     try testing.expectEqual(msg_id, id.uint);
     const user_id = (try parsed.mapGet("userId")) orelse return error.MissingUserId;
@@ -1035,7 +1035,7 @@ test "MessageHandler: action register, call, and reply route through the service
     const ids = try allocator.alloc(msgpack.Payload, 1);
     ids[0] = msgpack.Payload.uintToPayload(0);
     const register_bytes = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_register)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_register)),
         msgpack.Payload.uintToPayload(5),
         .{ .arr = ids },
     });
@@ -1055,7 +1055,7 @@ test "MessageHandler: action register, call, and reply route through the service
     defer cart_param.free(allocator);
     params[1] = cart_param;
     const call_bytes = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_call)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_call)),
         msgpack.Payload.uintToPayload(6),
         msgpack.Payload.uintToPayload(0),
         msgpack.Payload{ .nil = {} },
@@ -1074,7 +1074,7 @@ test "MessageHandler: action register, call, and reply route through the service
     defer order_return.free(allocator);
     returns[1] = order_return;
     const reply_bytes = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_reply)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_reply)),
         msgpack.Payload.uintToPayload(7),
         msgpack.Payload.uintToPayload(1),
         msgpack.Payload{ .bool = true },
@@ -1087,7 +1087,7 @@ test "MessageHandler: action register, call, and reply route through the service
 
     // Server-only ActionForward is rejected from clients.
     const forward_bytes = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_forward)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_forward)),
         msgpack.Payload.uintToPayload(8),
     });
     defer allocator.free(forward_bytes);
@@ -1258,7 +1258,7 @@ fn authRefreshMessage(allocator: std.mem.Allocator, msg_id: u64, token: []const 
     const token_payload = try msgpack.Payload.strToPayload(token, allocator);
     defer token_payload.free(allocator);
     return encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.auth_refresh)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.auth_refresh)),
         msgpack.Payload.uintToPayload(msg_id),
         token_payload,
     });
@@ -1348,10 +1348,10 @@ test "AuthRefresh: equal claims update in place and changed claims reconnect" {
         defer second.free(allocator);
 
         const first_type = (try msgpack_helpers.getMapValue(first, "type")) orelse return error.TestExpectedValue;
-        try testing.expectEqual(@as(u64, @intFromEnum(MessageType.ok)), first_type.uint);
+        try testing.expectEqual(@as(u64, @backingInt(MessageType.ok)), first_type.uint);
 
         const second_type = (try msgpack_helpers.getMapValue(second, "type")) orelse return error.TestExpectedValue;
-        try testing.expectEqual(@as(u64, @intFromEnum(MessageType.server_disconnect)), second_type.uint);
+        try testing.expectEqual(@as(u64, @backingInt(MessageType.server_disconnect)), second_type.uint);
         const code = (try msgpack_helpers.getMapValue(second, "code")) orelse return error.TestExpectedValue;
         try testing.expectEqualStrings("SESSION_CLAIMS_CHANGED", code.str.value());
 

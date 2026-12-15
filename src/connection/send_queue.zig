@@ -58,7 +58,7 @@ pub const SendQueue = struct {
     }
     fn pushBatch(self: *@This(), item: Entry, items: []const Delivery) !void {
         std.debug.assert(items.len > 0);
-        var per_loop = [_]usize{0} ** max_event_loop_count;
+        var per_loop: [max_event_loop_count]usize = @splat(0);
         for (items) |delivery| {
             std.debug.assert(delivery.loop_id < max_event_loop_count);
             per_loop[delivery.loop_id] += 1;
@@ -81,12 +81,12 @@ pub const SendQueue = struct {
         // batch into one queue entry per loop; all entries share the arena and
         // take their own reference.
         const alloc = item.arena.allocator();
-        var slices = [_]?[]Delivery{null} ** max_event_loop_count;
+        var slices: [max_event_loop_count]?[]Delivery = @splat(null);
         for (0..max_event_loop_count) |i| {
             if (per_loop[i] == 0) continue;
             slices[i] = try alloc.alloc(Delivery, per_loop[i]);
         }
-        var positions = [_]usize{0} ** max_event_loop_count;
+        var positions: [max_event_loop_count]usize = @splat(0);
         for (items) |delivery| {
             const idx = delivery.loop_id;
             (slices[idx] orelse unreachable)[positions[idx]] = delivery;

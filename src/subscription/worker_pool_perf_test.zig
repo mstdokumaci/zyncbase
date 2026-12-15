@@ -125,7 +125,7 @@ test "SubscriptionWorkerPool: dispatch fanout performance" {
     };
 
     const builtin = @import("builtin");
-    const is_debug = builtin.mode == .Debug;
+    const is_debug = builtin.mode == .debug;
     const is_tsan = builtin.sanitize_thread;
 
     const iterations: usize = 500;

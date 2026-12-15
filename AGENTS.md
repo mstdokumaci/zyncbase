@@ -5,7 +5,7 @@ High-performance, multi-threaded real-time database built with Zig.
 Important: Project is still in early development stage. Give no consideration to legacy support or backward compatibility, assume green field. Implement everything as a clean cut-off!
 
 ## Tech Stack
-- **Core:** Zig 0.16.0
+- **Core:** Zig 0.17.1
 - **Database:** SQLite (integrated with WAL mode)
 - **Networking:** uWebSockets, OpenSSL
 - **Serialization:** MessagePack (`zig-msgpack`)

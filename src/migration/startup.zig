@@ -573,11 +573,11 @@ fn describePlan(arena: Allocator, out: *Diagnostics, plan: *const Plan) !void {
 pub fn describeDiff(arena: Allocator, diag: *Diagnostics, d: *const SchemaDiff, min: schema_diff.Bucket) !void {
     for (d.tables) |*t| {
         for (t.table_changes) |change| {
-            if (@intFromEnum(change.bucket()) < @intFromEnum(min)) continue;
+            if (@backingInt(change.bucket()) < @backingInt(min)) continue;
             diag.add("  {s}  {s}  ({s})", .{ t.name, change.label(), change.bucket().label() });
         }
         for (t.field_changes) |change| {
-            if (@intFromEnum(change.kind.bucket()) < @intFromEnum(min)) continue;
+            if (@backingInt(change.kind.bucket()) < @backingInt(min)) continue;
             const dotted = try field_path.toDotted(arena, change.name);
             diag.add("  {s}.{s}  {s}  ({s})", .{ t.name, dotted, change.kind.label(), change.kind.bucket().label() });
         }

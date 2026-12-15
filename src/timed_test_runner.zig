@@ -34,7 +34,7 @@ pub fn main(init: std.process.Init.Minimal) void {
     const suite_start_ns = nowNs();
 
     for (test_fn_list, 0..) |test_fn, i| {
-        testing.allocator_instance = .{};
+        testing.allocator_instance = .init(std.heap.page_allocator, .{});
         testing.io_instance = .init(testing.allocator, .{
             .argv0 = .init(init.args),
             .environ = init.environ,
@@ -66,7 +66,7 @@ pub fn main(init: std.process.Init.Minimal) void {
         });
 
         testing.io_instance.deinit();
-        const leaked = testing.allocator_instance.deinit() == .leak;
+        const leaked = testing.allocator_instance.deinit() != 0;
         if (leaked) {
             leaks += 1;
         }
@@ -179,10 +179,10 @@ pub fn log(
     args: anytype,
 ) void {
     @disableInstrumentation();
-    if (@intFromEnum(message_level) <= @intFromEnum(std.log.Level.err)) {
+    if (@backingInt(message_level) <= @backingInt(std.log.Level.err)) {
         log_err_count +|= 1;
     }
-    if (@intFromEnum(message_level) <= @intFromEnum(testing.log_level)) {
+    if (@backingInt(message_level) <= @backingInt(testing.log_level)) {
         std.debug.print(
             "[" ++ @tagName(scope) ++ "] (" ++ @tagName(message_level) ++ "): " ++ format ++ "\n",
             args,

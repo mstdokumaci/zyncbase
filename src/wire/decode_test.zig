@@ -38,17 +38,17 @@ fn emptyArr(allocator: std.mem.Allocator) !Payload {
 
 test "extractEnvelopeFast: positional envelope" {
     const allocator = std.heap.smp_allocator;
-    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_set)), u(42) });
+    const bytes = try tuple(allocator, &.{ u(@backingInt(MessageType.store_set)), u(42) });
     defer allocator.free(bytes);
 
     const result = try decode.extractEnvelopeFast(bytes);
-    try testing.expectEqual(@as(u64, @intFromEnum(MessageType.store_set)), result.type);
+    try testing.expectEqual(@as(u64, @backingInt(MessageType.store_set)), result.type);
     try testing.expectEqual(@as(u64, 42), result.id);
 }
 
 test "extractEnvelopeFast: trailing elements are additive" {
     const allocator = std.heap.smp_allocator;
-    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_set)), u(99), u(1) });
+    const bytes = try tuple(allocator, &.{ u(@backingInt(MessageType.store_set)), u(99), u(1) });
     defer allocator.free(bytes);
 
     const result = try decode.extractEnvelopeFast(bytes);
@@ -57,7 +57,7 @@ test "extractEnvelopeFast: trailing elements are additive" {
 
 test "extractEnvelopeFast: missing id" {
     const allocator = std.heap.smp_allocator;
-    const bytes = try tuple(allocator, &.{u(@intFromEnum(MessageType.store_set))});
+    const bytes = try tuple(allocator, &.{u(@backingInt(MessageType.store_set))});
     defer allocator.free(bytes);
 
     try testing.expectError(error.MissingRequiredFields, decode.extractEnvelopeFast(bytes));
@@ -67,7 +67,7 @@ test "extractEnvelopeFast: map envelopes are rejected" {
     const allocator = std.heap.smp_allocator;
     var map = Payload.mapPayload(allocator);
     defer map.free(allocator);
-    try map.mapPut("type", u(@intFromEnum(MessageType.store_set)));
+    try map.mapPut("type", u(@backingInt(MessageType.store_set)));
     const bytes = try encodePayload(allocator, map);
     defer allocator.free(bytes);
 
@@ -84,13 +84,13 @@ test "extractEnvelopeFast: string type is rejected" {
 
 test "extractMinimalPingEnvelopeFast accepts only a minimal correlated Ping" {
     const allocator = std.heap.smp_allocator;
-    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.ping)), u(42) });
+    const bytes = try tuple(allocator, &.{ u(@backingInt(MessageType.ping)), u(42) });
     defer allocator.free(bytes);
 
     const ping = decode.extractMinimalPingEnvelopeFast(bytes) orelse return error.TestExpectedEqual;
     try testing.expectEqual(@as(u64, 42), ping.id);
 
-    const extended = try tuple(allocator, &.{ u(@intFromEnum(MessageType.ping)), u(42), u(1) });
+    const extended = try tuple(allocator, &.{ u(@backingInt(MessageType.ping)), u(42), u(1) });
     defer allocator.free(extended);
     try testing.expect(decode.extractMinimalPingEnvelopeFast(extended) == null);
 }
@@ -99,7 +99,7 @@ test "extractMinimalPingEnvelopeFast accepts only a minimal correlated Ping" {
 
 test "extractStoreSetNamespaceFast: valid positional request" {
     const allocator = std.heap.smp_allocator;
-    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_set_namespace)), u(1), try str(allocator, "my-ns") });
+    const bytes = try tuple(allocator, &.{ u(@backingInt(MessageType.store_set_namespace)), u(1), try str(allocator, "my-ns") });
     defer allocator.free(bytes);
 
     const result = try decode.extractStoreSetNamespaceFast(bytes);
@@ -108,7 +108,7 @@ test "extractStoreSetNamespaceFast: valid positional request" {
 
 test "extractStoreSetNamespaceFast: wrong arity" {
     const allocator = std.heap.smp_allocator;
-    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_set_namespace)), u(1) });
+    const bytes = try tuple(allocator, &.{ u(@backingInt(MessageType.store_set_namespace)), u(1) });
     defer allocator.free(bytes);
 
     try testing.expectError(error.InvalidMessageFormat, decode.extractStoreSetNamespaceFast(bytes));
@@ -116,7 +116,7 @@ test "extractStoreSetNamespaceFast: wrong arity" {
 
 test "extractStoreUnsubscribeFast: valid positional request" {
     const allocator = std.heap.smp_allocator;
-    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_unsubscribe)), u(1), u(12345) });
+    const bytes = try tuple(allocator, &.{ u(@backingInt(MessageType.store_unsubscribe)), u(1), u(12345) });
     defer allocator.free(bytes);
 
     const result = try decode.extractStoreUnsubscribeFast(bytes);
@@ -126,7 +126,7 @@ test "extractStoreUnsubscribeFast: valid positional request" {
 test "extractStoreLoadMoreFast: valid positional request" {
     const allocator = std.heap.smp_allocator;
     const bytes = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.store_load_more)),
+        u(@backingInt(MessageType.store_load_more)),
         u(1),
         u(99),
         try str(allocator, "abc123"),
@@ -140,7 +140,7 @@ test "extractStoreLoadMoreFast: valid positional request" {
 
 test "extractAuthRefreshFast: valid positional request" {
     const allocator = std.heap.smp_allocator;
-    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.auth_refresh)), u(1), try str(allocator, "token") });
+    const bytes = try tuple(allocator, &.{ u(@backingInt(MessageType.auth_refresh)), u(1), try str(allocator, "token") });
     defer allocator.free(bytes);
 
     try testing.expectEqualStrings("token", try decode.extractAuthRefreshFast(bytes));
@@ -153,7 +153,7 @@ test "extractStoreSetPayloads: path, value, and optional precondition" {
     const path = try arrayOf(allocator, &.{ u(0), Payload.uintToPayload(7) });
     const value = try arrayOf(allocator, &.{ u(1), try str(allocator, "Ada") });
     const bytes = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.store_set)),
+        u(@backingInt(MessageType.store_set)),
         u(5),
         path,
         value,
@@ -172,7 +172,7 @@ test "extractStoreSetPayloads: precondition tuple is returned" {
     const allocator = std.heap.smp_allocator;
     const precondition = try arrayOf(allocator, &.{ try emptyArr(allocator), try emptyArr(allocator) });
     const bytes = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.store_set)),
+        u(@backingInt(MessageType.store_set)),
         u(5),
         try arrayOf(allocator, &.{u(0)}),
         try emptyArr(allocator),
@@ -189,7 +189,7 @@ test "extractStoreSetPayloads: precondition tuple is returned" {
 test "extractStoreRemovePayloads: path and nil precondition" {
     const allocator = std.heap.smp_allocator;
     const bytes = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.store_remove)),
+        u(@backingInt(MessageType.store_remove)),
         u(6),
         try arrayOf(allocator, &.{u(0)}),
         Payload{ .nil = {} },
@@ -204,7 +204,7 @@ test "extractStoreRemovePayloads: path and nil precondition" {
 test "extractStoreBatchPayloads: ops array" {
     const allocator = std.heap.smp_allocator;
     const ops = try arrayOf(allocator, &.{try arrayOf(allocator, &.{ u(1), try arrayOf(allocator, &.{u(0)}) })});
-    const bytes = try tuple(allocator, &.{ u(@intFromEnum(MessageType.store_batch)), u(7), ops });
+    const bytes = try tuple(allocator, &.{ u(@backingInt(MessageType.store_batch)), u(7), ops });
     defer allocator.free(bytes);
 
     const result = try decode.extractStoreBatchPayloads(bytes, allocator);
@@ -220,7 +220,7 @@ test "extractStoreQueryFast: all positional slots" {
     const or_conditions = try arrayOf(allocator, &.{try arrayOf(allocator, &.{ u(4), u(0) })});
     const order_by = try arrayOf(allocator, &.{try arrayOf(allocator, &.{ u(2), u(0) })});
     const bytes = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.store_query)),
+        u(@backingInt(MessageType.store_query)),
         u(8),
         u(1),
         conditions,
@@ -243,7 +243,7 @@ test "extractStoreQueryFast: all positional slots" {
 test "extractStoreQueryFast: nil slots are absent" {
     const allocator = std.heap.smp_allocator;
     const bytes = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.store_query)),
+        u(@backingInt(MessageType.store_query)),
         u(9),
         u(0),
         try emptyArr(allocator),
@@ -263,7 +263,7 @@ test "extractStoreQueryFast: nil slots are absent" {
 test "extractStoreSubscribeFast: shares the read layout" {
     const allocator = std.heap.smp_allocator;
     const bytes = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.store_subscribe)),
+        u(@backingInt(MessageType.store_subscribe)),
         u(10),
         u(2),
         try emptyArr(allocator),
@@ -283,7 +283,7 @@ test "extractStoreSubscribeFast: shares the read layout" {
 test "extractPresenceSetFast: data payload" {
     const allocator = std.heap.smp_allocator;
     const bytes = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.presence_set)),
+        u(@backingInt(MessageType.presence_set)),
         u(11),
         try arrayOf(allocator, &.{ u(2), try str(allocator, "active") }),
     });
@@ -296,19 +296,19 @@ test "extractPresenceSetFast: data payload" {
 test "presence requests: empty bodies and subscription ids" {
     const allocator = std.heap.smp_allocator;
 
-    const subscribe = try tuple(allocator, &.{ u(@intFromEnum(MessageType.presence_subscribe)), u(1) });
+    const subscribe = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_subscribe)), u(1) });
     defer allocator.free(subscribe);
     _ = try decode.extractPresenceSubscribeFast(subscribe);
 
-    const remove = try tuple(allocator, &.{ u(@intFromEnum(MessageType.presence_remove)), u(2) });
+    const remove = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_remove)), u(2) });
     defer allocator.free(remove);
     _ = try decode.extractPresenceRemoveFast(remove);
 
-    const unsubscribe = try tuple(allocator, &.{ u(@intFromEnum(MessageType.presence_unsubscribe)), u(3), u(77) });
+    const unsubscribe = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_unsubscribe)), u(3), u(77) });
     defer allocator.free(unsubscribe);
     try testing.expectEqual(@as(u64, 77), (try decode.extractPresenceUnsubscribeFast(unsubscribe)).subId);
 
-    const unsubscribe_shared = try tuple(allocator, &.{ u(@intFromEnum(MessageType.presence_unsubscribe_shared)), u(4), u(88) });
+    const unsubscribe_shared = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_unsubscribe_shared)), u(4), u(88) });
     defer allocator.free(unsubscribe_shared);
     try testing.expectEqual(@as(u64, 88), (try decode.extractPresenceUnsubscribeSharedFast(unsubscribe_shared)).subId);
 }
@@ -318,7 +318,7 @@ test "presence requests: empty bodies and subscription ids" {
 test "extractActionCallFast: timeout and params" {
     const allocator = std.heap.smp_allocator;
     const bytes = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.action_call)),
+        u(@backingInt(MessageType.action_call)),
         u(12),
         u(3),
         u(250),
@@ -335,7 +335,7 @@ test "extractActionCallFast: timeout and params" {
 test "extractActionCallFast: nil timeout" {
     const allocator = std.heap.smp_allocator;
     const bytes = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.action_call)),
+        u(@backingInt(MessageType.action_call)),
         u(13),
         u(3),
         Payload{ .nil = {} },
@@ -351,7 +351,7 @@ test "extractActionRegisterFast and extractActionReplyFast" {
     const allocator = std.heap.smp_allocator;
 
     const register = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.action_register)),
+        u(@backingInt(MessageType.action_register)),
         u(14),
         try arrayOf(allocator, &.{u(1)}),
     });
@@ -360,7 +360,7 @@ test "extractActionRegisterFast and extractActionReplyFast" {
     try testing.expect(register_req.action_ids == .arr);
 
     const reply = try tuple(allocator, &.{
-        u(@intFromEnum(MessageType.action_reply)),
+        u(@backingInt(MessageType.action_reply)),
         u(15),
         u(9),
         Payload{ .bool = true },

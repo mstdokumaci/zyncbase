@@ -75,7 +75,7 @@ test "MpscQueue: many producers, one consumer, every entry arrives once" {
 
     // Per-producer FIFO is guaranteed; global interleaving is not. Record
     // what each producer contributed and check it arrives as an unbroken run.
-    var next_expected = [_]u64{0} ** thread_count;
+    var next_expected: [thread_count]u64 = @splat(0);
     var received: usize = 0;
     while (q.pop()) |entry| {
         const producer = entry.id / 10000;

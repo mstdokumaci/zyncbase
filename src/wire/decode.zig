@@ -187,7 +187,7 @@ fn extractMinimalPingEnvelope(bytes: []const u8) !?Envelope {
     if (try readArrayHeader(bytes, &pos) != 2) return null;
     const message_type = try readU64(bytes, &pos);
     const message_id = try readU64(bytes, &pos);
-    if (pos != bytes.len or message_type != @intFromEnum(MessageType.ping)) return null;
+    if (pos != bytes.len or message_type != @backingInt(MessageType.ping)) return null;
     return .{ .type = message_type, .id = message_id };
 }
 

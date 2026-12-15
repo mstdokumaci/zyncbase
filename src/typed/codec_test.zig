@@ -332,7 +332,7 @@ test "validateValue: exhaustive type matrix" {
     const allocator = std.heap.smp_allocator;
     const Ft = schema_types.FieldType;
 
-    const bin_payload = try msgpack.Payload.binToPayload(&([_]u8{0} ** 16), allocator);
+    const bin_payload = try msgpack.Payload.binToPayload(&(@as([16]u8, @splat(0))), allocator);
     defer bin_payload.free(allocator);
     const str_payload = try msgpack.Payload.strToPayload("abc", allocator);
     defer str_payload.free(allocator);

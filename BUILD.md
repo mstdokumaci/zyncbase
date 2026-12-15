@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-1. **Zig** (0.16.0) — https://ziglang.org/download/
+1. **Zig** (0.17.1) — https://ziglang.org/download/
 2. **C/C++ Compiler**
    - macOS: Xcode Command Line Tools (`xcode-select --install`)
    - Linux: `sudo apt-get install build-essential`

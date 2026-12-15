@@ -155,7 +155,7 @@ fn getOnce(
     defer client.deinit();
 
     const redirect_behavior: std.http.Client.Request.RedirectBehavior = if (options.follow_redirects)
-        @enumFromInt(3)
+        @fromBackingInt(@intCast(3))
     else
         .unhandled;
 
@@ -297,5 +297,5 @@ pub fn parseStatusLine(line: []const u8) !std.http.Status {
     if (rest.len < 3) return error.InvalidHttpResponse;
     const code = std.fmt.parseInt(u16, rest[0..3], 10) catch return error.InvalidHttpResponse;
     if (code < 100 or code > 599) return error.InvalidHttpResponse;
-    return @enumFromInt(code);
+    return @fromBackingInt(@intCast(code));
 }

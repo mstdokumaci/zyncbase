@@ -249,7 +249,7 @@ test "ddl_generator: generated DDL is executable" {
         defer allocator.free(fields);
 
         // Track which field names are used to avoid duplicates
-        var used_names = [_]bool{false} ** field_names.len;
+        var used_names: [field_names.len]bool = @splat(false);
         var actual_n: usize = 0;
 
         for (0..n_fields) |fi| {

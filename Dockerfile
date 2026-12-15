@@ -3,7 +3,7 @@
 FROM --platform=$BUILDPLATFORM ubuntu:24.04 AS builder
 
 ARG TARGETARCH
-ARG ZIG_VERSION=0.16.0
+ARG ZIG_VERSION=0.17.1
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

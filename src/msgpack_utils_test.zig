@@ -30,7 +30,7 @@ test "msgpack_utils: writeMsgPackStr fixstr (≤31 bytes)" {
 test "msgpack_utils: writeMsgPackStr str8 (≤255 bytes)" {
     var buf = std.Io.Writer.Allocating.init(std.heap.smp_allocator);
     defer buf.deinit();
-    const long_str = "a" ** 100;
+    const long_str = &@as([100:0]u8, @splat('a'));
 
     try msgpack_utils.writeMsgPackStr(&buf.writer, long_str[0..]);
     // str8(100) = 0xd9 | 0x64 | "a"*100 = 102 bytes
@@ -52,7 +52,7 @@ test "msgpack_utils: writeMsgPackStr empty string" {
 test "msgpack_utils: writeMsgPackStr str16 (>255 bytes)" {
     var buf = std.Io.Writer.Allocating.init(std.heap.smp_allocator);
     defer buf.deinit();
-    const long_str = "b" ** 300;
+    const long_str = &@as([300:0]u8, @splat('b'));
 
     try msgpack_utils.writeMsgPackStr(&buf.writer, long_str[0..]);
     // str16(300) = 0xda | 0x012c | "b"*300 = 303 bytes

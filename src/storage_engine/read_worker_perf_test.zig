@@ -386,7 +386,7 @@ test "ReadWorker: point lookup latency" {
 
     std.debug.print("ReadWorker point lookup: {d:.0} ns (median of {d})\n", .{ @as(f64, @floatFromInt(median)), rounds });
 
-    const is_debug = builtin.mode == .Debug;
+    const is_debug = builtin.mode == .debug;
     const is_tsan = builtin.sanitize_thread;
     // 4x local median: per-operation ns timing carries fixed clock/CPU-frequency noise.
     const limit: u64 = if (is_tsan) 66_000 else if (is_debug) 40_000 else 8_600;
@@ -470,7 +470,7 @@ test "ReadWorker: selectQuery throughput" {
     const worker = firstWorker(&ctx.engine);
 
     // Mode-aware iteration counts.
-    const is_debug = builtin.mode == .Debug;
+    const is_debug = builtin.mode == .debug;
     const is_tsan = builtin.sanitize_thread;
     const iterations: usize = if (is_tsan) 50 else if (is_debug) 100 else 500;
 

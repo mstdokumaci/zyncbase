@@ -360,7 +360,7 @@ test "SubscriptionEngine: handleRecordChange with long namespace/collection (hea
     const allocator = std.heap.smp_allocator;
     var engine = SubscriptionEngine.init(testing.io, allocator);
     defer engine.deinit();
-    const long_coll = "b" ** 150;
+    const long_coll = &@as([150:0]u8, @splat('b'));
     // combined length (150 + 1 + 150 = 301) will be > 256 stack buffer
 
     var filter = try qth.makeDefaultFilter(allocator);

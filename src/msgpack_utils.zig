@@ -15,7 +15,7 @@ pub const wire_limits: msgpack.ParseLimits = .{
     .max_ext_length = 1 * 1024 * 1024, // 1 MB
 };
 
-fn writerCtx(comptime W: type) type {
+fn writerCtx(comptime W: type) type { // zwanzig-disable-line: identifier-style
     _ = @typeName(W);
     return struct {
         writer: W,
@@ -27,7 +27,7 @@ fn writerCtx(comptime W: type) type {
     };
 }
 
-fn readerCtx(comptime R: type) type {
+fn readerCtx(comptime R: type) type { // zwanzig-disable-line: identifier-style
     _ = @typeName(R);
     return struct {
         reader: R,
@@ -42,7 +42,7 @@ fn readerCtx(comptime R: type) type {
     };
 }
 
-pub fn tightPacker(comptime W: type, comptime R: type, comptime limits: msgpack.ParseLimits) type {
+pub fn tightPacker(comptime W: type, comptime R: type, comptime limits: msgpack.ParseLimits) type { // zwanzig-disable-line: identifier-style
     return msgpack.PackWithLimits(
         writerCtx(W),
         readerCtx(R),

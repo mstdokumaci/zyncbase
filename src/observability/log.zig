@@ -25,7 +25,7 @@ pub fn logFn(
     args: anytype,
 ) void {
     // Runtime level filtering
-    if (@intFromEnum(level) > @intFromEnum(config.level)) return;
+    if (@backingInt(level) > @backingInt(config.level)) return;
 
     if (config.json) {
         writeJsonLog(level, scope, format, args) catch |err| {

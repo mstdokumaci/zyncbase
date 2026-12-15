@@ -56,9 +56,10 @@ pub const DeltaOp = enum(u8) { set = 0, remove = 1 };
 pub const PresenceEventTag = enum(u8) { join = 0, update = 1, leave = 2 };
 
 comptime {
-    for (@typeInfo(MessageType).@"enum".fields) |f| {
-        if (f.value > 0x7f) {
-            @compileError("MessageType '" ++ f.name ++ "' exceeds 0x7f and would lose one-byte positive fixint encoding");
+    const info = @typeInfo(MessageType).@"enum";
+    for (info.field_names, info.field_values) |name, value| {
+        if (value > 0x7f) {
+            @compileError("MessageType '" ++ name ++ "' exceeds 0x7f and would lose one-byte positive fixint encoding");
         }
     }
 }

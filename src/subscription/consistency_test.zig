@@ -78,7 +78,7 @@ test "Subscription Consistency: write-before-subscribe is captured and delivered
     const row_change = RecordChange{
         .namespace_id = captured.namespace_id,
         .table_index = captured.table_index,
-        .operation = @enumFromInt(@intFromEnum(captured.operation)),
+        .operation = @fromBackingInt(@intCast(@backingInt(captured.operation))),
         .new_record = captured.new_record,
         .old_record = captured.old_record,
     };

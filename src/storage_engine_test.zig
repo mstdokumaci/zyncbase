@@ -28,7 +28,7 @@ fn typeMarker(comptime t: MessageType) [2]u8 {
         .write_error => 5,
         else => @compileError("unsupported outcome type"),
     };
-    return .{ 0x90 | arity, @intFromEnum(t) };
+    return .{ 0x90 | arity, @backingInt(t) };
 }
 
 test "StorageEngine: init and deinit" {
@@ -1744,8 +1744,8 @@ test "storage: thread-safe engine access" {
         }
     };
 
-    var write_results = [_]?anyerror{null} ** (num_threads / 2);
-    var read_results = [_]?anyerror{null} ** (num_threads / 2);
+    var write_results: [(num_threads / 2)]?anyerror = @splat(null);
+    var read_results: [(num_threads / 2)]?anyerror = @splat(null);
 
     // Spawn write threads
     var write_threads: [num_threads / 2]std.Thread = undefined;

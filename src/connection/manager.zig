@@ -89,7 +89,7 @@ pub const ConnectionManager = struct {
     token_grace_period_seconds: u32,
 
     /// uWS timers for periodic token expiry sweeps (one per event loop).
-    token_sweep_timers: [max_event_loop_count]?*c.struct_us_timer_t = .{null} ** max_event_loop_count,
+    token_sweep_timers: [max_event_loop_count]?*c.struct_us_timer_t = @splat(null),
     token_sweep_ctx: [max_event_loop_count]TokenSweepCtx,
 
     /// Wake handles by loop id, used to kick the owning reactor after a queued

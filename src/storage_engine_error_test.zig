@@ -126,7 +126,7 @@ test "storage: error handling concurrent access safety" {
         }
     }.run;
     var threads: [4]std.Thread = undefined;
-    var results = [_]ThreadResult{.{}} ** 4;
+    var results: [4]ThreadResult = @splat(.{});
     const tbl_md = ctx.schema.table("data_table") orelse return error.UnknownTable;
     var spawned: usize = 0;
     errdefer for (threads[0..spawned]) |t| t.join();
