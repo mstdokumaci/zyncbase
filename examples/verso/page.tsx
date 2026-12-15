@@ -1,7 +1,14 @@
 import { editorDocOf } from "@zyncbase/client/yjs";
-import { useYjsDocument } from "@zyncbase/client/yjs/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useClient, usePresence, useQuery } from "./bindings";
+import { createYjsDocument } from "@zyncbase/client/yjs/solid";
+import {
+	type Accessor,
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	Show,
+} from "solid-js";
+import { createPresence, createQuery, useClient } from "./bindings";
 import { DocEditor } from "./editor/DocEditor";
 import { HistoryPanel } from "./history";
 import { createPage, positionAtEnd, renamePage, siblingsOf } from "./pages";
@@ -28,12 +35,13 @@ import {
 
 export interface PageScreenProps {
 	session: VersoSession;
-	page: PageRow | undefined;
-	pages: readonly PageRow[];
-	byId: Map<string, PageRow>;
-	people: People;
+	/** The open page; defined for as long as this screen is mounted. */
+	page: Accessor<PageRow>;
+	pages: Accessor<readonly PageRow[]>;
+	byId: Accessor<Map<string, PageRow>>;
+	people: Accessor<People>;
 	/** Ephemeral presence-dealt colors, keyed by user id. */
-	colorOf: Map<string, string>;
+	colorOf: Accessor<Map<string, string>>;
 	onNavigate: (pageId: string | null) => void;
 }
 
@@ -49,318 +57,336 @@ function dealtColor(
 	return colorOf.get(userId ?? "") ?? "#999999";
 }
 
-export function PageScreen({
-	session,
-	page,
-	pages,
-	byId,
-	people,
-	colorOf,
-	onNavigate,
-}: PageScreenProps) {
+export function PageScreen(props: PageScreenProps) {
 	const client = useClient();
-	const pageId = page?.id ?? "";
-	const [openError, setOpenError] = useState<string | null>(null);
-	const [title, setTitle] = useState(page?.title ?? "");
-	const [iconOpen, setIconOpen] = useState(false);
-	const [historyOpen, setHistoryOpen] = useState(false);
-	const pendingTitle = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const titleFocused = useRef(false);
-	const pagesRef = useRef(pages);
-	pagesRef.current = pages;
+	const [openError, setOpenError] = createSignal<string | null>(null);
+	const [title, setTitle] = createSignal(props.page().title);
+	const [iconOpen, setIconOpen] = createSignal(false);
+	const [historyOpen, setHistoryOpen] = createSignal(false);
+	let pendingTitle: {
+		pageId: string;
+		title: string;
+		timer: ReturnType<typeof setTimeout>;
+	} | null = null;
+	let titleFocused = false;
 
-	const onError = useCallback((error: unknown) => {
+	const onError = (error: unknown) => {
 		setOpenError(errorMessage(error));
-	}, []);
+	};
 
 	// One provider per open page. Awareness follows the page, so the namespace
 	// is switched on connect.
-	const yjs = useYjsDocument<ZyncBaseSchema, never, ZyncBasePresence>(
-		pageId || null,
-		{
+	const yjs = createYjsDocument<ZyncBaseSchema, never, ZyncBasePresence>(
+		() => props.page().id,
+		() => ({
 			collections,
 			onError,
 			awareness: {
-				namespace: pageNamespace(pageId),
+				namespace: pageNamespace(props.page().id),
 				preset: yjsAwarenessPreset,
 			},
-		},
+		}),
 	);
 
 	// The change log records the writer's id, so the newest row names the last
 	// person who touched the body. Title and icon writes do not create rows.
-	const changes = useQuery("page_changes", {
-		where: { document_id: pageId },
-		orderBy: [{ created_at: "desc" }],
+	const changes = createQuery("page_changes", () => ({
+		where: { document_id: props.page().id },
+		orderBy: [{ created_at: "desc" as const }],
 		limit: 1,
-	});
-	const lastChange = changes.data[0];
-	const creator = userOf(page?.owner_id, people);
-	const editor = userOf(lastChange?.owner_id, people);
-
-	// The editor opens after the first sync and stays mounted through reconnects.
-	const editorDoc = editorDocOf(yjs.phase, yjs.doc);
-
-	// A page switch resets the local editor chrome, not the document state.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: page switches reset local UI state.
-	useEffect(() => {
-		titleFocused.current = false;
-		setOpenError(null);
-	}, [pageId]);
-
-	useEffect(() => {
-		// A late echo of an older title must not overwrite what is being typed.
-		if (titleFocused.current) return;
-		setTitle(page?.title ?? "");
-	}, [page?.title]);
-
-	useEffect(() => {
-		return () => {
-			if (pendingTitle.current) clearTimeout(pendingTitle.current);
-		};
-	}, []);
-
-	const commitTitle = useCallback(
-		(value: string) => {
-			setTitle(value);
-			if (pendingTitle.current) clearTimeout(pendingTitle.current);
-			pendingTitle.current = setTimeout(() => {
-				pendingTitle.current = null;
-				void renamePage(client, pageId, value).catch(onError);
-			}, 300);
-		},
-		[client, pageId, onError],
+	}));
+	const lastChange = createMemo(() => changes().data[0]);
+	const creator = createMemo(() =>
+		userOf(props.page().owner_id, props.people()),
+	);
+	const editor = createMemo(() =>
+		userOf(lastChange()?.owner_id, props.people()),
 	);
 
-	const createSubPage = useCallback(async () => {
+	// The editor opens after the first sync and stays mounted through reconnects.
+	const editorDoc = createMemo(() => editorDocOf(yjs().phase, yjs().doc));
+
+	const saveTitle = () => {
+		if (pendingTitle === null) return;
+		clearTimeout(pendingTitle.timer);
+		const { pageId, title } = pendingTitle;
+		pendingTitle = null;
+		void renamePage(client, pageId, title).catch(onError);
+	};
+
+	// A page switch resets the local editor chrome, not the document state.
+	createEffect(
+		() => props.page().id,
+		() => {
+			titleFocused = false;
+			setOpenError(null);
+			saveTitle();
+			// The title effect below tracks the title only, so an equal title on
+			// another page would keep the previous draft on screen.
+			setTitle(props.page().title);
+		},
+	);
+
+	createEffect(
+		() => props.page().title,
+		(pageTitleValue) => {
+			// A late echo of an older title must not overwrite what is being typed.
+			if (!titleFocused) setTitle(pageTitleValue);
+		},
+	);
+
+	createEffect(
+		() => undefined,
+		() => () => {
+			saveTitle();
+		},
+	);
+
+	const commitTitle = (value: string) => {
+		setTitle(value);
+		if (pendingTitle !== null) clearTimeout(pendingTitle.timer);
+		pendingTitle = {
+			pageId: props.page().id,
+			title: value,
+			timer: setTimeout(saveTitle, 300),
+		};
+	};
+
+	const createSubPage = async () => {
+		const pageId = props.page().id;
 		return createPage(client, {
 			parentId: pageId,
-			position: positionAtEnd(siblingsOf(pagesRef.current, pageId)),
+			position: positionAtEnd(siblingsOf(props.pages(), pageId)),
 		});
-	}, [client, pageId]);
+	};
 
 	// The provider mirrors awareness into presence; peers excludes this user,
 	// so the explicit "you" chip below is enough.
-	const present = usePresence().peers;
-	const peers = yjs.provider
-		? present.flatMap(({ userId, data }) =>
-				data.user?.name
-					? [
-							{
-								userId,
-								name: data.user.name,
-								color: dealtColor(colorOf, userId),
-							},
-						]
-					: [],
-			)
-		: [];
+	const presence = createPresence();
+	const peers = createMemo(() =>
+		yjs().provider
+			? presence().peers.flatMap(({ userId, data }) =>
+					data.user?.name
+						? [
+								{
+									userId,
+									name: data.user.name,
+									color: dealtColor(props.colorOf(), userId),
+								},
+							]
+						: [],
+				)
+			: [],
+	);
 	const localUserId = client.presence.localUserId;
-	const myColor = dealtColor(colorOf, localUserId);
-	const caret = { name: session.identity.name, color: myColor };
-
-	// The nearest existing ancestor, so deleting the open page lands somewhere.
-	const fallback = useMemo(() => {
-		const parentId = page?.parent_id;
-		return parentId && byId.has(parentId) ? parentId : null;
-	}, [byId, page?.parent_id]);
-
-	if (!page) {
-		return (
-			<div className="empty">
-				<p>That page is gone.</p>
-				<button
-					type="button"
-					className="primary"
-					onClick={() => onNavigate(fallback)}
-				>
-					Go back
-				</button>
-			</div>
-		);
-	}
+	const myColor = createMemo(() => dealtColor(props.colorOf(), localUserId));
+	const caret = createMemo(() => ({
+		name: props.session.identity.name,
+		color: myColor(),
+	}));
+	const path = createMemo(() => pathOf(props.page(), props.byId()));
+	const errorText = createMemo(
+		() => openError() ?? (yjs().error ? errorMessage(yjs().error) : null),
+	);
 
 	return (
-		<div className="page">
-			<div className="page__main">
-				<header className="page__bar">
-					<span className="page__path">{pathOf(page, byId)}</span>
-					<div className="page__tools">
-						<div className="avatars">
-							{peers.slice(0, 4).map((user) => (
-								<span
-									key={user.userId}
-									className="avatar"
-									style={{ backgroundColor: user.color }}
-									title={user.name}
-								>
-									{initials(user.name)}
-								</span>
-							))}
+		<div class="page">
+			<div class="page__main">
+				<header class="page__bar">
+					<span class="page__path">{path()}</span>
+					<div class="page__tools">
+						<div class="avatars">
+							<For each={peers().slice(0, 4)} keyed={(user) => user.userId}>
+								{(user) => (
+									<span
+										class="avatar"
+										style={{ "background-color": user().color }}
+										title={user().name}
+									>
+										{initials(user().name)}
+									</span>
+								)}
+							</For>
 							<span
-								className="avatar avatar--you"
-								style={{ backgroundColor: myColor }}
-								title={`${session.identity.name} (you)`}
+								class="avatar avatar--you"
+								style={{ "background-color": myColor() }}
+								title={`${props.session.identity.name} (you)`}
 							>
-								{initials(session.identity.name)}
+								{initials(props.session.identity.name)}
 							</span>
 						</div>
 						<button
 							type="button"
-							className="ghost"
-							onClick={() => setHistoryOpen((open) => !open)}
+							class="ghost"
+							onClick={() => {
+								setHistoryOpen((open) => !open);
+							}}
 						>
 							History
 						</button>
 					</div>
 				</header>
 
-				<div className="page__heading">
+				<div class="page__heading">
 					<button
 						type="button"
-						className="page__icon"
+						class="page__icon"
 						aria-label="Change icon"
-						onClick={() => setIconOpen((open) => !open)}
+						onClick={() => {
+							setIconOpen((open) => !open);
+						}}
 					>
-						{pageIcon(page)}
+						{pageIcon(props.page())}
 					</button>
 					<input
-						className="page__title"
-						value={title}
+						class="page__title"
+						value={title()}
 						placeholder="Untitled"
-						maxLength={limits.store.pages.title.maxLength}
-						onChange={(event) => commitTitle(event.target.value)}
+						maxlength={limits.store.pages.title.maxLength}
+						onInput={(event) => commitTitle(event.currentTarget.value)}
 						onFocus={() => {
-							titleFocused.current = true;
+							titleFocused = true;
 						}}
 						onBlur={() => {
-							titleFocused.current = false;
-							if (pendingTitle.current) {
-								clearTimeout(pendingTitle.current);
-								pendingTitle.current = null;
-								void renamePage(client, pageId, title).catch(onError);
-							}
+							titleFocused = false;
+							saveTitle();
 						}}
 					/>
 				</div>
-				<div className="page__meta">
+				<div class="page__meta">
 					<MetaItem
-						at={page.created_at}
+						at={props.page().created_at}
 						verb="Created"
-						user={creator}
-						colorOf={colorOf}
+						user={creator()}
+						colorOf={props.colorOf}
 					/>
-					{lastChange?.created_at ? (
-						<>
-							<span className="page__meta__sep">·</span>
-							<MetaItem
-								at={lastChange.created_at}
-								verb="Edited"
-								user={editor}
-								colorOf={colorOf}
-							/>
-						</>
-					) : null}
+					<Show when={lastChange()?.created_at}>
+						<span class="page__meta__sep">·</span>
+						<MetaItem
+							at={lastChange()?.created_at}
+							verb="Edited"
+							user={editor()}
+							colorOf={props.colorOf}
+						/>
+					</Show>
 				</div>
-				{iconOpen ? (
-					<div className="icon-picker">
-						{ICONS.map((icon) => (
-							<button
-								key={icon}
-								type="button"
-								onClick={() => {
-									setIconOpen(false);
-									void client.store
-										.set(["pages", pageId, "icon"], icon)
-										.catch(onError);
-								}}
-							>
-								{icon}
-							</button>
-						))}
+				<Show when={iconOpen()}>
+					<div class="icon-picker">
+						<For each={ICONS}>
+							{(icon) => (
+								<button
+									type="button"
+									onClick={() => {
+										setIconOpen(false);
+										void client.store
+											.set(["pages", props.page().id, "icon"], icon)
+											.catch(onError);
+									}}
+								>
+									{icon}
+								</button>
+							)}
+						</For>
 					</div>
-				) : null}
+				</Show>
 
-				{openError || yjs.error ? (
-					<p className="notice notice--error">
-						{openError ?? errorMessage(yjs.error)}
-					</p>
-				) : null}
+				<Show when={errorText()}>
+					{(message) => <p class="notice notice--error">{message()}</p>}
+				</Show>
 
-				{editorDoc ? (
-					<DocEditor
-						doc={editorDoc}
-						provider={yjs.provider}
-						pages={byId}
-						identity={caret}
-						onNavigate={onNavigate}
-						createSubPage={createSubPage}
-						onError={onError}
-					/>
-				) : yjs.error ? null : (
-					<p className="muted">Opening “{pageTitle(page)}”…</p>
-				)}
+				<Show
+					when={editorDoc()}
+					fallback={
+						<Show when={!yjs().error}>
+							<p class="muted">Opening “{pageTitle(props.page())}”…</p>
+						</Show>
+					}
+				>
+					{(doc) => (
+						<DocEditor
+							doc={doc()}
+							provider={yjs().provider}
+							pages={props.byId()}
+							identity={caret()}
+							onNavigate={props.onNavigate}
+							createSubPage={createSubPage}
+							onError={onError}
+						/>
+					)}
+				</Show>
 			</div>
 
-			{historyOpen ? (
+			<Show when={historyOpen()}>
 				<HistoryPanel
-					page={page}
-					pages={byId}
-					people={people}
-					identity={caret}
+					pageId={() => props.page().id}
+					byId={props.byId}
+					people={props.people}
+					identity={caret()}
 					onClose={() => setHistoryOpen(false)}
-					onNavigate={onNavigate}
+					onNavigate={props.onNavigate}
 					onError={onError}
 				/>
-			) : null}
+			</Show>
 		</div>
 	);
 }
 
-/** Re-render on a slow clock so relative labels advance while the page is idle. */
-function useIdleClock(): void {
-	const [, setTick] = useState(0);
-	useEffect(() => {
-		const timer = setInterval(() => setTick((tick) => tick + 1), 30_000);
-		return () => clearInterval(timer);
-	}, []);
+/** A slow ticking clock so relative labels advance while the page is idle. */
+function createIdleClock(): Accessor<number> {
+	const [tick, setTick] = createSignal(0);
+	createEffect(
+		() => undefined,
+		() => {
+			const timer = setInterval(() => setTick((value) => value + 1), 30_000);
+			return () => clearInterval(timer);
+		},
+		{ ssrSource: "client" },
+	);
+	return tick;
 }
 
 /** One "who and when" item; the name is omitted when the owner has no profile. */
-function MetaItem({
-	at,
-	verb,
-	user,
-	colorOf,
-}: {
+function MetaItem(props: {
 	at: number | undefined;
 	verb: "Created" | "Edited";
 	user: UserRow | undefined;
 	/** Presence-dealt colors; offline people fall back to neutral grey. */
-	colorOf: Map<string, string>;
+	colorOf: Accessor<Map<string, string>>;
 }) {
-	useIdleClock();
-	if (!at) return null;
-	const color = user ? colorOf.get(user.id) : undefined;
-	const who = user?.name
-		? `${verb === "Created" ? `${user.name} created` : `Edited by ${user.name}`} `
-		: `${verb} `;
+	const clock = createIdleClock();
+	const label = createMemo(() => {
+		clock();
+		const at = props.at;
+		if (!at) return null;
+		const user = props.user;
+		const who = user?.name
+			? `${props.verb === "Created" ? `${user.name} created` : `Edited by ${user.name}`} `
+			: `${props.verb} `;
+		return { at, user, who };
+	});
 	return (
-		<span className="page__meta__item">
-			{user?.name ? (
-				<span
-					className="avatar"
-					style={{ backgroundColor: color ?? "#999999" }}
-					title={user.name}
-				>
-					{initials(user.name)}
+		<Show when={label()}>
+			{(current) => (
+				<span class="page__meta__item">
+					<Show when={current().user?.name}>
+						<span
+							class="avatar"
+							style={{
+								"background-color":
+									props.colorOf().get(current().user?.id ?? "") ?? "#999999",
+							}}
+							title={current().user?.name}
+						>
+							{initials(current().user?.name ?? "")}
+						</span>
+					</Show>
+					{current().who}
+					<span title={new Date(current().at / 1000).toLocaleString()}>
+						{relativeTime(current().at)}
+					</span>
 				</span>
-			) : null}
-			{who}
-			<span title={new Date(at / 1000).toLocaleString()}>
-				{relativeTime(at)}
-			</span>
-		</span>
+			)}
+		</Show>
 	);
 }
 

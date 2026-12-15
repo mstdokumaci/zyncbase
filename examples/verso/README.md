@@ -5,16 +5,21 @@ two people type into the same paragraph, and every page can be replayed from its
 change log.
 
 ```sh
-bun run demo:verso        # build ZyncBase + open http://localhost:8080
+bun run demo:verso        # build ZyncBase + Vite dev server at http://localhost:5173
 bun run demo:verso:dev    # same, without rebuilding ZyncBase
-bun run demo:verso:dev --reset
 bun run test:verso
 ```
 
-To open the demo from another machine on your network:
+The dev server is Vite with HMR (port 5173, like Quorum); the app server and
+ZyncBase run behind its proxy on 8080 and 3001. Quorum and Verso dev servers
+both pin 5173, so run only one at a time.
+
+To open the demo from another machine on your network, serve the production
+bundle instead of the Vite dev server:
 
 ```sh
-HOST=0.0.0.0 bun run demo:verso:dev
+bun run demo:verso:build
+HOST=0.0.0.0 bun run demo:verso:start
 ```
 
 `HOST` is the bind address for both the app server and ZyncBase; without it
@@ -32,7 +37,7 @@ For IPv6 access too, bind with `HOST=::`, which listens on IPv4 and IPv6, and
 add the IPv6 origin. `ORIGINS` replaces the default, so keep `localhost` in it:
 
 ```sh
-HOST=:: ORIGINS="http://localhost:8080,http://[<LAN IPv6 address>]:8080" bun run demo:verso:dev
+HOST=:: ORIGINS="http://localhost:8080,http://[<LAN IPv6 address>]:8080" bun run demo:verso:start
 ```
 
 ZyncBase runs [`zyncbase-config.json`](./zyncbase-config.json); data lives in
@@ -97,6 +102,15 @@ Three consequences:
   plain store write (`store.set(['pages', id, 'title'], …)`), because a name
   does not need merging. The body goes through Yjs, because prose does. The
   example shows both halves of ZyncBase in one screen.
+- **The UI is Solid 2.** `bindings.ts` is generated with `--solid` and the
+  components consume store, presence, and Yjs state as accessors
+  (`createQuery`, `createPresence`, `createYjsDocument`); Tiptap is used
+  through its core packages only, with no framework binding — the editor is
+  mounted by hand and the selection toolbar is Tiptap's core BubbleMenu
+  extension. Vite serves development; the production bundle is built by
+  `build.ts` with `Bun.build` plus the same Solid Babel transform, because
+  Vite/Rolldown has no FreeBSD arm64 binding to build with on the deployment
+  VM (see [the shared deployment guide](../DEPLOYMENT.md)).
 - **Presence carries the carets.** Tiptap writes `{user, cursor}` into a Yjs
   awareness instance; the provider mirrors it into `presence.user`, and the
   other client rebuilds the awareness state from presence. Cursors are plain
@@ -152,6 +166,9 @@ their `users.id` and the guard passes. Pages stay open to everyone on purpose.
 - Delete is immediate and cascades. There is no trash.
 - Tiptap is pinned to one caret extension and the free starter kit; no paid
   Tiptap features are used.
+- The Vite dev server needs a platform with Rolldown bindings (macOS/Linux).
+  On FreeBSD arm64, use the production build above; it needs no native
+  bindings.
 - The user directory holds only a display name; your email stays in the browser
   you typed it into. It is the global `users` table, so a database shared by
   several workspaces pools profiles across them. Caret color is not stored at
@@ -167,12 +184,13 @@ their `users.id` and the guard passes. Pages stay open to everyone on purpose.
 | File | Purpose |
 |---|---|
 | `server.ts` | ZyncBase runtime, compactor, `/session`, static assets, and the welcome seed |
-| `dev.ts` | Builds the browser bundle and starts the app server |
+| `vite.config.mts` | Vite Solid plugin and the dev/preview proxy |
+| `build.ts` | Production browser bundle via `Bun.build` + the Solid Babel transform |
 | `schema.json` | `users` profiles + `pages` tree + `page_changes`/`page_snapshots` + presence fields |
 | `authorization.json` | Workspace namespace and collection rules |
 | `workspace.tsx` | Sidebar tree, routing (`#/<pageId>`), empty states |
 | `page.tsx` | Provider lifecycle per page, title editing, avatars, icons, creator/editor line |
-| `editor/` | Tiptap setup, slash menu, sub-page node, cursor ↔ presence mapping |
+| `editor/` | Vanilla Tiptap setup, slash menu, sub-page node, cursor ↔ presence mapping |
 | `history.tsx` | Replay panel and read-only preview |
 | `seed.ts` | Deterministic welcome document, written server-side |
 | `smoke.ts` | Two clients, cascade delete, caret round-trip, history replay |

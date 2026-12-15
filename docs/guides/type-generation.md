@@ -26,6 +26,8 @@ With `@zyncbase/client` installed, `bunx` runs your local version so generated t
 
 Passing `--react <path>` emits a `"use client"` hooks module bound via `createZyncBaseReact`, keeping the core `zyncbase-schema.ts` file React-free so backend workers and non-React code can import it safely.
 
+Passing `--solid <path>` instead emits a Solid bindings module bound via `createZyncBaseSolid` (see [Solid API](../reference/solid.md)), with the same guarantee for the base types file. Use only one of the two flags per generated bindings module.
+
 ## Using `createAppClient` and `AppClient`
 
 The generated file exports `AppClient` (your client type bound to `ZyncBaseSchema`, `ZyncBaseActions`, and `ZyncBasePresence`) and `createAppClient` (a `createClient` wrapper with the type arguments pre-filled):

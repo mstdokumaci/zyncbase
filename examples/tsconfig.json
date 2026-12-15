@@ -24,8 +24,9 @@
 		"annex/**/*.ts",
 		"quorum/**/*.ts",
 		"quorum/**/*.mts",
-		"quorum/**/*.tsx",
-		"verso/**/*.ts",
-		"verso/**/*.tsx"
+		"quorum/**/*.tsx"
+	],
+	"exclude": [
+		"verso"
 	]
 }

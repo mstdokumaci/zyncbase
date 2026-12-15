@@ -1,9 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+	type Accessor,
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	Show,
+} from "solid-js";
+import {
+	createPresence,
+	createQuery,
+	createSyncStatus,
 	useClient,
-	usePresence,
-	useQuery,
-	useSyncStatus,
 	ZyncBaseProvider,
 } from "./bindings";
 import { PageScreen } from "./page";
@@ -40,189 +47,185 @@ function hashPage(): string | null {
 	}
 }
 
-export function Workspace({
-	session,
-	onLeave,
-}: {
+export function Workspace(props: {
 	session: VersoSession;
 	onLeave: () => void;
 }) {
 	return (
-		<ZyncBaseProvider client={session.client}>
-			<WorkspaceView session={session} onLeave={onLeave} />
+		<ZyncBaseProvider client={props.session.client}>
+			<WorkspaceView session={props.session} onLeave={props.onLeave} />
 		</ZyncBaseProvider>
 	);
 }
 
-function WorkspaceView({
-	session,
-	onLeave,
-}: {
-	session: VersoSession;
-	onLeave: () => void;
-}) {
+function WorkspaceView(props: { session: VersoSession; onLeave: () => void }) {
 	const client = useClient();
-	const pagesQuery = useQuery("pages", {
+	const pagesQuery = createQuery("pages", () => ({
 		orderBy: [{ position: "asc" }],
 		limit: 500,
-	});
-	const rows = pagesQuery.data;
-	const byId = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
-	const usersQuery = useQuery("users", { limit: 500 });
-	const people = useMemo(
-		() => new Map(usersQuery.data.map((user) => [user.id, user])),
-		[usersQuery.data],
+	}));
+	const rows = createMemo(() => pagesQuery().data);
+	const byId = createMemo(() => new Map(rows().map((row) => [row.id, row])));
+	const usersQuery = createQuery("users", () => ({ limit: 500 }));
+	const people = createMemo(
+		() => new Map(usersQuery().data.map((user) => [user.id, user])),
 	);
-	const tree = useMemo(() => buildTree(rows), [rows]);
+	const tree = createMemo(() => buildTree(rows()));
 	// Colors are dealt ephemerally from whoever is present on the open page:
 	// nobody picks one, and leaving frees yours for the next joiner.
-	const presence = usePresence();
+	const presence = createPresence();
 	const localUserId = client.presence.localUserId;
-	const colorOf = useMemo(
-		() =>
-			assignColors([
-				...(localUserId ? [localUserId] : []),
-				...presence.peers.map((peer) => peer.userId),
-			]),
-		[localUserId, presence.peers],
+	const colorOf = createMemo(() =>
+		assignColors([
+			...(localUserId ? [localUserId] : []),
+			...presence().peers.map((peer) => peer.userId),
+		]),
 	);
-	const [pageId, setPageId] = useState<string | null>(() => hashPage());
-	const [menuId, setMenuId] = useState<string | null>(null);
-	const sync = useSyncStatus();
-	const online = sync.synced;
+	const [pageId, setPageId] = createSignal<string | null>(hashPage());
+	const [menuId, setMenuId] = createSignal<string | null>(null);
+	// Set while a delete is in flight so the fallback below cannot replace the
+	// destination the delete navigates to.
+	let deletingPageId: string | null = null;
+	const sync = createSyncStatus();
 
-	useEffect(() => {
-		const onHash = () => setPageId(hashPage());
-		window.addEventListener("hashchange", onHash);
-		return () => window.removeEventListener("hashchange", onHash);
-	}, []);
+	createEffect(
+		() => undefined,
+		() => {
+			const onHash = () => setPageId(hashPage());
+			window.addEventListener("hashchange", onHash);
+			return () => window.removeEventListener("hashchange", onHash);
+		},
+		{ ssrSource: "client" },
+	);
 
-	const navigate = useCallback((next: string | null) => {
+	const navigate = (next: string | null) => {
 		setPageId(next);
 		if (next) {
 			history.replaceState(null, "", `#/${encodeURIComponent(next)}`);
 		} else {
 			history.replaceState(null, "", location.pathname);
 		}
-	}, []);
+	};
 
-	useEffect(() => {
-		if (pagesQuery.isLoading) return;
-		if (pageId && byId.has(pageId)) return;
-		const first = tree[0]?.page.id;
-		if (first) navigate(first);
-	}, [pagesQuery.isLoading, pageId, byId, tree, navigate]);
-
-	const addPage = useCallback(
-		async (parentId?: string) => {
-			const position = positionAtEnd(siblingsOf(rows, parentId));
-			const icon = ICONS[Math.floor(Math.random() * ICONS.length)] ?? "🗒️";
-			const id = await createPage(client, { parentId, position, icon });
-			navigate(id);
+	createEffect(
+		() => {
+			if (pagesQuery().isLoading) return null;
+			const id = pageId();
+			if (id && (byId().has(id) || id === deletingPageId)) return null;
+			return tree()[0]?.page.id ?? null;
 		},
-		[client, navigate, rows],
+		(first) => {
+			if (first) navigate(first);
+		},
 	);
 
-	const onMove = useCallback(
-		async (page: PageRow, direction: -1 | 1) => {
-			const siblings = siblingsOf(rows, page.parent_id);
-			const index = siblings.findIndex((row) => row.id === page.id);
-			const changes = moveChanges(siblings, index, direction);
-			if (!changes) return;
-			await reorderPages(client, changes);
-		},
-		[client, rows],
-	);
+	const addPage = async (parentId?: string) => {
+		const position = positionAtEnd(siblingsOf(rows(), parentId));
+		const icon = ICONS[Math.floor(Math.random() * ICONS.length)] ?? "🗒️";
+		const id = await createPage(client, { parentId, position, icon });
+		navigate(id);
+	};
 
-	const onIndent = useCallback(
-		async (page: PageRow) => {
-			const siblings = siblingsOf(rows, page.parent_id);
-			const index = siblings.findIndex((row) => row.id === page.id);
-			const newParent = index > 0 ? siblings[index - 1] : undefined;
-			if (!newParent) return;
-			await movePage(
-				client,
-				page.id,
-				positionAtEnd(siblingsOf(rows, newParent.id)),
-				newParent.id,
-			);
-		},
-		[client, rows],
-	);
+	const onMove = async (page: PageRow, direction: -1 | 1) => {
+		const siblings = siblingsOf(rows(), page.parent_id);
+		const index = siblings.findIndex((row) => row.id === page.id);
+		const changes = moveChanges(siblings, index, direction);
+		if (!changes) return;
+		await reorderPages(client, changes);
+	};
 
-	const onOutdent = useCallback(
-		async (page: PageRow) => {
-			if (!page.parent_id) return;
-			const parent = byId.get(page.parent_id);
-			if (!parent) return;
-			const grandparentId = parent.parent_id;
-			const uncles = siblingsOf(rows, grandparentId);
-			const index = uncles.findIndex((row) => row.id === parent.id);
-			await movePage(
-				client,
-				page.id,
-				positionBetween(parent, uncles[index + 1]),
-				grandparentId,
-			);
-		},
-		[byId, client, rows],
-	);
+	const onIndent = async (page: PageRow) => {
+		const siblings = siblingsOf(rows(), page.parent_id);
+		const index = siblings.findIndex((row) => row.id === page.id);
+		const newParent = index > 0 ? siblings[index - 1] : undefined;
+		if (!newParent) return;
+		await movePage(
+			client,
+			page.id,
+			positionAtEnd(siblingsOf(rows(), newParent.id)),
+			newParent.id,
+		);
+	};
 
-	const onDelete = useCallback(
-		async (page: PageRow) => {
-			const confirmed = window.confirm(
-				`Delete “${pageTitle(page)}” and every page inside it? This cannot be undone.`,
-			);
-			if (!confirmed) return;
+	const onOutdent = async (page: PageRow) => {
+		if (!page.parent_id) return;
+		const parent = byId().get(page.parent_id);
+		if (!parent) return;
+		const grandparentId = parent.parent_id;
+		const uncles = siblingsOf(rows(), grandparentId);
+		const index = uncles.findIndex((row) => row.id === parent.id);
+		await movePage(
+			client,
+			page.id,
+			positionBetween(parent, uncles[index + 1]),
+			grandparentId,
+		);
+	};
+
+	const onDelete = async (page: PageRow) => {
+		const confirmed = window.confirm(
+			`Delete “${pageTitle(page)}” and every page inside it? This cannot be undone.`,
+		);
+		if (!confirmed) return;
+		deletingPageId = page.id;
+		try {
 			await deletePage(client, page.id);
-			if (pageId === page.id) navigate(page.parent_id ?? null);
-		},
-		[client, navigate, pageId],
-	);
+			if (pageId() === page.id) navigate(page.parent_id ?? null);
+		} finally {
+			deletingPageId = null;
+		}
+	};
 
-	const page = pageId ? byId.get(pageId) : undefined;
+	const page = createMemo(() => {
+		const id = pageId();
+		return id ? byId().get(id) : undefined;
+	});
 
 	return (
-		<div className="shell">
-			<nav className="sidebar">
-				<div className="sidebar__brand">
-					<span className="wordmark">verso</span>
+		<div class="shell">
+			<nav class="sidebar">
+				<div class="sidebar__brand">
+					<span class="wordmark">verso</span>
 					<button
 						type="button"
-						className="ghost ghost--small"
+						class="ghost ghost--small"
 						title="New page"
 						onClick={() => void addPage()}
 					>
 						+ New
 					</button>
 				</div>
-				<div className="sidebar__tree">
-					{tree.length === 0 ? (
-						<p className="muted muted--small">
-							{pagesQuery.isLoading ? "Loading pages…" : "No pages yet."}
-						</p>
-					) : (
-						tree.map((node) => (
-							<TreeNode
-								key={node.page.id}
-								node={node}
-								depth={0}
-								activeId={pageId}
-								menuId={menuId}
-								onMenu={setMenuId}
-								onOpen={navigate}
-								onAdd={addPage}
-								onMove={onMove}
-								onIndent={onIndent}
-								onOutdent={onOutdent}
-								onDelete={onDelete}
-							/>
-						))
-					)}
+				<div class="sidebar__tree">
+					<Show
+						when={tree().length > 0}
+						fallback={
+							<p class="muted muted--small">
+								{pagesQuery().isLoading ? "Loading pages…" : "No pages yet."}
+							</p>
+						}
+					>
+						<For each={tree()} keyed={(node) => node.page.id}>
+							{(node) => (
+								<TreeNode
+									node={node}
+									depth={0}
+									activeId={pageId}
+									menuId={menuId}
+									onMenu={setMenuId}
+									onOpen={navigate}
+									onAdd={addPage}
+									onMove={onMove}
+									onIndent={onIndent}
+									onOutdent={onOutdent}
+									onDelete={onDelete}
+								/>
+							)}
+						</For>
+					</Show>
 				</div>
-				<div className="sidebar__meta">
+				<div class="sidebar__meta">
 					<span>Public sandbox · resets daily 04:00 UTC</span>
-					<span className="sidebar__links">
+					<span class="sidebar__links">
 						<a
 							href="https://zyncbase.dev"
 							target="_blank"
@@ -248,75 +251,80 @@ function WorkspaceView({
 						</a>
 					</span>
 				</div>
-				<footer className="sidebar__foot">
-					<span className="whoami">
+				<footer class="sidebar__foot">
+					<span class="whoami">
 						<span
-							className="avatar avatar--you"
+							class="avatar avatar--you"
 							style={{
-								backgroundColor:
-									(localUserId ? colorOf.get(localUserId) : undefined) ??
+								"background-color":
+									(localUserId ? colorOf().get(localUserId) : undefined) ??
 									"#999999",
 							}}
 						>
-							{initials(session.identity.name)}
+							{initials(props.session.identity.name)}
 						</span>
-						<span className="whoami__name">{session.identity.name}</span>
+						<span class="whoami__name">{props.session.identity.name}</span>
 					</span>
-					<span className={`link-pill${online ? "" : " is-off"}`}>
-						{online ? "live" : sync.status}
+					<span class={`link-pill${sync().synced ? "" : " is-off"}`}>
+						{sync().synced ? "live" : sync().status}
 					</span>
 					<button
 						type="button"
-						className="ghost ghost--small"
-						onClick={onLeave}
+						class="ghost ghost--small"
+						onClick={() => props.onLeave()}
 					>
 						Leave
 					</button>
 				</footer>
 			</nav>
 
-			<main className="main">
-				{online ? null : (
-					<div className="notice">
+			<main class="main">
+				<Show when={!sync().synced}>
+					<div class="notice">
 						Offline — page bodies keep merging locally and sync on reconnect.
 						Page titles need the connection.
 					</div>
-				)}
-				{page ? (
-					<PageScreen
-						session={session}
-						page={page}
-						pages={rows}
-						byId={byId}
-						people={people}
-						colorOf={colorOf}
-						onNavigate={navigate}
-					/>
-				) : (
-					<div className="empty">
-						<h1>Pick a page</h1>
-						<p className="muted">
-							Or start a new one with <kbd>/</kbd> inside the page.
-						</p>
-						<button
-							type="button"
-							className="primary"
-							onClick={() => void addPage()}
-						>
-							New page
-						</button>
-					</div>
-				)}
+				</Show>
+				<Show
+					when={page()}
+					fallback={
+						<div class="empty">
+							<h1>Pick a page</h1>
+							<p class="muted">
+								Or start a new one with <kbd>/</kbd> inside the page.
+							</p>
+							<button
+								type="button"
+								class="primary"
+								onClick={() => void addPage()}
+							>
+								New page
+							</button>
+						</div>
+					}
+				>
+					{(current) => (
+						<PageScreen
+							session={props.session}
+							page={current}
+							pages={rows}
+							byId={byId}
+							people={people}
+							colorOf={colorOf}
+							onNavigate={navigate}
+						/>
+					)}
+				</Show>
 			</main>
 		</div>
 	);
 }
 
 interface TreeNodeProps {
-	node: PageNode;
+	node: Accessor<PageNode>;
 	depth: number;
-	activeId: string | null;
-	menuId: string | null;
+	activeId: Accessor<string | null>;
+	menuId: Accessor<string | null>;
 	onMenu: (id: string | null) => void;
 	onOpen: (id: string) => void;
 	onAdd: (parentId?: string) => Promise<void>;
@@ -326,104 +334,96 @@ interface TreeNodeProps {
 	onDelete: (page: PageRow) => Promise<void>;
 }
 
-function TreeNode({
-	node,
-	depth,
-	activeId,
-	menuId,
-	onMenu,
-	onOpen,
-	onAdd,
-	onMove,
-	onIndent,
-	onOutdent,
-	onDelete,
-}: TreeNodeProps) {
-	const { page, children } = node;
-	const [collapsed, setCollapsed] = useState(false);
-	const open = menuId === page.id;
+function TreeNode(props: TreeNodeProps) {
+	const page = createMemo(() => props.node().page);
+	const children = createMemo(() => props.node().children);
+	const [collapsed, setCollapsed] = createSignal(false);
+	const open = createMemo(() => props.menuId() === page().id);
 	return (
-		<div className="node">
+		<div class="node">
 			<div
-				className={`node__row${activeId === page.id ? " is-active" : ""}`}
-				style={{ paddingLeft: 10 + depth * 14 }}
+				class={`node__row${props.activeId() === page().id ? " is-active" : ""}`}
+				style={{ "padding-left": `${10 + props.depth * 14}px` }}
 			>
 				<button
 					type="button"
-					className={`node__chevron${children.length === 0 ? " is-hidden" : ""}`}
-					onClick={() => setCollapsed((value) => !value)}
-					aria-label={collapsed ? "Expand" : "Collapse"}
+					class={`node__chevron${children().length === 0 ? " is-hidden" : ""}`}
+					onClick={() => {
+						setCollapsed((value) => !value);
+					}}
+					aria-label={collapsed() ? "Expand" : "Collapse"}
 				>
-					{collapsed ? "▸" : "▾"}
+					{collapsed() ? "▸" : "▾"}
 				</button>
 				<button
 					type="button"
-					className="node__open"
-					onClick={() => onOpen(page.id)}
+					class="node__open"
+					onClick={() => props.onOpen(page().id)}
 				>
-					<span className="node__icon">{pageIcon(page)}</span>
-					<span className="node__title">{pageTitle(page)}</span>
+					<span class="node__icon">{pageIcon(page())}</span>
+					<span class="node__title">{pageTitle(page())}</span>
 				</button>
-				<span className="node__actions">
+				<span class="node__actions">
 					<button
 						type="button"
-						className="ghost ghost--tiny"
+						class="ghost ghost--tiny"
 						title="Add a page inside"
-						onClick={() => void onAdd(page.id)}
+						onClick={() => void props.onAdd(page().id)}
 					>
 						+
 					</button>
 					<button
 						type="button"
-						className="ghost ghost--tiny"
+						class="ghost ghost--tiny"
 						title="Page actions"
-						onClick={() => onMenu(open ? null : page.id)}
+						onClick={() => props.onMenu(open() ? null : page().id)}
 					>
 						⋯
 					</button>
 				</span>
 			</div>
-			{open ? (
-				<div className="node__menu">
-					<button type="button" onClick={() => void onMove(page, -1)}>
+			<Show when={open()}>
+				<div class="node__menu">
+					<button type="button" onClick={() => void props.onMove(page(), -1)}>
 						Move up
 					</button>
-					<button type="button" onClick={() => void onMove(page, 1)}>
+					<button type="button" onClick={() => void props.onMove(page(), 1)}>
 						Move down
 					</button>
-					<button type="button" onClick={() => void onIndent(page)}>
+					<button type="button" onClick={() => void props.onIndent(page())}>
 						Indent
 					</button>
-					<button type="button" onClick={() => void onOutdent(page)}>
+					<button type="button" onClick={() => void props.onOutdent(page())}>
 						Outdent
 					</button>
 					<button
 						type="button"
-						className="danger"
-						onClick={() => void onDelete(page)}
+						class="danger"
+						onClick={() => void props.onDelete(page())}
 					>
 						Delete
 					</button>
 				</div>
-			) : null}
-			{collapsed
-				? null
-				: children.map((child) => (
+			</Show>
+			<Show when={!collapsed()}>
+				<For each={children()} keyed={(child) => child.page.id}>
+					{(child) => (
 						<TreeNode
-							key={child.page.id}
 							node={child}
-							depth={depth + 1}
-							activeId={activeId}
-							menuId={menuId}
-							onMenu={onMenu}
-							onOpen={onOpen}
-							onAdd={onAdd}
-							onMove={onMove}
-							onIndent={onIndent}
-							onOutdent={onOutdent}
-							onDelete={onDelete}
+							depth={props.depth + 1}
+							activeId={props.activeId}
+							menuId={props.menuId}
+							onMenu={props.onMenu}
+							onOpen={props.onOpen}
+							onAdd={props.onAdd}
+							onMove={props.onMove}
+							onIndent={props.onIndent}
+							onOutdent={props.onOutdent}
+							onDelete={props.onDelete}
 						/>
-					))}
+					)}
+				</For>
+			</Show>
 		</div>
 	);
 }

@@ -18,6 +18,7 @@ export const INIT_USAGE = [
 	"",
 	"Options:",
 	"  --react    Include --react src/zyncbase-bindings.ts in typegen scripts",
+	"  --solid    Include --solid src/zyncbase-bindings.ts in typegen scripts",
 	"  --force    Replace files in an existing non-empty directory",
 	"  -h, --help Show this help text",
 ].join("\n");
@@ -26,6 +27,7 @@ export interface InitOptions {
 	dir?: string;
 	cwd?: string;
 	react?: boolean;
+	solid?: boolean;
 	force?: boolean;
 }
 
@@ -38,6 +40,7 @@ export interface InitResult {
 interface ParsedInitArgs {
 	dir: string;
 	react: boolean;
+	solid: boolean;
 	force: boolean;
 	help: boolean;
 }
@@ -46,17 +49,22 @@ interface NavManifest {
 	sections: Array<{ title: string; items: string[] }>;
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: flat CLI option parsing.
 function parseInitArgs(argv: string[]): ParsedInitArgs {
+	if (argv.includes("--help") || argv.includes("-h")) {
+		return { dir: ".", react: false, solid: false, force: false, help: true };
+	}
+
 	let dir: string | undefined;
 	let react = false;
+	let solid = false;
 	let force = false;
-	let help = false;
 
 	for (const arg of argv) {
-		if (arg === "--help" || arg === "-h") {
-			help = true;
-		} else if (arg === "--react") {
+		if (arg === "--react") {
 			react = true;
+		} else if (arg === "--solid") {
+			solid = true;
 		} else if (arg === "--force") {
 			force = true;
 		} else if (arg.startsWith("-")) {
@@ -68,7 +76,13 @@ function parseInitArgs(argv: string[]): ParsedInitArgs {
 		}
 	}
 
-	return { dir: dir ?? ".", react, force, help };
+	if (react && solid) {
+		throw new Error(
+			`--react and --solid are mutually exclusive\n\n${INIT_USAGE}`,
+		);
+	}
+
+	return { dir: dir ?? ".", react, solid, force, help: false };
 }
 
 function readPackageVersion(): string {
@@ -106,7 +120,7 @@ function formatJson(value: unknown): string {
 	return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function buildTsConfig(react: boolean): string {
+function buildTsConfig(react: boolean, solid: boolean): string {
 	return formatJson({
 		compilerOptions: {
 			target: "ESNext",
@@ -115,7 +129,11 @@ function buildTsConfig(react: boolean): string {
 			moduleResolution: "bundler",
 			lib: ["ESNext", "DOM", "DOM.Iterable"],
 			types: ["bun", "node"],
-			...(react ? { jsx: "react-jsx" } : {}),
+			...(react
+				? { jsx: "react-jsx" }
+				: solid
+					? { jsx: "preserve", jsxImportSource: "@solidjs/web" }
+					: {}),
 			noEmit: true,
 			strict: true,
 			skipLibCheck: true,
@@ -128,8 +146,13 @@ function buildPackageJson(
 	appName: string,
 	version: string,
 	react: boolean,
+	solid: boolean,
 ): string {
-	const reactFlag = react ? " --react src/zyncbase-bindings.ts" : "";
+	const reactFlag = react
+		? " --react src/zyncbase-bindings.ts"
+		: solid
+			? " --solid src/zyncbase-bindings.ts"
+			: "";
 	return formatJson({
 		name: appName,
 		private: true,
@@ -174,12 +197,21 @@ function buildEnvExample(): string {
 	].join("\n");
 }
 
-function buildAgentsMd(nav: NavManifest): string {
+function buildAgentsMd(
+	nav: NavManifest,
+	react: boolean,
+	solid: boolean,
+): string {
 	const docSections = nav.sections.flatMap((section) => [
 		`### ${section.title}`,
 		...section.items.map((item) => `- \`node_modules/zyncbase/docs/${item}\``),
 		"",
 	]);
+	const providerLine = solid
+		? "- **Solid provider:** `<ZyncBaseProvider client={client}>` from `@zyncbase/client/solid` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap. Install `solid-js` and `@solidjs/web` (optional peers) before adding `.tsx` files."
+		: react
+			? "- **React provider:** `<ZyncBaseProvider client={client}>` from `@zyncbase/client/react` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap."
+			: "- **Framework provider:** `<ZyncBaseProvider client={client}>` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap.";
 
 	return [
 		"# ZyncBase Project Guide for AI Agents",
@@ -210,7 +242,7 @@ function buildAgentsMd(nav: NavManifest): string {
 		"- **App server lifecycle (`zyncbase/dev`):** Start or attach to ZyncBase from your app server with `startZyncBase({ config })` from `zyncbase/dev`; it attaches automatically when `ZYNCBASE_URL` is set by `zyncbase dev --run` and handles graceful shutdown via `runtime.onStop(...)` and `runtime.stopOnSignals()`.",
 		"- **Auth & `/session` plumbing (`@zyncbase/backend`):** Use `mintToken` / `serviceAuth` for user and worker tokens, and `isAllowedOrigin`, `databaseUrlFor`, and `appUrl` from `@zyncbase/backend` to validate origins and derive browser-facing `ws(s)://` URLs instead of hand-rolling origin/URL logic.",
 		"- **Typegen workflow:** Run `bun run types` after every `schema.json` edit, commit the generated file, and gate CI with `bun run types:check`. Use `createAppClient`, `AppRowOf<C>`, `enums`, and `limits`.",
-		"- **React provider:** `<ZyncBaseProvider client={client}>` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap.",
+		providerLine,
 		"- **Action worker safety:** Each store call inside an action commits independently. Restrict writes with `$session.isService`, batch multi-step mutations with `if` precondition guards, and wrap retries in `retryOnConflict`.",
 		"- **Migrations vs. dev reset:** Production schema changes require `zyncbase migrate new <name>` and `bun run migrate:check`. For throwaway local development, run `zyncbase dev --reset` or `--ephemeral`.",
 		"- **Integration testing:** Test against a real ephemeral server using `createTestRuntime` from `@zyncbase/testing`.",
@@ -239,6 +271,10 @@ export function initProject(options: InitOptions = {}): InitResult {
 	const dirArg = options.dir ?? ".";
 	const cwd = options.cwd ?? process.cwd();
 	const react = options.react === true;
+	const solid = options.solid === true;
+	if (react && solid) {
+		throw new Error("--react and --solid are mutually exclusive");
+	}
 	const force = options.force === true;
 	const targetDir = path.resolve(cwd, dirArg);
 
@@ -278,8 +314,8 @@ export function initProject(options: InitOptions = {}): InitResult {
 				actions: [],
 			}),
 		],
-		["package.json", buildPackageJson(appName, version, react)],
-		["tsconfig.json", buildTsConfig(react)],
+		["package.json", buildPackageJson(appName, version, react, solid)],
+		["tsconfig.json", buildTsConfig(react, solid)],
 		[
 			".gitignore",
 			["data/", "node_modules/", ".env", ".env.*", "!.env.example", ""].join(
@@ -287,7 +323,7 @@ export function initProject(options: InitOptions = {}): InitResult {
 			),
 		],
 		[".env.example", buildEnvExample()],
-		["AGENTS.md", buildAgentsMd(nav)],
+		["AGENTS.md", buildAgentsMd(nav, react, solid)],
 	];
 
 	for (const [relPath, content] of outputs) {
@@ -321,6 +357,7 @@ export async function runInitCli(
 		dir: parsed.dir,
 		cwd,
 		react: parsed.react,
+		solid: parsed.solid,
 		force: parsed.force,
 	});
 

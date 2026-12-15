@@ -3,7 +3,7 @@ import Suggestion, {
 	type SuggestionKeyDownProps,
 	type SuggestionProps,
 } from "@tiptap/suggestion";
-import { useSyncExternalStore } from "react";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
 export interface SlashItem {
 	title: string;
@@ -256,37 +256,51 @@ export const SlashCommand = Extension.create<SlashOptions>({
 });
 
 /** The floating menu. Rendered next to the editor, positioned at the caret. */
-export function SlashMenu({ controller }: { controller: SlashMenuController }) {
-	const state = useSyncExternalStore(
-		controller.subscribe,
-		controller.getSnapshot,
+export function SlashMenu(props: { controller: SlashMenuController }) {
+	const [state, setState] = createSignal(props.controller.getSnapshot());
+	createEffect(
+		() => undefined,
+		() => {
+			const unsubscribe = props.controller.subscribe(() => {
+				setState(props.controller.getSnapshot());
+			});
+			return () => {
+				unsubscribe();
+			};
+		},
+		{ ssrSource: "client" },
 	);
-	if (!state.open || state.items.length === 0) return null;
-	const style = state.rect
-		? { left: state.rect.left, top: state.rect.bottom + 6 }
-		: { left: 24, top: 24 };
+	const style = createMemo(() => {
+		const rect = state().rect;
+		return rect
+			? { left: `${rect.left}px`, top: `${rect.bottom + 6}px` }
+			: { left: "24px", top: "24px" };
+	});
 	return (
-		<div className="slash-menu" style={style} role="listbox">
-			{state.items.map((item, index) => (
-				<button
-					key={item.title}
-					type="button"
-					role="option"
-					aria-selected={index === state.index}
-					className={`slash-item${index === state.index ? " is-active" : ""}`}
-					onMouseEnter={() => controller.setIndex(index)}
-					onMouseDown={(event) => {
-						event.preventDefault();
-						controller.select(index);
-					}}
-				>
-					<span className="slash-glyph">{item.glyph}</span>
-					<span className="slash-copy">
-						<span className="slash-title">{item.title}</span>
-						<span className="slash-hint">{item.hint}</span>
-					</span>
-				</button>
-			))}
-		</div>
+		<Show when={state().open && state().items.length > 0}>
+			<div class="slash-menu" style={style()} role="listbox">
+				<For each={state().items} keyed={(item) => item.title}>
+					{(item, index) => (
+						<button
+							type="button"
+							role="option"
+							aria-selected={index() === state().index ? "true" : "false"}
+							class={`slash-item${index() === state().index ? " is-active" : ""}`}
+							onMouseEnter={() => props.controller.setIndex(index())}
+							onMouseDown={(event) => {
+								event.preventDefault();
+								props.controller.select(index());
+							}}
+						>
+							<span class="slash-glyph">{item().glyph}</span>
+							<span class="slash-copy">
+								<span class="slash-title">{item().title}</span>
+								<span class="slash-hint">{item().hint}</span>
+							</span>
+						</button>
+					)}
+				</For>
+			</div>
+		</Show>
 	);
 }

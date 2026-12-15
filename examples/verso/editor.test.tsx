@@ -11,9 +11,11 @@ const { default: Collaboration } = await import(
 const { default: TaskList } = await import("@tiptap/extension-task-list");
 const { default: TaskItem } = await import("@tiptap/extension-task-item");
 const { publishPageTitles, SubPage } = await import("./editor/subpage");
-const { MarkButtons } = await import("./editor/BubbleToolbar");
-const { render, fireEvent, cleanup } = await import("@testing-library/react");
-const { createElement } = await import("react");
+const { DocEditor } = await import("./editor/DocEditor");
+const { MarkButtons } = await import("./editor/MarkButtons");
+const { render } = await import("@solidjs/web");
+const { createComponent, flush } = await import("solid-js");
+const { fireEvent, waitFor } = await import("@testing-library/dom");
 const { cursorFromPresence, cursorToPresence } = await import(
 	"@zyncbase/client/yjs"
 );
@@ -179,9 +181,15 @@ describe("editor wiring", () => {
 		editor.commands.setContent("<p>Hello world</p>");
 		editor.commands.selectAll();
 
-		const view = render(createElement(MarkButtons, { editor }));
+		const host = document.createElement("div");
+		document.body.append(host);
+		const dispose = render(
+			() => createComponent(MarkButtons, { editor: () => editor }),
+			host,
+		);
+		flush();
 		const buttons = [
-			...view.container.querySelectorAll<HTMLButtonElement>(".bubble__button"),
+			...host.querySelectorAll<HTMLButtonElement>(".bubble__button"),
 		];
 		expect(buttons.map((button) => button.title)).toEqual([
 			"Bold (⌘B)",
@@ -202,8 +210,61 @@ describe("editor wiring", () => {
 		expect(marks).toContain("bold");
 		expect(marks).toContain("italic");
 
-		cleanup();
+		dispose();
+		host.remove();
 		editor.destroy();
+		doc.destroy();
+	});
+
+	test("the selection toolbar starts hidden and toggles with the selection", async () => {
+		const doc = new Y.Doc();
+		const paragraph = new Y.XmlElement("paragraph");
+		doc.getXmlFragment("default").insert(0, [paragraph]);
+		paragraph.insert(0, [new Y.XmlText("Hello world")]);
+		const host = document.createElement("div");
+		document.body.append(host);
+		const dispose = render(
+			() =>
+				createComponent(DocEditor, {
+					doc,
+					provider: null,
+					pages: new Map(),
+					identity: { name: "Ada", color: "#c96a4b" },
+					onNavigate: () => {},
+					createSubPage: async () => null,
+					onError: () => {},
+				}),
+			host,
+		);
+		flush();
+		const bubble = host.querySelector<HTMLElement>(".bubble");
+		expect(bubble?.style.visibility).toBe("hidden");
+		expect(bubble?.style.position).toBe("absolute");
+		expect(bubble?.style.width).toBe("max-content");
+
+		// BubbleMenu updates after updateDelay; poll instead of a fixed sleep.
+		const prose = host.querySelector<HTMLElement>(".prose");
+		prose?.focus();
+		const textNode = prose?.querySelector("p")?.firstChild as Text;
+		const selection = window.getSelection();
+		const range = document.createRange();
+		range.setStart(textNode, 0);
+		range.setEnd(textNode, 5);
+		selection?.removeAllRanges();
+		selection?.addRange(range);
+		document.dispatchEvent(new Event("selectionchange"));
+		await waitFor(() => expect(bubble?.style.visibility).toBe("visible"), {
+			timeout: 1000,
+		});
+
+		selection?.collapse(textNode, 5);
+		document.dispatchEvent(new Event("selectionchange"));
+		await waitFor(() => expect(bubble?.style.visibility).toBe("hidden"), {
+			timeout: 1000,
+		});
+
+		dispose();
+		host.remove();
 		doc.destroy();
 	});
 });

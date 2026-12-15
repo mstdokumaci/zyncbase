@@ -166,6 +166,53 @@ describe("zyncbase init", () => {
 		expect(tsconfig.compilerOptions.jsx).toBe("react-jsx");
 	});
 
+	test("adds --solid output flag and Solid tsconfig when --solid is passed", async () => {
+		const target = nextDir("solid-app");
+		await runInitCli([target, "--solid"], tempRoot);
+
+		const pkg = JSON.parse(
+			readFileSync(join(target, "package.json"), "utf8"),
+		) as { scripts: Record<string, string> };
+		expect(pkg.scripts.types).toBe(
+			"zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts --solid src/zyncbase-bindings.ts",
+		);
+		expect(pkg.scripts["types:check"]).toBe(
+			"zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts --solid src/zyncbase-bindings.ts --check",
+		);
+
+		const tsconfig = JSON.parse(
+			readFileSync(join(target, "tsconfig.json"), "utf8"),
+		) as { compilerOptions: Record<string, unknown> };
+		expect(tsconfig.compilerOptions.jsx).toBe("preserve");
+		expect(tsconfig.compilerOptions.jsxImportSource).toBe("@solidjs/web");
+
+		const agents = readFileSync(join(target, "AGENTS.md"), "utf8");
+		expect(agents).toContain("Solid provider");
+		expect(agents).toContain("@zyncbase/client/solid");
+		expect(agents).toContain("solid-js");
+		expect(agents).not.toContain("React provider");
+	});
+
+	test("rejects --react and --solid together", async () => {
+		const target = nextDir("both-app");
+		const lines: string[] = [];
+		const logSpy = spyOn(console, "log").mockImplementation((...args) => {
+			lines.push(args.join(" "));
+		});
+		try {
+			await runInitCli([target, "--react", "--solid", "--help"], tempRoot);
+		} finally {
+			logSpy.mockRestore();
+		}
+		expect(lines.join("\n")).toContain("Usage: zyncbase init");
+		await expect(
+			runInitCli([target, "--react", "--solid"], tempRoot),
+		).rejects.toThrow(/mutually exclusive/);
+		expect(() =>
+			initProject({ dir: target, cwd: tempRoot, react: true, solid: true }),
+		).toThrow(/mutually exclusive/);
+	});
+
 	test("refuses non-empty directory without --force and overwrites with --force", () => {
 		const target = nextDir("existing");
 		mkdirSync(target, { recursive: true });
