@@ -265,12 +265,12 @@ fn translateUws(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.l
         .optimize = optimize,
         .default_init = true,
         .extra_args = &.{
-            "-I",            "vendor/uwebsockets",
-            "-I",            "vendor/usockets",
-            "-I",            "src",
             "-DUWS_NO_ZLIB", "-DLIBUS_USE_OPENSSL=1",
         },
     });
+    t.addIncludePath(b.path("vendor/uwebsockets"));
+    t.addIncludePath(b.path("vendor/usockets"));
+    t.addIncludePath(b.path("src"));
     return t.mod;
 }
 

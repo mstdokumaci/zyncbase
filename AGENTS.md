@@ -35,7 +35,7 @@ Important: Project is still in early development stage. Give no consideration to
 - Markdown code blocks use 2-space indentation, never tabs (GitHub renders a tab as 8 columns); `bun run specs:check` enforces this.
 
 ## Zig Coding Style
-- Follow standard Zig conventions (CamelCase for types, snake_case for functions and variables).
+- Follow standard Zig conventions (CamelCase for types, camelCase for functions, snake_case for variables and parameters).
 - Use `std.Build` for project configuration.
 - Heavy use of error unions and explicit memory management (standard Zig patterns).
 - **ArrayList Initialization (Zig 0.16):** Prefer initializing with `.empty` (e.g., `var list = std.ArrayList(T).empty;`). The `Allocator` must be provided to methods like `append(allocator, item)` and `deinit(allocator)`.
