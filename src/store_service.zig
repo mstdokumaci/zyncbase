@@ -119,6 +119,10 @@ fn validateRequiredFieldsForCreate(
 /// StoreService provides a domain-level facade for storage operations.
 /// It encapsulates schema validation, path resolution, and ColumnValue construction.
 pub const StoreService = struct {
+    /// Client-supplied namespace names are capped; unbounded names would
+    /// let a single client grow the namespaces table without limit.
+    pub const max_namespace_length: usize = 255;
+
     io: std.Io,
     allocator: Allocator,
     storage_engine: *StorageEngine,
@@ -160,7 +164,7 @@ pub const StoreService = struct {
     };
 
     pub fn tryResolveScopeCached(self: *StoreService, namespace: []const u8, external_user_id: []const u8) !?request_context.Scope {
-        if (namespace.len == 0) return error.InvalidMessageFormat;
+        if (namespace.len == 0 or namespace.len > max_namespace_length) return error.InvalidMessageFormat;
         if (external_user_id.len == 0) return error.InvalidMessageFormat;
 
         const namespace_id = self.storage_engine.cachedNamespaceId(namespace) orelse return null;
@@ -184,7 +188,7 @@ pub const StoreService = struct {
         external_user_id: []const u8,
         is_presence: bool,
     ) !void {
-        if (namespace.len == 0 or external_user_id.len == 0) return error.InvalidMessageFormat;
+        if (namespace.len == 0 or namespace.len > max_namespace_length or external_user_id.len == 0) return error.InvalidMessageFormat;
         try self.storage_engine.enqueueSessionResolution(conn_id, msg_id, loop_id, scope_seq, namespace, external_user_id, is_presence);
     }
 

@@ -486,7 +486,8 @@ public:
 
                 // invalid reserved bits / invalid opcodes / invalid control frames / set compressed frame
                 if ((rsv1(src) && !Impl::setCompressed(wState, user)) || rsv23(src) || (getOpCode(src) > 2 && getOpCode(src) < 8) ||
-                    getOpCode(src) > 10 || (getOpCode(src) > 2 && (!isFin(src) || payloadLength(src) > 125))) {
+                    getOpCode(src) > 10 || (getOpCode(src) > 2 && (!isFin(src) || payloadLength(src) > 125)) ||
+                    (isServer && (((unsigned char *) src)[1] & 128) == 0)) {
                     Impl::forceClose(wState, user, ERR_PROTOCOL);
                     return;
                 }

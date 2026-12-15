@@ -241,12 +241,14 @@ test "JwtValidator: user tokens cannot claim reserved subjects" {
     }
 }
 
-test "JwtValidator: user token with empty subject is rejected" {
+test "JwtValidator: user token with empty or whitespace-only subject is rejected" {
     const allocator = std.testing.allocator;
     const validator = JwtValidator.init(testing.io, .{ .secret = user_secret });
-    const token = try createHmacJwt(allocator, user_secret, "", inOneHour(), null, null, &.{});
-    defer allocator.free(token);
-    try testing.expectError(error.InvalidSubject, validateSubject(validator, allocator, token));
+    for ([_][]const u8{ "", " ", " \t " }) |sub| {
+        const token = try createHmacJwt(allocator, user_secret, sub, inOneHour(), null, null, &.{});
+        defer allocator.free(token);
+        try testing.expectError(error.InvalidSubject, validateSubject(validator, allocator, token));
+    }
 }
 
 test "parseJwks refuses a key with the reserved service kid" {
