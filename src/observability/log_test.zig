@@ -7,7 +7,7 @@ const testing = std.testing;
 test "json log line escapes special characters" {
     const allocator = testing.allocator;
 
-    var line: std.ArrayListUnmanaged(u8) = .empty;
+    var line: std.ArrayList(u8) = .empty;
     defer line.deinit(allocator);
 
     try log.appendJsonLine(allocator, &line, .warn, .default, "a\"b\\c\nd\x01", .{});
@@ -20,7 +20,7 @@ test "json log line escapes special characters" {
 test "json log line includes scope" {
     const allocator = testing.allocator;
 
-    var line: std.ArrayListUnmanaged(u8) = .empty;
+    var line: std.ArrayList(u8) = .empty;
     defer line.deinit(allocator);
 
     try log.appendJsonLine(allocator, &line, .info, .http, "ok", .{});
@@ -35,7 +35,7 @@ test "json log line has no fixed message limit" {
     @memset(&msg, 'a');
 
     const allocator = testing.allocator;
-    var line: std.ArrayListUnmanaged(u8) = .empty;
+    var line: std.ArrayList(u8) = .empty;
     defer line.deinit(allocator);
 
     try log.appendJsonLine(allocator, &line, .info, .default, "{s}", .{msg[0..]});

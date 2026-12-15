@@ -9,7 +9,7 @@ const testing = std.testing;
 const Condition = query_ast.Condition;
 const PredicateTrie = predicate_trie.PredicateTrie;
 
-fn listContains(list: *const std.ArrayListUnmanaged(u64), val: u64) bool {
+fn listContains(list: *const std.ArrayList(u64), val: u64) bool {
     for (list.items) |item| {
         if (item == val) return true;
     }
@@ -53,7 +53,7 @@ test "PredicateDag: shared equality prefix and GC" {
     });
     defer rec_a.deinit(allocator);
 
-    var matches: std.ArrayListUnmanaged(u64) = .empty;
+    var matches: std.ArrayList(u64) = .empty;
     defer matches.deinit(allocator);
     try trie.collectMatches(&rec_a, &matches, allocator);
     try testing.expect(listContains(&matches, 1));
@@ -100,7 +100,7 @@ test "PredicateDag: match_all and match_none" {
     var rec = try tth.recordFromValues(allocator, &.{tth.valText("x")});
     defer rec.deinit(allocator);
 
-    var matches: std.ArrayListUnmanaged(u64) = .empty;
+    var matches: std.ArrayList(u64) = .empty;
     defer matches.deinit(allocator);
     try trie.collectMatches(&rec, &matches, allocator);
     try testing.expect(listContains(&matches, 10));
@@ -128,7 +128,7 @@ test "PredicateDag: non-eq condition branch" {
     var low = try tth.recordFromValues(allocator, &.{tth.valInt(2)});
     defer low.deinit(allocator);
 
-    var matches: std.ArrayListUnmanaged(u64) = .empty;
+    var matches: std.ArrayList(u64) = .empty;
     defer matches.deinit(allocator);
     try trie.collectMatches(&high, &matches, allocator);
     try testing.expect(listContains(&matches, 1));
@@ -164,7 +164,7 @@ test "PredicateDag: eq then non-eq path order" {
     var bad_age = try tth.recordFromValues(allocator, &.{ tth.valText("active"), tth.valInt(10) });
     defer bad_age.deinit(allocator);
 
-    var matches: std.ArrayListUnmanaged(u64) = .empty;
+    var matches: std.ArrayList(u64) = .empty;
     defer matches.deinit(allocator);
     try trie.collectMatches(&ok, &matches, allocator);
     try testing.expect(listContains(&matches, 1));
@@ -197,7 +197,7 @@ test "PredicateDag: OR clause residual filtering" {
     // status=active, owner=1 → AND path matches, OR clause passes
     var rec_match = try tth.recordFromValues(allocator, &.{ tth.valText("active"), tth.valInt(1), tth.valInt(0) });
     defer rec_match.deinit(allocator);
-    var matches: std.ArrayListUnmanaged(u64) = .empty;
+    var matches: std.ArrayList(u64) = .empty;
     defer matches.deinit(allocator);
     try trie.collectMatches(&rec_match, &matches, allocator);
     try testing.expect(listContains(&matches, 1));
@@ -239,7 +239,7 @@ test "PredicateTrie: +0.0 and -0.0 share hash bucket" {
     var rec = try tth.recordFromValues(allocator, &.{tth.valReal(-0.0)});
     defer rec.deinit(allocator);
 
-    var matches: std.ArrayListUnmanaged(u64) = .empty;
+    var matches: std.ArrayList(u64) = .empty;
     defer matches.deinit(allocator);
     try trie.collectMatches(&rec, &matches, allocator);
     try testing.expect(listContains(&matches, 1));

@@ -27,7 +27,7 @@ pub const max_pending_group_bytes: usize = 4 * 1024 * 1024;
 
 /// Per-connection drain accumulator for one drain pass.
 const Group = struct {
-    entries: std.ArrayListUnmanaged([]const u8) = .empty,
+    entries: std.ArrayList([]const u8) = .empty,
     bytes: usize = 0,
     dropped: usize = 0,
     over: bool = false,
@@ -390,7 +390,7 @@ pub const ConnectionManager = struct {
         var groups = std.AutoHashMapUnmanaged(u64, Group).empty;
         // One owner ref per popped queue entry. A batched entry contributes many
         // deliveries but is released exactly once, after all sends complete.
-        var owners: std.ArrayListUnmanaged(ArenaHandle) = .empty;
+        var owners: std.ArrayList(ArenaHandle) = .empty;
         defer {
             for (owners.items) |owner| owner.release();
             owners.deinit(alloc);
@@ -458,7 +458,7 @@ pub const ConnectionManager = struct {
         };
         defer if (msg) |bytes| self.allocator.free(bytes);
 
-        var connections = std.ArrayListUnmanaged(*Connection).empty;
+        var connections = std.ArrayList(*Connection).empty;
         defer connections.deinit(self.allocator);
 
         {
@@ -513,7 +513,7 @@ pub const ConnectionManager = struct {
             notify: bool,
             close: bool,
         };
-        var actions: std.ArrayListUnmanaged(ExpiryAction) = .empty;
+        var actions: std.ArrayList(ExpiryAction) = .empty;
         defer actions.deinit(self.allocator);
         var should_notify = false;
         var should_close = false;

@@ -43,7 +43,7 @@ pub const RegistryKey = struct {
 };
 
 const Bucket = struct {
-    workers: std.ArrayListUnmanaged(u64) = .empty,
+    workers: std.ArrayList(u64) = .empty,
     next: usize = 0,
 };
 
@@ -51,7 +51,7 @@ const Bucket = struct {
 /// complete msgpack messages concatenated in call order; one flush sends the
 /// whole buffer as a single frame.
 const StagedForwards = struct {
-    bytes: std.ArrayListUnmanaged(u8) = .empty,
+    bytes: std.ArrayList(u8) = .empty,
 };
 
 const PendingCall = struct {
@@ -150,7 +150,7 @@ pub const ActionsService = struct {
     /// Validate and register every action id atomically: authorization and
     /// readiness gate the whole message before any bucket is mutated.
     pub fn register(self: *ActionsService, ctx: RequestContext, action_ids: []const u64) !void {
-        var keys = std.ArrayListUnmanaged(RegistryKey).empty;
+        var keys = std.ArrayList(RegistryKey).empty;
         defer keys.deinit(self.allocator);
 
         for (action_ids) |action_id_raw| {
@@ -196,7 +196,7 @@ pub const ActionsService = struct {
     }
 
     fn pruneEmptyBuckets(self: *ActionsService) void {
-        var empty_keys = std.ArrayListUnmanaged(RegistryKey).empty;
+        var empty_keys = std.ArrayList(RegistryKey).empty;
         defer empty_keys.deinit(self.allocator);
 
         var it = self.registry.iterator();
@@ -409,9 +409,9 @@ pub const ActionsService = struct {
         self.dropStaged(conn_id);
         self.unregister(conn_id, null);
 
-        var caller_exec_ids = std.ArrayListUnmanaged(u64).empty;
+        var caller_exec_ids = std.ArrayList(u64).empty;
         defer caller_exec_ids.deinit(self.allocator);
-        var worker_exec_ids = std.ArrayListUnmanaged(u64).empty;
+        var worker_exec_ids = std.ArrayList(u64).empty;
         defer worker_exec_ids.deinit(self.allocator);
 
         var it = self.pending.iterator();
@@ -438,7 +438,7 @@ pub const ActionsService = struct {
         self.flushWorker(conn_id);
         self.unregister(conn_id, scope);
 
-        var exec_ids = std.ArrayListUnmanaged(u64).empty;
+        var exec_ids = std.ArrayList(u64).empty;
         defer exec_ids.deinit(self.allocator);
         var it = self.pending.iterator();
         while (it.next()) |entry| {
@@ -467,7 +467,7 @@ pub const ActionsService = struct {
     }
 
     pub fn sweepDeadlinesAt(self: *ActionsService, now_ns: i96) void {
-        var expired = std.ArrayListUnmanaged(u64).empty;
+        var expired = std.ArrayList(u64).empty;
         defer expired.deinit(self.allocator);
 
         var it = self.pending.iterator();

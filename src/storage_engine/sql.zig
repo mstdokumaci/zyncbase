@@ -209,7 +209,7 @@ pub fn bindBlobTransient(stmt: ?*sqlite.c.sqlite3_stmt, index: c_int, value: []c
 }
 
 pub const JsonBuf = struct {
-    buf: std.ArrayListUnmanaged(u8) = .empty,
+    buf: std.ArrayList(u8) = .empty,
     allocator: Allocator,
 
     pub fn init(allocator: Allocator) JsonBuf {
@@ -378,7 +378,7 @@ pub fn buildResolveUsersBulkSql(
     count: usize,
 ) ![]u8 {
     std.debug.assert(count > 0 and count <= max_bulk_user_resolution);
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     errdefer buf.deinit(allocator);
 
     try buf.appendSlice(allocator, "INSERT INTO ");
@@ -413,7 +413,7 @@ pub fn buildSelectUsersByExternalIdsSql(
     count: usize,
 ) ![]u8 {
     std.debug.assert(count > 0 and count <= max_bulk_user_resolution);
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     errdefer buf.deinit(allocator);
 
     try buf.appendSlice(allocator, "SELECT ");

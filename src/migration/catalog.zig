@@ -37,7 +37,7 @@ fn fail(diag: ?*Diagnostics, ok: *bool, comptime fmt: []const u8, args: anytype)
 
 /// Reads every row of `stmt` into an arena-owned slice.
 fn collectRows(comptime T: type, arena: Allocator, stmt: anytype, values: anytype) ![]T {
-    var rows = std.ArrayListUnmanaged(T).empty;
+    var rows = std.ArrayList(T).empty;
     var iter = try stmt.iteratorAlloc(T, arena, values);
     while (try iter.nextAlloc(arena, .{})) |row| try rows.append(arena, row);
     return rows.toOwnedSlice(arena);
@@ -69,7 +69,7 @@ pub fn listManagedIndexNames(arena: Allocator, db: *sqlite.Db, table_name: []con
     var stmt = try db.prepareDynamic("SELECT name FROM pragma_index_list(?)");
     defer stmt.deinit();
     const all_names = try collectRows([]const u8, arena, &stmt, .{table_name});
-    var managed = std.ArrayListUnmanaged([]const u8).empty;
+    var managed = std.ArrayList([]const u8).empty;
     for (all_names) |name| {
         if (isReservedManagedIndexName(name, table_name)) try managed.append(arena, name);
     }
@@ -85,7 +85,7 @@ pub const ExpectedColumn = struct {
 
 /// Every physical column `table` implies, in DDL order.
 pub fn expectedColumns(arena: Allocator, table: *const Table) ![]const ExpectedColumn {
-    var columns = std.ArrayListUnmanaged(ExpectedColumn).empty;
+    var columns = std.ArrayList(ExpectedColumn).empty;
     for (schema_system.leading_system_fields, 0..) |field, i| {
         try columns.append(arena, .{
             .name = field.name,
@@ -119,7 +119,7 @@ pub fn expectedColumns(arena: Allocator, table: *const Table) ![]const ExpectedC
 /// Column names a generated copy carries over: system columns plus the user
 /// fields present (by name) in both tables. Allocated in `arena`.
 pub fn sharedColumnNames(arena: Allocator, from: *const Table, to: *const Table) ![]const []const u8 {
-    var names = std.ArrayListUnmanaged([]const u8).empty;
+    var names = std.ArrayList([]const u8).empty;
     const to_columns = try expectedColumns(arena, to);
     const from_columns = try expectedColumns(arena, from);
     for (to_columns) |column| {

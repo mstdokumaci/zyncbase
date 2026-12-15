@@ -529,7 +529,7 @@ test "migrate: helpers produce ids, timestamps, and canonical arrays, then disap
     _ = try h.migrateOk(tags_v2);
 
     // Same bytes the runtime writes for {"a","b"}.
-    var buf = std.ArrayListUnmanaged(u8).empty;
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
     var parsed = try std.json.parseFromSlice(std.json.Value, allocator, "[\"b\",\"a\"]", .{});
     defer parsed.deinit();
@@ -727,7 +727,7 @@ test "migrate: a pre-migration snapshot is written only for developer migrations
 
     // The snapshot holds the database as it was before the migration.
     // zwanzig-disable-next-line: sentinel-alloc
-    const snapshot_z = try allocator.dupeZ(u8, snapshot);
+    const snapshot_z = try allocator.dupeSentinel(u8, snapshot, 0);
     defer allocator.free(snapshot_z);
     var before = try sqlite.Db.init(.{ .mode = .{ .File = snapshot_z }, .open_flags = .{ .write = false } });
     defer before.deinit();

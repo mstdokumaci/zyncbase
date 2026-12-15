@@ -37,10 +37,10 @@ const Guard = struct {
     access: Access,
     mode: Mode,
     /// Violations of the statement currently being prepared.
-    violations: std.ArrayListUnmanaged([]const u8) = .empty,
+    violations: std.ArrayList([]const u8) = .empty,
     todo: bool = false,
     /// Tables written by the file (case as declared in `access`).
-    written: std.ArrayListUnmanaged([]const u8) = .empty,
+    written: std.ArrayList([]const u8) = .empty,
     out_of_memory: bool = false,
 
     fn reset(self: *Guard) void {
@@ -285,7 +285,7 @@ fn quotedIsTodo(arena: Allocator, quoted: []const u8) !bool {
     if (std.mem.indexOf(u8, inner, "\"\"") == null) {
         return std.ascii.eqlIgnoreCase(inner, "zync_todo");
     }
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     var i: usize = 0;
     while (i < inner.len) : (i += 1) {
         if (inner[i] == '"' and i + 1 < inner.len and inner[i + 1] == '"') {
@@ -353,7 +353,7 @@ fn todoMessage(arena: Allocator, sql: []const u8, open: usize, end: usize) ![]co
     var i = open;
     while (i < end and std.ascii.isWhitespace(sql[i])) i += 1;
     if (i >= end or sql[i] != '\'') return "(see zync_todo call)";
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     i += 1;
     while (i < end) : (i += 1) {
         if (sql[i] == '\'') {

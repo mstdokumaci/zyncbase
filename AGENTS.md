@@ -38,7 +38,7 @@ Important: Project is still in early development stage. Give no consideration to
 - Follow standard Zig conventions (CamelCase for types, snake_case for functions and variables).
 - Use `std.Build` for project configuration.
 - Heavy use of error unions and explicit memory management (standard Zig patterns).
-- **ArrayList Initialization (Zig 0.16):** Prefer initializing with `.empty` (e.g., `var list = std.ArrayListUnmanaged(T).empty;`). Note that this results in an unmanaged-style list where the `Allocator` must be provided to methods like `append(allocator, item)` and `deinit(allocator)`.
+- **ArrayList Initialization (Zig 0.16):** Prefer initializing with `.empty` (e.g., `var list = std.ArrayList(T).empty;`). The `Allocator` must be provided to methods like `append(allocator, item)` and `deinit(allocator)`.
 - **`std.Io` casing:** Always use PascalCase `std.Io` (not lowercase `std.io`). Example: `var reader: std.Io.Reader = .fixed(bytes);`
 - Never add code to production just to accomodate tests. For that we have test helpers.
 

@@ -12,7 +12,7 @@ extern fn zync_regex_free(handle: *anyopaque) void;
 pub fn compilePattern(allocator: Allocator, pattern: []const u8) !*anyopaque {
     if (std.mem.indexOfScalar(u8, pattern, 0) != null) return error.InvalidRegex;
     // zwanzig-disable-next-line: sentinel-alloc
-    const pattern_z = try allocator.dupeZ(u8, pattern);
+    const pattern_z = try allocator.dupeSentinel(u8, pattern, 0);
     defer allocator.free(pattern_z);
 
     const handle = zync_regex_compile(pattern_z.ptr) orelse return error.InvalidRegex;
@@ -32,7 +32,7 @@ pub fn matchPattern(handle: *anyopaque, allocator: Allocator, str: []const u8) !
         return zync_regex_match(handle, &buf) == 1;
     } else {
         // zwanzig-disable-next-line: sentinel-alloc
-        const str_z = try allocator.dupeZ(u8, str);
+        const str_z = try allocator.dupeSentinel(u8, str, 0);
         defer allocator.free(str_z);
         return zync_regex_match(handle, str_z.ptr) == 1;
     }

@@ -106,7 +106,7 @@ pub fn load(io: std.Io, allocator: Allocator, dir_path: []const u8, diag: *Diagn
     };
     defer dir.close(io);
 
-    var items = std.ArrayListUnmanaged(Migration).empty;
+    var items = std.ArrayList(Migration).empty;
     errdefer {
         for (items.items) |*m| m.deinit(allocator);
         items.deinit(allocator);

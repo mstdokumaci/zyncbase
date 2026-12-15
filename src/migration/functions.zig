@@ -185,7 +185,7 @@ fn zyncArray(ctx: ?*c.sqlite3_context, argc: c_int, argv: [*c]?*c.sqlite3_value)
         return;
     };
 
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     typed_codec.writeJsonToBuf(&out, arena, value) catch |err| switch (err) {
         error.OutOfMemory => c.sqlite3_result_error_nomem(ctx),
         else => resultError(ctx, @errorName(err)),

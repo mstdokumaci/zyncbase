@@ -2,14 +2,14 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
-/// Thin wrapper over `std.ArrayListUnmanaged(u8)` for building SQL/DDL strings.
+/// Thin wrapper over `std.ArrayList(u8)` for building SQL/DDL strings.
 /// Owns the buffer; call `deinit` or `toOwnedSlice` to release.
 ///
 /// For comma-separated lists, use `SqlList.init(&buf, sep)` to get a
 /// stack-allocated cursor that tracks separator state independently.
 /// Multiple nested `SqlList` instances can coexist safely.
 pub const SqlBuf = struct {
-    buf: std.ArrayListUnmanaged(u8) = .empty,
+    buf: std.ArrayList(u8) = .empty,
 
     pub fn init() SqlBuf {
         return .{};

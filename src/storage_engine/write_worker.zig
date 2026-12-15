@@ -450,7 +450,7 @@ pub const WriteWorker = struct {
     fn accumulateOwnedChange(
         allocator: Allocator,
         index_allocator: Allocator,
-        pending_changes: *std.ArrayListUnmanaged(OwnedRecordChange),
+        pending_changes: *std.ArrayList(OwnedRecordChange),
         pending_change_index: *std.AutoHashMapUnmanaged(write_queue.OpTarget, usize),
         namespace_id: i64,
         table_index: usize,
@@ -487,7 +487,7 @@ pub const WriteWorker = struct {
 
     fn flushPendingChanges(
         self: *WriteWorker,
-        pending_changes: *std.ArrayListUnmanaged(OwnedRecordChange),
+        pending_changes: *std.ArrayList(OwnedRecordChange),
         fence: ?*OutcomeFence,
     ) void {
         var changes_pushed = false;
@@ -517,7 +517,7 @@ pub const WriteWorker = struct {
         entry: anytype,
         op_idx: usize,
         fail_fast: bool,
-        rejected: *std.ArrayListUnmanaged(Rejection),
+        rejected: *std.ArrayList(Rejection),
     ) !EntryTarget {
         const table = self.schema.tableByIndex(entry.table_index) orelse {
             std.log.debug("Unknown table index {d} in op #{d}", .{ entry.table_index, op_idx });
@@ -535,11 +535,11 @@ pub const WriteWorker = struct {
         self: *WriteWorker,
         ops: []const WriteOp,
         tx_started: *bool,
-        rejected: *std.ArrayListUnmanaged(Rejection),
+        rejected: *std.ArrayList(Rejection),
         fail_fast: bool,
         fence: ?*OutcomeFence,
     ) !void {
-        var pending_changes = std.ArrayListUnmanaged(OwnedRecordChange).empty;
+        var pending_changes = std.ArrayList(OwnedRecordChange).empty;
         defer {
             for (pending_changes.items) |*c| c.deinit(self.allocator);
             pending_changes.deinit(self.allocator);
@@ -576,7 +576,7 @@ pub const WriteWorker = struct {
         ctx: *BatchCtx,
         ops: []const WriteOp,
         fail_fast: bool,
-        rejected: *std.ArrayListUnmanaged(Rejection),
+        rejected: *std.ArrayList(Rejection),
     ) !void {
         for (ops, 0..) |op, op_idx| {
             const rejection = try executeOp(ctx, op, op_idx, fail_fast, rejected);
@@ -595,7 +595,7 @@ pub const WriteWorker = struct {
         op: WriteOp,
         op_idx: usize,
         fail_fast: bool,
-        rejected: *std.ArrayListUnmanaged(Rejection),
+        rejected: *std.ArrayList(Rejection),
     ) !?anyerror {
         const self = ctx.self;
         return switch (op) {
@@ -803,7 +803,7 @@ pub const WriteWorker = struct {
         return .{ .id = id, .namespace_id = namespace_id };
     }
 
-    fn deinitReferentialChanges(allocator: Allocator, changes: *std.ArrayListUnmanaged(ReferentialChange)) void {
+    fn deinitReferentialChanges(allocator: Allocator, changes: *std.ArrayList(ReferentialChange)) void {
         for (changes.items) |*change| {
             if (change.old_record) |record| record.deinit(allocator);
             change.old_record = null;
@@ -816,7 +816,7 @@ pub const WriteWorker = struct {
 
         const self = ctx.self;
         const arena_allocator = self.batch_arena.allocator();
-        var lookups = std.ArrayListUnmanaged(ReferentialLookup).empty;
+        var lookups = std.ArrayList(ReferentialLookup).empty;
         for (self.schema.tables) |*child_table| {
             for (child_table.userFields()) |field| {
                 const reference = field.references orelse continue;
@@ -849,17 +849,17 @@ pub const WriteWorker = struct {
         ctx: *BatchCtx,
         parent_table: *const schema_types.Table,
         parent_id: DocId,
-    ) !std.ArrayListUnmanaged(ReferentialChange) {
+    ) !std.ArrayList(ReferentialChange) {
         const self = ctx.self;
         const lookups = try referentialLookups(ctx);
-        var changes = std.ArrayListUnmanaged(ReferentialChange).empty;
+        var changes = std.ArrayList(ReferentialChange).empty;
         errdefer deinitReferentialChanges(self.allocator, &changes);
 
         var affected_index = std.AutoHashMap(ReferentialKey, usize).init(self.allocator);
         defer affected_index.deinit();
         var cascade_seen = std.AutoHashMap(ReferentialKey, void).init(self.allocator);
         defer cascade_seen.deinit();
-        var queue = std.ArrayListUnmanaged(ReferentialKey).empty;
+        var queue = std.ArrayList(ReferentialKey).empty;
         defer queue.deinit(self.allocator);
 
         const root = ReferentialKey{ .table_index = parent_table.index, .id = parent_id };
@@ -880,10 +880,10 @@ pub const WriteWorker = struct {
         self: *WriteWorker,
         lookups: []const ReferentialLookup,
         parent: ReferentialKey,
-        changes: *std.ArrayListUnmanaged(ReferentialChange),
+        changes: *std.ArrayList(ReferentialChange),
         affected_index: *std.AutoHashMap(ReferentialKey, usize),
         cascade_seen: *std.AutoHashMap(ReferentialKey, void),
-        queue: *std.ArrayListUnmanaged(ReferentialKey),
+        queue: *std.ArrayList(ReferentialKey),
     ) !void {
         const parent_metadata = self.schema.tableByIndex(parent.table_index) orelse return StorageError.UnknownTable;
 
@@ -909,10 +909,10 @@ pub const WriteWorker = struct {
         stmt: *sqlite.c.sqlite3_stmt,
         child_table: *const schema_types.Table,
         action: ReferentialAction,
-        changes: *std.ArrayListUnmanaged(ReferentialChange),
+        changes: *std.ArrayList(ReferentialChange),
         affected_index: *std.AutoHashMap(ReferentialKey, usize),
         cascade_seen: *std.AutoHashMap(ReferentialKey, void),
-        queue: *std.ArrayListUnmanaged(ReferentialKey),
+        queue: *std.ArrayList(ReferentialKey),
     ) !void {
         while (try sql.fetchRecord(self.allocator, &self.conn, stmt, child_table)) |record| {
             var keep_record = false;
@@ -943,7 +943,7 @@ pub const WriteWorker = struct {
     fn enqueueCascade(
         allocator: Allocator,
         cascade_seen: *std.AutoHashMap(ReferentialKey, void),
-        queue: *std.ArrayListUnmanaged(ReferentialKey),
+        queue: *std.ArrayList(ReferentialKey),
         action: ReferentialAction,
         key: ReferentialKey,
     ) !void {
@@ -956,7 +956,7 @@ pub const WriteWorker = struct {
     fn applyReferentialChanges(
         self: *WriteWorker,
         ctx: *BatchCtx,
-        changes: *std.ArrayListUnmanaged(ReferentialChange),
+        changes: *std.ArrayList(ReferentialChange),
     ) !void {
         for (changes.items) |*change| {
             const table_metadata = self.schema.tableByIndex(change.table_index) orelse return StorageError.UnknownTable;
@@ -999,7 +999,7 @@ pub const WriteWorker = struct {
         var referential_changes = if (traverse_references)
             try captureReferentialChanges(ctx, table_metadata, entry.id)
         else
-            std.ArrayListUnmanaged(ReferentialChange).empty;
+            std.ArrayList(ReferentialChange).empty;
         defer if (traverse_references) deinitReferentialChanges(self.allocator, &referential_changes);
 
         // executeDelete returns the old row via RETURNING (or null if nothing
@@ -1025,14 +1025,14 @@ pub const WriteWorker = struct {
 
     pub fn flushBatch(
         self: *WriteWorker,
-        batch: *std.ArrayListUnmanaged(WriteOp),
+        batch: *std.ArrayList(WriteOp),
         last_batch_time: *i64,
     ) void {
         _ = self.batch_arena.reset(.{ .retain_with_limit = MemoryStrategy.arena_retain_limit });
         const batch_len = batch.items.len;
         std.log.debug("flushBatch: flushing {} ops", .{batch_len});
 
-        var rejected = std.ArrayListUnmanaged(Rejection).empty;
+        var rejected = std.ArrayList(Rejection).empty;
         defer rejected.deinit(self.allocator);
 
         const tracked = for (batch.items) |op| {
@@ -1104,7 +1104,7 @@ pub const WriteWorker = struct {
         else
             0;
 
-        var batch = std.ArrayListUnmanaged(WriteOp).empty;
+        var batch = std.ArrayList(WriteOp).empty;
         try batch.ensureTotalCapacity(self.allocator, batch_size);
         defer {
             for (batch.items) |op| {
@@ -1113,7 +1113,7 @@ pub const WriteWorker = struct {
             batch.deinit(self.allocator);
         }
 
-        var resolves = std.ArrayListUnmanaged(WriteOp).empty;
+        var resolves = std.ArrayList(WriteOp).empty;
         try resolves.ensureTotalCapacity(self.allocator, batch_size);
         defer {
             for (resolves.items) |op| {
@@ -1177,8 +1177,8 @@ pub const WriteWorker = struct {
     fn tryEnqueueOp(
         self: *WriteWorker,
         op: WriteOp,
-        batch: *std.ArrayListUnmanaged(WriteOp),
-        resolves: *std.ArrayListUnmanaged(WriteOp),
+        batch: *std.ArrayList(WriteOp),
+        resolves: *std.ArrayList(WriteOp),
         last_batch_time: *i64,
     ) EnqueueResult {
         return switch (op) {
@@ -1237,7 +1237,7 @@ pub const WriteWorker = struct {
 
     const BatchCtx = struct {
         self: *WriteWorker,
-        pending_changes: *std.ArrayListUnmanaged(OwnedRecordChange),
+        pending_changes: *std.ArrayList(OwnedRecordChange),
         pending_change_index: *std.AutoHashMapUnmanaged(write_queue.OpTarget, usize),
         referential_lookups: ?[]const ReferentialLookup = null,
     };
@@ -1263,7 +1263,7 @@ pub const WriteWorker = struct {
         const entries = bop.entries;
         var tx_started = false;
         var final_err: ?anyerror = null;
-        var rejected = std.ArrayListUnmanaged(Rejection).empty;
+        var rejected = std.ArrayList(Rejection).empty;
         defer rejected.deinit(self.allocator);
         const fence = self.createFence(bop.ack != null);
         defer {
@@ -1298,7 +1298,7 @@ pub const WriteWorker = struct {
     fn commitBatchAndApply(
         self: *WriteWorker,
         tx_started: *bool,
-        pending_changes: *std.ArrayListUnmanaged(OwnedRecordChange),
+        pending_changes: *std.ArrayList(OwnedRecordChange),
         fence: ?*OutcomeFence,
     ) !void {
         try execTransactionControlChecked(&self.conn, "COMMIT", "executeBatchOp COMMIT");
@@ -1394,10 +1394,10 @@ pub const WriteWorker = struct {
     /// path remains the fallback when anything fails.
     fn resolveSessionsBulkInTx(
         self: *WriteWorker,
-        resolves: *const std.ArrayListUnmanaged(WriteOp),
+        resolves: *const std.ArrayList(WriteOp),
         users_table: *const schema_types.Table,
         local: *LocalCaches,
-        results: *std.ArrayListUnmanaged(ResolutionResult),
+        results: *std.ArrayList(ResolutionResult),
     ) ?anyerror {
         const BulkUser = struct {
             external_id: []const u8,
@@ -1405,7 +1405,7 @@ pub const WriteWorker = struct {
         };
         const BulkGroup = struct {
             identity_namespace_id: i64,
-            users: std.ArrayListUnmanaged(BulkUser) = .empty,
+            users: std.ArrayList(BulkUser) = .empty,
             seen: std.StringHashMapUnmanaged(void) = .empty,
             resolved: std.StringHashMapUnmanaged(DocId) = .empty,
         };
@@ -1587,7 +1587,7 @@ pub const WriteWorker = struct {
         self.dispatchResolution(sop.conn_id, sop.msg_id, sop.loop_id, sop.scope_seq, namespace_id, user_doc_id, resolution_err, sop.is_presence);
     }
 
-    fn resolveSessionsIndividually(self: *WriteWorker, resolves: *std.ArrayListUnmanaged(WriteOp)) void {
+    fn resolveSessionsIndividually(self: *WriteWorker, resolves: *std.ArrayList(WriteOp)) void {
         self.individual_resolution_batches += 1;
         for (resolves.items) |op| {
             self.executeResolveSessionOp(op.resolve_session);
@@ -1599,7 +1599,7 @@ pub const WriteWorker = struct {
     /// Commits a group of session resolutions in one transaction. Each
     /// resolution used to commit on its own, so connecting N clients paid N
     /// namespace commits and N user commits.
-    fn flushResolutions(self: *WriteWorker, resolves: *std.ArrayListUnmanaged(WriteOp)) void {
+    fn flushResolutions(self: *WriteWorker, resolves: *std.ArrayList(WriteOp)) void {
         const count = resolves.items.len;
         if (count == 0) return;
         std.log.debug("flushResolutions: flushing {} ops", .{count});
@@ -1610,7 +1610,7 @@ pub const WriteWorker = struct {
         var local = LocalCaches{};
         defer local.deinit(arena_alloc);
 
-        var results = std.ArrayListUnmanaged(ResolutionResult).empty;
+        var results = std.ArrayList(ResolutionResult).empty;
         defer results.deinit(self.allocator);
         results.ensureTotalCapacity(self.allocator, count) catch {
             self.resolveSessionsIndividually(resolves);
@@ -1683,7 +1683,7 @@ pub const WriteWorker = struct {
         self.endOp(count);
     }
 
-    fn finishResolutions(self: *WriteWorker, resolves: *std.ArrayListUnmanaged(WriteOp)) void {
+    fn finishResolutions(self: *WriteWorker, resolves: *std.ArrayList(WriteOp)) void {
         for (resolves.items) |op| op.deinit(self.allocator);
         resolves.clearRetainingCapacity();
         self.notifyChanges();
@@ -1718,7 +1718,7 @@ pub const WriteWorker = struct {
     fn executeImmediateOp(
         self: *WriteWorker,
         op: WriteOp,
-        batch: *std.ArrayListUnmanaged(WriteOp),
+        batch: *std.ArrayList(WriteOp),
         last_batch_time: *i64,
     ) void {
         if (batch.items.len > 0) {

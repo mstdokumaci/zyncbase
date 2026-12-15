@@ -62,7 +62,7 @@ fn parseSchema(allocator: Allocator, json_text: []const u8, diag: ?*Diagnostics)
         null;
     defer if (root_metadata) |metadata| metadata.deinit(allocator);
 
-    var declared_tables = std.ArrayListUnmanaged(types.Table).empty;
+    var declared_tables = std.ArrayList(types.Table).empty;
     defer {
         for (declared_tables.items) |*table| table.deinit(allocator);
         declared_tables.deinit(allocator);
@@ -71,8 +71,8 @@ fn parseSchema(allocator: Allocator, json_text: []const u8, diag: ?*Diagnostics)
     try collectTables(allocator, diag, store_val, &declared_tables);
 
     // Parse presence block if exists, else synthesize implicit minimal schema
-    var presence_user_fields = std.ArrayListUnmanaged(types.PresenceField).empty;
-    var presence_shared_fields = std.ArrayListUnmanaged(types.PresenceField).empty;
+    var presence_user_fields = std.ArrayList(types.PresenceField).empty;
+    var presence_shared_fields = std.ArrayList(types.PresenceField).empty;
     defer {
         for (presence_user_fields.items) |f| f.deinit(allocator);
         presence_user_fields.deinit(allocator);
@@ -83,17 +83,17 @@ fn parseSchema(allocator: Allocator, json_text: []const u8, diag: ?*Diagnostics)
     try collectPresenceFields(allocator, diag, root.object, &presence_user_fields, &presence_shared_fields);
 
     // Build name arrays for presence fields
-    var user_names = std.ArrayListUnmanaged([]const u8).empty;
+    var user_names = std.ArrayList([]const u8).empty;
     defer user_names.deinit(allocator);
     try user_names.ensureTotalCapacityPrecise(allocator, presence_user_fields.items.len);
     for (presence_user_fields.items) |f| user_names.appendAssumeCapacity(f.name);
 
-    var shared_names = std.ArrayListUnmanaged([]const u8).empty;
+    var shared_names = std.ArrayList([]const u8).empty;
     defer shared_names.deinit(allocator);
     try shared_names.ensureTotalCapacityPrecise(allocator, presence_shared_fields.items.len);
     for (presence_shared_fields.items) |f| shared_names.appendAssumeCapacity(f.name);
 
-    var actions = std.ArrayListUnmanaged(types.Action).empty;
+    var actions = std.ArrayList(types.Action).empty;
     defer {
         for (actions.items) |*action| action.deinit(allocator);
         actions.deinit(allocator);
@@ -118,7 +118,7 @@ fn collectTables(
     allocator: Allocator,
     diag: ?*Diagnostics,
     store_obj: std.json.ObjectMap,
-    declared_tables: *std.ArrayListUnmanaged(types.Table),
+    declared_tables: *std.ArrayList(types.Table),
 ) !void {
     // Users table first — explicit or implicit
     if (store_obj.get("users")) |users_def| {
@@ -152,8 +152,8 @@ fn collectPresenceFields(
     allocator: Allocator,
     diag: ?*Diagnostics,
     root_obj: std.json.ObjectMap,
-    presence_user_fields: *std.ArrayListUnmanaged(types.PresenceField),
-    presence_shared_fields: *std.ArrayListUnmanaged(types.PresenceField),
+    presence_user_fields: *std.ArrayList(types.PresenceField),
+    presence_shared_fields: *std.ArrayList(types.PresenceField),
 ) !void {
     if (root_obj.get("presence")) |presence_val| {
         if (presence_val != .object) return fail(diag, error.InvalidSchema, "\"presence\" must be an object", .{});
@@ -184,7 +184,7 @@ fn parsePresenceTier(
     diag: ?*Diagnostics,
     tier_name: []const u8,
     tier_val: std.json.Value,
-    fields_list: *std.ArrayListUnmanaged(types.PresenceField),
+    fields_list: *std.ArrayList(types.PresenceField),
 ) !void {
     if (tier_val != .object) return fail(diag, error.InvalidSchema, "\"presence.{s}\" must be an object", .{tier_name});
     var ctx = PresenceFieldContext{ .fields_list = fields_list, .diag = diag };
@@ -201,7 +201,7 @@ fn collectActions(
     allocator: Allocator,
     diag: ?*Diagnostics,
     root_obj: std.json.ObjectMap,
-    actions: *std.ArrayListUnmanaged(types.Action),
+    actions: *std.ArrayList(types.Action),
 ) !void {
     const actions_val = root_obj.get("actions") orelse return;
     if (actions_val != .object) return fail(diag, error.InvalidSchema, "\"actions\" must be an object", .{});
@@ -231,7 +231,7 @@ fn parseActionClaims(allocator: Allocator, diag: ?*Diagnostics, claims_val: ?std
     const val = claims_val orelse return &.{};
     if (val != .array) return fail(diag, error.InvalidActionClaims, "\"claims\" must be an array of names", .{});
 
-    var claims = std.ArrayListUnmanaged([]const u8).empty;
+    var claims = std.ArrayList([]const u8).empty;
     errdefer {
         for (claims.items) |s| allocator.free(s);
         claims.deinit(allocator);
@@ -287,7 +287,7 @@ fn parseActionFields(
 ) ![]const types.ActionField {
     if (fields_val != .object) return fail(diag, error.InvalidActionDefinition, "\"params\" must be an object", .{});
 
-    var fields = std.ArrayListUnmanaged(types.ActionField).empty;
+    var fields = std.ArrayList(types.ActionField).empty;
     errdefer {
         for (fields.items) |f| f.deinit(allocator);
         fields.deinit(allocator);
@@ -355,7 +355,7 @@ fn parseAction(allocator: Allocator, diag: ?*Diagnostics, action_name_raw: []con
 /// store-only property, so `indexed`, `references`, `onDelete`, `unique`,
 /// and `metadata` are rejected as unknown schema keys.
 const ActionFieldContext = struct {
-    fields: *std.ArrayListUnmanaged(types.ActionField),
+    fields: *std.ArrayList(types.ActionField),
     required_set: *std.StringHashMap(bool),
     force_required: bool,
     diag: ?*Diagnostics,
@@ -634,7 +634,7 @@ fn parseConstraints(allocator: Allocator, declared_type: types.FieldType, field_
 
 /// Context for store-field parsing (handles required_set, array items, references, etc.)
 const StoreFieldContext = struct {
-    fields: *std.ArrayListUnmanaged(types.Field),
+    fields: *std.ArrayList(types.Field),
     required_set: *std.StringHashMap(bool),
     reserve_external_id: bool,
     diag: ?*Diagnostics,
@@ -719,7 +719,7 @@ const StoreFieldContext = struct {
 
 /// Context for presence-field parsing (no nesting limit, max 500 flat fields)
 const PresenceFieldContext = struct {
-    fields_list: *std.ArrayListUnmanaged(types.PresenceField),
+    fields_list: *std.ArrayList(types.PresenceField),
     diag: ?*Diagnostics,
 
     fn preValidate(ctx: *@This(), _: []const u8, type_str: []const u8, def: std.json.Value) !void {
@@ -1073,7 +1073,7 @@ fn parseDeclaredFields(
     is_users_table: bool,
     required_set: *std.StringHashMap(bool),
 ) ![]types.Field {
-    var fields = std.ArrayListUnmanaged(types.Field).empty;
+    var fields = std.ArrayList(types.Field).empty;
     errdefer {
         for (fields.items) |field| field.deinit(allocator);
         fields.deinit(allocator);
@@ -1231,7 +1231,7 @@ fn parseFields(
     allocator: Allocator,
     diag: ?*Diagnostics,
     fields_value: std.json.ObjectMap,
-    fields: *std.ArrayListUnmanaged(types.Field),
+    fields: *std.ArrayList(types.Field),
     required_set: *std.StringHashMap(bool),
     prefix: []const u8,
     reserve_external_id: bool,

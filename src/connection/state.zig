@@ -30,7 +30,7 @@ pub const Connection = struct {
     presence_namespace_id: i64,
     presence_ready: bool,
     presence_scope_seq: u64,
-    subscription_ids: std.ArrayListUnmanaged(u64),
+    subscription_ids: std.ArrayList(u64),
     next_subscription_id: u64,
     ws: WebSocket,
     ref_count: std.atomic.Value(usize),

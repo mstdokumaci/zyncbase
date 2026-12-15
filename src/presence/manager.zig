@@ -38,8 +38,8 @@ pub const PresenceManager = struct {
     namespace_empty_at: std.AutoHashMapUnmanaged(i64, i64),
 
     // Batch pending: presence updates queued for the next broadcast flush
-    pending_user_updates: std.ArrayListUnmanaged(PendingUserUpdate),
-    pending_shared_updates: std.ArrayListUnmanaged(PendingSharedUpdate),
+    pending_user_updates: std.ArrayList(PendingUserUpdate),
+    pending_shared_updates: std.ArrayList(PendingSharedUpdate),
 
     user_subscribers: SubscriberTable,
     shared_subscribers: SubscriberTable,
@@ -520,7 +520,7 @@ pub const PresenceManager = struct {
         if (target.* != .arr or source != .arr) return;
         if (target.*.arr.len % 2 != 0 or source.arr.len % 2 != 0) return error.InvalidPayload;
 
-        var new_items = std.ArrayListUnmanaged(msgpack.Payload).empty;
+        var new_items = std.ArrayList(msgpack.Payload).empty;
         defer {
             for (new_items.items) |item| item.free(self.allocator);
             new_items.deinit(self.allocator);
@@ -582,7 +582,7 @@ pub const PresenceManager = struct {
         // Build snapshot before registering subscriber — any failure here
         // must not leave a subscriber registered with no snapshot delivered.
         var snapshot = UserSnapshot{
-            .users = std.ArrayListUnmanaged(UserEntry).empty,
+            .users = std.ArrayList(UserEntry).empty,
         };
         errdefer {
             for (snapshot.users.items) |*entry|
@@ -676,15 +676,15 @@ pub const PresenceManager = struct {
     /// Batch of user presence updates for a single namespace.
     pub const UserUpdateBatch = struct {
         namespace_id: i64,
-        updates: std.ArrayListUnmanaged(PendingUserUpdate),
-        subscribers: std.ArrayListUnmanaged(Subscriber),
+        updates: std.ArrayList(PendingUserUpdate),
+        subscribers: std.ArrayList(Subscriber),
     };
 
     /// Batch of shared state updates for a single namespace.
     pub const SharedUpdateBatch = struct {
         namespace_id: i64,
-        updates: std.ArrayListUnmanaged(PendingSharedUpdate),
-        subscribers: std.ArrayListUnmanaged(Subscriber),
+        updates: std.ArrayList(PendingSharedUpdate),
+        subscribers: std.ArrayList(Subscriber),
     };
 
     /// Number of user + shared updates awaiting the next broadcast.
@@ -698,8 +698,8 @@ pub const PresenceManager = struct {
     /// Caller owns the returned batches and must deinit them.
     pub fn drainPendingBatches(
         self: *PresenceManager,
-        user_batches: *std.ArrayListUnmanaged(UserUpdateBatch),
-        shared_batches: *std.ArrayListUnmanaged(SharedUpdateBatch),
+        user_batches: *std.ArrayList(UserUpdateBatch),
+        shared_batches: *std.ArrayList(SharedUpdateBatch),
     ) !void {
         self.data_mutex.lockUncancelable(self.io);
         defer self.data_mutex.unlock(self.io);
@@ -739,7 +739,7 @@ pub const PresenceManager = struct {
         return u.patch == .nil;
     }
 
-    fn compactPending(comptime T: type, items: *std.ArrayListUnmanaged(T), comptime is_drop: fn (*const T) bool) void {
+    fn compactPending(comptime T: type, items: *std.ArrayList(T), comptime is_drop: fn (*const T) bool) void {
         var write: usize = 0;
         for (items.items, 0..) |_, read_idx| {
             const u = &items.items[read_idx];
@@ -754,9 +754,9 @@ pub const PresenceManager = struct {
         comptime T: type,
         comptime BatchT: type,
         allocator: Allocator,
-        pending: *std.ArrayListUnmanaged(T),
+        pending: *std.ArrayList(T),
         subscribers: *const SubscriberTable,
-        out: *std.ArrayListUnmanaged(BatchT),
+        out: *std.ArrayList(BatchT),
     ) !void {
         var i: usize = 0;
         while (i < pending.items.len) {
@@ -769,8 +769,8 @@ pub const PresenceManager = struct {
 
             var batch = BatchT{
                 .namespace_id = namespace_id,
-                .updates = std.ArrayListUnmanaged(T).empty,
-                .subscribers = std.ArrayListUnmanaged(Subscriber).empty,
+                .updates = std.ArrayList(T).empty,
+                .subscribers = std.ArrayList(Subscriber).empty,
             };
             errdefer {
                 batch.updates.deinit(allocator);
@@ -795,7 +795,7 @@ pub const PresenceManager = struct {
         const grace_ms: i64 = 5_000;
 
         // Collect expired keys first — modifying the map while iterating is UB.
-        var to_remove = std.ArrayListUnmanaged(i64).empty;
+        var to_remove = std.ArrayList(i64).empty;
         defer to_remove.deinit(self.allocator);
         to_remove.ensureTotalCapacity(self.allocator, self.namespace_empty_at.count()) catch return;
         {
@@ -826,7 +826,7 @@ fn lessNamespace(comptime T: type) fn (void, T, T) bool { // zwanzig-disable-lin
 }
 
 pub const UserSnapshot = struct {
-    users: std.ArrayListUnmanaged(UserEntry),
+    users: std.ArrayList(UserEntry),
 
     pub fn deinit(self: *UserSnapshot, allocator: Allocator) void {
         for (self.users.items) |*entry| {

@@ -59,7 +59,7 @@ fn runBatchSweep(
 
     // Warmup: insert initial rows so later iterations hit the update path.
     for (0..5) |warmup_idx| {
-        var batch = std.ArrayListUnmanaged(WriteOp).empty;
+        var batch = std.ArrayList(WriteOp).empty;
         defer {
             for (batch.items) |op| op.deinit(ww_alloc);
             batch.deinit(allocator);
@@ -93,7 +93,7 @@ fn runBatchSweep(
 
     // Timed iterations.
     for (0..iterations) |_| {
-        var batch = std.ArrayListUnmanaged(WriteOp).empty;
+        var batch = std.ArrayList(WriteOp).empty;
         defer {
             for (batch.items) |op| op.deinit(ww_alloc);
             batch.deinit(allocator);

@@ -28,8 +28,8 @@ fn decodeColumnsFromPairs(
     allocator: Allocator,
     table: *const schema_types.Table,
     value: msgpack.Payload,
-) !std.ArrayListUnmanaged(storage_mod.ColumnValue) {
-    var columns = std.ArrayListUnmanaged(storage_mod.ColumnValue).empty;
+) !std.ArrayList(storage_mod.ColumnValue) {
+    var columns = std.ArrayList(storage_mod.ColumnValue).empty;
     errdefer {
         for (columns.items) |col| col.value.deinit(allocator);
         columns.deinit(allocator);

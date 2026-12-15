@@ -63,7 +63,7 @@ pub fn appendCursorPredicateSql(
     table: *const types.Table,
     descriptors: []const query_ast.SortDescriptor,
     cursor_values: []const typed.Value,
-    values: *std.ArrayListUnmanaged(typed.Value),
+    values: *std.ArrayList(typed.Value),
 ) !void {
     std.debug.assert(descriptors.len == cursor_values.len);
     if (descriptors.len == 0) return;
@@ -107,7 +107,7 @@ pub fn appendCursorPredicateSql(
 
 fn appendBoundValueClone(
     allocator: Allocator,
-    values: *std.ArrayListUnmanaged(typed.Value),
+    values: *std.ArrayList(typed.Value),
     value: typed.Value,
 ) !void {
     const copy = try value.clone(allocator);

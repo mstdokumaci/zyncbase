@@ -44,7 +44,7 @@ pub fn createJwtWithHeader(
     defer allocator.free(header_b64);
 
     // 2. Payload
-    var payload_buf = std.ArrayListUnmanaged(u8).empty;
+    var payload_buf = std.ArrayList(u8).empty;
     defer payload_buf.deinit(allocator);
     var w = json_write.Writer{ .buf = &payload_buf, .allocator = allocator };
     try w.beginObject();

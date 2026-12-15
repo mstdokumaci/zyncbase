@@ -46,7 +46,7 @@ const DirectWriterContext = struct {
             const ddl = try schema_helpers.fullDDL(allocator, schema_table);
             defer allocator.free(ddl);
             // zwanzig-disable-next-line: sentinel-alloc
-            const ddl_z = try allocator.dupeZ(u8, ddl);
+            const ddl_z = try allocator.dupeSentinel(u8, ddl, 0);
             defer allocator.free(ddl_z);
             try sth.execSetupSQL(&self.engine, ddl_z);
         }

@@ -196,7 +196,7 @@ pub const SchemaDiff = struct {
 
 /// Diffs `from` (null = empty database) against `to`.
 pub fn diff(allocator: Allocator, from: ?*const Schema, to: *const Schema) !SchemaDiff {
-    var tables = std.ArrayListUnmanaged(TableDiff).empty;
+    var tables = std.ArrayList(TableDiff).empty;
     errdefer {
         for (tables.items) |t| {
             allocator.free(t.table_changes);
@@ -256,9 +256,9 @@ fn diffTable(allocator: Allocator, from: ?*const Table, to: *const Table) !Table
         };
     };
 
-    var table_changes = std.ArrayListUnmanaged(TableChangeKind).empty;
+    var table_changes = std.ArrayList(TableChangeKind).empty;
     defer table_changes.deinit(allocator);
-    var field_changes = std.ArrayListUnmanaged(FieldChange).empty;
+    var field_changes = std.ArrayList(FieldChange).empty;
     defer field_changes.deinit(allocator);
 
     if (source.namespaced != to.namespaced) try table_changes.append(allocator, .namespaced_changed);
@@ -319,7 +319,7 @@ fn diffTable(allocator: Allocator, from: ?*const Table, to: *const Table) !Table
     };
 }
 
-fn diffField(allocator: Allocator, out: *std.ArrayListUnmanaged(FieldChange), from: *const Field, to: *const Field) !void {
+fn diffField(allocator: Allocator, out: *std.ArrayList(FieldChange), from: *const Field, to: *const Field) !void {
     const change = struct {
         fn make(kind: FieldChangeKind, f: *const Field, t: *const Field) FieldChange {
             return .{ .kind = kind, .name = t.name, .from = f, .to = t };

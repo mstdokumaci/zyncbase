@@ -43,7 +43,7 @@ fn writeScalarMsgPack(value: ScalarValue, writer: anytype) !void {
     }
 }
 
-pub fn writeJsonToBuf(buf: *std.ArrayListUnmanaged(u8), allocator: Allocator, value: Value) !void {
+pub fn writeJsonToBuf(buf: *std.ArrayList(u8), allocator: Allocator, value: Value) !void {
     var w = json_write.Writer{ .buf = buf, .allocator = allocator };
     switch (value) {
         .nil => try buf.appendSlice(allocator, "null"),

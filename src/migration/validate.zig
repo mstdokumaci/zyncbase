@@ -137,7 +137,7 @@ fn validateField(arena: Allocator, db: *sqlite.Db, table: *const Table, field: *
     defer stmt.deinit();
 
     var samples = Samples{};
-    var json_buf = std.ArrayListUnmanaged(u8).empty;
+    var json_buf = std.ArrayList(u8).empty;
     while (true) {
         const rc = c.sqlite3_step(stmt.stmt);
         if (rc == c.SQLITE_DONE) break;
@@ -157,7 +157,7 @@ fn checkValue(
     arena: Allocator,
     stmt: *c.sqlite3_stmt,
     field: *const Field,
-    json_buf: *std.ArrayListUnmanaged(u8),
+    json_buf: *std.ArrayList(u8),
 ) !?[]const u8 {
     switch (field.storage_type) {
         .boolean => {
@@ -211,7 +211,7 @@ fn checkArray(
     arena: Allocator,
     stmt: *c.sqlite3_stmt,
     field: *const Field,
-    json_buf: *std.ArrayListUnmanaged(u8),
+    json_buf: *std.ArrayList(u8),
 ) !?[]const u8 {
     // Row-scoped scratch on a real allocator: the caller's arena cannot release
     // nested chunks, so a scratch arena over it would still accumulate.

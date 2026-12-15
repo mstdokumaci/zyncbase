@@ -51,7 +51,7 @@ const IterationResult = struct {
     message_count: usize,
 };
 
-fn deinitBatches(comptime Batch: type, batches: *std.ArrayListUnmanaged(Batch), allocator: std.mem.Allocator) void {
+fn deinitBatches(comptime Batch: type, batches: *std.ArrayList(Batch), allocator: std.mem.Allocator) void {
     for (batches.items) |*batch| {
         for (batch.updates.items) |*update| update.patch.free(allocator);
         batch.updates.deinit(allocator);
@@ -61,9 +61,9 @@ fn deinitBatches(comptime Batch: type, batches: *std.ArrayListUnmanaged(Batch), 
 }
 
 fn discardPending(manager: *PresenceManager) !void {
-    var user_batches = std.ArrayListUnmanaged(PresenceManager.UserUpdateBatch).empty;
+    var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
     defer deinitBatches(PresenceManager.UserUpdateBatch, &user_batches, manager.allocator);
-    var shared_batches = std.ArrayListUnmanaged(PresenceManager.SharedUpdateBatch).empty;
+    var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
     defer deinitBatches(PresenceManager.SharedUpdateBatch, &shared_batches, manager.allocator);
     try manager.drainPendingBatches(&user_batches, &shared_batches);
 }
@@ -86,8 +86,8 @@ fn runIteration(
 
     manager.evictExpiredGracePeriods();
 
-    var user_batches = std.ArrayListUnmanaged(PresenceManager.UserUpdateBatch).empty;
-    var shared_batches = std.ArrayListUnmanaged(PresenceManager.SharedUpdateBatch).empty;
+    var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
+    var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
     var batches_owned = true;
     defer if (batches_owned) {
         deinitBatches(PresenceManager.UserUpdateBatch, &user_batches, allocator);

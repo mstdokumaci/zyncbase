@@ -218,8 +218,8 @@ fn collectManagedIndexStatements(
     allocator: std.mem.Allocator,
     gen: *DDLGenerator,
     table: *const schema_types.Table,
-) !std.ArrayListUnmanaged([]const u8) {
-    var statements = std.ArrayListUnmanaged([]const u8).empty;
+) !std.ArrayList([]const u8) {
+    var statements = std.ArrayList([]const u8).empty;
     errdefer freeStatements(allocator, &statements);
     var iter = ManagedIndexIterator.init(table);
     while (iter.next()) |managed_index| {
@@ -232,7 +232,7 @@ fn collectManagedIndexStatements(
     return statements;
 }
 
-fn freeStatements(allocator: std.mem.Allocator, statements: *std.ArrayListUnmanaged([]const u8)) void {
+fn freeStatements(allocator: std.mem.Allocator, statements: *std.ArrayList([]const u8)) void {
     for (statements.items) |statement| allocator.free(statement);
     statements.deinit(allocator);
 }

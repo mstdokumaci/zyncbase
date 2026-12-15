@@ -112,7 +112,7 @@ pub const PendingUpsert = struct {
 /// batch timer.
 pub fn flushUpsertsNow(engine: *StorageEngine, namespace_id: i64, upserts: []const PendingUpsert) !void {
     const allocator = engine.allocator;
-    var batch = std.ArrayListUnmanaged(write_queue.WriteOp).empty;
+    var batch = std.ArrayList(write_queue.WriteOp).empty;
     errdefer {
         for (batch.items) |op| op.deinit(allocator);
         batch.deinit(allocator);

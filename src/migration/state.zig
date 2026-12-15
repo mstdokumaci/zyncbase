@@ -121,7 +121,7 @@ pub fn readLedger(arena: Allocator, db: *sqlite.Db) ![]const LedgerEntry {
         "SELECT id, mode, before_version, after_version, after_hash, sql_hash, batch_first, applied_at FROM _zync_migrations ORDER BY id",
     );
     defer stmt.deinit();
-    var entries = std.ArrayListUnmanaged(LedgerEntry).empty;
+    var entries = std.ArrayList(LedgerEntry).empty;
     var iter = try stmt.iteratorAlloc(Row, arena, .{});
     while (try iter.nextAlloc(arena, .{})) |row| {
         try entries.append(arena, .{

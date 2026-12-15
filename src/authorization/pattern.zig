@@ -8,7 +8,7 @@ const PatternSegment = types.PatternSegment;
 /// Parse a pattern string into PatternSegments.
 /// "tenant:{tenant_id}" -> [literal("tenant"), capture("tenant_id")]
 pub fn parsePattern(allocator: Allocator, pattern: []const u8) ![]PatternSegment {
-    var segments = std.ArrayListUnmanaged(PatternSegment).empty;
+    var segments = std.ArrayList(PatternSegment).empty;
     errdefer {
         for (segments.items) |seg| seg.deinit(allocator);
         segments.deinit(allocator);

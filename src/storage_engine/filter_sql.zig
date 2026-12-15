@@ -22,7 +22,7 @@ pub const RenderedPredicate = struct {
 
 pub fn appendClonedValue(
     allocator: Allocator,
-    values: *std.ArrayListUnmanaged(Value),
+    values: *std.ArrayList(Value),
     value: Value,
 ) !void {
     const cloned = try value.clone(allocator);
@@ -32,7 +32,7 @@ pub fn appendClonedValue(
 
 pub fn appendOwnedValue(
     allocator: Allocator,
-    values: *std.ArrayListUnmanaged(Value),
+    values: *std.ArrayList(Value),
     value: Value,
 ) !void {
     errdefer value.deinit(allocator);
@@ -49,7 +49,7 @@ pub fn renderAndClause(
 
     var buf = SqlBuf.init();
     errdefer buf.deinit(allocator);
-    var values: std.ArrayListUnmanaged(Value) = .empty;
+    var values: std.ArrayList(Value) = .empty;
     errdefer {
         for (values.items) |value| value.deinit(allocator);
         values.deinit(allocator);
@@ -72,7 +72,7 @@ pub fn renderAndClause(
 pub fn appendFilterPredicateSql(
     allocator: Allocator,
     buf: *SqlBuf,
-    values: *std.ArrayListUnmanaged(Value),
+    values: *std.ArrayList(Value),
     table_metadata: *const schema_types.Table,
     predicate: *const query_ast.FilterPredicate,
 ) !void {
@@ -107,7 +107,7 @@ pub fn appendFilterPredicateSql(
 pub fn appendConditionSql(
     allocator: Allocator,
     list: *SqlList,
-    values: *std.ArrayListUnmanaged(Value),
+    values: *std.ArrayList(Value),
     table_metadata: *const schema_types.Table,
     cond: *const query_ast.Condition,
 ) !void {
@@ -171,7 +171,7 @@ fn cmpOpSql(op: query_ast.Operator) []const u8 {
 fn appendLikePredicate(
     allocator: Allocator,
     buf: *SqlBuf,
-    values: *std.ArrayListUnmanaged(Value),
+    values: *std.ArrayList(Value),
     val: Value,
     pattern: []const u8,
 ) !void {
@@ -188,7 +188,7 @@ fn appendLikePredicate(
 fn appendArrayContainsSql(
     allocator: Allocator,
     buf: *SqlBuf,
-    values: *std.ArrayListUnmanaged(Value),
+    values: *std.ArrayList(Value),
     sql_field_quoted: []const u8,
     val: Value,
 ) !void {
@@ -201,7 +201,7 @@ fn appendArrayContainsSql(
 fn appendInPredicate(
     allocator: Allocator,
     buf: *SqlBuf,
-    values: *std.ArrayListUnmanaged(Value),
+    values: *std.ArrayList(Value),
     cond: *const query_ast.Condition,
 ) !void {
     const is_not = cond.op == .notIn;
@@ -223,7 +223,7 @@ fn appendInPredicate(
 }
 
 fn escapeLikePattern(allocator: Allocator, input: []const u8) ![]const u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     for (input) |c| {
         if (c == '%' or c == '_' or c == '\\') {
