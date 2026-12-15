@@ -1,2 +1,0 @@
-[test]
-preload = ["./examples/verso/test-preload.ts"]

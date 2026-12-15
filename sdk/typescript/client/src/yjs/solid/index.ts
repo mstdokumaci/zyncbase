@@ -10,6 +10,7 @@ import {
 } from "solid-js";
 
 import type { ZyncBaseClient } from "../../client.js";
+import { ErrorCodes, ZyncBaseError } from "../../errors.js";
 import { useOptionalClient } from "../../solid/index.js";
 import type { SchemaLike } from "../../types.js";
 import {
@@ -58,14 +59,15 @@ export function createYjsDocument<
 		return typeof id === "string" && id.length > 0 ? id : null;
 	};
 	const readEnabled = () => readOptions()?.enabled ?? true;
+	const providerMessage =
+		"ZyncBase Solid bindings must be used inside <ZyncBaseProvider client={...}> " +
+		"from @zyncbase/client/solid. See https://docs.zyncbase.dev/reference/solid.";
+	const providerError = () => new Error(providerMessage);
 
 	{
 		const client = untrack(() => readOptions()?.client) ?? contextClient;
 		if (client === null && untrack(readEnabled) && untrack(readId) !== null) {
-			throw new Error(
-				"ZyncBase Solid bindings must be used inside <ZyncBaseProvider client={...}> " +
-					"from @zyncbase/client/solid. See https://docs.zyncbase.dev/reference/solid.",
-			);
+			throw providerError();
 		}
 	}
 
@@ -145,6 +147,30 @@ export function createYjsDocument<
 		() => readEnabled(),
 		(enabled) => {
 			currentWatch?.setEnabled(enabled);
+		},
+		{ ssrSource: "client" },
+	);
+
+	// A missing client that appears later (id/enabled/client option changes)
+	// reports failed; declared after the watch so its cleanup runs first.
+	const missingClient = createMemo(() => {
+		const client = (readOptions()?.client ?? contextClient) as Client | null;
+		return client === null && readEnabled() && readId() !== null;
+	});
+	createEffect(
+		() => missingClient(),
+		(missing) => {
+			if (!missing) return;
+			setWatchState({
+				phase: "failed",
+				doc: null,
+				provider: null,
+				error: new ZyncBaseError(providerMessage, {
+					code: ErrorCodes.INVALID_MESSAGE,
+					category: "client",
+					retryable: false,
+				}),
+			});
 		},
 		{ ssrSource: "client" },
 	);

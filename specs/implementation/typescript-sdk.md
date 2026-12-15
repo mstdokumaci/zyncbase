@@ -29,14 +29,18 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/src/auth.ts`, `sdk/typescript/client/src/anonymous.ts` | Auth endpoint derivation and anonymous subject helpers. |
 | `sdk/typescript/client/src/react/index.ts` | React provider (one shared context across factories, optional `onError`), hook factory, query/listen hooks over synchronous store handles, action binding, `usePresence` over `presence.subscribe` and `presence.layer`, and `useSyncStatus` over `syncStatus`. Public hook behavior is defined in [React API](../../docs/reference/react.md). |
 | `sdk/typescript/client/src/react/hooks.test.ts` | React provider and hook-to-client wiring tests. |
+| `sdk/typescript/client/src/solid/index.ts` | Solid 2 provider, binding factory, and reactive bindings; public contract in [Solid API](../../docs/reference/solid.md). |
+| `sdk/typescript/client/src/solid/index.test.ts` | Solid provider and binding-to-client wiring tests. |
 | `sdk/typescript/client/src/yjs/prosemirror.ts` | Tiptap/ProseMirror cursor mapping (`preset: "prosemirror"`), `cursorToPresence`/`cursorFromPresence`, and the `prosemirrorPresenceSchema` fragment. |
 | `sdk/typescript/client/src/yjs/document_watch.ts` | `watchYjsDocument`: owns the `Y.Doc` and provider for one document, derives its phase, and routes load errors to state and errors while synced to `onError`; `editorDocOf`. |
 | `sdk/typescript/client/src/yjs/react/index.ts` | `useYjsDocument` adapter: resolves the client from options or context, creates and disposes one `watchYjsDocument` per option identity (compared field by field), and tags its state with that identity. |
 | `sdk/typescript/client/src/yjs/react/hooks.test.ts` | Yjs hook-to-watch wiring tests; document lifecycle is tested in `yjs/document_watch.test.ts`. |
-| `sdk/typescript/client/scripts/build.ts` | Package build: `tsc` declarations, split core/Yjs bundles, React entry with `"use client"`, the `yjs/react` bundle with package-entry imports externalized, and the CLI. |
+| `sdk/typescript/client/src/yjs/solid/index.ts` | `createYjsDocument` adapter over `watchYjsDocument`; public contract in [Solid API](../../docs/reference/solid.md). |
+| `sdk/typescript/client/src/yjs/solid/index.test.ts` | Yjs Solid binding-to-watch wiring tests; document lifecycle is tested in `yjs/document_watch.test.ts`. |
+| `sdk/typescript/client/scripts/build.ts` | Package build: `tsc` declarations, split core/Yjs bundles, React entry with `"use client"`, Solid entry, the `yjs/react` and `yjs/solid` bundles with package-entry imports externalized, and the CLI. |
 | `sdk/typescript/client/src/types.ts` | Public SDK types and interfaces. |
 | `sdk/typescript/client/src/index.ts` | Public export barrel. |
-| `sdk/typescript/client/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop), `--react <path>` (typed `"use client"` hook bindings). Emits `AppRowOf`, one `<Collection>Row` alias per collection, and the `enums`/`limits` `as const` constants. The root `metadata.zyncbase.yjs` config is validated against the Yjs store and presence fragments and emits `yjsCollections`/`yjsAwarenessPreset`. |
+| `sdk/typescript/client/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop), `--react <path>` (typed `"use client"` hook bindings), `--solid <path>` (typed Solid factory bindings). Emits `AppRowOf`, one `<Collection>Row` alias per collection, and the `enums`/`limits` `as const` constants. The root `metadata.zyncbase.yjs` config is validated against the Yjs store and presence fragments and emits `yjsCollections`/`yjsAwarenessPreset`. |
 
 ## Important Types
 
@@ -55,7 +59,7 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `SubscriptionHandle`, `ListenHandle`, `SubscriptionOptions` | `StoreImpl` | Synchronous store handles and their per-consumer controls (`signal`, `onError`); contract: [Store API → Handles and `ready`](../../docs/reference/store.md#handles-and-ready). |
 | `PresenceLayer` | `PresenceImpl` | One declarative presence layer; contract: [Presence API → `presence.layer`](../../docs/reference/presence.md#presencelayerinitial). |
 | `SyncStatus` | `ZyncBaseClient` | `{ status, synced }` payload of the `syncStatus` event and `useSyncStatus`. |
-| `QueryState`, `ListenState`, `BoundAction` | React hooks | State and callback types returned by the React bindings. |
+| `QueryState`, `ListenState`, `PresenceState`, `BoundAction` | React and Solid bindings | State and callback types returned by the framework bindings (`PresenceState` is Solid-only). |
 
 ## Typed Client
 
@@ -87,12 +91,20 @@ belong to `zyncbase/dev` and the application.
 
 ## React Bindings
 
-- `createZyncBaseReact<S, A, P>()` creates a typed provider and hooks; the module-level exports use the fallback types.
-- The provider stores the client in React context. `useQuery`/`useListen` create the synchronous store handle in an effect and return `unsubscribe`/`unlisten` as its cleanup; the store stops deliveries at detach, so the hooks need no disposed guard. The first delivery ends loading; `onError` resets the data and sets `error`.
-- Query options and listen paths are keyed with `stableStringify` (`src/stable_stringify.ts`) so equivalent inline objects stay on the same subscription.
-- `usePresence` holds no shared state: each mount calls `presence.subscribe()` and owns one `presence.layer()` registered once per client, so value updates keep its precedence. Layer writes, reapply, and their failure handling live in `PresenceImpl`.
+Public contract: [React API](../../docs/reference/react.md).
+
+- `useQuery` and `useListen` key their effect on `stableStringify` (`src/stable_stringify.ts`) and create the synchronous store handle inside it, returning `unsubscribe`/`unlisten` as cleanup; delivery state is tagged by client and key so stale results are not rendered after a key or provider change.
+- `useAction` keeps callback identity stable with refs for the latest options. `usePresence` subscribes in an effect with a disposed guard and registers one layer per client, updating it through `layer.set`; layer writes, reapply, and failure handling live in `PresenceImpl`.
 - `useSyncStatus` is `useSyncExternalStore` over the `syncStatus` event and the `client.syncStatus` getter.
 - `hooks.test.ts` covers provider usage and adapter wiring only; store, presence, and layer behavior is tested with the core.
+
+## Solid Bindings
+
+Public contract: [Solid API](../../docs/reference/solid.md).
+
+- `createQuery` and `createListen` keep their canonical `stableStringify` key in a `createMemo` and re-read the latest accessor value with `untrack` before attaching or re-binding the store handle.
+- `createYjsDocument` keeps a field-wise option memo that excludes `enabled`, so enabled changes pause/resume through `watchYjsDocument.setEnabled` without recreating the watch.
+- `solid/index.test.ts` and `yjs/solid/index.test.ts` cover provider and adapter wiring only; store, presence, and Yjs lifecycle behavior is tested with the core.
 
 ## Ownership Boundaries
 

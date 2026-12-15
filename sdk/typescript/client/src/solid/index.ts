@@ -18,6 +18,7 @@ import {
 
 import type { ZyncBaseClient } from "../client.js";
 import type { ZyncBaseError } from "../errors.js";
+import { stableStringify } from "../stable_stringify.js";
 import type {
 	ActionCallOptions,
 	ActionName,
@@ -187,13 +188,15 @@ export function createZyncBaseSolid<
 						error: null,
 					},
 		);
+		const queryKey = createMemo(() => {
+			const opts = options();
+			return opts === undefined ? null : stableStringify([collection, opts]);
+		});
 		createEffect(
-			() => {
-				const opts = options();
-				return opts === undefined ? null : ([collection, opts] as const);
-			},
+			() => queryKey(),
 			(key) => {
-				if (key === null) {
+				const subscribedOptions = untrack(options);
+				if (key === null || subscribedOptions === undefined) {
 					setState({
 						data: EMPTY_ROWS,
 						pending: NO_PENDING,
@@ -202,7 +205,6 @@ export function createZyncBaseSolid<
 					});
 					return;
 				}
-				const [subscribedCollection, subscribedOptions] = key;
 				// A new registration starts loading; stale rows belong to the old one.
 				setState({
 					data: EMPTY_ROWS,
@@ -211,7 +213,7 @@ export function createZyncBaseSolid<
 					error: null,
 				});
 				const handle = client.store.subscribe(
-					subscribedCollection,
+					collection,
 					subscribedOptions,
 					(data, { pending }) =>
 						setState({ data, pending, isLoading: false, error: null }),
@@ -245,9 +247,11 @@ export function createZyncBaseSolid<
 			isLoading: true,
 			error: null,
 		});
+		const listenKey = createMemo(() => stableStringify(path()));
 		createEffect(
-			() => path(),
-			(listenedPath) => {
+			() => listenKey(),
+			() => {
+				const listenedPath = untrack(path);
 				setState({
 					value: undefined,
 					isPending: false,

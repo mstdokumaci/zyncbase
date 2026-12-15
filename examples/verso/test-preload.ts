@@ -1,4 +1,4 @@
-// Test preload (wired in the root bunfig.toml): Bun's transpiler cannot
+// Test preload (wired into the test:verso script): Bun's transpiler cannot
 // compile Solid JSX, so .tsx files under examples/verso are transformed with
 // the same Babel plugin the production build uses. Lazy-loaded so test runs
 // that never touch Verso pay nothing.

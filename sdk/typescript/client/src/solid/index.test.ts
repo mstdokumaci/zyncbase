@@ -21,9 +21,8 @@ mock.module("@solidjs/web", async () => {
 	return import(pathToFileURL(join(dirname(resolved), "web.js")).href);
 });
 
-const { createComponent, createRoot, createSignal, flush } = await import(
-	"solid-js"
-);
+const { createComponent, createRoot, createSignal, createStore, flush } =
+	await import("solid-js");
 const {
 	createAction,
 	createListen,
@@ -392,6 +391,50 @@ describe("createQuery", () => {
 		expect(query().data).toEqual([]);
 	});
 
+	test("structurally equal options keep the subscription and data", () => {
+		const fake = makeClient();
+		const [limit, setLimit] = createSignal(11);
+		let query!: ReturnType<typeof createQuery>;
+		mount(fake.client, () => {
+			query = createQuery("pages" as never, () => ({
+				limit: Math.min(limit(), 10),
+			}));
+		});
+		fake.querySubs[0]?.push([{ id: "1" }]);
+		flush();
+
+		setLimit(12);
+		flush();
+		expect(fake.querySubs.length).toBe(1);
+		expect(fake.querySubs[0]?.unsubscribed).toBe(0);
+		expect(query().data).toEqual([{ id: "1" }]);
+		expect(query().isLoading).toBe(false);
+
+		setLimit(5);
+		flush();
+		expect(fake.querySubs.length).toBe(2);
+		expect(fake.querySubs[0]?.unsubscribed).toBe(1);
+	});
+
+	test("store proxy option changes re-subscribe", () => {
+		const fake = makeClient();
+		const [options, setOptions] = createStore({ where: { done: false } });
+		let query!: ReturnType<typeof createQuery>;
+		mount(fake.client, () => {
+			query = createQuery("pages" as never, () => options as never);
+		});
+		fake.querySubs[0]?.push([{ id: "1" }]);
+		flush();
+
+		setOptions((draft) => {
+			draft.where.done = true;
+		});
+		flush();
+		expect(fake.querySubs.length).toBe(2);
+		expect(fake.querySubs[0]?.unsubscribed).toBe(1);
+		expect(query().isLoading).toBe(true);
+	});
+
 	test("unmount unsubscribes the handle", () => {
 		const fake = makeClient();
 		const dispose = mount(fake.client, () => {
@@ -450,6 +493,23 @@ describe("createListen", () => {
 		expect(fake.listenSubs[0]?.listener.unlistened).toBe(1);
 		expect(listen().isLoading).toBe(true);
 		expect(listen().value).toBeUndefined();
+	});
+
+	test("structurally equal path does not reset", () => {
+		const fake = makeClient();
+		const [path, setPath] = createSignal(["pages", "1", "title"]);
+		let listen!: ReturnType<typeof createListen>;
+		mount(fake.client, () => {
+			listen = createListen(() => path() as never);
+		});
+		fake.listenSubs[0]?.listener.push("One");
+		flush();
+
+		setPath(["pages", "1", "title"]);
+		flush();
+		expect(fake.listenSubs.length).toBe(1);
+		expect(fake.listenSubs[0]?.listener.unlistened).toBe(0);
+		expect(listen().value).toBe("One");
 	});
 
 	test("an error clears the stale value and lands in error", () => {

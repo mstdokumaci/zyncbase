@@ -185,10 +185,26 @@ describe("zyncbase init", () => {
 		) as { compilerOptions: Record<string, unknown> };
 		expect(tsconfig.compilerOptions.jsx).toBe("preserve");
 		expect(tsconfig.compilerOptions.jsxImportSource).toBe("@solidjs/web");
+
+		const agents = readFileSync(join(target, "AGENTS.md"), "utf8");
+		expect(agents).toContain("Solid provider");
+		expect(agents).toContain("@zyncbase/client/solid");
+		expect(agents).toContain("solid-js");
+		expect(agents).not.toContain("React provider");
 	});
 
 	test("rejects --react and --solid together", async () => {
 		const target = nextDir("both-app");
+		const lines: string[] = [];
+		const logSpy = spyOn(console, "log").mockImplementation((...args) => {
+			lines.push(args.join(" "));
+		});
+		try {
+			await runInitCli([target, "--react", "--solid", "--help"], tempRoot);
+		} finally {
+			logSpy.mockRestore();
+		}
+		expect(lines.join("\n")).toContain("Usage: zyncbase init");
 		await expect(
 			runInitCli([target, "--react", "--solid"], tempRoot),
 		).rejects.toThrow(/mutually exclusive/);

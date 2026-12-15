@@ -29,6 +29,7 @@ const { ZyncBaseProvider } = await import("../../solid/index.js");
 const { render } = await import("@solidjs/web");
 
 import type { Accessor } from "solid-js";
+import { ZyncBaseError } from "../../errors.js";
 import type { YjsDocumentState } from "../index.js";
 import { asClient, FakeClient } from "../test-helpers.js";
 
@@ -158,6 +159,62 @@ describe("createYjsDocument", () => {
 				createYjsDocument(() => DOC_ID);
 			});
 		}).toThrow(/ZyncBase Solid bindings must be used inside <ZyncBaseProvider/);
+	});
+
+	test("a late id outside a provider reports failed", () => {
+		const [documentId, setDocumentId] = createSignal<string | null>(null);
+		let state!: Accessor<YjsDocumentState>;
+		mount(null, () => {
+			state = createYjsDocument(documentId);
+		});
+		setDocumentId(DOC_ID);
+		flush();
+		expect(state().phase).toBe("failed");
+		expect(state().error).toBeInstanceOf(ZyncBaseError);
+		expect((state().error as Error).message).toMatch(
+			/ZyncBase Solid bindings must be used inside <ZyncBaseProvider/,
+		);
+	});
+
+	test("enabling outside a provider reports failed", () => {
+		const [enabled, setEnabled] = createSignal(false);
+		let state!: Accessor<YjsDocumentState>;
+		mount(null, () => {
+			state = createYjsDocument(
+				() => DOC_ID,
+				() => ({
+					enabled: enabled(),
+				}),
+			);
+		});
+		setEnabled(true);
+		flush();
+		expect(state().phase).toBe("failed");
+		expect(state().error).toBeInstanceOf(ZyncBaseError);
+	});
+
+	test("an explicit client disappearing reports failed", async () => {
+		const client = seededClient();
+		const [explicitClient, setExplicitClient] = createSignal<
+			ReturnType<typeof asClient> | undefined
+		>(asClient(client));
+		let state!: Accessor<YjsDocumentState>;
+		mount(null, () => {
+			state = createYjsDocument(
+				() => DOC_ID,
+				() => ({
+					client: explicitClient(),
+				}),
+			);
+		});
+		await waitForPhase(state, "ready");
+		const doc = state().doc;
+		setExplicitClient(undefined);
+		flush();
+		expect(state().phase).toBe("failed");
+		expect(state().doc).toBeNull();
+		expect(state().error).toBeInstanceOf(ZyncBaseError);
+		expect(doc?.isDestroyed).toBe(true);
 	});
 
 	test("enabled pauses and resumes the same document", async () => {

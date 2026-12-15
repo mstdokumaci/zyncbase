@@ -1,6 +1,6 @@
 ---
 title: Solid API
-description: Solid 2 reactive bindings, ZyncBaseProvider, typed binding factories, and createYjsDocument for @zyncbase/client/solid.
+description: Solid 2 reactive bindings, ZyncBaseProvider, and typed binding factories for @zyncbase/client/solid, plus createYjsDocument for @zyncbase/client/yjs/solid.
 ---
 
 # Solid API (`@zyncbase/client/solid`)
@@ -151,7 +151,7 @@ const yjs = createYjsDocument(
 const editorDoc = () => editorDocOf(yjs().phase, yjs().doc);
 ```
 
-- The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`. A `null`, empty, or missing id keeps the binding idle and requires no provider; an id with `enabled` on outside a provider throws the same error as the other bindings.
+- The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`. A `null`, empty, or missing id keeps the binding idle and requires no provider; an id with `enabled` on outside a provider throws the same error as the other bindings at creation. If the id, `enabled`, or `options.client` later requires a missing client, the state becomes `failed` with a `ZyncBaseError`.
 - `enabled: false` returns `idle` and pauses the document; turning it back on resumes the same document.
 - The watch is recreated only when a structural field changes — the id, a collection name, a numeric option, or the awareness namespace, preset, client id field, or instance — and the previous document is never returned after that change. Inline option objects whose fields do not change keep the same document.
 - `onError`, `toPresence`, and `fromPresence` are captured when the watch is created. Close over signals inside them to read the latest values when events fire; changing their identity does not recreate the document.

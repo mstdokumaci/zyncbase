@@ -51,16 +51,17 @@ interface NavManifest {
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: flat CLI option parsing.
 function parseInitArgs(argv: string[]): ParsedInitArgs {
+	if (argv.includes("--help") || argv.includes("-h")) {
+		return { dir: ".", react: false, solid: false, force: false, help: true };
+	}
+
 	let dir: string | undefined;
 	let react = false;
 	let solid = false;
 	let force = false;
-	let help = false;
 
 	for (const arg of argv) {
-		if (arg === "--help" || arg === "-h") {
-			help = true;
-		} else if (arg === "--react") {
+		if (arg === "--react") {
 			react = true;
 		} else if (arg === "--solid") {
 			solid = true;
@@ -81,7 +82,7 @@ function parseInitArgs(argv: string[]): ParsedInitArgs {
 		);
 	}
 
-	return { dir: dir ?? ".", react, solid, force, help };
+	return { dir: dir ?? ".", react, solid, force, help: false };
 }
 
 function readPackageVersion(): string {
@@ -196,12 +197,21 @@ function buildEnvExample(): string {
 	].join("\n");
 }
 
-function buildAgentsMd(nav: NavManifest): string {
+function buildAgentsMd(
+	nav: NavManifest,
+	react: boolean,
+	solid: boolean,
+): string {
 	const docSections = nav.sections.flatMap((section) => [
 		`### ${section.title}`,
 		...section.items.map((item) => `- \`node_modules/zyncbase/docs/${item}\``),
 		"",
 	]);
+	const providerLine = solid
+		? "- **Solid provider:** `<ZyncBaseProvider client={client}>` from `@zyncbase/client/solid` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap. Install `solid-js` and `@solidjs/web` (optional peers) before adding `.tsx` files."
+		: react
+			? "- **React provider:** `<ZyncBaseProvider client={client}>` from `@zyncbase/client/react` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap."
+			: "- **Framework provider:** `<ZyncBaseProvider client={client}>` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap.";
 
 	return [
 		"# ZyncBase Project Guide for AI Agents",
@@ -232,7 +242,7 @@ function buildAgentsMd(nav: NavManifest): string {
 		"- **App server lifecycle (`zyncbase/dev`):** Start or attach to ZyncBase from your app server with `startZyncBase({ config })` from `zyncbase/dev`; it attaches automatically when `ZYNCBASE_URL` is set by `zyncbase dev --run` and handles graceful shutdown via `runtime.onStop(...)` and `runtime.stopOnSignals()`.",
 		"- **Auth & `/session` plumbing (`@zyncbase/backend`):** Use `mintToken` / `serviceAuth` for user and worker tokens, and `isAllowedOrigin`, `databaseUrlFor`, and `appUrl` from `@zyncbase/backend` to validate origins and derive browser-facing `ws(s)://` URLs instead of hand-rolling origin/URL logic.",
 		"- **Typegen workflow:** Run `bun run types` after every `schema.json` edit, commit the generated file, and gate CI with `bun run types:check`. Use `createAppClient`, `AppRowOf<C>`, `enums`, and `limits`.",
-		"- **React provider:** `<ZyncBaseProvider client={client}>` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap.",
+		providerLine,
 		"- **Action worker safety:** Each store call inside an action commits independently. Restrict writes with `$session.isService`, batch multi-step mutations with `if` precondition guards, and wrap retries in `retryOnConflict`.",
 		"- **Migrations vs. dev reset:** Production schema changes require `zyncbase migrate new <name>` and `bun run migrate:check`. For throwaway local development, run `zyncbase dev --reset` or `--ephemeral`.",
 		"- **Integration testing:** Test against a real ephemeral server using `createTestRuntime` from `@zyncbase/testing`.",
@@ -313,7 +323,7 @@ export function initProject(options: InitOptions = {}): InitResult {
 			),
 		],
 		[".env.example", buildEnvExample()],
-		["AGENTS.md", buildAgentsMd(nav)],
+		["AGENTS.md", buildAgentsMd(nav, react, solid)],
 	];
 
 	for (const [relPath, content] of outputs) {
