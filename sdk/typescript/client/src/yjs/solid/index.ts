@@ -83,8 +83,9 @@ export function createYjsDocument<
 		() => {
 			const opts = readOptions();
 			const awareness = opts?.awareness || undefined;
+			const client = (opts?.client ?? contextClient) as Client | null;
 			return [
-				(opts?.client ?? contextClient) as Client | null,
+				client,
 				readId(),
 				opts?.collections?.documents,
 				opts?.collections?.snapshots,
@@ -100,6 +101,9 @@ export function createYjsDocument<
 				awareness?.instance,
 				awareness?.toPresence !== undefined,
 				awareness?.fromPresence !== undefined,
+				// Without a client the enabled flag decides failed vs idle, and
+				// the watch effect must rerun when it flips.
+				client === null ? readEnabled() : undefined,
 			] as const;
 		},
 		{
@@ -114,7 +118,20 @@ export function createYjsDocument<
 		(key) => {
 			const [client, id] = key;
 			if (client === null || id === null) {
-				setWatchState(IDLE);
+				setWatchState(
+					client === null && id !== null && readEnabled()
+						? {
+								phase: "failed",
+								doc: null,
+								provider: null,
+								error: new ZyncBaseError(providerMessage, {
+									code: ErrorCodes.INVALID_MESSAGE,
+									category: "client",
+									retryable: false,
+								}),
+							}
+						: IDLE,
+				);
 				return;
 			}
 			const opts = untrack(readOptions);
@@ -147,30 +164,6 @@ export function createYjsDocument<
 		() => readEnabled(),
 		(enabled) => {
 			currentWatch?.setEnabled(enabled);
-		},
-		{ ssrSource: "client" },
-	);
-
-	// A missing client that appears later (id/enabled/client option changes)
-	// reports failed; declared after the watch so its cleanup runs first.
-	const missingClient = createMemo(() => {
-		const client = (readOptions()?.client ?? contextClient) as Client | null;
-		return client === null && readEnabled() && readId() !== null;
-	});
-	createEffect(
-		() => missingClient(),
-		(missing) => {
-			if (!missing) return;
-			setWatchState({
-				phase: "failed",
-				doc: null,
-				provider: null,
-				error: new ZyncBaseError(providerMessage, {
-					code: ErrorCodes.INVALID_MESSAGE,
-					category: "client",
-					retryable: false,
-				}),
-			});
 		},
 		{ ssrSource: "client" },
 	);

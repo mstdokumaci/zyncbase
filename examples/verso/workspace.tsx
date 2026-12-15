@@ -83,6 +83,9 @@ function WorkspaceView(props: { session: VersoSession; onLeave: () => void }) {
 	);
 	const [pageId, setPageId] = createSignal<string | null>(hashPage());
 	const [menuId, setMenuId] = createSignal<string | null>(null);
+	// Set while a delete is in flight so the fallback below cannot replace the
+	// destination the delete navigates to.
+	let deletingPageId: string | null = null;
 	const sync = createSyncStatus();
 
 	createEffect(
@@ -108,7 +111,7 @@ function WorkspaceView(props: { session: VersoSession; onLeave: () => void }) {
 		() => {
 			if (pagesQuery().isLoading) return null;
 			const id = pageId();
-			if (id && byId().has(id)) return null;
+			if (id && (byId().has(id) || id === deletingPageId)) return null;
 			return tree()[0]?.page.id ?? null;
 		},
 		(first) => {
@@ -164,8 +167,13 @@ function WorkspaceView(props: { session: VersoSession; onLeave: () => void }) {
 			`Delete “${pageTitle(page)}” and every page inside it? This cannot be undone.`,
 		);
 		if (!confirmed) return;
-		await deletePage(client, page.id);
-		if (pageId() === page.id) navigate(page.parent_id ?? null);
+		deletingPageId = page.id;
+		try {
+			await deletePage(client, page.id);
+			if (pageId() === page.id) navigate(page.parent_id ?? null);
+		} finally {
+			deletingPageId = null;
+		}
 	};
 
 	const page = createMemo(() => {

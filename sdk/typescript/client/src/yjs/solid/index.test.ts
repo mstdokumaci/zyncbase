@@ -174,6 +174,12 @@ describe("createYjsDocument", () => {
 		expect((state().error as Error).message).toMatch(
 			/ZyncBase Solid bindings must be used inside <ZyncBaseProvider/,
 		);
+
+		// Another id keeps the client missing; the failed state must survive.
+		setDocumentId("doc-2");
+		flush();
+		expect(state().phase).toBe("failed");
+		expect(state().error).toBeInstanceOf(ZyncBaseError);
 	});
 
 	test("enabling outside a provider reports failed", () => {

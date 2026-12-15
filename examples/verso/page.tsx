@@ -63,7 +63,11 @@ export function PageScreen(props: PageScreenProps) {
 	const [title, setTitle] = createSignal(props.page().title);
 	const [iconOpen, setIconOpen] = createSignal(false);
 	const [historyOpen, setHistoryOpen] = createSignal(false);
-	let pendingTitle: ReturnType<typeof setTimeout> | null = null;
+	let pendingTitle: {
+		pageId: string;
+		title: string;
+		timer: ReturnType<typeof setTimeout>;
+	} | null = null;
 	let titleFocused = false;
 
 	const onError = (error: unknown) => {
@@ -102,12 +106,24 @@ export function PageScreen(props: PageScreenProps) {
 	// The editor opens after the first sync and stays mounted through reconnects.
 	const editorDoc = createMemo(() => editorDocOf(yjs().phase, yjs().doc));
 
+	const saveTitle = () => {
+		if (pendingTitle === null) return;
+		clearTimeout(pendingTitle.timer);
+		const { pageId, title } = pendingTitle;
+		pendingTitle = null;
+		void renamePage(client, pageId, title).catch(onError);
+	};
+
 	// A page switch resets the local editor chrome, not the document state.
 	createEffect(
 		() => props.page().id,
 		() => {
 			titleFocused = false;
 			setOpenError(null);
+			saveTitle();
+			// The title effect below tracks the title only, so an equal title on
+			// another page would keep the previous draft on screen.
+			setTitle(props.page().title);
 		},
 	);
 
@@ -122,18 +138,18 @@ export function PageScreen(props: PageScreenProps) {
 	createEffect(
 		() => undefined,
 		() => () => {
-			if (pendingTitle !== null) clearTimeout(pendingTitle);
+			if (pendingTitle !== null) clearTimeout(pendingTitle.timer);
 		},
 	);
 
 	const commitTitle = (value: string) => {
 		setTitle(value);
-		const pageId = props.page().id;
-		if (pendingTitle !== null) clearTimeout(pendingTitle);
-		pendingTitle = setTimeout(() => {
-			pendingTitle = null;
-			void renamePage(client, pageId, value).catch(onError);
-		}, 300);
+		if (pendingTitle !== null) clearTimeout(pendingTitle.timer);
+		pendingTitle = {
+			pageId: props.page().id,
+			title: value,
+			timer: setTimeout(saveTitle, 300),
+		};
 	};
 
 	const createSubPage = async () => {
@@ -233,13 +249,7 @@ export function PageScreen(props: PageScreenProps) {
 						}}
 						onBlur={() => {
 							titleFocused = false;
-							if (pendingTitle !== null) {
-								clearTimeout(pendingTitle);
-								pendingTitle = null;
-								void renamePage(client, props.page().id, title()).catch(
-									onError,
-								);
-							}
+							saveTitle();
 						}}
 					/>
 				</div>

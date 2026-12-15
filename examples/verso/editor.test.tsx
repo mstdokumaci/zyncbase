@@ -216,8 +216,11 @@ describe("editor wiring", () => {
 		doc.destroy();
 	});
 
-	test("the selection toolbar starts hidden and pre-sized before a selection", () => {
+	test("the selection toolbar starts hidden and toggles with the selection", async () => {
 		const doc = new Y.Doc();
+		const paragraph = new Y.XmlElement("paragraph");
+		doc.getXmlFragment("default").insert(0, [paragraph]);
+		paragraph.insert(0, [new Y.XmlText("Hello world")]);
 		const host = document.createElement("div");
 		document.body.append(host);
 		const dispose = render(
@@ -238,6 +241,28 @@ describe("editor wiring", () => {
 		expect(bubble?.style.visibility).toBe("hidden");
 		expect(bubble?.style.position).toBe("absolute");
 		expect(bubble?.style.width).toBe("max-content");
+
+		// BubbleMenu is configured with updateDelay 80; wait past it and the
+		// async positioning before asserting.
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+		const prose = host.querySelector<HTMLElement>(".prose");
+		prose?.focus();
+		const textNode = prose?.querySelector("p")?.firstChild as Text;
+		const selection = window.getSelection();
+		const range = document.createRange();
+		range.setStart(textNode, 0);
+		range.setEnd(textNode, 5);
+		selection?.removeAllRanges();
+		selection?.addRange(range);
+		document.dispatchEvent(new Event("selectionchange"));
+		await settle();
+		expect(bubble?.style.visibility).toBe("visible");
+
+		selection?.collapse(textNode, 5);
+		document.dispatchEvent(new Event("selectionchange"));
+		await settle();
+		expect(bubble?.style.visibility).toBe("hidden");
+
 		dispose();
 		host.remove();
 		doc.destroy();

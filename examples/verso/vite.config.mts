@@ -10,7 +10,7 @@ const app = `http://127.0.0.1:${process.env.PORT ?? 8080}`;
 const database = `ws://127.0.0.1:${process.env.ZYNCBASE_PORT ?? 3001}`;
 
 // Runtime data lives under the root; never serve it to the browser.
-const dataDir = process.env.VERSO_DATA_DIR ?? resolve(root, "data");
+const dataDir = process.env.ZYNCBASE_DATA_DIR ?? resolve(root, "data");
 const relativeData = relative(root, resolve(dataDir)).replaceAll("\\", "/");
 
 /** Escapes glob metacharacters so a path matches literally. */
