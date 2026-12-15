@@ -89,54 +89,69 @@ async function checkOrigins(port: number, endpoint: string): Promise<void> {
 	expect(await upgradeStatus(port, "http://localhost:5173")).toBe(401);
 }
 
-// RFC 6455 §5.1: a server MUST close the connection on an unmasked client frame.
+// RFC 6455 §5.1: a server MUST close the connection on an unmasked client
+// frame. Each case fetches its own single-use ticket.
 async function checkUnmaskedFrameRejected(
 	port: number,
-	ticket: string,
+	endpoint: string,
+	frame: Buffer,
 ): Promise<void> {
-	const socket = connect(port, "127.0.0.1");
-	await new Promise<void>((resolve, reject) => {
-		socket.once("connect", resolve);
-		socket.once("error", reject);
+	const issued = await fetch(endpoint, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: anonymousBody(),
 	});
-	socket.write(
-		[
-			`GET /?ticket=${encodeURIComponent(ticket)} HTTP/1.1`,
-			`Host: 127.0.0.1:${port}`,
-			"Upgrade: websocket",
-			"Connection: Upgrade",
-			"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
-			"Sec-WebSocket-Version: 13",
-			`Origin: ${ALLOWED_ORIGIN}`,
-			"",
-			"",
-		].join("\r\n"),
-	);
-	const head = await new Promise<string>((resolve, reject) => {
-		let data = "";
-		const timer = setTimeout(() => reject(new Error("upgrade timeout")), 5000);
-		socket.on("data", (chunk: Buffer) => {
-			data += chunk.toString("latin1");
-			if (data.includes("\r\n\r\n")) {
-				clearTimeout(timer);
-				resolve(data);
-			}
-		});
-		socket.once("error", reject);
-	});
-	expect(head.split("\r\n")[0]).toBe("HTTP/1.1 101 Switching Protocols");
+	expect(issued.status).toBe(200);
+	const ticket = ((await issued.json()) as { ticket?: string })
+		.ticket as string;
 
-	const closed = new Promise<void>((resolve) => socket.once("close", resolve));
-	// FIN + binary opcode, payload length 4, MASK bit clear. The frame is
-	// complete (6 bytes total) so the server parses its header at once.
-	socket.write(Buffer.from([0x82, 0x04, 0x01, 0x02, 0x03, 0x04]));
-	await Promise.race([
-		closed,
-		Bun.sleep(5000).then(() => {
-			throw new Error("server kept unmasked-frame connection open");
-		}),
-	]);
-	socket.destroy();
+	const socket = connect(port, "127.0.0.1");
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await new Promise<void>((resolve, reject) => {
+			socket.once("connect", resolve);
+			socket.once("error", reject);
+		});
+		socket.write(
+			[
+				`GET /?ticket=${encodeURIComponent(ticket)} HTTP/1.1`,
+				`Host: 127.0.0.1:${port}`,
+				"Upgrade: websocket",
+				"Connection: Upgrade",
+				"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+				"Sec-WebSocket-Version: 13",
+				`Origin: ${ALLOWED_ORIGIN}`,
+				"",
+				"",
+			].join("\r\n"),
+		);
+		const head = await new Promise<string>((resolve, reject) => {
+			let data = "";
+			timer = setTimeout(() => reject(new Error("upgrade timeout")), 5000);
+			socket.on("data", (chunk: Buffer) => {
+				data += chunk.toString("latin1");
+				if (data.includes("\r\n\r\n")) {
+					resolve(data);
+				}
+			});
+			socket.once("error", reject);
+		});
+		expect(head.split("\r\n")[0]).toBe("HTTP/1.1 101 Switching Protocols");
+
+		const closed = new Promise<void>((resolve) =>
+			socket.once("close", resolve),
+		);
+		socket.write(frame);
+		await Promise.race([
+			closed,
+			Bun.sleep(5000).then(() => {
+				throw new Error("server kept unmasked-frame connection open");
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+		socket.destroy();
+	}
 }
 
 function anonymousBody(): string {
@@ -181,7 +196,14 @@ export async function run(port: number): Promise<void> {
 	expect(typeof ticket.ticket).toBe("string");
 
 	await checkOrigins(port, endpoint);
-	await checkUnmaskedFrameRejected(port, ticket.ticket as string);
+	// FIN + binary, payload length 4, MASK bit clear (complete 6-byte frame).
+	await checkUnmaskedFrameRejected(
+		port,
+		endpoint,
+		Buffer.from([0x82, 0x04, 0x01, 0x02, 0x03, 0x04]),
+	);
+	// FIN + ping, empty payload, MASK bit clear (complete 2-byte frame).
+	await checkUnmaskedFrameRejected(port, endpoint, Buffer.from([0x89, 0x00]));
 
 	// The SDK sends no Origin, so it still connects.
 	const client = createClient({ url: `ws://127.0.0.1:${port}` });
