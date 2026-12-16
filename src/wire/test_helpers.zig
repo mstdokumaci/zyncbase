@@ -27,13 +27,3 @@ pub fn encodePayload(allocator: std.mem.Allocator, payload: msgpack.Payload) ![]
     try msgpack.encode(payload, &list.writer);
     return list.toOwnedSlice();
 }
-
-pub fn writeFixStr(writer: anytype, s: []const u8) !void {
-    // Write a fixstr header + payload bytes
-    try writer.writeByte(@as(u8, @intCast(0xa0 | s.len)));
-    try writer.writeAll(s);
-}
-
-pub fn writeFixMapHeader(writer: anytype, n: usize) !void {
-    try writer.writeByte(@as(u8, @intCast(0x80 | n)));
-}
