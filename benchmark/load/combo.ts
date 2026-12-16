@@ -652,10 +652,9 @@ function reportSends(args: {
 		["converge", args.phases.converge],
 	] as const;
 	for (const [name, s] of rows) {
-		const perFrame = s.frames > 0 ? s.sent / s.frames : 0;
 		const avgBytes = s.frames > 0 ? s.frameBytes / s.frames : 0;
 		console.log(
-			`    ${name.padEnd(16)} drains=${Math.round(s.drains)} groups=${Math.round(s.groups)} frames=${Math.round(s.frames)} bytes=${Math.round(s.frameBytes)} msgs/frame=${perFrame.toFixed(1)} avgB/frame=${avgBytes.toFixed(0)}`,
+			`    ${name.padEnd(16)} drains=${Math.round(s.drains)} groups=${Math.round(s.groups)} frames=${Math.round(s.frames)} bytes=${Math.round(s.frameBytes)} avgB/frame=${avgBytes.toFixed(0)}`,
 		);
 	}
 }

@@ -17,7 +17,7 @@ pub const ServerMetrics = struct {
     messages_sent_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
     /// Send-queue drains that popped at least one entry.
     send_drains_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    /// Per-connection groups actually sent during drains.
+    /// Per-connection groups attempted during drains.
     drain_groups_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
     /// WebSocket frames handed to the transport from drain sends.
     ws_frames_sent_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),

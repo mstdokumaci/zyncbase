@@ -205,7 +205,7 @@ pub fn renderPrometheus(w: *std.Io.Writer, s: StatsSnapshot) !void {
     try writeMetric(w, "zyncbase_messages_received_total", .counter, "WebSocket messages processed since start.", s.messages_received_total);
     try writeMetric(w, "zyncbase_messages_sent_total", .counter, "Messages sent since start; a concatenated frame counts each message.", s.messages_sent_total);
     try writeMetric(w, "zyncbase_send_drains_total", .counter, "Send-queue drains that popped at least one entry.", s.send_drains_total);
-    try writeMetric(w, "zyncbase_drain_groups_total", .counter, "Per-connection groups sent during drains.", s.drain_groups_total);
+    try writeMetric(w, "zyncbase_drain_groups_total", .counter, "Per-connection groups attempted during drains.", s.drain_groups_total);
     try writeMetric(w, "zyncbase_ws_frames_sent_total", .counter, "WebSocket frames handed to the transport from drain sends.", s.ws_frames_sent_total);
     try writeMetric(w, "zyncbase_ws_frame_bytes_total", .counter, "Payload bytes of drain-sent WebSocket frames.", s.ws_frame_bytes_total);
     try writeMetric(w, "zyncbase_error_responses_total", .counter, "Error responses sent to clients.", s.errors_sent_total);
