@@ -35,7 +35,7 @@ zig build test
 zig build                              # Debug (default)
 zig build -Doptimize=ReleaseSafe
 zig build -Doptimize=ReleaseFast
-bun run test:tsan                      # ThreadSanitizer (runs scripts/tsan-prep.sh first)
+bun run test:tsan                      # ThreadSanitizer
 ```
 
 Clean build:

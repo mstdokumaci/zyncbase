@@ -4,8 +4,8 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Install dependencies for Zig and TSAN
-# (llvm provides llvm-objcopy for the libc++ workaround and llvm-symbolizer for
-# TSAN reports, as binutils addr2line cannot parse Zig's DWARF)
+# (llvm provides llvm-symbolizer for TSAN reports, as binutils addr2line cannot
+# parse Zig's DWARF)
 RUN apt-get update && apt-get install -y \
     curl \
     xz-utils \
@@ -36,6 +36,5 @@ WORKDIR /app
 # ("unknown format content type 8193"), so TSAN reports would be unreadable.
 ENV TSAN_OPTIONS="second_deadlock_stack=1:history_size=7:external_symbolizer_path=/usr/lib/llvm-18/bin/llvm-symbolizer"
 
-# Runs TSAN prep (zig libc++ guard-symbol workaround) before tsan builds.
 # The repo must be mounted at /app.
-ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]
+ENTRYPOINT ["zig"]

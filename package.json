@@ -36,7 +36,7 @@
 		"test:verso": "bun run generate:check && bun run build:sdk && bun test --isolate --preload ./examples/verso/test-preload.ts examples/verso && bun examples/verso/smoke.ts",
 		"test:annex": "bun run generate:check && bun run build:sdk && bun test examples/annex && bun examples/annex/smoke.ts && bun examples/annex/smoke.ts --tls",
 		"test:e2e": "bun run build:sdk && bun test tests/e2e/src/e2e.test.ts && bun test tests/e2e/src/react-e2e.test.ts && bun test tests/e2e/src/testing-e2e.test.ts",
-		"test:tsan": "bash scripts/tsan-prep.sh && zig build test -Dsanitize=thread --summary all --error-style minimal; tsan_exit=$?; bash scripts/tsan-prep.sh --restore; exit $tsan_exit",
+		"test:tsan": "zig build test -Dsanitize=thread --summary all --error-style minimal",
 		"test:safe": "zig build test -Doptimize=ReleaseSafe --summary all --error-style minimal",
 		"test:fast": "zig build test -Doptimize=ReleaseFast --summary all --error-style minimal",
 		"test:slowest": "zig build test-slowest -Doptimize=ReleaseSafe --summary all --error-style minimal",

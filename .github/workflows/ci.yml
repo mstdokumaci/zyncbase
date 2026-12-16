@@ -85,9 +85,6 @@ jobs:
       - name: Install LLVM symbolizer
         run: sudo apt-get update && sudo apt-get install -y llvm
 
-      - name: Prepare TSAN (zig libc++ guard-symbol workaround)
-        run: bash scripts/tsan-prep.sh
-
       - name: Run tests with ThreadSanitizer
         run: zig build test -Dsanitize=thread --summary all
         env:
