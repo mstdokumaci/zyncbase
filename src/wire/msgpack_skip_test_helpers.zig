@@ -16,7 +16,7 @@ const Action = union(enum) {
 /// Comptime [256]Action lookup table mapping every MsgPack marker byte to its
 /// skip strategy. Replaces the per-marker if-chain and `fixedLenFor` switch.
 const marker_table = blk: {
-    var t: [256]Action = [_]Action{.invalid} ** 256;
+    var t: [256]Action = @splat(.invalid);
     for (0x00..0x80) |i| t[i] = .immediate; // positive fixint
     for (0x80..0x90) |i| t[i] = .map; // fixmap
     for (0x90..0xa0) |i| t[i] = .array; // fixarray

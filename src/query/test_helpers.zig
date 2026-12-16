@@ -165,11 +165,11 @@ pub fn createQueryFilterPayload(
     errdefer filter_map.free(allocator);
 
     const ParamType = @TypeOf(params);
-    const param_fields = @typeInfo(ParamType).@"struct".fields;
+    const param_info = @typeInfo(ParamType).@"struct";
 
-    inline for (param_fields) |f| {
-        if (comptime std.mem.eql(u8, f.name, "conditions") or std.mem.eql(u8, f.name, "or_conditions")) {
-            const conditions = @field(params, f.name);
+    inline for (param_info.field_names) |name| {
+        if (comptime std.mem.eql(u8, name, "conditions") or std.mem.eql(u8, name, "or_conditions")) {
+            const conditions = @field(params, name);
             var count: usize = 0;
             inline for (conditions) |_| count += 1;
 
@@ -184,11 +184,11 @@ pub fn createQueryFilterPayload(
                     else => tbl_md.fieldIndex(raw_field) orelse return error.UnknownField,
                 };
 
-                var cond_arr = try allocator.alloc(Payload, cond_info.fields.len);
+                var cond_arr = try allocator.alloc(Payload, cond_info.field_names.len);
                 errdefer allocator.free(cond_arr);
                 cond_arr[0] = Payload.uintToPayload(f_idx);
                 cond_arr[1] = Payload.uintToPayload(@intCast(cond_src[1]));
-                if (cond_info.fields.len > 2) {
+                if (cond_info.field_names.len > 2) {
                     if (f_idx < tbl_md.fields.len) {
                         cond_arr[2] = try anyToFieldPayload(allocator, tbl_md.fields[f_idx].storage_type, cond_src[2]);
                     } else {
@@ -197,11 +197,11 @@ pub fn createQueryFilterPayload(
                 }
                 conds_arr[ci] = Payload{ .arr = cond_arr };
             }
-            const key = if (comptime std.mem.eql(u8, f.name, "or_conditions")) "orConditions" else "conditions";
+            const key = if (comptime std.mem.eql(u8, name, "or_conditions")) "orConditions" else "conditions";
             try filter_map.mapPut(key, Payload{ .arr = conds_arr });
-        } else if (comptime std.mem.eql(u8, f.name, "orderBy")) {
+        } else if (comptime std.mem.eql(u8, name, "orderBy")) {
             // orderBy is an array of [field, desc] tuples.
-            const clauses = @field(params, f.name);
+            const clauses = @field(params, name);
             var clause_count: usize = 0;
             inline for (clauses) |_| clause_count += 1;
 
@@ -222,11 +222,11 @@ pub fn createQueryFilterPayload(
                 order_arr[ci] = Payload{ .arr = tuple };
             }
             try filter_map.mapPut("orderBy", Payload{ .arr = order_arr });
-        } else if (comptime std.mem.eql(u8, f.name, "limit")) {
-            const limit = @field(params, f.name);
+        } else if (comptime std.mem.eql(u8, name, "limit")) {
+            const limit = @field(params, name);
             try filter_map.mapPut("limit", Payload.uintToPayload(@intCast(limit)));
-        } else if (comptime std.mem.eql(u8, f.name, "cursor")) {
-            const cursor = @field(params, f.name);
+        } else if (comptime std.mem.eql(u8, name, "cursor")) {
+            const cursor = @field(params, name);
             if (@TypeOf(cursor) == Payload) {
                 try filter_map.mapPut("after", try cursor.deepClone(allocator));
             } else {

@@ -1196,7 +1196,7 @@ fn randomValueForType(allocator: std.mem.Allocator, random: std.Random, field_ty
     return switch (field_type) {
         .text => msgpack.Payload.strToPayload("v", allocator),
         .doc_id => blk: {
-            var bytes = [_]u8{0} ** 16;
+            var bytes: [16]u8 = @splat(0);
             for (&bytes) |*byte| byte.* = random.int(u8);
             break :blk try msgpack.Payload.binToPayload(&bytes, allocator);
         },
@@ -1210,7 +1210,7 @@ fn randomValueForType(allocator: std.mem.Allocator, random: std.Random, field_ty
             break :blk .{ .arr = arr };
         },
         .bytes => blk: {
-            var bytes = [_]u8{0} ** 8;
+            var bytes: [8]u8 = @splat(0);
             for (&bytes) |*byte| byte.* = random.int(u8);
             break :blk try msgpack.Payload.binToPayload(&bytes, allocator);
         },
@@ -1375,7 +1375,7 @@ fn conditionFilter(allocator: std.mem.Allocator, field_index: usize, and_count: 
         for (conds, 0..) |*cond, i| {
             const tuple = try allocator.alloc(msgpack.Payload, 3);
             tuple[0] = msgpack.Payload.uintToPayload(field_index);
-            tuple[1] = msgpack.Payload.uintToPayload(@intFromEnum(query_ast.Operator.eq));
+            tuple[1] = msgpack.Payload.uintToPayload(@backingInt(query_ast.Operator.eq));
             tuple[2] = msgpack.Payload.intToPayload(@intCast(i));
             cond.* = .{ .arr = tuple };
         }
@@ -1392,7 +1392,7 @@ fn inFilter(allocator: std.mem.Allocator, field_index: usize, item_count: usize)
     for (items, 0..) |*item, i| item.* = msgpack.Payload.intToPayload(@intCast(i));
     const tuple = try allocator.alloc(msgpack.Payload, 3);
     tuple[0] = msgpack.Payload.uintToPayload(field_index);
-    tuple[1] = msgpack.Payload.uintToPayload(@intFromEnum(query_ast.Operator.in));
+    tuple[1] = msgpack.Payload.uintToPayload(@backingInt(query_ast.Operator.in));
     tuple[2] = .{ .arr = items };
     const conds = try allocator.alloc(msgpack.Payload, 1);
     conds[0] = .{ .arr = tuple };

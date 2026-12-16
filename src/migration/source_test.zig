@@ -122,6 +122,6 @@ test "source: migration ids" {
     try std.testing.expect(!source.isValidId("20261117140500Z_name"));
     try std.testing.expect(!source.isValidId("20261117T140500Z_Name"));
     try std.testing.expect(!source.isValidId("20261117T140500Z_na-me"));
-    try std.testing.expect(source.isValidName("x" ** 64));
-    try std.testing.expect(!source.isValidName("x" ** 65));
+    try std.testing.expect(source.isValidName(&@as([64:0]u8, @splat('x'))));
+    try std.testing.expect(!source.isValidName(&@as([65:0]u8, @splat('x'))));
 }

@@ -285,7 +285,7 @@ fn parseIp6Host(host: []const u8) ?std.Io.net.Ip6Address {
 }
 
 fn isUnspecifiedIp6(ip6: std.Io.net.Ip6Address) bool {
-    return std.mem.eql(u8, &ip6.bytes, &([_]u8{0} ** 16));
+    return std.mem.eql(u8, &ip6.bytes, &(@as([16]u8, @splat(0))));
 }
 
 fn isLoopbackIp6(ip6: std.Io.net.Ip6Address) bool {

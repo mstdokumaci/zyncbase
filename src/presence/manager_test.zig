@@ -367,7 +367,7 @@ test "PresenceManager - multiple users in same namespace" {
     defer manager.deinit();
 
     const user_a = zeroDocId;
-    var user_b_bytes = [_]u8{1} ** 16;
+    var user_b_bytes: [16]u8 = @splat(1);
     const user_b = try docIdFromBytes(&user_b_bytes);
 
     var patch_a = try makePresencePatch(allocator, &.{

@@ -112,7 +112,7 @@ test "MessageHandler: Ping bypasses ordinary limit and uses its dedicated limit"
     sc.conn.ws.test_send_observer_ctx = &recorder;
 
     const ping = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.ping)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.ping)),
         msgpack.Payload.uintToPayload(10),
     });
     defer allocator.free(ping);
@@ -151,7 +151,7 @@ test "MessageHandler: rate-limited request is answered with its id" {
     sc.conn.ws.test_send_observer_ctx = &recorder;
 
     const bytes = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_query)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.store_query)),
         msgpack.Payload.uintToPayload(42),
     });
     defer allocator.free(bytes);
@@ -236,7 +236,7 @@ test "MessageHandler: invalid constrained presence value fails before acknowledg
     defer status_value.free(allocator);
     data[1] = status_value;
     const message = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.presence_set)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.presence_set)),
         msgpack.Payload.uintToPayload(1),
         .{ .arr = data },
     });
@@ -371,7 +371,7 @@ test "MessageHandler: empty StoreBatch commits synchronously" {
     const empty = try allocator.alloc(msgpack.Payload, 0);
     defer allocator.free(empty);
     const message = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_batch)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.store_batch)),
         msgpack.Payload.uintToPayload(9),
         .{ .arr = empty },
     });
@@ -390,7 +390,7 @@ fn createStoreSetNamespaceMessageBytes(allocator: std.mem.Allocator, id: u64, na
     const namespace_payload = try msgpack.Payload.strToPayload(namespace, allocator);
     defer namespace_payload.free(allocator);
     return try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_set_namespace)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.store_set_namespace)),
         msgpack.Payload.uintToPayload(id),
         namespace_payload,
     });
@@ -400,7 +400,7 @@ fn createPresenceSetNamespaceMessageBytes(allocator: std.mem.Allocator, id: u64,
     const namespace_payload = try msgpack.Payload.strToPayload(namespace, allocator);
     defer namespace_payload.free(allocator);
     return try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.presence_set_namespace)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.presence_set_namespace)),
         msgpack.Payload.uintToPayload(id),
         namespace_payload,
     });
@@ -413,7 +413,7 @@ fn expectScopeSuccess(response: []const u8, msg_id: u64, user_doc_id: typed_doc_
     defer parsed.free(allocator);
 
     const msg_type = (try parsed.mapGet("type")) orelse return error.MissingType;
-    try testing.expectEqual(@as(u64, @intFromEnum(MessageType.ok)), msg_type.uint);
+    try testing.expectEqual(@as(u64, @backingInt(MessageType.ok)), msg_type.uint);
     const id = (try parsed.mapGet("id")) orelse return error.MissingId;
     try testing.expectEqual(msg_id, id.uint);
     const user_id = (try parsed.mapGet("userId")) orelse return error.MissingUserId;
@@ -455,7 +455,10 @@ test "Namespace success: cached and asynchronous scope responses return the inte
         const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
         defer entry.deinit();
         try testing.expectEqual(sc.conn.id, entry.conn_id);
-        try expectScopeSuccess(entry.data, 2, sc.conn.user_doc_id);
+        const apply = entry.resolution orelse return error.MissingAsyncResponse;
+        const response = app.handler.applyResolutionOutcome(sc.conn, apply, allocator) orelse return error.MissingAsyncResponse;
+        defer allocator.free(response);
+        try expectScopeSuccess(response, 2, sc.conn.user_doc_id);
     }
 
     {
@@ -467,7 +470,10 @@ test "Namespace success: cached and asynchronous scope responses return the inte
         const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
         defer entry.deinit();
         try testing.expectEqual(sc.conn.id, entry.conn_id);
-        try expectScopeSuccess(entry.data, 3, sc.conn.user_doc_id);
+        const apply = entry.resolution orelse return error.MissingAsyncResponse;
+        const response = app.handler.applyResolutionOutcome(sc.conn, apply, allocator) orelse return error.MissingAsyncResponse;
+        defer allocator.free(response);
+        try expectScopeSuccess(response, 3, sc.conn.user_doc_id);
     }
 
     {
@@ -515,7 +521,72 @@ test "NamespaceSwitch: a store switch keeps the connection's user id for the rea
     try app.storage_engine.flushPendingWrites();
     const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
     defer entry.deinit();
-    try expectScopeSuccess(entry.data, 2, user_doc_id);
+    const apply = entry.resolution orelse return error.MissingAsyncResponse;
+    const response = app.handler.applyResolutionOutcome(sc.conn, apply, allocator) orelse return error.MissingAsyncResponse;
+    defer allocator.free(response);
+    try expectScopeSuccess(response, 2, user_doc_id);
+}
+
+test "ResolutionOutcome: authorization failure reports the auth error and clears the pending scope" {
+    const allocator = std.testing.allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "ns-auth-outcome",
+        \\{
+        \\  "version": "1.0.0",
+        \\  "store": { "users": { "fields": {} } }
+        \\}
+    );
+    defer app.deinit();
+
+    const sc = try app.setupMockConnection();
+    defer sc.deinit();
+
+    // Current sequence: the auth error must reach the client as-is (not be
+    // masked as superseded by the reset's sequence increment), and the
+    // pending scope must be cleared.
+    const pending_dupe = try sc.conn.allocator.dupe(u8, "denied-room");
+    sc.conn.beginStoreScopeResolutionLocked(pending_dupe);
+    const pending_seq = sc.conn.scope_seq;
+
+    const bytes = app.handler.applyResolutionOutcome(sc.conn, &.{
+        .msg_id = 99,
+        .scope_seq = pending_seq,
+        .namespace_id = 0,
+        .user_doc_id = typed_doc_id.zero,
+        .is_presence = false,
+        .err = error.NamespaceUnauthorized,
+        .reset_on_error = true,
+    }, allocator) orelse return error.TestExpectedValue;
+    defer allocator.free(bytes);
+
+    const result = try parseResponse(allocator, bytes);
+    defer if (result.code) |code| allocator.free(code);
+    try testing.expectEqualStrings("NAMESPACE_UNAUTHORIZED", result.code orelse return error.TestExpectedValue);
+    try testing.expect(!sc.conn.store_ready);
+    try testing.expect(sc.conn.pending_store_namespace == null);
+    try testing.expectEqual(pending_seq + 1, sc.conn.scope_seq);
+
+    // Stale sequence: superseded wins and the newer pending scope survives.
+    const newer_dupe = try sc.conn.allocator.dupe(u8, "new-room");
+    sc.conn.beginStoreScopeResolutionLocked(newer_dupe);
+    const newer_seq = sc.conn.scope_seq;
+
+    const stale_bytes = app.handler.applyResolutionOutcome(sc.conn, &.{
+        .msg_id = 100,
+        .scope_seq = pending_seq,
+        .namespace_id = 0,
+        .user_doc_id = typed_doc_id.zero,
+        .is_presence = false,
+        .err = error.NamespaceUnauthorized,
+        .reset_on_error = true,
+    }, allocator) orelse return error.TestExpectedValue;
+    defer allocator.free(stale_bytes);
+
+    const stale_result = try parseResponse(allocator, stale_bytes);
+    defer if (stale_result.code) |code| allocator.free(code);
+    try testing.expectEqualStrings("REQUEST_SUPERSEDED", stale_result.code orelse return error.TestExpectedValue);
+    try testing.expectEqual(newer_seq, sc.conn.scope_seq);
+    try testing.expectEqualStrings("new-room", sc.conn.pending_store_namespace orelse return error.TestExpectedValue);
 }
 
 test "NamespaceSwitch: initial store namespace setup succeeds with users.namespaced=true" {
@@ -1035,7 +1106,7 @@ test "MessageHandler: action register, call, and reply route through the service
     const ids = try allocator.alloc(msgpack.Payload, 1);
     ids[0] = msgpack.Payload.uintToPayload(0);
     const register_bytes = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_register)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_register)),
         msgpack.Payload.uintToPayload(5),
         .{ .arr = ids },
     });
@@ -1055,7 +1126,7 @@ test "MessageHandler: action register, call, and reply route through the service
     defer cart_param.free(allocator);
     params[1] = cart_param;
     const call_bytes = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_call)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_call)),
         msgpack.Payload.uintToPayload(6),
         msgpack.Payload.uintToPayload(0),
         msgpack.Payload{ .nil = {} },
@@ -1074,7 +1145,7 @@ test "MessageHandler: action register, call, and reply route through the service
     defer order_return.free(allocator);
     returns[1] = order_return;
     const reply_bytes = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_reply)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_reply)),
         msgpack.Payload.uintToPayload(7),
         msgpack.Payload.uintToPayload(1),
         msgpack.Payload{ .bool = true },
@@ -1087,7 +1158,7 @@ test "MessageHandler: action register, call, and reply route through the service
 
     // Server-only ActionForward is rejected from clients.
     const forward_bytes = try encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.action_forward)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_forward)),
         msgpack.Payload.uintToPayload(8),
     });
     defer allocator.free(forward_bytes);
@@ -1258,7 +1329,7 @@ fn authRefreshMessage(allocator: std.mem.Allocator, msg_id: u64, token: []const 
     const token_payload = try msgpack.Payload.strToPayload(token, allocator);
     defer token_payload.free(allocator);
     return encodeTuple(allocator, &.{
-        msgpack.Payload.uintToPayload(@intFromEnum(MessageType.auth_refresh)),
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.auth_refresh)),
         msgpack.Payload.uintToPayload(msg_id),
         token_payload,
     });
@@ -1348,10 +1419,10 @@ test "AuthRefresh: equal claims update in place and changed claims reconnect" {
         defer second.free(allocator);
 
         const first_type = (try msgpack_helpers.getMapValue(first, "type")) orelse return error.TestExpectedValue;
-        try testing.expectEqual(@as(u64, @intFromEnum(MessageType.ok)), first_type.uint);
+        try testing.expectEqual(@as(u64, @backingInt(MessageType.ok)), first_type.uint);
 
         const second_type = (try msgpack_helpers.getMapValue(second, "type")) orelse return error.TestExpectedValue;
-        try testing.expectEqual(@as(u64, @intFromEnum(MessageType.server_disconnect)), second_type.uint);
+        try testing.expectEqual(@as(u64, @backingInt(MessageType.server_disconnect)), second_type.uint);
         const code = (try msgpack_helpers.getMapValue(second, "code")) orelse return error.TestExpectedValue;
         try testing.expectEqualStrings("SESSION_CLAIMS_CHANGED", code.str.value());
 

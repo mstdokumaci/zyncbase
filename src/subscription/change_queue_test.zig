@@ -47,7 +47,7 @@ test "ChangeQueue: computeShard distribution across shards" {
     defer queue.deinit();
 
     // Push items with different (namespace_id, table_index, doc_id) combinations
-    var shard_hits = [_]usize{0} ** num_shards;
+    var shard_hits: [num_shards]usize = @splat(0);
 
     for (0..100) |i| {
         const change = OwnedRecordChange{

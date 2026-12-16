@@ -415,8 +415,8 @@ pub fn resolveFieldMetadata(
 
 fn parseOperator(payload: msgpack.Payload) ParserError!Operator {
     const op_code = msgpack.extractPayloadUsize(payload) orelse return error.InvalidOperatorCode;
-    if (op_code > @intFromEnum(Operator.isNotNull)) return error.InvalidOperatorCode;
-    return @enumFromInt(@as(u8, @intCast(op_code)));
+    if (op_code > @backingInt(Operator.isNotNull)) return error.InvalidOperatorCode;
+    return @fromBackingInt(@intCast(@as(u8, @intCast(op_code))));
 }
 
 fn parseSortDirection(payload: msgpack.Payload) ParserError!bool {

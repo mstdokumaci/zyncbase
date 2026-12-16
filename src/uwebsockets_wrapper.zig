@@ -1,9 +1,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
-pub const c = @cImport({
-    @cInclude("uws_wrapper.h");
-});
+pub const c = @import("uws_c");
 
 const authentication_session = @import("authentication/session.zig");
 const OriginPolicy = @import("authentication/origin_policy.zig").OriginPolicy;
@@ -294,7 +292,7 @@ pub const WebSocket = struct {
             .text => c.UWS_OPCODE_TEXT,
             .binary => c.UWS_OPCODE_BINARY,
         };
-        return @enumFromInt(c.uws_ws_send(if (self.ssl) 1 else 0, self.ws.?, message.ptr, message.len, opcode));
+        return @fromBackingInt(@intCast(c.uws_ws_send(if (self.ssl) 1 else 0, self.ws.?, message.ptr, message.len, opcode)));
     }
 
     pub fn close(self: *WebSocket) void {

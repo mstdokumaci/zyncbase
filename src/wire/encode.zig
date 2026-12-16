@@ -50,11 +50,11 @@ const Keys = struct {
 // Top-level message names encode as one-byte positive fixints; nested
 // operation and phase values stay strings.
 const Values = struct {
-    pub const ok = &[_]u8{@intFromEnum(MessageType.ok)};
-    pub const @"error" = &[_]u8{@intFromEnum(MessageType.@"error")};
-    pub const schema_sync = &[_]u8{@intFromEnum(MessageType.schema_sync)};
-    pub const store_delta = &[_]u8{@intFromEnum(MessageType.store_delta)};
-    pub const server_disconnect = &[_]u8{@intFromEnum(MessageType.server_disconnect)};
+    pub const ok = &[_]u8{@backingInt(MessageType.ok)};
+    pub const @"error" = &[_]u8{@backingInt(MessageType.@"error")};
+    pub const schema_sync = &[_]u8{@backingInt(MessageType.schema_sync)};
+    pub const store_delta = &[_]u8{@backingInt(MessageType.store_delta)};
+    pub const server_disconnect = &[_]u8{@backingInt(MessageType.server_disconnect)};
 };
 
 // === Comptime-encoded hot-path headers ===
@@ -116,11 +116,11 @@ pub const store_delta_header = blk: {
     break :blk buf[0..w.end].*;
 };
 
-pub const presence_broadcast_header = [2]u8{ 0x93, @intFromEnum(MessageType.presence_broadcast) };
+pub const presence_broadcast_header = [2]u8{ 0x93, @backingInt(MessageType.presence_broadcast) };
 
-pub const shared_state_broadcast_header = [2]u8{ 0x93, @intFromEnum(MessageType.shared_state_broadcast) };
+pub const shared_state_broadcast_header = [2]u8{ 0x93, @backingInt(MessageType.shared_state_broadcast) };
 
-const write_committed_header = [2]u8{ 0x92, @intFromEnum(MessageType.write_committed) };
+const write_committed_header = [2]u8{ 0x92, @backingInt(MessageType.write_committed) };
 
 // === Response builders ===
 
@@ -257,7 +257,7 @@ pub fn encodeActionForward(
     }
 
     try writer.writeByte(0x96);
-    try writer.writeByte(@intFromEnum(MessageType.action_forward));
+    try writer.writeByte(@backingInt(MessageType.action_forward));
     try msgpack.encode(msgpack.Payload.uintToPayload(exec_id), writer);
     const id_bytes = typed_doc_id.toBytes(user_id);
     try msgpack.writeMsgPackBin(writer, &id_bytes);
@@ -546,7 +546,7 @@ pub fn encodeDeleteDeltaSuffix(
     errdefer output.deinit();
     const writer = &output.writer;
 
-    try msgpack.encode(msgpack.Payload.uintToPayload(@intFromEnum(DeltaOp.remove)), writer);
+    try msgpack.encode(msgpack.Payload.uintToPayload(@backingInt(DeltaOp.remove)), writer);
     try msgpack.encode(msgpack.Payload.uintToPayload(table_index), writer);
     try typed_codec.writeMsgPack(id_val, writer);
 
@@ -563,7 +563,7 @@ pub fn encodeSetDeltaSuffix(
     errdefer output.deinit();
     const writer = &output.writer;
 
-    try msgpack.encode(msgpack.Payload.uintToPayload(@intFromEnum(DeltaOp.set)), writer);
+    try msgpack.encode(msgpack.Payload.uintToPayload(@backingInt(DeltaOp.set)), writer);
     try msgpack.encode(msgpack.Payload.uintToPayload(table_index), writer);
     try encodeRecord(writer, new_record, table_metadata);
 
@@ -598,7 +598,7 @@ pub fn encodeWriteError(allocator: Allocator, msg_id: u64, wire_err: WireError, 
     const writer = &output.writer;
 
     try writer.writeByte(0x95); // fixarray(5)
-    try writer.writeByte(@intFromEnum(MessageType.write_error));
+    try writer.writeByte(@backingInt(MessageType.write_error));
 
     try writer.writeByte(0xcf);
     try writer.writeInt(u64, msg_id, .big);
@@ -647,7 +647,7 @@ fn encodeUserUpdate(writer: anytype, update: PresenceManager.PendingUserUpdate) 
 
     const id_bytes = typed_doc_id.toBytes(update.user_id);
     try msgpack.writeMsgPackBin(writer, &id_bytes);
-    try msgpack.encode(msgpack.Payload.uintToPayload(@intFromEnum(event)), writer);
+    try msgpack.encode(msgpack.Payload.uintToPayload(@backingInt(event)), writer);
 
     if (event != .leave) {
         try msgpack.encode(update.patch, writer);

@@ -54,7 +54,7 @@ test "SubscriptionEngine: concurrent subscribe and handleRecordChange" {
     const ThreadResult = struct {
         count: u64,
     };
-    var results: [thread_count]ThreadResult = [_]ThreadResult{.{ .count = 0 }} ** thread_count;
+    var results: [thread_count]ThreadResult = @splat(.{ .count = 0 });
 
     const run_handle = struct {
         fn run(engine_ptr: *SubscriptionEngine, alloc: std.mem.Allocator, result: *ThreadResult) void {

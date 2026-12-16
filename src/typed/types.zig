@@ -63,7 +63,7 @@ pub const ScalarValue = union(enum) {
 
     pub fn order(self: ScalarValue, other: ScalarValue) std.math.Order {
         if (@as(std.meta.Tag(ScalarValue), self) != @as(std.meta.Tag(ScalarValue), other)) {
-            return std.math.order(@intFromEnum(self), @intFromEnum(other));
+            return std.math.order(@backingInt(self), @backingInt(other));
         }
         return switch (self) {
             .doc_id => doc_id.order(self.doc_id, other.doc_id),

@@ -108,7 +108,7 @@ fn compareContains(lhs: Value, rhs: Value) bool {
         return std.sort.binarySearch(ScalarValue, lhs.array, rhs.scalar, ScalarValue.order) != null;
     // text.contains(text): case-insensitive substring
     if (lhs == .scalar and lhs.scalar == .text and rhs == .scalar and rhs.scalar == .text)
-        return std.ascii.indexOfIgnoreCase(lhs.scalar.text, rhs.scalar.text) != null;
+        return std.ascii.findIgnoreCase(lhs.scalar.text, rhs.scalar.text) != null;
     return false;
 }
 
@@ -595,13 +595,13 @@ fn compactTrivialFalseConditions(allocator: std.mem.Allocator, conds: []Conditio
 
 fn conditionLessThan(_: void, a: Condition, b: Condition) bool {
     if (a.field_index != b.field_index) return a.field_index < b.field_index;
-    if (a.op != b.op) return @intFromEnum(a.op) < @intFromEnum(b.op);
-    if (a.field_type != b.field_type) return @intFromEnum(a.field_type) < @intFromEnum(b.field_type);
+    if (a.op != b.op) return @backingInt(a.op) < @backingInt(b.op);
+    if (a.field_type != b.field_type) return @backingInt(a.field_type) < @backingInt(b.field_type);
     // items_type comparison: null < non-null, both null = equal
     const a_items = a.items_type;
     const b_items = b.items_type;
     if (a_items != null and b_items != null) {
-        if (a_items.? != b_items.?) return @intFromEnum(a_items.?) < @intFromEnum(b_items.?);
+        if (a_items.? != b_items.?) return @backingInt(a_items.?) < @backingInt(b_items.?);
     } else if (a_items == null and b_items != null) {
         return true; // null < non-null
     } else if (a_items != null and b_items == null) {

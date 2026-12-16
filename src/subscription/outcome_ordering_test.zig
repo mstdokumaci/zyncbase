@@ -142,7 +142,7 @@ fn expectDeltasBeforeOutcomes(allocator: std.mem.Allocator, fixture: *Fixture, s
         switch (message) {
             // [StoreDelta, subId, op, table, record] or [WriteCommitted, id]
             .arr => {
-                if (message.arr.len >= 2 and message.arr[0].uint == @intFromEnum(MessageType.write_committed)) {
+                if (message.arr.len >= 2 and message.arr[0].uint == @backingInt(MessageType.write_committed)) {
                     const request_id = try integer(message.arr[1]);
                     const expected: u32 = if (!subscribed) 0 else if (request_id % 100 == batch_slot) batch_entries else 1;
                     try testing.expectEqual(expected, deltas.get(request_id) orelse 0);

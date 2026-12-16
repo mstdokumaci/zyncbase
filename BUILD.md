@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-1. **Zig** (0.16.0) — https://ziglang.org/download/
+1. **Zig** (0.17.1) — https://ziglang.org/download/
 2. **C/C++ Compiler**
    - macOS: Xcode Command Line Tools (`xcode-select --install`)
    - Linux: `sudo apt-get install build-essential`
@@ -35,7 +35,7 @@ zig build test
 zig build                              # Debug (default)
 zig build -Doptimize=ReleaseSafe
 zig build -Doptimize=ReleaseFast
-bun run test:tsan                      # ThreadSanitizer (runs scripts/tsan-prep.sh first)
+bun run test:tsan                      # ThreadSanitizer
 ```
 
 Clean build:

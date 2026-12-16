@@ -22,7 +22,7 @@ pub const Bucket = enum(u8) {
     migration_required,
 
     pub fn max(a: Bucket, b: Bucket) Bucket {
-        return if (@intFromEnum(a) >= @intFromEnum(b)) a else b;
+        return if (@backingInt(a) >= @backingInt(b)) a else b;
     }
 
     pub fn label(self: Bucket) []const u8 {

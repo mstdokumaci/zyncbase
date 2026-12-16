@@ -2,7 +2,7 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
-pub fn spmcBlockingQueue(comptime T: type) type {
+pub fn spmcBlockingQueue(comptime T: type) type { // zwanzig-disable-line: identifier-style
     _ = @typeName(T);
     return struct {
         const Self = @This();

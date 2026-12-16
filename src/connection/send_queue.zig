@@ -2,6 +2,7 @@ const std = @import("std");
 
 const memory_strategy = @import("../memory/strategy.zig");
 const thread_budget = @import("../thread_budget.zig");
+const typed_doc_id = @import("../typed/doc_id.zig");
 const mpscQueue = @import("../queues/mpsc_queue.zig").mpscQueue;
 
 const ArenaHandle = memory_strategy.ArenaHandle;
@@ -14,10 +15,28 @@ pub const Delivery = struct {
     data: []const u8,
     loop_id: u8,
 };
+/// Writer-computed namespace resolution outcome. The owning loop applies it
+/// to the connection (scope mutation) and encodes the response during its
+/// send-queue drain; `data` stays empty for these entries.
+pub const ResolutionApply = struct {
+    msg_id: u64,
+    scope_seq: u64,
+    namespace_id: i64,
+    user_doc_id: typed_doc_id.DocId,
+    is_presence: bool,
+    /// Writer-side failure (DB resolution or namespace authorization); null on success.
+    err: ?anyerror = null,
+    /// Authorization failures clear the pending scope; DB-resolution failures leave it.
+    reset_on_error: bool = false,
+};
+
 pub const Entry = struct {
     conn_id: u64,
     data: []const u8,
     arena: ArenaHandle,
+    /// Non-null for a session-resolution entry; applied on the owning loop
+    /// instead of sending `data`.
+    resolution: ?*ResolutionApply = null,
     /// Non-null for a batched subscription-fanout entry. The `data` slices in
     /// `items` point into the same arena and use the same lifetime as `data`.
     items: ?[]const Delivery = null,
@@ -58,7 +77,7 @@ pub const SendQueue = struct {
     }
     fn pushBatch(self: *@This(), item: Entry, items: []const Delivery) !void {
         std.debug.assert(items.len > 0);
-        var per_loop = [_]usize{0} ** max_event_loop_count;
+        var per_loop: [max_event_loop_count]usize = @splat(0);
         for (items) |delivery| {
             std.debug.assert(delivery.loop_id < max_event_loop_count);
             per_loop[delivery.loop_id] += 1;
@@ -81,12 +100,12 @@ pub const SendQueue = struct {
         // batch into one queue entry per loop; all entries share the arena and
         // take their own reference.
         const alloc = item.arena.allocator();
-        var slices = [_]?[]Delivery{null} ** max_event_loop_count;
+        var slices: [max_event_loop_count]?[]Delivery = @splat(null);
         for (0..max_event_loop_count) |i| {
             if (per_loop[i] == 0) continue;
             slices[i] = try alloc.alloc(Delivery, per_loop[i]);
         }
-        var positions = [_]usize{0} ** max_event_loop_count;
+        var positions: [max_event_loop_count]usize = @splat(0);
         for (items) |delivery| {
             const idx = delivery.loop_id;
             (slices[idx] orelse unreachable)[positions[idx]] = delivery;

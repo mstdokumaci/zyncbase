@@ -16,7 +16,7 @@ const std = @import("std");
 ///
 /// `deinit` only releases the stub node. Callers must drain remaining items
 /// (calling `pop` + item `deinit`) before calling `deinit`.
-pub fn spscQueue(
+pub fn spscQueue( // zwanzig-disable-line: identifier-style
     comptime T: type, // zwanzig-disable-line: unused-parameter identifier-style
     comptime PoolFn: fn (comptime N: type) type, // zwanzig-disable-line: unused-parameter identifier-style
 ) type {

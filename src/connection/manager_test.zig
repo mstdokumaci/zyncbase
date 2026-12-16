@@ -558,7 +558,7 @@ test "ConnectionManager: token sweep expires JWT sessions but preserves anonymou
     try testing.expectEqual(@as(u64, 1), recorder.send_count.load(.monotonic));
     const notification = try helpers.parseResponse(std.heap.smp_allocator, recorder.bytes());
     defer if (notification.code) |code| std.heap.smp_allocator.free(code);
-    try testing.expectEqual(@as(u8, 1), @intFromEnum(notification.resp_type));
+    try testing.expectEqual(@as(u8, 1), @backingInt(notification.resp_type));
     var notification_reader: std.Io.Reader = .fixed(recorder.bytes());
     const notification_map = try msgpack.decode(std.heap.smp_allocator, &notification_reader);
     defer notification_map.free(std.heap.smp_allocator);

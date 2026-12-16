@@ -95,7 +95,7 @@ test "Verification: Error handling for invalid messages" {
 
     {
         // Missing id fails envelope extraction before dispatch.
-        const bytes = [_]u8{ 0x91, @intFromEnum(MessageType.store_set) };
+        const bytes = [_]u8{ 0x91, @backingInt(MessageType.store_set) };
 
         const sc = try app.setupMockConnection();
         defer sc.deinit();
@@ -128,7 +128,7 @@ test "Verification: Error handling for invalid messages" {
 
     {
         // Server-only ID received as a client request routes to INVALID_MESSAGE_TYPE.
-        const bytes = [_]u8{ 0x92, @intFromEnum(MessageType.store_delta), 0x01 };
+        const bytes = [_]u8{ 0x92, @backingInt(MessageType.store_delta), 0x01 };
 
         const sc = try app.setupMockConnection();
         defer sc.deinit();
@@ -210,7 +210,7 @@ test "Verification: StoreLoadMore uses subscription state and returns requested 
 
     const load_more_items = try allocator.alloc(msgpack.Payload, 4);
     defer allocator.free(load_more_items);
-    load_more_items[0] = msgpack.Payload.uintToPayload(@intFromEnum(MessageType.store_load_more));
+    load_more_items[0] = msgpack.Payload.uintToPayload(@backingInt(MessageType.store_load_more));
     load_more_items[1] = msgpack.Payload.uintToPayload(78);
     load_more_items[2] = msgpack.Payload.uintToPayload(sub_id);
     const cursor_payload = try msgpack.Payload.strToPayload(next_cursor, allocator);

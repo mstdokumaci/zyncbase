@@ -148,7 +148,7 @@ test "PresenceWorker: set_user op produces broadcast to send_queue" {
         };
         try testing.expect(decoded == .arr);
         try testing.expectEqual(@as(usize, 3), decoded.arr.len);
-        try testing.expectEqual(@as(u64, @intFromEnum(MessageType.presence_broadcast)), decoded.arr[0].uint);
+        try testing.expectEqual(@as(u64, @backingInt(MessageType.presence_broadcast)), decoded.arr[0].uint);
         try testing.expectEqual(expected_sub, decoded.arr[1].uint);
 
         const users_val = decoded.arr[2];
