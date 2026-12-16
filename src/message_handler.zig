@@ -16,6 +16,7 @@ const wire_message_type = @import("wire/message_type.zig");
 const JwtValidator = @import("authentication/jwt_validator.zig").JwtValidator;
 const SecurityConfig = @import("config/state.zig").Config.SecurityConfig;
 const RequestContext = @import("connection/request_context.zig").RequestContext;
+const ResolutionApply = @import("connection/send_queue.zig").ResolutionApply;
 const ViolationTracker = @import("connection/violations.zig").ConnectionViolationTracker;
 const MemoryStrategy = @import("memory/strategy.zig").MemoryStrategy;
 const ServerMetrics = @import("observability/metrics.zig").ServerMetrics;
@@ -345,6 +346,25 @@ pub const MessageHandler = struct {
         // Drain after releasing the mutex, before the caller sends the response.
         self.actions_service.drainOwningLoop(conn.id);
         return scope_seq;
+    }
+
+    /// Apply a writer-computed namespace resolution outcome on the owning
+    /// loop: stale-sequence and scope checks plus the response encode only.
+    /// DB resolution and authorization already ran on the write worker.
+    pub fn applyResolutionOutcome(self: *MessageHandler, conn: *Connection, apply: *const ResolutionApply, allocator: Allocator) ?[]const u8 {
+        _ = self;
+        if (apply.err) |err| {
+            if (apply.reset_on_error) _ = conn.resetScopeIfSeq(apply.scope_seq, apply.is_presence);
+            const final_err = if (conn.isScopeSeqCurrentFor(apply.scope_seq, apply.is_presence)) err else error.RequestSuperseded;
+            return encodeResolutionError(allocator, apply.msg_id, final_err);
+        }
+        if (!conn.setScopeIfSeq(apply.scope_seq, apply.namespace_id, apply.user_doc_id, apply.is_presence)) {
+            return encodeResolutionError(allocator, apply.msg_id, error.RequestSuperseded);
+        }
+        return wire_encode.encodeScopeSuccess(allocator, apply.msg_id, apply.user_doc_id) catch |err| {
+            std.log.err("applyResolutionOutcome: failed to encode scope success: {}", .{err});
+            return null;
+        };
     }
 
     fn unsubscribeDetached(self: *MessageHandler, conn: *Connection, detached: Connection.DetachedSubscriptions) void {
@@ -987,6 +1007,13 @@ fn wrap(comptime f: anytype) HandlerFn { // zwanzig-disable-line: unused-paramet
             return try f(self, arena, conn, id, msg);
         }
     }.call;
+}
+
+fn encodeResolutionError(allocator: Allocator, msg_id: u64, err: anyerror) ?[]const u8 {
+    return wire_encode.encodeError(allocator, msg_id, wire_errors.getWireError(err)) catch |enc_err| {
+        std.log.err("applyResolutionOutcome: failed to encode error response: {}", .{enc_err});
+        return null;
+    };
 }
 
 fn isSecurityError(err: anyerror) bool {

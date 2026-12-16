@@ -444,6 +444,16 @@ pub const AppTestContext = struct {
         }
         defer if (matched_entry) |entry| entry.deinit();
 
+        // Resolution outcomes are applied on the owning loop; do that here
+        // the way drainSendQueue would.
+        if (matched_entry) |entry| {
+            if (entry.resolution) |apply| {
+                if (self.handler.applyResolutionOutcome(mock_conn, apply, std.testing.allocator)) |bytes| {
+                    std.testing.allocator.free(bytes);
+                }
+            }
+        }
+
         if (mock_conn.store_ready) {
             return .{
                 .namespace_id = mock_conn.namespace_id,

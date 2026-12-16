@@ -407,6 +407,16 @@ pub const ConnectionManager = struct {
                     std.debug.assert(delivery.loop_id == loop_id);
                     appendToGroup(alloc, &groups, delivery.conn_id, delivery.data);
                 }
+            } else if (entry.resolution) |apply| {
+                // Session-resolution outcome: apply the scope change on this
+                // owning loop and encode its response in pop order.
+                const conn = self.acquireConnection(entry.conn_id) catch |err| {
+                    std.log.debug("drainSendQueue: resolution for unavailable connection {}: {}", .{ entry.conn_id, err });
+                    continue;
+                };
+                const bytes = self.message_handler.applyResolutionOutcome(conn, apply, alloc);
+                if (conn.release()) self.memory_strategy.releaseConnection(conn);
+                if (bytes) |b| appendToGroup(alloc, &groups, entry.conn_id, b);
             } else {
                 appendToGroup(alloc, &groups, entry.conn_id, entry.data);
             }

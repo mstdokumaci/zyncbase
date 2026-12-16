@@ -107,14 +107,15 @@ pub const PendingUpsert = struct {
     loop_id: u8 = 0,
 };
 
-/// Flush `upserts` in one transaction on the calling thread. Bypasses the write
-/// worker so per-statement failure isolation can be tested without racing the
-/// batch timer.
+/// Enqueue `upserts` through the write worker and wait for completion.
+/// Going through the queue serializes with the worker instead of racing its
+/// batch arena and SQLite connection on the calling thread.
 pub fn flushUpsertsNow(engine: *StorageEngine, namespace_id: i64, upserts: []const PendingUpsert) !void {
     const allocator = engine.allocator;
     var batch = std.ArrayList(write_queue.WriteOp).empty;
+    var enqueued: usize = 0;
     errdefer {
-        for (batch.items) |op| op.deinit(allocator);
+        for (batch.items[enqueued..]) |op| op.deinit(allocator);
         batch.deinit(allocator);
     }
     for (upserts, 0..) |pending, i| {
@@ -134,11 +135,12 @@ pub fn flushUpsertsNow(engine: *StorageEngine, namespace_id: i64, upserts: []con
             return err;
         };
     }
-    // flushBatch deinits every op and clears the list; one call is one transaction.
-    engine.write_worker.flush_wg.add(batch.items.len);
-    var last_batch_time = std.Io.Clock.real.now(std.testing.io).toMilliseconds();
-    engine.write_worker.flushBatch(&batch, &last_batch_time);
+    for (batch.items) |op| {
+        try engine.enqueueWriteOp(op);
+        enqueued += 1;
+    }
     batch.deinit(allocator);
+    try engine.flushPendingWrites();
 }
 
 pub fn enqueueUpdate(

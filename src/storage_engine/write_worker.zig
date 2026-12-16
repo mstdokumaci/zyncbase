@@ -1033,7 +1033,6 @@ pub const WriteWorker = struct {
         std.log.debug("flushBatch: flushing {} ops", .{batch_len});
 
         var rejected = std.ArrayList(Rejection).empty;
-        defer rejected.deinit(self.allocator);
 
         const tracked = for (batch.items) |op| {
             if (op.ack() != null) break true;
@@ -1051,8 +1050,10 @@ pub const WriteWorker = struct {
         }
         if (fence) |f| f.release();
         batch.clearRetainingCapacity();
-        self.endOp(batch_len);
+        rejected.deinit(self.allocator);
         last_batch_time.* = std.Io.Clock.real.now(self.io).toMilliseconds();
+        // Signal completion only after all cleanup above finished.
+        self.endOp(batch_len);
     }
 
     fn writeThreadLoop(self: *WriteWorker) void {
@@ -1264,7 +1265,6 @@ pub const WriteWorker = struct {
         var tx_started = false;
         var final_err: ?anyerror = null;
         var rejected = std.ArrayList(Rejection).empty;
-        defer rejected.deinit(self.allocator);
         const fence = self.createFence(bop.ack != null);
         defer {
             if (tx_started) {
@@ -1284,8 +1284,9 @@ pub const WriteWorker = struct {
                 f.release();
             }
 
-            self.flush_wg.done(1);
+            rejected.deinit(self.allocator);
             last_batch_time.* = std.Io.Clock.real.now(self.io).toMilliseconds();
+            self.flush_wg.done(1);
         }
 
         // Execute all entries in a single transaction
@@ -1579,12 +1580,12 @@ pub const WriteWorker = struct {
         defer local.deinit(self.batch_arena.allocator());
 
         const users_table = self.schema.table("users") orelse {
-            self.dispatchResolution(sop.conn_id, sop.msg_id, sop.loop_id, sop.scope_seq, namespace_id, user_doc_id, error.UnknownTable, sop.is_presence);
+            self.dispatchResolution(sop, namespace_id, user_doc_id, error.UnknownTable);
             return;
         };
         const resolution_err = self.resolveSessionInTx(sop, users_table, &local, &namespace_id, &user_doc_id);
         if (resolution_err == null) self.publishLocalCaches(&local);
-        self.dispatchResolution(sop.conn_id, sop.msg_id, sop.loop_id, sop.scope_seq, namespace_id, user_doc_id, resolution_err, sop.is_presence);
+        self.dispatchResolution(sop, namespace_id, user_doc_id, resolution_err);
     }
 
     fn resolveSessionsIndividually(self: *WriteWorker, resolves: *std.ArrayList(WriteOp)) void {
@@ -1603,6 +1604,9 @@ pub const WriteWorker = struct {
         const count = resolves.items.len;
         if (count == 0) return;
         std.log.debug("flushResolutions: flushing {} ops", .{count});
+        // Registered first so it runs last: flush waiters must not resume
+        // until the deferred cache/result cleanup below has finished.
+        defer self.endOp(count);
 
         const arena_alloc = self.batch_arena.allocator();
         _ = self.batch_arena.reset(.{ .retain_with_limit = MemoryStrategy.arena_retain_limit });
@@ -1615,17 +1619,15 @@ pub const WriteWorker = struct {
         results.ensureTotalCapacity(self.allocator, count) catch {
             self.resolveSessionsIndividually(resolves);
             resolves.clearRetainingCapacity();
-            self.endOp(count);
             return;
         };
 
         const users_table = self.schema.table("users") orelse {
             for (resolves.items) |op| {
                 const sop = op.resolve_session;
-                self.dispatchResolution(sop.conn_id, sop.msg_id, sop.loop_id, sop.scope_seq, 0, typed_doc_id.zero, error.UnknownTable, sop.is_presence);
+                self.dispatchResolution(sop, 0, typed_doc_id.zero, error.UnknownTable);
             }
             self.finishResolutions(resolves);
-            self.endOp(count);
             return;
         };
 
@@ -1671,16 +1673,15 @@ pub const WriteWorker = struct {
             }
             self.resolveSessionsIndividually(resolves);
             resolves.clearRetainingCapacity();
-            self.endOp(count);
             return;
         }
 
         self.publishLocalCaches(&local);
-        for (results.items) |result| {
-            self.dispatchResolution(result.conn_id, result.msg_id, result.loop_id, result.scope_seq, result.namespace_id, result.user_doc_id, result.err, result.is_presence);
+        // Results are appended in resolves order on both paths.
+        for (results.items, resolves.items) |result, op| {
+            self.dispatchResolution(op.resolve_session, result.namespace_id, result.user_doc_id, result.err);
         }
         self.finishResolutions(resolves);
-        self.endOp(count);
     }
 
     fn finishResolutions(self: *WriteWorker, resolves: *std.ArrayList(WriteOp)) void {
@@ -1691,25 +1692,32 @@ pub const WriteWorker = struct {
 
     fn dispatchResolution(
         self: *WriteWorker,
-        conn_id: u64,
-        msg_id: u64,
-        loop_id: u8,
-        scope_seq: u64,
+        sop: anytype,
         namespace_id: i64,
         user_doc_id: typed_doc_id.DocId,
         resolution_err: ?anyerror,
-        is_presence: bool,
     ) void {
         const sr = self.session_resolver orelse {
-            std.log.warn("WriteWorker: session_resolver not set, dropping resolution for conn_id={d}", .{conn_id});
+            std.log.warn("WriteWorker: session_resolver not set, dropping resolution for conn_id={d}", .{sop.conn_id});
             return;
         };
         const sq = self.send_queue orelse {
-            std.log.warn("WriteWorker: send_queue not set, dropping resolution for conn_id={d}", .{conn_id});
+            std.log.warn("WriteWorker: send_queue not set, dropping resolution for conn_id={d}", .{sop.conn_id});
             return;
         };
-        const outcome = sr.processResolution(conn_id, msg_id, loop_id, scope_seq, namespace_id, user_doc_id, resolution_err, is_presence) orelse return;
-        sq.push(outcome.loop_id, .{ .conn_id = outcome.conn_id, .data = outcome.data, .arena = outcome.arena }) catch |err| {
+        const outcome = sr.processResolution(
+            sop.conn_id,
+            sop.msg_id,
+            sop.loop_id,
+            sop.scope_seq,
+            sop.namespace,
+            sop.external_user_id,
+            namespace_id,
+            user_doc_id,
+            resolution_err,
+            sop.is_presence,
+        ) orelse return;
+        sq.push(outcome.loop_id, .{ .conn_id = outcome.conn_id, .data = &.{}, .arena = outcome.arena, .resolution = outcome.apply }) catch |err| {
             std.log.err("WriteWorker: failed to push session resolution to send_queue: {}", .{err});
             outcome.arena.release();
         };

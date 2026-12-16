@@ -455,7 +455,10 @@ test "Namespace success: cached and asynchronous scope responses return the inte
         const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
         defer entry.deinit();
         try testing.expectEqual(sc.conn.id, entry.conn_id);
-        try expectScopeSuccess(entry.data, 2, sc.conn.user_doc_id);
+        const apply = entry.resolution orelse return error.MissingAsyncResponse;
+        const response = app.handler.applyResolutionOutcome(sc.conn, apply, allocator) orelse return error.MissingAsyncResponse;
+        defer allocator.free(response);
+        try expectScopeSuccess(response, 2, sc.conn.user_doc_id);
     }
 
     {
@@ -467,7 +470,10 @@ test "Namespace success: cached and asynchronous scope responses return the inte
         const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
         defer entry.deinit();
         try testing.expectEqual(sc.conn.id, entry.conn_id);
-        try expectScopeSuccess(entry.data, 3, sc.conn.user_doc_id);
+        const apply = entry.resolution orelse return error.MissingAsyncResponse;
+        const response = app.handler.applyResolutionOutcome(sc.conn, apply, allocator) orelse return error.MissingAsyncResponse;
+        defer allocator.free(response);
+        try expectScopeSuccess(response, 3, sc.conn.user_doc_id);
     }
 
     {
@@ -515,7 +521,10 @@ test "NamespaceSwitch: a store switch keeps the connection's user id for the rea
     try app.storage_engine.flushPendingWrites();
     const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
     defer entry.deinit();
-    try expectScopeSuccess(entry.data, 2, user_doc_id);
+    const apply = entry.resolution orelse return error.MissingAsyncResponse;
+    const response = app.handler.applyResolutionOutcome(sc.conn, apply, allocator) orelse return error.MissingAsyncResponse;
+    defer allocator.free(response);
+    try expectScopeSuccess(response, 2, user_doc_id);
 }
 
 test "NamespaceSwitch: initial store namespace setup succeeds with users.namespaced=true" {

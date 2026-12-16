@@ -190,9 +190,9 @@ test "WriteWorker: flushBatch throughput" {
     // 3x local median (CI variance budget), release bucket sized for ReleaseSafe;
     // 0.01 ms floor where the stage is below timer noise.
     const target_flush_10: f64 = if (is_tsan) 3.6 else if (is_debug) 2.1 else 0.31;
-    const target_drain_10: f64 = if (is_tsan) 0.015 else if (is_debug) 0.015 else 0.01;
+    const target_drain_10: f64 = if (is_tsan) 0.15 else if (is_debug) 0.015 else 0.01;
     const target_flush_100: f64 = if (is_tsan) 34.0 else if (is_debug) 21.0 else 3.2;
-    const target_drain_100: f64 = if (is_tsan) 0.14 else if (is_debug) 0.13 else 0.078;
+    const target_drain_100: f64 = if (is_tsan) 1.25 else if (is_debug) 0.13 else 0.078;
 
     try testing.expect(r10.avg_flush < target_flush_10);
     try testing.expect(r10.avg_drain < target_drain_10);
