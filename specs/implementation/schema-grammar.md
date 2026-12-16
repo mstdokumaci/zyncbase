@@ -51,8 +51,8 @@ CREATE TABLE users (
     namespace_id INTEGER NOT NULL, -- 0 for the default global users collection
     owner_id BLOB NOT NULL CHECK(length(owner_id) = 16), -- equal to id for users
     external_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL,
+    name TEXT,
+    email TEXT,
     preferences__notifications__email INTEGER, -- Boolean stored as int
     preferences__notifications__browser INTEGER,
     preferences__theme TEXT,

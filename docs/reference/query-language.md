@@ -63,11 +63,13 @@ description: Filter operators, boolean composition, sorting semantics, and curso
 ```
 
 **Operators:**
-- `contains` - Contains substring (case-sensitive)
-- `startsWith` - Starts with prefix
-- `endsWith` - Ends with suffix
+- `contains` - Text contains the substring.
+- `startsWith` - Text starts with the prefix.
+- `endsWith` - Text ends with the suffix.
 
-**Note:** String matching is case-sensitive. For case-insensitive matching, normalize data on write or use computed fields.
+**Note:** For text, `contains`, `startsWith`, and `endsWith` ignore ASCII upper-case and lower-case letters. They match `john` against `John`.
+`eq` and `ne` do not ignore case.
+Do not normalize data only to get case-insensitive substring matching.
 
 ---
 

@@ -20,7 +20,7 @@ This document is the canonical implementation contract for ZyncBase's WebSocket 
 | `src/wire/encode.zig` | Response, schema sync, subscription delta, write outcome, and presence encoders. |
 | `src/wire/errors.zig` | Internal Zig error to public wire-code mapping. |
 | `src/wire/comptime.zig` | Compile-time MessagePack key/value encoding helpers. |
-| `src/wire/msgpack_skip.zig`, `src/msgpack_utils.zig` | MessagePack skip helpers, parser limits, and low-level decoding utilities. |
+| `src/msgpack_utils.zig` | Parser limits and low-level decoding utilities. |
 | `src/typed/doc_id.zig` | 16-byte document id packing and parsing used by binary wire fields. |
 | `src/message_handler.zig` | Message classification, scoped-session gates, and route dispatch. |
 | `sdk/typescript/client/src/connection_wire.ts` | SDK-side wire encoding/decoding boundary. |

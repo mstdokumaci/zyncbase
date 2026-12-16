@@ -27,7 +27,7 @@ ZyncBase combines PocketBase-style single-binary SQLite simplicity with Convex a
 
 ```mermaid
 flowchart TD
-    Clients["Browser & App Clients (@zyncbase/client · React 19 · Yjs)"]
+    Clients["Browser & App Clients (@zyncbase/client · React 19 · Solid · Yjs)"]
     Workers["Your Backend Workers (@zyncbase/backend · Actions · Yjs Compactor)"]
     Wire["MessagePack Binary WebSocket (1 connection · JWT / service auth)"]
 
@@ -55,7 +55,7 @@ flowchart TD
 | **Deploy unit** | Single Go binary + SQLite | Managed cloud (or multi-service self-host) | **Single ~7 MB Zig binary + SQLite WAL** |
 | **Filtered live queries** | Basic SSE / collection-level | Built-in | **Server-side filtered fanout (~5M msg/s burst)** |
 | **60fps presence & Yjs CRDT** | DIY | Liveblocks / separate add-on | **Built-in over the same WebSocket & schema** |
-| **Typed TS & React 19 DX** | Community / manual | First-class | **Generated `createAppClient`, row aliases & hooks** |
+| **Typed TS, React & Solid DX** | Community / manual | First-class | **Generated `createAppClient`, row aliases & hooks** |
 | **Cost at 50k concurrent users** | Cheap VPS | Steep per-message / MAU bills | **Single \$25–\$50/mo VPS, \$0 per-op fees** |
 | **Multi-region & zero-ops** | Single-node | **Strongest fit** | Single-node (manual recovery / Litestream) |
 
@@ -69,7 +69,7 @@ All four npm packages release at the exact same version. Install them with `--ex
 | Package / Artifact | Runtime | License | Purpose |
 |---|---|---|---|
 | `zyncbase` | Bun 1.3.13+ / Node 22+ | FSL-1.1-ALv2 | Server CLI launcher (`zyncbase`, `zyncbase dev`) and programmatic `zyncbase/dev` runtime; downloads and verifies the native binary on first run. |
-| `@zyncbase/client` | Browser, Bun, Node | Apache-2.0 | Browser-safe TypeScript client, `zyncbase-generate` typegen CLI, React 19 hooks (`/react`), and Yjs provider (`/yjs`, `/yjs/react`). |
+| `@zyncbase/client` | Browser, Bun, Node | Apache-2.0 | Browser-safe TypeScript client, `zyncbase-generate` typegen CLI, React 19 hooks (`/react`), Solid bindings (`/solid`), and Yjs provider (`/yjs`, `/yjs/react`, `/yjs/solid`). |
 | `@zyncbase/backend` | Bun / Node 22+ | Apache-2.0 | Server-only helpers: `mintToken`, `serviceAuth`, `createActionWorker`, `createActionWorkerPool`, `retryOnConflict`, HTTP origin helpers, and `/yjs` compactor. |
 | `@zyncbase/testing` | Bun / Node 22+ (dev) | Apache-2.0 | Ephemeral test runtime (`createTestRuntime`), tracked clients, auth minting, live-query/presence waiters, and WebSocket fault injection. |
 | `ghcr.io/mstdokumaci/zyncbase` | Linux containers (`>= 2` vCPUs) | FSL-1.1-ALv2 | Multi-arch distroless Docker image with non-root user and built-in `HEALTHCHECK`. |
@@ -80,7 +80,7 @@ All four npm packages release at the exact same version. Install them with `--ex
 |---|---|
 | Run my first live query & React app in 5 minutes | [Quickstart](./getting-started/quickstart.md) |
 | Supervise server, workers, and codegen in local dev | [Local Development](./getting-started/local-development.md) |
-| Generate strict TypeScript types & React bindings | [Type Generation](./guides/type-generation.md) |
+| Generate strict TypeScript types & React and Solid bindings | [Type Generation](./guides/type-generation.md) |
 | Set up JWTs, JWKS, `serviceAuth`, and multi-tenant rules | [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md) |
 | Build conflict-safe backend action workers | [Action Workers](./guides/action-workers.md) |
 | Add collaborative Yjs editing & ProseMirror carets | [Yjs Collaboration](./guides/yjs-collaboration.md) |
@@ -100,7 +100,7 @@ All four npm packages release at the exact same version. Install them with `--ex
 - [Type Generation](./guides/type-generation.md) — `zyncbase-generate`, `createAppClient`, row aliases, UI `enums`/`limits`, and `schemaVersion` checks.
 - [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md) — External JWKS/JWT vs. `mintToken`, `tokenProvider`, `serviceAuth`, and `$namespace` isolation.
 - [Action Workers](./guides/action-workers.md) — `createActionWorker`, pools, guarded `store.batch`, `retryOnConflict`, and idempotency ledgers.
-- [Yjs Collaboration](./guides/yjs-collaboration.md) — `yjsStoreSchema`, `ZyncBaseYjsProvider`, `watchYjsDocument` and React `useYjsDocument`, ProseMirror/Tiptap awareness, and `startYjsCompactor`.
+- [Yjs Collaboration](./guides/yjs-collaboration.md) — `yjsStoreSchema`, `ZyncBaseYjsProvider`, `watchYjsDocument`, React `useYjsDocument`, Solid `createYjsDocument`, ProseMirror/Tiptap awareness, and `startYjsCompactor`.
 - [Testing Applications](./guides/testing.md) — Real-server integration tests with `@zyncbase/testing`.
 
 ### Operations
@@ -113,4 +113,4 @@ All four npm packages release at the exact same version. Install them with `--ex
 
 - [CLI Reference](./reference/cli.md) · [Server Configuration](./reference/configuration.md) · [Schema](./reference/schema.md) · [Authorization](./reference/authorization.md) · [Schema Migrations](./reference/migrations.md)
 - [Connection Management](./reference/connection.md) · [Store API](./reference/store.md) · [Query Language](./reference/query-language.md) · [Presence API](./reference/presence.md) · [Actions API](./reference/actions.md)
-- [React API](./reference/react.md) · [Backend & Dev API](./reference/backend.md) · [Testing API](./reference/testing.md) · [Error Handling](./reference/errors.md)
+- [React API](./reference/react.md) · [Solid API](./reference/solid.md) · [Backend & Dev API](./reference/backend.md) · [Testing API](./reference/testing.md) · [Error Handling](./reference/errors.md)

@@ -104,10 +104,12 @@ Errors flow through four distinct paths depending on when they occur:
 
 ### Asynchronous Session Resolution Errors
 
-1. Namespace resolution is enqueued on cache miss.
-2. Writer thread resolves namespace/user IDs; on failure, pushes `SessionResolutionResult` with error.
-3. `SessionResolver` drains the buffer, re-checks `scope_seq`, and calls `wire.encodeError()` with the original request `id`.
-4. If the scope was superseded, sends `REQUEST_SUPERSEDED` instead.
+1. The cache miss enqueues a `resolve_session` op.
+2. The writer thread resolves the namespace and user IDs. The writer batches the ops.
+3. The writer pushes a `ResolutionApply` outcome to the origin loop's send queue.
+4. The owning reactor calls `MessageHandler.applyResolutionOutcome`.
+5. `applyResolutionOutcome` applies the outcome to the connection. On failure, it encodes the error response with the original request `id`.
+6. If the scope was superseded, it sends `REQUEST_SUPERSEDED` instead.
 
 ### Security Violations
 

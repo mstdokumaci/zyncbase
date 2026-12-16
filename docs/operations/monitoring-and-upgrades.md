@@ -18,6 +18,9 @@ This runbook covers liveness/metrics monitoring and safe production upgrades wit
   curl -H "Authorization: Bearer $STATS_TOKEN" http://127.0.0.1:3000/metrics
   ```
 
+- `/stats` returns send counters in the `sends` object. The counters are `drains_total`, `groups_total`, `frames_total`, and `frame_bytes_total`.
+  `/metrics` exposes the same counters as `zyncbase_send_drains_total`, `zyncbase_drain_groups_total`, `zyncbase_ws_frames_sent_total`, and `zyncbase_ws_frame_bytes_total`.
+  Use these counters to measure frame-send work.
 - Scrape `/metrics` with Prometheus:
 
   ```yaml

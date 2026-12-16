@@ -78,7 +78,7 @@ Presence is an in-memory, typed, two-tier system. User presence is keyed by reso
 
 | Property | Value | Notes |
 |----------|-------|-------|
-| Flush cadence | Fixed 2 ms window | The worker starts a non-sliding deadline when it dequeues the first op, coalesces mutations until that deadline, and flushes even when the input queue remains nonempty. |
+| Flush cadence | Configurable window (default 8 ms; maximum 512 updates) | The worker starts a non-sliding deadline when it dequeues the first op. The worker coalesces mutations until that deadline. The worker flushes at the deadline even when the input queue remains nonempty. Configure the window with `performance.presenceBatchTimeoutMs` and `performance.presenceBatchMaxUpdates`. |
 | Grace period | 5,000 ms | Time before an empty namespace's shared state is evicted after the last user leaves. |
 | Field limit | 500 per tier | Hard limit on flat presence fields per user/shared tier. |
 | Latency target | Sub-100 ms | Presence operations should complete within 100 ms end-to-end. |
@@ -92,13 +92,13 @@ New arrivals wake the worker so their state is applied immediately, but they nev
 | Subsystem | Thread | Synchronization | Ownership Boundary |
 |-----------|--------|-----------------|-------------------|
 | `PresenceManager` | `PresenceWorker` thread | `data_mutex: std.Io.Mutex` | All mutable presence state is behind a single mutex; `PresenceWorker` is the sole mutator. |
-| `PresenceWorker` input queue | `PresenceWorker` thread (consumer) + both reactors (producers via `enqueue()`) | `managedThread` mutex + condvar; SPSC queue whose producers are serialized by the mutex | One producer at a time; `enqueue()` holds `thread.mutex` while pushing and signals `thread.cond`. |
+| `PresenceWorker` input queue | `PresenceWorker` thread (consumer) + all active reactors (up to 4) (producers via `enqueue()`) | `managedThread` mutex + condvar; SPSC queue whose producers are serialized by the mutex | One producer at a time; `enqueue()` holds `thread.mutex` while pushing and signals `thread.cond`. |
 | Send path | `PresenceWorker` thread (producer) | Per-loop MPSC send queues | Worker encodes snapshots/broadcasts, pushes owned `{conn_id, encoded_bytes}` to the subscriber's owning loop, and wakes the reactors. |
 
 **Key invariants**:
 - `PresenceWorker` is the sole consumer of its SPSC work queue and the sole mutator of `PresenceManager` state.
 - The owning reactor enqueues `PresenceOp` values via `PresenceWorker.enqueue()`, which holds `thread.mutex` during push and signals `thread.cond`.
-- `PresenceWorker` waits indefinitely when idle and uses a timed wait only for the remainder of an active 2 ms batch; enqueue signals wake either wait without extending the batch deadline.
+- `PresenceWorker` waits indefinitely when idle. The worker uses a timed wait only for the remainder of an active batch window (default 8 ms). Enqueue signals wake either wait. Enqueue signals do not extend the batch deadline.
 - The active deadline is checked after every operation so sustained input cannot starve broadcasts; queued work after a flush begins a new window.
 - Presence broadcasts and snapshots are encoded by the `PresenceWorker` thread and delivered through the subscriber's owning-loop send queue; reactors do not directly call presence sends.
 - `SubscriberTable` is not thread-safe; `PresenceManager` provides synchronization via `data_mutex`.

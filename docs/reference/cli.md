@@ -112,7 +112,7 @@ If `--watch` restarts ZyncBase and a schema change requires a migration, the lau
 
 ## Type Generator (`zyncbase-generate`)
 
-`zyncbase-generate` reads `schema.json` and generates TypeScript types (`ZyncBaseSchema`, `ZyncBaseActions`, `ZyncBasePresence`, `AppClient`, `createAppClient`, `AppRowOf`, `<Collection>Row`, `enums`, `limits`, `schemaVersion`), optional React hook bindings, and validated Yjs metadata exports.
+`zyncbase-generate` reads `schema.json` and generates TypeScript types (`ZyncBaseSchema`, `ZyncBaseActions`, `ZyncBasePresence`, `AppClient`, `createAppClient`, `AppRowOf`, `<Collection>Row`, `enums`, `limits`, `schemaVersion`), optional React hook bindings, optional Solid bindings, and validated Yjs metadata exports.
 
 ```sh
 bunx -p @zyncbase/client zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts

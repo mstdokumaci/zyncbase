@@ -44,7 +44,7 @@ Subscribes to matching records in a collection.
 ```tsx
 const { data, pending, isLoading, error } = useQuery("tasks", {
   where: { done: false },
-  orderBy: [{ createdAt: "desc" }],
+  orderBy: [{ created_at: "desc" }],
 });
 
 const skipped = useQuery("tasks", "skip");

@@ -82,6 +82,8 @@ Each owner file documents the full flow; other files link rather than duplicate.
 
 - [TypeScript SDK](./typescript-sdk.md) - Client module ownership, pending requests, stores, presence, and SDK-local errors.
 - [Launcher](./launcher.md) - The `zyncbase` npm package: binary resolution, `zyncbase dev --config`, dev overrides, and `startZyncBase`.
+- [Yjs Provider](./yjs-provider.md) - Client Yjs provider, document watch, awareness bridge, and React and Solid bindings.
+- [Yjs Compactor](./yjs-compactor.md) - Server-side Yjs update compaction.
 
 ## Security & Reliability
 
@@ -90,4 +92,4 @@ Each owner file documents the full flow; other files link rather than duplicate.
 - [Auth Exchange](./auth-exchange.md) - HTTP ticket exchange, WebSocket connection, and session projection.
 - [Auth System](./auth-system.md) - Declarative authorization model and presence authorization boundary.
 - [Error Taxonomy](./error-taxonomy.md) - Internal error mapping and propagation. Public codes and retry categories live in [API Error Handling](../../docs/reference/errors.md).
-- [Sanitizers](./sanitizers.md) - TSan/GPA/ASan expectations and CI pass/fail rules.
+- [Sanitizers](./sanitizers.md) - TSan and GPA expectations and CI pass/fail rules.

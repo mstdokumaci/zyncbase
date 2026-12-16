@@ -281,7 +281,7 @@ large chunks risk `MESSAGE_TOO_LARGE` and reduce headroom for row overhead.
   instead of duplicating the shared context or error class. Awareness sync,
   update, clear, and rejoin run against the real server.
 
-## React binding and package split
+## Framework bindings and package split
 
 `watchYjsDocument` (`document_watch.ts`, exported from `@zyncbase/client/yjs`)
 owns the `Y.Doc`, the provider, and the phase derivation.
@@ -295,3 +295,9 @@ built with `react`, `yjs`, `@zyncbase/client`, `@zyncbase/client/react`, and
 generated `<ZyncBaseProvider>` serve the Yjs hook. `scripts/build.ts` enforces
 that layout; the E2E package check fails if a local `createContext(` definition
 or a duplicated `ZyncBaseError` class reappears in the bundle.
+
+`@zyncbase/client/yjs/solid` exposes `createYjsDocument`.
+`createYjsDocument` takes accessors for the document id and the options.
+It returns an accessor for the document state.
+The Solid binding is a thin adapter over the same `watchYjsDocument`.
+See [Solid API](../../docs/reference/solid.md).

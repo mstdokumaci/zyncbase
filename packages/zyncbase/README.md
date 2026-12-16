@@ -31,11 +31,12 @@ bunx zyncbase@latest --help
 ## Project scaffolding (`zyncbase init`)
 
 ```sh
-zyncbase init [dir] [--react] [--force]
+zyncbase init [dir] [--react] [--solid] [--force]
 ```
 
 - `[dir]` defaults to `.` and fails if the target directory already exists and is non-empty unless `--force` is passed.
 - `--react` adds `--react src/zyncbase-bindings.ts` to the generated `types` and `types:check` scripts.
+- `--solid` adds `--solid src/zyncbase-bindings.ts` to the generated `types` and `types:check` scripts.
 - Generates `package.json` with `zyncbase` + `@zyncbase/testing` in `devDependencies` and `@zyncbase/client` + `@zyncbase/backend` in `dependencies`, pinned to the exact package version.
 - Generates `.env.example` and `.gitignore` (note: `zyncbase dev` auto-generates unset `${ZYNCBASE_*}` secrets without needing a `.env` file, while the server binary itself reads only the process environment).
 - Generates `AGENTS.md` pointing primarily to `node_modules/zyncbase/docs/` so AI coding agents always read docs matching the installed version.

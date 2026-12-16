@@ -48,7 +48,7 @@ Subscribes to matching records in a collection and returns an accessor for the q
 ```tsx
 const tasks = createQuery("tasks", () => ({
   where: { done: false },
-  orderBy: [{ createdAt: "desc" }],
+  orderBy: [{ created_at: "desc" }],
 }));
 
 <Show when={!tasks().isLoading} fallback={<p>Loading…</p>}>

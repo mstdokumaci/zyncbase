@@ -10,7 +10,9 @@ During play the header shows a countdown. At the deadline each client navigates 
 
 ## Run locally
 
-From the repository root, with Zig 0.16, Bun, OpenSSL, and the repository's native build prerequisites installed:
+From the repository root, with Zig 0.17.1, Bun, and the repository's native build prerequisites installed:
+The build bundles LibreSSL on Linux, macOS, and Windows.
+You need the `openssl` command only to generate test TLS certificates.
 
 ```sh
 bun install

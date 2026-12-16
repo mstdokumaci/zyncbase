@@ -24,7 +24,7 @@ ZyncBase follows thirteen principles across identity, performance, developer exp
 
 8. **P-TSF — TypeScript-First**: TypeScript is the primary SDK language. The SDK generates precise types from the schema, and the wire protocol supports static analysis at build time.
 
-9. **P-FAC — Framework-Agnostic Core**: The wire protocol is language-neutral and works with any frontend framework. React, Vue, and Svelte integrations stay thin and idiomatic over the core SDK.
+9. **P-FAC — Framework-Agnostic Core**: The wire protocol is language-neutral. React and Solid integrations stay thin and idiomatic over the core SDK. Do not add framework-specific behavior to the wire protocol.
 
 10. **P-DES — Declarative Security**: Version-controlled JSON defines authorization and validation rules. The identity provider handles complex relational permission calculations; ZyncBase enforces those decisions at the resource boundary.
 

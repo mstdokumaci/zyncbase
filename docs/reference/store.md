@@ -21,7 +21,7 @@ There are strict rules on what you can write based on the depth of the path:
 
 | Path Target | Depth | Allowed Operations | Behavior |
 | :--- | :--- | :--- | :--- |
-| **Collection** (`'users'`) | `1` | `create`, `query`, `listen`, `subscribe` | **Append-only for writes**. You cannot `set` or `remove` an entire collection. |
+| **Collection** (`'users'`) | `1` | `create`, `query`, `get`, `subscribe` | **Append-only for writes.** You cannot `set` or `remove` an entire collection. You cannot use `listen` on a collection. Use `subscribe` instead. |
 | **Document** (`'users.u1'`) | `2` | `get`, `set`, `remove`, `listen` | **Full CRUD**. `set` upserts the document, `remove` deletes it. |
 | **Field** (`'users.u1.name'`) | `3` | `get`, `set`, `listen` | **Updates only**. To clear a field, `set` it to `null`. `remove` is forbidden. |
 
@@ -142,6 +142,9 @@ await client.store.increment('accounts.a1.coins', -100, {
 
 ### `store.listen(path, callback, controls?)`
 Listen to real-time updates at a specific path.
+The path must name a document or a field.
+A collection path throws `INVALID_PATH` synchronously.
+To watch a collection, use `store.subscribe` instead.
 ```typescript
 const element = client.store.listen('elements.rect-1', (value, { pending }) => {
   render(value, pending)
@@ -156,9 +159,8 @@ element.unlisten()
 ```
 
 **Callback receives** (same shape as `store.get()` return values):
-- **Array** when listening to a collection
-- **Object** when listening to a document
-- **Scalar** when listening to a field
+- **Object** when the path names a document.
+- **Scalar** when the path names a field.
 
 The second argument is `{ pending: boolean }`: whether the value shows a write not committed yet ([Optimistic Writes](#optimistic-writes)).
 
@@ -398,7 +400,7 @@ The SDK may retain the latest snapshot briefly after the last consumer detaches.
 
 Each handle exposes `getSnapshot()`: a synchronous read of current state, shared across all consumers of the key.
 
-- `listen`: the last delivered value (array/object/scalar by path depth), `undefined` before the first.
+- `listen`: the last delivered value. The value is an object for a document path. The value is a scalar for a field path. The value is `undefined` before the first delivery.
 - `subscribe`: the current sorted result array, `[]` before the first delivery.
 
 A view's first snapshot is applied inside the ack, so the callback has received it and `getSnapshot()` returns it by the time `ready` resolves. A reconnect replay applies its snapshot the same way, before any delta queued during the outage. Later deltas and `loadMore()` pages are batched and delivered at most once per event-loop tick.

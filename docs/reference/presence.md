@@ -109,7 +109,7 @@ Synchronous local lookup of a specific user's presence. Returns `undefined` if t
 
 ```typescript
 const alice = client.presence.get('018f3a...')
-// { cursor: { x: 100, y: 200 }, status: 'active', joinedAt: 1234567890 }
+// { userId: '018f3a...', data: { cursor: { x: 100, y: 200 }, status: 'active' }, joinedAt: 1234567890 }
 ```
 
 ---
@@ -298,8 +298,8 @@ client.presence.subscribeShared(({ playing, timestamp }) => {
 |---|---|---|
 | `presence.set()` | Client-side | SDK throttles to ~60fps (16ms intervals). |
 | `presence.setShared()` | Client-side | Not throttled — shared state changes are infrequent by design. |
-| User presence broadcasts | Server-side | Batched every 2ms. Multiple updates within the window are merged into one `PresenceBroadcast` per subscriber. |
-| Shared state broadcasts | Server-side | Batched every 2ms. Multiple `setShared` calls within the window are merged into one `SharedStateBroadcast` per subscriber. |
+| User presence broadcasts | Server-side | The server batches updates. The default window is 8 ms. The server merges all updates in the window into one `PresenceBroadcast` per subscriber. Configure the window with `performance.presenceBatchTimeoutMs`. |
+| Shared state broadcasts | Server-side | The server batches updates. The default window is 8 ms and the default maximum is 512 updates (`performance.presenceBatchMaxUpdates`). The server merges all `setShared` calls in the window into one `SharedStateBroadcast` per subscriber. |
 
 ---
 
@@ -319,4 +319,5 @@ client.presence.subscribeShared(({ playing, timestamp }) => {
 - [Authorization](./authorization.md) — Presence auth rules in `authorization.json`
 - [Connection Management](./connection.md) — Presence namespace switching and reconnects
 - [React API](./react.md) — `usePresence` hook for React 19
+- [Solid API](./solid.md) — Solid presence primitives
 - [Error Handling](./errors.md) — Error types and handling strategies

@@ -84,9 +84,15 @@ Writer failures arrive as `WriteError`s. They carry the write's request id, and 
 
 A write the SDK showed optimistically reverts when it fails, whatever the failure: an accept-phase `error`, a `WriteError`, a timeout, or a disconnect. The SDK removes only that write's overlay, then recomputes the displayed value from committed state plus any remaining pending writes; earlier or later pending writes to the same document stay visible. The value returns to committed state only when no pending write remains. Subscriptions and listens deliver the recomputed value again before the promise rejects. `WriteError` is used for user feedback and diagnostics.
 
-### 4. React hooks
+### 4. React and Solid hooks
 
-`useQuery` and `useListen` return subscription errors in their `error` field, and `<ZyncBaseProvider onError>` subscribes to client-level errors. See [React API](./react.md#loading-and-errors).
+React `useQuery` and `useListen` return subscription errors in the `error` field.
+The React `<ZyncBaseProvider onError>` subscribes to client-level errors.
+See [React API](./react.md#loading-and-errors).
+
+Solid primitives return subscription errors in an `error` accessor.
+The Solid `<ZyncBaseProvider onError>` subscribes to client-level errors.
+See [Solid API](./solid.md#loading-and-errors).
 
 ---
 
