@@ -2909,6 +2909,75 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("setStoreNamespace replays store-scoped action registrations", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const connected = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		mockWs.triggerMessage(
+			encodeToBuffer({
+				type: "SchemaSync",
+				version: "1.0.0",
+				tables: ["users"],
+				fields: [["id", "name"]],
+				fieldFlags: [[0b10, 0]],
+				actions: ["checkout"],
+				actionParams: [[]],
+				actionReturns: [["order_id"]],
+				actionFlags: [0b01],
+			}),
+		);
+		await connected;
+
+		const registered = client.actions.handle("checkout", () => ({
+			order_id: "order-1",
+		}));
+		await new Promise((r) => setTimeout(r, 0));
+		const initial = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			id: number;
+			type: number;
+		};
+		expect(initial.type).toBe(WireMessageType.ActionRegister);
+		mockWs.triggerMessage(encodeToBuffer({ type: "ok", id: initial.id }));
+		await registered;
+
+		const marker = mockWs.sentMessages.length;
+		const switching = client.setStoreNamespace("other");
+		await new Promise((r) => setTimeout(r, 0));
+		const namespace = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
+			id: number;
+			type: number;
+		};
+		expect(namespace.type).toBe(WireMessageType.StoreSetNamespace);
+		mockWs.triggerMessage(
+			encodeToBuffer({
+				type: "ok",
+				id: namespace.id,
+				userId: packDocId(TEST_USER_ID),
+			}),
+		);
+		await switching;
+
+		await waitFor(() =>
+			mockWs.sentMessages
+				.slice(marker)
+				.some(
+					(message) =>
+						(decodeSent(message) as { type: number }).type ===
+						WireMessageType.ActionRegister,
+				),
+		);
+		const replay = mockWs.sentMessages
+			.slice(marker)
+			.map((message) => decodeSent(message))
+			.find((message) => message.type === WireMessageType.ActionRegister);
+		expect(replay?.action_ids).toEqual([0]);
+		client.disconnect();
+		restoreWebSocket();
+	});
+
 	test("setPresenceNamespace establishes a same-namespace scope once and waits for it", async () => {
 		installMockWebSocket();
 		const client = createClient({

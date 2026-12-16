@@ -371,6 +371,27 @@ describe("ActionsImpl.handle", () => {
 			action_ids: ["player_move"],
 		});
 	});
+	test("replayRegistrations(scope) replays only that bound scope", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		await actions.handle("checkout", () => ({}));
+		await actions.handle("player_move", () => {});
+		conn.dispatched.length = 0;
+
+		const storeReplay = actions.replayRegistrations("store");
+		await storeReplay.store;
+		expect(conn.dispatched).toEqual([
+			{ type: "ActionRegister", action_ids: ["checkout"] },
+		]);
+
+		conn.dispatched.length = 0;
+		const presenceReplay = actions.replayRegistrations("presence");
+		await presenceReplay.presence;
+		expect(conn.dispatched).toEqual([
+			{ type: "ActionRegister", action_ids: ["player_move"] },
+		]);
+	});
 	test("a presence registration failure does not block store replay", async () => {
 		let failPresence = false;
 		const presenceError = new ZyncBaseError("presence denied", {
