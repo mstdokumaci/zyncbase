@@ -186,7 +186,7 @@ pub const WriteWorker = struct {
     }
 
     pub fn spawn(self: *WriteWorker) !void {
-        try self.thread.spawn(writeThreadLoop, self);
+        try self.thread.spawn(writeThreadLoop, self, "writer");
     }
 
     pub fn stop(self: *WriteWorker) void {

@@ -70,6 +70,12 @@ type LatencyHistogram = {
 
 type ServerStats = {
 	messages: { received_total: number; sent_total: number };
+	sends?: {
+		drains_total: number;
+		groups_total: number;
+		frames_total: number;
+		frame_bytes_total: number;
+	};
 };
 
 type ThreadSample = {
@@ -85,7 +91,25 @@ type PhaseSample = {
 	generatorCpuMs: number;
 	serverCpuSeconds: number;
 	threadCpu: ThreadSample[];
+	drains: number;
+	groups: number;
+	frames: number;
+	frameBytes: number;
 };
+
+function sendDelta(before: ServerStats, after: ServerStats) {
+	return {
+		drains:
+			(after.sends?.drains_total ?? 0) - (before.sends?.drains_total ?? 0),
+		groups:
+			(after.sends?.groups_total ?? 0) - (before.sends?.groups_total ?? 0),
+		frames:
+			(after.sends?.frames_total ?? 0) - (before.sends?.frames_total ?? 0),
+		frameBytes:
+			(after.sends?.frame_bytes_total ?? 0) -
+			(before.sends?.frame_bytes_total ?? 0),
+	};
+}
 
 type WorkerState = {
 	global: number;
@@ -262,6 +286,7 @@ await withServer(
 				threadCpu: internal
 					? diffThreadCpu(threadsStart, readThreadCpu(server.process.pid))
 					: [],
+				...sendDelta(statsStart, statsReady),
 			};
 
 			if (process.env.COMBO_SETUP_ONLY === "1") {
@@ -315,6 +340,7 @@ await withServer(
 						),
 						serverCpuSeconds: 0,
 						threadCpu: [],
+						...sendDelta(lastStats, after),
 					};
 					lastStats = after;
 					return sample;
@@ -341,6 +367,7 @@ await withServer(
 					),
 					serverCpuSeconds,
 					threadCpu,
+					...sendDelta(before, after),
 				};
 			};
 
@@ -438,6 +465,16 @@ await withServer(
 				reportSetupCoalescing(workers);
 				reportCpu({
 					serverPid: server.process.pid,
+					setup: setupSample,
+					phases: {
+						"store-create": create,
+						"store-update": update,
+						"presence-user": presenceUser,
+						"presence-shared": presenceShared,
+						converge,
+					},
+				});
+				reportSends({
 					setup: setupSample,
 					phases: {
 						"store-create": create,
@@ -591,6 +628,33 @@ function reportCpu(args: {
 		console.log(
 			`    ${label(thread).padEnd(20)} ${thread.cpuSeconds.toFixed(2)}s ` +
 				`(${(thread.cpuSeconds / workloadSeconds).toFixed(2)} cores)`,
+		);
+	}
+}
+
+function reportSends(args: {
+	setup: PhaseSample;
+	phases: {
+		"store-create": PhaseSample;
+		"store-update": PhaseSample;
+		"presence-user": PhaseSample;
+		"presence-shared": PhaseSample;
+		converge: PhaseSample;
+	};
+}): void {
+	console.log("  sends by phase (drains/groups/frames/bytes per phase):");
+	const rows = [
+		["setup", args.setup],
+		["store-create", args.phases["store-create"]],
+		["store-update", args.phases["store-update"]],
+		["presence-user", args.phases["presence-user"]],
+		["presence-shared", args.phases["presence-shared"]],
+		["converge", args.phases.converge],
+	] as const;
+	for (const [name, s] of rows) {
+		const avgBytes = s.frames > 0 ? s.frameBytes / s.frames : 0;
+		console.log(
+			`    ${name.padEnd(16)} drains=${Math.round(s.drains)} groups=${Math.round(s.groups)} frames=${Math.round(s.frames)} bytes=${Math.round(s.frameBytes)} avgB/frame=${avgBytes.toFixed(0)}`,
 		);
 	}
 }

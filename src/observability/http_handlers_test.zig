@@ -70,7 +70,7 @@ test "renderPrometheus: valid text exposition" {
         _ = try std.fmt.parseFloat(f64, line[space + 1 ..]);
         metric_count += 1;
     }
-    try std.testing.expectEqual(@as(usize, 18), metric_count);
+    try std.testing.expectEqual(@as(usize, 22), metric_count);
 }
 
 test "renderPrometheus: max values fit the handler buffer" {
