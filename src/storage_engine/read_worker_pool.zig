@@ -92,7 +92,7 @@ pub const ReadWorker = struct {
     }
 
     pub fn spawn(self: *ReadWorker) !void {
-        try self.thread.spawn(threadLoop, self);
+        try self.thread.spawn(threadLoop, self, "reader");
     }
 
     pub fn stop(self: *ReadWorker) void {

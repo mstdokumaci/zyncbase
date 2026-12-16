@@ -29,6 +29,10 @@ pub const StatsSnapshot = struct {
     connections_total: u64,
     messages_received_total: u64,
     messages_sent_total: u64,
+    send_drains_total: u64 = 0,
+    drain_groups_total: u64 = 0,
+    ws_frames_sent_total: u64 = 0,
+    ws_frame_bytes_total: u64 = 0,
     errors_sent_total: u64,
     rate_limit_rejections_total: u64,
     write_rejections_total: u64,
@@ -54,6 +58,10 @@ fn snapshot(ctx: *HttpContext) StatsSnapshot {
         .connections_total = metrics.connections_total.load(.monotonic),
         .messages_received_total = metrics.messages_received_total.load(.monotonic),
         .messages_sent_total = metrics.messages_sent_total.load(.monotonic),
+        .send_drains_total = metrics.send_drains_total.load(.monotonic),
+        .drain_groups_total = metrics.drain_groups_total.load(.monotonic),
+        .ws_frames_sent_total = metrics.ws_frames_sent_total.load(.monotonic),
+        .ws_frame_bytes_total = metrics.ws_frame_bytes_total.load(.monotonic),
         .errors_sent_total = metrics.errors_sent_total.load(.monotonic),
         .rate_limit_rejections_total = metrics.rate_limit_rejections_total.load(.monotonic),
         .write_rejections_total = metrics.write_rejections_total.load(.monotonic),
@@ -131,13 +139,17 @@ fn requireStatsAuth(ctx: *HttpContext, res: ?*c.uws_res_t, req: ?*c.uws_req_t) b
 
 pub fn renderStatsJson(buf: []u8, s: StatsSnapshot) ![]const u8 {
     return std.fmt.bufPrint(buf,
-        \\{{"uptime_seconds":{d},"connections":{{"active":{d},"total":{d}}},"messages":{{"received_total":{d},"sent_total":{d}}},"errors":{{"sent_total":{d},"rate_limit_rejections_total":{d},"write_rejections_total":{d},"read_rejections_total":{d},"subscription_rejections_total":{d}}},"queues":{{"write_pending":{d},"read_pending":{d}}},"subscriptions":{{"active":{d}}},"storage":{{"last_checkpoint_time":{d},"wal_size_bytes":{d},"checkpoint_count":{d},"failed_checkpoint_count":{d},"last_checkpoint_duration_ms":{d}}}}}
+        \\{{"uptime_seconds":{d},"connections":{{"active":{d},"total":{d}}},"messages":{{"received_total":{d},"sent_total":{d}}},"sends":{{"drains_total":{d},"groups_total":{d},"frames_total":{d},"frame_bytes_total":{d}}},"errors":{{"sent_total":{d},"rate_limit_rejections_total":{d},"write_rejections_total":{d},"read_rejections_total":{d},"subscription_rejections_total":{d}}},"queues":{{"write_pending":{d},"read_pending":{d}}},"subscriptions":{{"active":{d}}},"storage":{{"last_checkpoint_time":{d},"wal_size_bytes":{d},"checkpoint_count":{d},"failed_checkpoint_count":{d},"last_checkpoint_duration_ms":{d}}}}}
     , .{
         s.uptime_seconds,
         s.connections_active,
         s.connections_total,
         s.messages_received_total,
         s.messages_sent_total,
+        s.send_drains_total,
+        s.drain_groups_total,
+        s.ws_frames_sent_total,
+        s.ws_frame_bytes_total,
         s.errors_sent_total,
         s.rate_limit_rejections_total,
         s.write_rejections_total,
@@ -192,6 +204,10 @@ pub fn renderPrometheus(w: *std.Io.Writer, s: StatsSnapshot) !void {
     try writeMetric(w, "zyncbase_connections_opened_total", .counter, "WebSocket connections accepted since start.", s.connections_total);
     try writeMetric(w, "zyncbase_messages_received_total", .counter, "WebSocket messages processed since start.", s.messages_received_total);
     try writeMetric(w, "zyncbase_messages_sent_total", .counter, "Messages sent since start; a concatenated frame counts each message.", s.messages_sent_total);
+    try writeMetric(w, "zyncbase_send_drains_total", .counter, "Send-queue drains that popped at least one entry.", s.send_drains_total);
+    try writeMetric(w, "zyncbase_drain_groups_total", .counter, "Per-connection groups sent during drains.", s.drain_groups_total);
+    try writeMetric(w, "zyncbase_ws_frames_sent_total", .counter, "WebSocket frames handed to the transport from drain sends.", s.ws_frames_sent_total);
+    try writeMetric(w, "zyncbase_ws_frame_bytes_total", .counter, "Payload bytes of drain-sent WebSocket frames.", s.ws_frame_bytes_total);
     try writeMetric(w, "zyncbase_error_responses_total", .counter, "Error responses sent to clients.", s.errors_sent_total);
     try writeMetric(w, "zyncbase_rate_limit_rejections_total", .counter, "Messages rejected by the rate limiter.", s.rate_limit_rejections_total);
     try writeMetric(w, "zyncbase_write_rejections_total", .counter, "Writes refused because the writer queue was full.", s.write_rejections_total);

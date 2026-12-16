@@ -763,6 +763,13 @@ pub const ZyncBaseServer = struct {
         );
     }
     fn eventLoopThread(self: *ZyncBaseServer, index: usize) void {
+        var name_buf: [32]u8 = undefined;
+        const thread_name = std.mem.printSentinel(&name_buf, "event-loop-{d}", .{index}, 0) catch blk: {
+            @memcpy(name_buf[0..10], "event-loop");
+            name_buf[10] = 0;
+            break :blk name_buf[0..10 :0];
+        };
+        _ = std.c.pthread_setname_np(std.c.pthread_self(), thread_name.ptr);
         const loop = &self.event_loops[index];
         self.initLoopWrapper(index, &self.config) catch |err| {
             std.log.err("Failed to initialize event loop {}: {}", .{ index, err });

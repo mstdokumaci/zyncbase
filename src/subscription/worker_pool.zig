@@ -119,7 +119,7 @@ pub const SubscriptionWorker = struct {
     }
 
     pub fn spawn(self: *SubscriptionWorker) !void {
-        try self.thread.spawn(workerLoop, self);
+        try self.thread.spawn(workerLoop, self, "subscription");
     }
 
     pub fn stop(self: *SubscriptionWorker) void {

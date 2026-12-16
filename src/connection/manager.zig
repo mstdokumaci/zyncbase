@@ -330,7 +330,10 @@ pub const ConnectionManager = struct {
             message_handler.sendServerDisconnectAndClose(conn, "BACKPRESSURE_LIMIT", "Outbound buffer limit exceeded.", 4004);
             return;
         };
-        if (metrics) |m| m.recordMessagesSent(count);
+        if (metrics) |m| {
+            m.recordMessagesSent(count);
+            m.recordWsFrame(data.len);
+        }
     }
 
     /// Queue a message for delivery on the connection's owning reactor. Safe
@@ -396,7 +399,9 @@ pub const ConnectionManager = struct {
             owners.deinit(alloc);
         }
 
+        var popped: usize = 0;
         while (send_queue.popFrom(loop_id)) |entry| {
+            popped += 1;
             owners.append(alloc, entry.arena) catch {
                 std.log.warn("drainSendQueue: owner append failed for conn {}, dropping {} byte entry", .{ entry.conn_id, entry.data.len });
                 entry.deinit();
@@ -421,6 +426,8 @@ pub const ConnectionManager = struct {
                 appendToGroup(alloc, &groups, entry.conn_id, entry.data);
             }
         }
+
+        if (popped > 0) if (self.metrics) |m| m.recordSendDrain();
 
         // Phase 2: per connection, concatenate the group into one frame and send.
         var it = groups.iterator();
@@ -453,6 +460,7 @@ pub const ConnectionManager = struct {
                 continue;
             }
 
+            if (self.metrics) |m| m.recordDrainGroup();
             sendConcatenatedOrClose(conn, group.entries.items, alloc, self.message_handler, self.metrics);
         }
     }

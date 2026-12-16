@@ -20,12 +20,13 @@ pub fn managedThread(comptime Context: type) type { // zwanzig-disable-line: unu
             return self.shutdown_requested.load(.acquire);
         }
 
-        pub fn spawn(self: *Self, comptime func: fn (*Context) void, ctx: *Context) !void {
+        pub fn spawn(self: *Self, comptime func: fn (*Context) void, ctx: *Context, name: []const u8) !void {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
             if (self.thread != null or self.is_joining) return error.ThreadAlreadyRunning;
             self.shutdown_requested.store(false, .release);
             self.thread = try std.Thread.spawn(.{}, func, .{ctx});
+            self.thread.?.setName(self.io, name) catch |err| std.log.warn("failed to name thread '{s}': {}", .{ name, err });
         }
 
         pub fn requestStop(self: *Self) void {

@@ -332,6 +332,6 @@ pub const CheckpointWorker = struct {
 
     /// Start background checkpoint loop in a separate thread
     pub fn spawn(self: *CheckpointWorker) !void {
-        try self.thread.spawn(backgroundCheckpointLoop, self);
+        try self.thread.spawn(backgroundCheckpointLoop, self, "checkpoint");
     }
 };

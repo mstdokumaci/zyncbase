@@ -19,7 +19,7 @@ test "managedThread: spawn and join lifecycle" {
     var ctx = TestContext{};
     var mt = managedThread(TestContext).init(testing.io);
 
-    try mt.spawn(worker, &ctx);
+    try mt.spawn(worker, &ctx, "test-worker");
     mt.stop();
 
     try testing.expect(ctx.ran);
@@ -36,17 +36,17 @@ test "managedThread: re-spawn guard" {
     var mt = managedThread(TestContext).init(testing.io);
     var ctx = TestContext{};
 
-    try mt.spawn(worker, &ctx);
+    try mt.spawn(worker, &ctx, "test-worker");
     defer mt.stop();
 
-    try testing.expectError(error.ThreadAlreadyRunning, mt.spawn(worker, &ctx));
+    try testing.expectError(error.ThreadAlreadyRunning, mt.spawn(worker, &ctx, "test-worker"));
 }
 
 test "managedThread: stop bundles requestStop signal join" {
     var ctx = TestContext{};
     var mt = managedThread(TestContext).init(testing.io);
 
-    try mt.spawn(worker, &ctx);
+    try mt.spawn(worker, &ctx, "test-worker");
     try std.testing.io.sleep(.fromNanoseconds(10 * std.time.ns_per_ms), .awake);
     mt.stop();
 
@@ -57,13 +57,13 @@ test "managedThread: stop frees the slot for a subsequent spawn" {
     var ctx = TestContext{};
     var mt = managedThread(TestContext).init(testing.io);
 
-    try mt.spawn(worker, &ctx);
+    try mt.spawn(worker, &ctx, "test-worker");
     mt.stop();
     try testing.expect(ctx.ran);
 
     // After stop, the thread slot is available again.
     ctx.ran = false;
-    try mt.spawn(worker, &ctx);
+    try mt.spawn(worker, &ctx, "test-worker");
     mt.stop();
     try testing.expect(ctx.ran);
 }
@@ -72,7 +72,7 @@ test "managedThread: concurrent stop does not double-join" {
     var ctx = TestContext{};
     var mt = managedThread(TestContext).init(testing.io);
 
-    try mt.spawn(worker, &ctx);
+    try mt.spawn(worker, &ctx, "test-worker");
     try std.testing.io.sleep(.fromNanoseconds(10 * std.time.ns_per_ms), .awake);
 
     const Runner = struct {

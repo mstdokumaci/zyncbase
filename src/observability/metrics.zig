@@ -15,6 +15,14 @@ pub const ServerMetrics = struct {
     /// Total outbound messages accepted for delivery. A concatenated frame
     /// counts each message it carries.
     messages_sent_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    /// Send-queue drains that popped at least one entry.
+    send_drains_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    /// Per-connection groups actually sent during drains.
+    drain_groups_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    /// WebSocket frames handed to the transport from drain sends.
+    ws_frames_sent_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    /// Payload bytes of those frames.
+    ws_frame_bytes_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
 
     // ── Error / rejection counters ───────────────────────────────────
     /// Messages rejected by the rate limiter.
@@ -48,6 +56,19 @@ pub const ServerMetrics = struct {
 
     pub fn recordMessageSent(self: *ServerMetrics) void {
         self.recordMessagesSent(1);
+    }
+
+    pub fn recordSendDrain(self: *ServerMetrics) void {
+        _ = self.send_drains_total.fetchAdd(1, .monotonic);
+    }
+
+    pub fn recordDrainGroup(self: *ServerMetrics) void {
+        _ = self.drain_groups_total.fetchAdd(1, .monotonic);
+    }
+
+    pub fn recordWsFrame(self: *ServerMetrics, bytes: u64) void {
+        _ = self.ws_frames_sent_total.fetchAdd(1, .monotonic);
+        _ = self.ws_frame_bytes_total.fetchAdd(bytes, .monotonic);
     }
 
     pub fn recordRateLimitRejection(self: *ServerMetrics) void {

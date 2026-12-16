@@ -12,6 +12,7 @@ pub fn build(b: *std.Build) void {
         "sanitize",
         "Enable sanitizer: address, leak, or thread",
     );
+    const strip = b.option(bool, "strip", "Strip the executable (default: true with ReleaseFast)");
 
     // Add SQLite dependency (compiled from official amalgamation + zig-sqlite wrapper)
     const sqlite_amalgamation_dep = b.dependency("sqlite_amalgamation", .{});
@@ -49,9 +50,7 @@ pub fn build(b: *std.Build) void {
         }
     }
     exe.stack_size = 8 * 1024 * 1024;
-    if (optimize == .fast) {
-        exe.root_module.strip = true;
-    }
+    exe.root_module.strip = strip orelse (optimize == .fast);
     linkUWS(b, exe, sanitize, sqlite_lib);
     b.installArtifact(exe);
 

@@ -18,7 +18,7 @@ const TestWorker = struct {
 
     pub fn spawn(self: *TestWorker) !void {
         self.started = true;
-        try self.thread.spawn(workerFn, self);
+        try self.thread.spawn(workerFn, self, "test-worker");
     }
 
     pub fn stop(self: *TestWorker) void {

@@ -145,7 +145,7 @@ pub const PresenceWorker = struct {
     }
 
     pub fn spawn(self: *PresenceWorker) !void {
-        try self.thread.spawn(workerLoop, self);
+        try self.thread.spawn(workerLoop, self, "presence");
     }
 
     pub fn stop(self: *PresenceWorker) void {
