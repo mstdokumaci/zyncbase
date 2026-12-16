@@ -354,8 +354,10 @@ pub const MessageHandler = struct {
     pub fn applyResolutionOutcome(self: *MessageHandler, conn: *Connection, apply: *const ResolutionApply, allocator: Allocator) ?[]const u8 {
         _ = self;
         if (apply.err) |err| {
+            // Capture before the reset below increments the scope sequence.
+            const seq_current = conn.isScopeSeqCurrentFor(apply.scope_seq, apply.is_presence);
             if (apply.reset_on_error) _ = conn.resetScopeIfSeq(apply.scope_seq, apply.is_presence);
-            const final_err = if (conn.isScopeSeqCurrentFor(apply.scope_seq, apply.is_presence)) err else error.RequestSuperseded;
+            const final_err = if (seq_current) err else error.RequestSuperseded;
             return encodeResolutionError(allocator, apply.msg_id, final_err);
         }
         if (!conn.setScopeIfSeq(apply.scope_seq, apply.namespace_id, apply.user_doc_id, apply.is_presence)) {

@@ -527,6 +527,68 @@ test "NamespaceSwitch: a store switch keeps the connection's user id for the rea
     try expectScopeSuccess(response, 2, user_doc_id);
 }
 
+test "ResolutionOutcome: authorization failure reports the auth error and clears the pending scope" {
+    const allocator = std.testing.allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "ns-auth-outcome",
+        \\{
+        \\  "version": "1.0.0",
+        \\  "store": { "users": { "fields": {} } }
+        \\}
+    );
+    defer app.deinit();
+
+    const sc = try app.setupMockConnection();
+    defer sc.deinit();
+
+    // Current sequence: the auth error must reach the client as-is (not be
+    // masked as superseded by the reset's sequence increment), and the
+    // pending scope must be cleared.
+    const pending_dupe = try sc.conn.allocator.dupe(u8, "denied-room");
+    sc.conn.beginStoreScopeResolutionLocked(pending_dupe);
+    const pending_seq = sc.conn.scope_seq;
+
+    const bytes = app.handler.applyResolutionOutcome(sc.conn, &.{
+        .msg_id = 99,
+        .scope_seq = pending_seq,
+        .namespace_id = 0,
+        .user_doc_id = typed_doc_id.zero,
+        .is_presence = false,
+        .err = error.NamespaceUnauthorized,
+        .reset_on_error = true,
+    }, allocator) orelse return error.TestExpectedValue;
+    defer allocator.free(bytes);
+
+    const result = try parseResponse(allocator, bytes);
+    defer if (result.code) |code| allocator.free(code);
+    try testing.expectEqualStrings("NAMESPACE_UNAUTHORIZED", result.code orelse return error.TestExpectedValue);
+    try testing.expect(!sc.conn.store_ready);
+    try testing.expect(sc.conn.pending_store_namespace == null);
+    try testing.expectEqual(pending_seq + 1, sc.conn.scope_seq);
+
+    // Stale sequence: superseded wins and the newer pending scope survives.
+    const newer_dupe = try sc.conn.allocator.dupe(u8, "new-room");
+    sc.conn.beginStoreScopeResolutionLocked(newer_dupe);
+    const newer_seq = sc.conn.scope_seq;
+
+    const stale_bytes = app.handler.applyResolutionOutcome(sc.conn, &.{
+        .msg_id = 100,
+        .scope_seq = pending_seq,
+        .namespace_id = 0,
+        .user_doc_id = typed_doc_id.zero,
+        .is_presence = false,
+        .err = error.NamespaceUnauthorized,
+        .reset_on_error = true,
+    }, allocator) orelse return error.TestExpectedValue;
+    defer allocator.free(stale_bytes);
+
+    const stale_result = try parseResponse(allocator, stale_bytes);
+    defer if (stale_result.code) |code| allocator.free(code);
+    try testing.expectEqualStrings("REQUEST_SUPERSEDED", stale_result.code orelse return error.TestExpectedValue);
+    try testing.expectEqual(newer_seq, sc.conn.scope_seq);
+    try testing.expectEqualStrings("new-room", sc.conn.pending_store_namespace orelse return error.TestExpectedValue);
+}
+
 test "NamespaceSwitch: initial store namespace setup succeeds with users.namespaced=true" {
     const allocator = std.heap.smp_allocator;
     const schema_json =

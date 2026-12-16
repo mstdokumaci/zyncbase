@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const skip = @import("msgpack_skip.zig");
+const skip = @import("msgpack_skip_test_helpers.zig");
 
 /// Encode a fixstr into `buf` starting at `w`, returning new write offset.
 fn putFixStr(buf: []u8, w: usize, s: []const u8) usize {
