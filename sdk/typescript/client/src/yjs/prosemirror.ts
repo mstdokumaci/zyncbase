@@ -155,8 +155,11 @@ export function prosemirrorToPresence(
 	const out: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(state)) {
 		// A dropped cursor key is nulled by the bridge against the last shape,
-		// which clears the peer's caret.
-		if (key === "cursor" || value === undefined) continue;
+		// which clears the peer's caret. `lastSelection` is the cursor plugin's
+		// own bookkeeping (y-tiptap sets it alongside the cursor); it is not a
+		// presence field, and forwarding it makes the encoder reject the patch.
+		if (key === "cursor" || key === "lastSelection" || value === undefined)
+			continue;
 		out[key] = value;
 	}
 	const cursor = cursorToPresence(state.cursor);

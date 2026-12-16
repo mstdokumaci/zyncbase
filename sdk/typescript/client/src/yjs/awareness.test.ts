@@ -552,6 +552,60 @@ describe("PresenceAwarenessBridge prosemirror preset", () => {
 		);
 	});
 
+	test("drops the cursor plugin's lastSelection bookkeeping field", async () => {
+		const doc = new Y.Doc();
+		const { bridge, presence } = makePresetHarness(doc);
+		bridge.start();
+
+		// y-tiptap publishes the local selection as one setLocalState call that
+		// also carries `lastSelection` (per-root entries with timestamps). It is
+		// plugin bookkeeping, not a presence field: forwarding it makes the
+		// presence encoder reject the whole patch, cursor included, so no
+		// caret ever leaves the client.
+		bridge.awareness.setLocalState({
+			user: { name: "Ada", color: "#c96a4b" },
+			cursor: { anchor, head: anchor },
+			lastSelection: {
+				default: { anchor, head: anchor, time: 1, focused: true },
+			},
+		});
+		expect(lastSet(presence)).toEqual({
+			user: { name: "Ada", color: "#c96a4b" },
+			cursor: { anchor, head: anchor },
+			yjsClientId: doc.clientID,
+		});
+
+		const ends = ["anchor", "head"];
+		const schema = new SchemaDictionary();
+		await schema.processSchemaSync({
+			version: "1.0.0",
+			tables: ["users"],
+			fields: [["id"]],
+			fieldFlags: [[3]],
+			presenceUserFields: [
+				"yjsClientId",
+				"user__name",
+				"user__color",
+				...ends.flatMap((end) => [
+					`cursor__${end}__type__client`,
+					`cursor__${end}__type__clock`,
+					`cursor__${end}__tname`,
+					`cursor__${end}__item__client`,
+					`cursor__${end}__item__clock`,
+					`cursor__${end}__assoc`,
+				]),
+			],
+		});
+		expect(() =>
+			schema.encodePresenceUserValue(
+				lastSet(presence) as Record<string, JsonValue>,
+			),
+		).not.toThrow();
+
+		bridge.destroy();
+		doc.destroy();
+	});
+
 	test("restores a remote cursor and strips null user leaves", () => {
 		expect(
 			prosemirrorFromPresence({
