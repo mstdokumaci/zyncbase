@@ -203,8 +203,6 @@ pub const SubscriptionWorker = struct {
         handle: ArenaHandle,
     ) void {
         const alloc = handle.allocator();
-        var out = std.Io.Writer.Allocating.init(alloc);
-        defer out.deinit();
         var messages: MessageCache = .{};
 
         const items = alloc.alloc(Delivery, matches.len) catch |err| {
@@ -220,26 +218,28 @@ pub const SubscriptionWorker = struct {
                 MatchOp.remove => remove_suffix orelse continue,
             };
             const owned_msg = messages.get(match.subscription_id, match.op) orelse message: {
-                out.clearRetainingCapacity();
-                const writer = &out.writer;
-
-                writer.writeAll(&wire_encode.store_delta_header) catch |err| {
+                // Exact-size single pass (mirrors PresenceWorker.dispatchBatches):
+                // header + subId + shared suffix into one arena segment.
+                const total = wire_encode.store_delta_header.len + encodedUintSize(match.subscription_id) + suffix.len;
+                const buf = alloc.alloc(u8, total) catch |err| {
+                    std.log.err("SubscriptionWorker failed to alloc delta: {}", .{err});
+                    continue;
+                };
+                var fixed: std.Io.Writer = .fixed(buf);
+                fixed.writeAll(&wire_encode.store_delta_header) catch |err| {
                     std.log.err("SubscriptionWorker failed to write header: {}", .{err});
                     continue;
                 };
-                msgpack.encode(Payload.uintToPayload(match.subscription_id), writer) catch |err| {
+                msgpack.encode(Payload.uintToPayload(match.subscription_id), &fixed) catch |err| {
                     std.log.err("SubscriptionWorker failed to encode subId {}: {}", .{ match.subscription_id, err });
                     continue;
                 };
-                writer.writeAll(suffix) catch |err| {
+                fixed.writeAll(suffix) catch |err| {
                     std.log.err("SubscriptionWorker failed to append suffix: {}", .{err});
                     continue;
                 };
 
-                const msg = alloc.dupe(u8, out.written()) catch |err| {
-                    std.log.err("SubscriptionWorker failed to dupe encoded delta: {}", .{err});
-                    continue;
-                };
+                const msg = buf[0..fixed.end];
                 messages.put(match.subscription_id, match.op, msg);
                 break :message msg;
             };
@@ -279,6 +279,14 @@ pub const SubscriptionWorker = struct {
         handle.release();
     }
 };
+
+inline fn encodedUintSize(v: u64) usize {
+    if (v <= 0x7F) return 1;
+    if (v <= 0xFF) return 2;
+    if (v <= 0xFFFF) return 3;
+    if (v <= 0xFFFFFFFF) return 5;
+    return 9;
+}
 
 fn encodeDeltaSuffixes(
     matches: []const SubscriptionEngine.Match,
