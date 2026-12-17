@@ -195,7 +195,7 @@ Anonymous subjects start with `anon:` followed by at least 32 hex digits; the SD
 
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
-| `security.allowedOrigins` | array of strings | `[]` | Exact browser origins such as `https://app.example.com`. Each entry must be a valid HTTP or HTTPS origin with no path or wildcard. Matching is case-insensitive. Requests without an `Origin` header are allowed. |
+| `security.allowedOrigins` | array of strings | `[]` | Browser origins such as `https://app.example.com`. A leftmost `*.` label matches one or more subdomain labels: `https://*.example.com` matches `https://app.example.com` and `https://a.b.example.com`, not `https://example.com`. Scheme and port must match exactly. Each entry must be a valid HTTP or HTTPS origin with no path. Matching is case-insensitive. Requests without an `Origin` header are allowed. |
 | `security.allowLocalhost` | boolean | `true` | Also allows `localhost`, `127.0.0.1`, and `[::1]` on any port. |
 | `security.maxMessagesPerSecond` | integer | `100` | Message rate limit per connection. |
 | `security.maxConnections` | integer | `100000` | Maximum simultaneous connections. |

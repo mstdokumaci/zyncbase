@@ -5,7 +5,12 @@ import { createClient } from "@zyncbase/client";
 const MAX_TICKET_BODY_BYTES = 4 * 1024;
 /** Must match the server's `security.allowedOrigins` in e2e.test.ts. */
 export const ALLOWED_ORIGIN = "https://app.example.test";
+export const WILDCARD_ORIGIN = "https://*.wild.example.test";
 const FORBIDDEN_ORIGIN = "https://evil.example.test";
+const WILDCARD_SUBDOMAIN = "https://tenant.wild.example.test";
+const WILDCARD_DEEP_SUBDOMAIN = "https://a.b.wild.example.test";
+const WILDCARD_APEX = "https://wild.example.test";
+const WILDCARD_SIBLING = "https://evilwild.example.test";
 
 /** Status of a raw WebSocket upgrade, read before any handshake completes. */
 function upgradeStatus(port: number, origin: string): Promise<number> {
@@ -82,11 +87,46 @@ async function checkOrigins(port: number, endpoint: string): Promise<void> {
 	expect(forbidden.status).toBe(403);
 	expect(await forbidden.json()).toMatchObject({ code: "PERMISSION_DENIED" });
 
+	// Wildcard: a leftmost `*.` entry matches one or more subdomain labels.
+	for (const origin of [WILDCARD_SUBDOMAIN, WILDCARD_DEEP_SUBDOMAIN]) {
+		const preflight = await fetch(endpoint, {
+			method: "OPTIONS",
+			headers: { Origin: origin, "Access-Control-Request-Method": "POST" },
+		});
+		expect(preflight.status).toBe(204);
+		expect(preflight.headers.get("access-control-allow-origin")).toBe(origin);
+	}
+	const wildcardTicket = await fetch(endpoint, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", Origin: WILDCARD_SUBDOMAIN },
+		body: anonymousBody(),
+	});
+	expect(wildcardTicket.status).toBe(200);
+	expect(wildcardTicket.headers.get("access-control-allow-origin")).toBe(
+		WILDCARD_SUBDOMAIN,
+	);
+	await wildcardTicket.body?.cancel();
+	for (const origin of [
+		WILDCARD_APEX,
+		WILDCARD_SIBLING,
+		"http://tenant.wild.example.test", // scheme differs
+		"https://tenant.wild.example.test:8443", // port differs
+	]) {
+		const denied = await fetch(endpoint, {
+			method: "OPTIONS",
+			headers: { Origin: origin, "Access-Control-Request-Method": "POST" },
+		});
+		expect(denied.status).toBe(403);
+		await denied.body?.cancel();
+	}
+
 	// Upgrade: the origin is checked before the ticket, so a forbidden origin
 	// is 403 even with a bad ticket, and an allowed one reaches the ticket check.
 	expect(await upgradeStatus(port, FORBIDDEN_ORIGIN)).toBe(403);
 	expect(await upgradeStatus(port, ALLOWED_ORIGIN)).toBe(401);
 	expect(await upgradeStatus(port, "http://localhost:5173")).toBe(401);
+	expect(await upgradeStatus(port, WILDCARD_SUBDOMAIN)).toBe(401);
+	expect(await upgradeStatus(port, WILDCARD_APEX)).toBe(403);
 }
 
 // RFC 6455 §5.1: a server MUST close the connection on an unmasked client

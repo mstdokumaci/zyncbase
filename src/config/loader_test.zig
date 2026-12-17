@@ -327,7 +327,7 @@ test "config: allowedOrigins are lowercased and malformed entries are rejected" 
 
     {
         const content = try std.fmt.allocPrint(allocator,
-            \\{{"security": {{"allowedOrigins": ["HTTPS://App.Example.com", "http://localhost:5173"]}}, "schema": "{s}"}}
+            \\{{"security": {{"allowedOrigins": ["HTTPS://App.Example.com", "http://localhost:5173", "HTTPS://*.Wild.Example.com"]}}, "schema": "{s}"}}
         , .{schema_file_path});
         defer allocator.free(content);
         const path = try writeConfigWithSchema(allocator, context.test_dir, "valid.json", schema_file_path, content);
@@ -335,14 +335,15 @@ test "config: allowedOrigins are lowercased and malformed entries are rejected" 
 
         var config = try loadConfig(allocator, path);
         defer config.deinit();
-        try std.testing.expectEqual(@as(usize, 2), config.security.allowed_origins.len);
+        try std.testing.expectEqual(@as(usize, 3), config.security.allowed_origins.len);
         try std.testing.expectEqualStrings("https://app.example.com", config.security.allowed_origins[0]);
         try std.testing.expectEqualStrings("http://localhost:5173", config.security.allowed_origins[1]);
+        try std.testing.expectEqualStrings("https://*.wild.example.com", config.security.allowed_origins[2]);
     }
 
     for ([_][]const u8{
         "\"https://app.example.com/\"",
-        "\"https://*.example.com\"",
+        "\"https://app.*.example.com\"",
         "\"app.example.com\"",
         "42",
     }) |entry| {
@@ -1369,7 +1370,7 @@ test "config: errors name the offending key or value" {
         .{ .content = "{\"server\": {\"port\": \"3000\"}}", .expected = error.TypeMismatch, .line = "\"port\" must be an integer" },
         .{ .content = "{\"server\": {\"port\": 70000}}", .expected = error.InvalidPort, .line = "\"port\" must be between 0 and 65535, got 70000" },
         .{ .content = "{\"logging\": {\"level\": \"verbose\"}}", .expected = error.InvalidLogLevel, .line = "unknown log level \"verbose\"; use debug, info, warn, or error" },
-        .{ .content = "{\"security\": {\"allowedOrigins\": [\"example.com\"]}}", .expected = error.InvalidAllowedOrigin, .line = "invalid origin \"example.com\"; use an exact origin like \"https://app.example.com\"" },
+        .{ .content = "{\"security\": {\"allowedOrigins\": [\"example.com\"]}}", .expected = error.InvalidAllowedOrigin, .line = "invalid origin \"example.com\"; use an origin like \"https://app.example.com\" or \"https://*.example.com\"" },
         .{ .content = "{\"authentication\": {\"session\": {\"claims\": {\"uid\": \"userId\"}}}}", .expected = error.ReservedSessionClaim, .line = "claim \"uid\" cannot map to the built-in \"$session.userId\"" },
         .{ .content = "{\"performance\": {\"batchSize\": 0}}", .expected = error.InvalidBatchSize, .line = "\"batchSize\" must be greater than 0" },
         .{ .content = "{\n  \"server\": {\n    \"port\": 3000,\n  }\n}", .expected = error.SyntaxError, .line = ":4:3: invalid JSON" },

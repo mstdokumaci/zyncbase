@@ -331,7 +331,7 @@ pub const ConfigLoader = struct {
                     return diagnostics.fail(diag, error.InvalidAllowedOrigin, "\"allowedOrigins\" entries must be strings", .{});
                 }
                 if (!origin_policy.isValidOrigin(origin.string)) {
-                    return diagnostics.fail(diag, error.InvalidAllowedOrigin, "invalid origin \"{s}\"; use an exact origin like \"https://app.example.com\"", .{origin.string});
+                    return diagnostics.fail(diag, error.InvalidAllowedOrigin, "invalid origin \"{s}\"; use an origin like \"https://app.example.com\" or \"https://*.example.com\"", .{origin.string});
                 }
                 // Lowercase once here so matching is a plain comparison.
                 const lowered = try std.ascii.allocLowerString(allocator, origin.string);
