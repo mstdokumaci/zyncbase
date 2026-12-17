@@ -89,11 +89,11 @@ The `? IS NOT NULL` guard makes the current-key branch false when the cursor val
 
 ### Parameter Bind Array Order
 
-Binds are positional and mirror the generated fragments exactly: namespace id first, then each branch's prefix equalities and comparisons in generation order. An optional comparison adds two binds, the guard and then the comparison, before the page limit. The disjunction and repeated prefix binds are O(n²) in clause count, bounded by at most nine canonical keys.
+Binds follow SQL placeholder order: namespace id first, filter predicate values in SQL-generation order next, then cursor values in lexicographic branch order. Cursor prefix values repeat in each later branch. A required-field cursor comparison adds one bind; an optional-field comparison adds two, the null guard followed by the comparison. The reader inlines `limit + 1` (or `max_query_limit + 1` when no limit is supplied) for `hasMore` detection, so the page limit has no bind slot. The disjunction and repeated prefix binds are O(n²) in clause count, bounded by at most nine canonical keys.
 
 ### Statement Cache Stability
 
-Generated SQL depends only on table schema, canonical descriptors, field requiredness, and whether predicates, cursor, or limit are present. It never depends on a particular cursor value being null. Cursor values remain bind parameters, preserving structural-hash statement reuse across pages with mixed null/non-null boundaries.
+Generated SQL and its structural cache hash depend on table/schema identity, predicate shape (including fields, operators, boolean layout, and `in`/`notIn` operand lengths), canonical sort descriptors, cursor presence, and limit presence and value. The reader embeds `limit + 1` in SQL, so changing the requested limit can produce a different statement. Predicate operands and cursor values remain bind parameters; cursor values, including null values, do not change SQL structure. That allows statement reuse across pages with the same query shape.
 
 ---
 
