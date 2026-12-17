@@ -23,7 +23,7 @@ Declare user and shared presence fields in `schema.json`. The SDK validates payl
 
 ### `presence.set(data)`
 
-Set your user presence data. Merges with your existing record — fields not included in the call are preserved unchanged. Automatically broadcasts the changed fields to all subscribers in the namespace.
+Set your user presence data. It merges with your existing record. Fields not included in the call are preserved unchanged, and changes are broadcast to all subscribers in the namespace.
 
 ```typescript
 await client.presence.set({ cursor: { x: 100, y: 200 } })
@@ -60,8 +60,8 @@ status.dispose() // clears status unless another layer still declares it
 
 **Returns** a `PresenceLayer`:
 
-- `set(data | undefined): void` — replaces this layer's data. The layer keeps the precedence it was created with. `undefined`, as the whole value or as a field, means absent.
-- `dispose(): void` — removes the layer.
+- `set(data | undefined): void`: replaces this layer's data. The layer keeps the precedence it was created with. `undefined`, as the whole value or as a field, means absent.
+- `dispose(): void`: removes the layer.
 
 Removed keys are cleared leaf by leaf: going from `{ cursor: { x, y } }` to `{ cursor: { x } }` sends `{ cursor: { y: null } }`. Changes within one tick become one write, and a change made while a write is pending is sent after it settles. Layers are resent after a reconnect and after `setPresenceNamespace`, on clients that never call `presence.subscribe()` too. A failed write is not retried on its own; the next change, reconnect, or namespace switch reconciles it.
 
@@ -105,7 +105,7 @@ Each callback receives a fresh snapshot array. Presence entries are unordered; a
 Synchronous local lookup of a specific user's presence. Returns `undefined` if the user is not present or no active `subscribe()` exists.
 
 > [!NOTE]
-> Zero-latency — reads from the SDK's in-memory cache populated by `subscribe()`. You must call `subscribe()` before `get()` returns meaningful data.
+> Zero-latency: reads from the SDK's in-memory cache populated by `subscribe()`. You must call `subscribe()` before `get()` returns meaningful data.
 
 ```typescript
 const alice = client.presence.get('018f3a...')
@@ -131,7 +131,7 @@ Returns `[]` if no active `subscribe()` exists.
 
 ### `presence.remove()`
 
-Remove this connection's presence contribution. When it is the last connection for the user in the namespace, the record is removed and a `leave` event is broadcast; otherwise the call is a no-op because another connection still contributes. Called automatically on disconnect, but available to invoke manually — for example, to go "invisible" without disconnecting. Returns a promise that resolves when the server accepts the request and rejects if it fails.
+Remove this connection's presence contribution. When it is the last connection for the user in the namespace, the record is removed and a `leave` event is broadcast; otherwise the call is a no-op because another connection still contributes. Called automatically on disconnect, but available to invoke manually, for example to go "invisible" without disconnecting. Returns a promise that resolves when the server accepts the request and rejects if it fails.
 
 ```typescript
 await client.presence.remove()
@@ -198,7 +198,7 @@ const unsubscribe = await client.presence.subscribeShared((shared) => {
 Synchronous local lookup of the current shared state. Returns `null` if no active `subscribeShared()` exists or if no shared state has been set yet.
 
 > [!NOTE]
-> Zero-latency — reads from the SDK's in-memory cache populated by `subscribeShared()`. You must call `subscribeShared()` before `getShared()` returns meaningful data.
+> Zero-latency: reads from the SDK's in-memory cache populated by `subscribeShared()`. You must call `subscribeShared()` before `getShared()` returns meaningful data.
 
 ```typescript
 const shared = client.presence.getShared()
@@ -227,7 +227,7 @@ Presence calls require access to the selected presence namespace. `presenceRead`
 
 ## Use Cases & Examples
 
-### Collaborative Editor — Cursors and Status
+### Collaborative Editor: Cursors and Status
 
 Fields used in this example are declared in [schema.json](./schema.md).
 
@@ -254,7 +254,7 @@ input.addEventListener('input', () => {
 })
 ```
 
-### Presentation — Shared Slide Navigation
+### Presentation: Shared Slide Navigation
 
 Declare the shared fields in [schema.json](./schema.md) and restrict writes in [authorization.json](./authorization.md).
 
@@ -297,7 +297,7 @@ client.presence.subscribeShared(({ playing, timestamp }) => {
 | Operation | Layer | Mechanism |
 |---|---|---|
 | `presence.set()` | Client-side | SDK throttles to ~60fps (16ms intervals). |
-| `presence.setShared()` | Client-side | Not throttled — shared state changes are infrequent by design. |
+| `presence.setShared()` | Client-side | Not throttled; shared state changes are infrequent by design. |
 | User presence broadcasts | Server-side | The server batches updates. The default window is 8 ms. The server merges all updates in the window into one `PresenceBroadcast` per subscriber. Configure the window with `performance.presenceBatchTimeoutMs`. |
 | Shared state broadcasts | Server-side | The server batches updates. The default window is 8 ms and the default maximum is 512 updates (`performance.presenceBatchMaxUpdates`). The server merges all `setShared` calls in the window into one `SharedStateBroadcast` per subscriber. |
 
@@ -314,10 +314,10 @@ client.presence.subscribeShared(({ playing, timestamp }) => {
 ---
 
 ## Related Reference Docs
-- [Store API Reference](./store.md) — For persistent state management
-- [Schema](./schema.md) — Presence and store declarations in `schema.json`
-- [Authorization](./authorization.md) — Presence auth rules in `authorization.json`
-- [Connection Management](./connection.md) — Presence namespace switching and reconnects
-- [React API](./react.md) — `usePresence` hook for React 19
-- [Solid API](./solid.md) — Solid presence primitives
-- [Error Handling](./errors.md) — Error types and handling strategies
+- [Store API Reference](./store.md): For persistent state management
+- [Schema](./schema.md): Presence and store declarations in `schema.json`
+- [Authorization](./authorization.md): Presence auth rules in `authorization.json`
+- [Connection Management](./connection.md): Presence namespace switching and reconnects
+- [React API](./react.md): `usePresence` hook for React 19
+- [Solid API](./solid.md): Solid presence primitives
+- [Error Handling](./errors.md): Error types and handling strategies

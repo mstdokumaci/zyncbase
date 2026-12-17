@@ -27,7 +27,7 @@ This document maps internal errors to the public codes defined in [API Error Han
 
 ## Related Specifications
 
-- [API Error Handling](../../docs/reference/errors.md) — Public error codes and retry behavior.
+- [API Error Handling](../../docs/reference/errors.md): Public error codes and retry behavior.
 
 - [Wire Protocol](./wire-protocol.md) - Error response and `WriteError` push shape.
 - [Message Handler](./message-handler.md) - Request propagation path.

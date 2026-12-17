@@ -1,13 +1,13 @@
 ---
 title: ZyncBase Documentation
-description: One ~7 MB Zig binary, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.
+description: One ~7 MB Zig binary, one SQLite WAL file, and every realtime primitive your app needs, including Store, Presence, Actions, and Yjs over one WebSocket.
 ---
 
 # ZyncBase Documentation
 
 **One ~7 MB Zig binary. One SQLite file. Every realtime primitive your app needs.**
 
-ZyncBase combines PocketBase-style single-binary SQLite simplicity with Convex and Liveblocks-grade realtime TypeScript DX. Define your schema and authorization rules in JSON, and get server-filtered live queries, 60fps presence, typed backend action workers, and Yjs CRDT collaboration over a single MessagePack WebSocket — with zero per-message or MAU billing.
+ZyncBase combines PocketBase-style single-binary SQLite simplicity with Convex and Liveblocks-grade realtime TypeScript DX. Define your schema and authorization rules in JSON, and get server-filtered live queries, 60fps presence, typed backend action workers, and Yjs CRDT collaboration. All of this runs over one MessagePack WebSocket, with zero per-message or MAU billing.
 
 | Binary Size | Concurrent Scale | Resource Footprint | Usage / MAU Fees |
 | :---: | :---: | :---: | :---: |
@@ -60,7 +60,7 @@ flowchart TD
 | **Multi-region & zero-ops** | Single-node | **Strongest fit** | Single-node (manual recovery / Litestream) |
 
 > [!NOTE]
-> **Status:** pre-release — single-node, no automatic failover. Core primitives are tested across unit, E2E, stress, crash-recovery, and sanitizer suites while the API stabilizes. Validate against your workload before production use, and choose a managed service when you need zero-ops or global multi-region failover.
+> **Status:** pre-release, single-node with no automatic failover. Core primitives are tested across unit, E2E, stress, crash-recovery, and sanitizer suites while the API stabilizes. Validate against your workload before production use, and choose a managed service when you need zero-ops or global multi-region failover.
 
 ## Packages & Distribution
 
@@ -91,23 +91,23 @@ All four npm packages release at the exact same version. Install them with `--ex
 
 ### Getting Started
 
-- [Quickstart](./getting-started/quickstart.md) — Install ZyncBase, declare a schema, subscribe to live data, track presence, and wire React 19 hooks.
-- [Local Development](./getting-started/local-development.md) — Daily workflow with `zyncbase dev --watch --run`, automatic dev secrets, `zyncbase-generate --watch`, and `zyncbase/dev`.
-- [Going to Production](./getting-started/going-to-production.md) — Production readiness checklist: secrets, origins, authorization, CI checks, and edge rate limiting.
+- [Quickstart](./getting-started/quickstart.md): Install ZyncBase, declare a schema, subscribe to live data, track presence, and wire React 19 hooks.
+- [Local Development](./getting-started/local-development.md): Daily workflow with `zyncbase dev --watch --run`, automatic dev secrets, `zyncbase-generate --watch`, and `zyncbase/dev`.
+- [Going to Production](./getting-started/going-to-production.md): Production readiness checklist: secrets, origins, authorization, CI checks, and edge rate limiting.
 
 ### Guides
 
-- [Type Generation](./guides/type-generation.md) — `zyncbase-generate`, `createAppClient`, row aliases, UI `enums`/`limits`, and `schemaVersion` checks.
-- [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md) — External JWKS/JWT vs. `mintToken`, `tokenProvider`, `serviceAuth`, and `$namespace` isolation.
-- [Action Workers](./guides/action-workers.md) — `createActionWorker`, pools, guarded `store.batch`, `retryOnConflict`, and idempotency ledgers.
-- [Yjs Collaboration](./guides/yjs-collaboration.md) — `yjsStoreSchema`, `ZyncBaseYjsProvider`, `watchYjsDocument`, React `useYjsDocument`, Solid `createYjsDocument`, ProseMirror/Tiptap awareness, and `startYjsCompactor`.
-- [Testing Applications](./guides/testing.md) — Real-server integration tests with `@zyncbase/testing`.
+- [Type Generation](./guides/type-generation.md): `zyncbase-generate`, `createAppClient`, row aliases, UI `enums`/`limits`, and `schemaVersion` checks.
+- [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md): External JWKS/JWT vs. `mintToken`, `tokenProvider`, `serviceAuth`, and `$namespace` isolation.
+- [Action Workers](./guides/action-workers.md): `createActionWorker`, pools, guarded `store.batch`, `retryOnConflict`, and idempotency ledgers.
+- [Yjs Collaboration](./guides/yjs-collaboration.md): `yjsStoreSchema`, `ZyncBaseYjsProvider`, `watchYjsDocument`, React `useYjsDocument`, Solid `createYjsDocument`, ProseMirror/Tiptap awareness, and `startYjsCompactor`.
+- [Testing Applications](./guides/testing.md): Real-server integration tests with `@zyncbase/testing`.
 
 ### Operations
 
-- [Deployment](./operations/deployment.md) — Native binaries, distroless Docker, Compose with Litestream, TLS, and security notes.
-- [Backups and Restore](./operations/backups-and-restore.md) — `storage.synchronous`, online snapshots, cron/systemd scheduling, Litestream, and restore drills.
-- [Monitoring and Upgrades](./operations/monitoring-and-upgrades.md) — `/health`, `/stats`, `/metrics`, Prometheus alerts, and schema migration release/rollback runbooks.
+- [Deployment](./operations/deployment.md): Native binaries, distroless Docker, Compose with Litestream, TLS, and security notes.
+- [Backups and Restore](./operations/backups-and-restore.md): `storage.synchronous`, online snapshots, cron/systemd scheduling, Litestream, and restore drills.
+- [Monitoring and Upgrades](./operations/monitoring-and-upgrades.md): `/health`, `/stats`, `/metrics`, Prometheus alerts, and schema migration release/rollback runbooks.
 
 ### Reference
 

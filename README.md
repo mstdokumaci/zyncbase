@@ -7,7 +7,7 @@
   <h3>One ~7 MB Zig binary. One SQLite file. Every realtime primitive your app needs.</h3>
 
   <p>
-    PocketBase-style single-binary SQLite simplicity meets Convex &amp; Liveblocks-grade realtime TypeScript DX — filtered live queries, 60fps presence, typed server actions, and Yjs collaboration over one MessagePack WebSocket, with zero per-message billing.
+PocketBase-style single-binary SQLite simplicity meets Convex &amp; Liveblocks-grade realtime TypeScript DX. It gives you filtered live queries, 60fps presence, typed server actions, and Yjs collaboration over one MessagePack WebSocket, with zero per-message billing.
   </p>
 
   <p>
@@ -150,7 +150,7 @@ ZyncBase sits between simple single-binary backends and expensive managed realti
 | **Multi-region & zero-ops** | Single-node | **Strongest fit** | Single-node (manual recovery / Litestream) |
 
 > [!NOTE]
-> **Status:** pre-release — single-node, no automatic failover. Core primitives are covered by unit, E2E, stress, crash-recovery, and TSan/ReleaseSafe sanitizer suites while the API stabilizes. Use a managed service like Convex, Supabase, Firebase, or Liveblocks when you need zero-ops or global multi-region failover; choose ZyncBase when you want your realtime layer to be one file on hardware you control.
+> **Status:** pre-release, single-node with no automatic failover. Core primitives are covered by unit, E2E, stress, crash-recovery, and TSan/ReleaseSafe sanitizer suites while the API stabilizes. Use a managed service like Convex, Supabase, Firebase, or Liveblocks when you need zero-ops or global multi-region failover; choose ZyncBase when you want your realtime layer to be one file on hardware you control.
 
 ## How it works
 
@@ -187,7 +187,7 @@ CPU, memory, and store throughput come from runs without latency probes; latency
 
 ## Packages & production
 
-All npm packages release at the exact same version — upgrade them together with `--exact`:
+All npm packages release at the exact same version. Upgrade them together with `--exact`:
 
 | Package / Image | Runtime | License | Role |
 |---|---|---|---|
@@ -239,12 +239,12 @@ ZyncBase is licensed under the
 **[Functional Source License, Version 1.1, ALv2 Future License](https://fsl.software/)**
 (FSL-1.1-ALv2).
 
-- **Use, modify, and self-host it for any purpose except a Competing Use** —
+- **Use, modify, and self-host it for any purpose except a Competing Use:**
   offering ZyncBase to others in a commercial product or service that
   substitutes for it or provides substantially similar functionality, such as a
   hosted ZyncBase service.
 - **Every release becomes Apache 2.0** two years after it is published.
 - The `zyncbase` npm launcher and release binaries ship under the same terms.
-- **TypeScript SDKs** (`sdk/typescript/client/`, `sdk/typescript/backend/`, and `sdk/typescript/testing/`): **Apache License 2.0** — see [sdk/typescript/client/LICENSE](sdk/typescript/client/LICENSE).
+- **TypeScript SDKs** (`sdk/typescript/client/`, `sdk/typescript/backend/`, and `sdk/typescript/testing/`): **Apache License 2.0**. See [sdk/typescript/client/LICENSE](sdk/typescript/client/LICENSE).
 
 For full terms, see [LICENSE](LICENSE).

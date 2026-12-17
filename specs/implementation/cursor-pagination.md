@@ -89,11 +89,11 @@ The `? IS NOT NULL` guard makes the current-key branch false when the cursor val
 
 ### Parameter Bind Array Order
 
-Binds are positional and mirror the generated fragments exactly: namespace id first, then each branch's prefix equalities and comparisons in generation order (an optional comparison contributes two binds — guard then compare), then the page limit. The disjunction and repeated prefix binds are O(n²) in clause count, bounded by at most nine canonical keys.
+Binds are positional and mirror the generated fragments exactly: namespace id first, then each branch's prefix equalities and comparisons in generation order. An optional comparison adds two binds, the guard and then the comparison, before the page limit. The disjunction and repeated prefix binds are O(n²) in clause count, bounded by at most nine canonical keys.
 
 ### Statement Cache Stability
 
-Generated SQL depends only on table schema, canonical descriptors, field requiredness, and the presence of predicates/cursor/limit — never on whether a particular cursor value is null. Cursor values remain bind parameters, preserving structural-hash statement reuse across pages with mixed null/non-null boundaries.
+Generated SQL depends only on table schema, canonical descriptors, field requiredness, and whether predicates, cursor, or limit are present. It never depends on a particular cursor value being null. Cursor values remain bind parameters, preserving structural-hash statement reuse across pages with mixed null/non-null boundaries.
 
 ---
 

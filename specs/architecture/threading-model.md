@@ -34,4 +34,4 @@ This topology avoids pinning a namespace to a thread. Each domain can serve work
 ## Related Specifications
 
 - [ADR-006: Deterministic Thread Budget](./adrs.md#adr-006-deterministic-thread-budget-architecture)
-- [Implementation Threading](../implementation/threading.md) — Source files, queues, and synchronization invariants.
+- [Implementation Threading](../implementation/threading.md): Source files, queues, and synchronization invariants.
