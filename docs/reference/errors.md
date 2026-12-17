@@ -206,5 +206,5 @@ Action call results are never auto-retried by the SDK, regardless of category: a
 
 ## Related Reference Docs
 
-- [Connection Management](./connection.md) — Connection retry and reconnect behavior.
-- [Store API](./store.md) — Write outcomes and operation errors.
+- [Connection Management](./connection.md): Connection retry and reconnect behavior.
+- [Store API](./store.md): Write outcomes and operation errors.

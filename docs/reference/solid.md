@@ -39,7 +39,7 @@ A context value is read once, when a binding is created, so the client is fixed 
 
 ## Bindings
 
-Reactive inputs are accessors. When a signal an accessor reads changes, the binding tears down its old registration, resets to its loading state, and registers again — subscriptions are owned by the surrounding component or root and dispose with it.
+Reactive inputs are accessors. When a signal an accessor reads changes, the binding tears down its old registration, resets to its loading state, and registers again. The surrounding component or root owns the subscription and disposes it when it unmounts.
 
 ### `createQuery(collection, options)`
 
@@ -153,7 +153,7 @@ const editorDoc = () => editorDocOf(yjs().phase, yjs().doc);
 
 - The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`. A `null`, empty, or missing id keeps the binding idle and requires no provider; an id with `enabled` on outside a provider throws the same error as the other bindings at creation. If the id, `enabled`, or `options.client` later requires a missing client, the state becomes `failed` with a `ZyncBaseError`.
 - `enabled: false` returns `idle` and pauses the document; turning it back on resumes the same document.
-- The watch is recreated only when a structural field changes — the id, a collection name, a numeric option, or the awareness namespace, preset, client id field, or instance — and the previous document is never returned after that change. Inline option objects whose fields do not change keep the same document.
+- The watch is recreated only when a structural field changes (the id, a collection name, a numeric option, the awareness namespace, preset, client id field, or instance). It never returns the previous document after that change. Inline option objects whose fields do not change keep the same document.
 - `onError`, `toPresence`, and `fromPresence` are captured when the watch is created. Close over signals inside them to read the latest values when events fire; changing their identity does not recreate the document.
 - The document is destroyed when the owner disposes and when it is recreated.
 
@@ -180,7 +180,7 @@ The factory provides typed versions of the same provider and bindings.
 
 `createQuery` and `createListen` report initial loading and subscription errors in their state. They do not suspend or throw those errors during rendering. See [Error Handling](./errors.md) for error types and codes.
 
-- An error that ends the subscription — a registration failure or a [replay drop](./store.md#handles-and-ready) after reconnect — clears `data` to `[]` and `value` to `undefined` along with setting `error`, so a component never keeps showing data the user may no longer read.
+- An error that ends the subscription, such as a registration failure or a [replay drop](./store.md#handles-and-ready) after reconnect, clears `data` to `[]` and `value` to `undefined` along with setting `error`, so a component never keeps showing data the user may no longer read.
 
 ## Current Scope
 

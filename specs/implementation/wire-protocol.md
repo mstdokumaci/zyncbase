@@ -2,14 +2,14 @@
 
 **Drivers**: [ADR-008](../architecture/adrs.md#adr-008-wire-encoding), [ADR-009](../architecture/adrs.md#adr-009-integer-routing-architecture), [ADR-014](../architecture/adrs.md#adr-014-unified-subscription-engine), [ADR-018](../architecture/adrs.md#adr-018-mutation-outcomes-and-optimistic-local-state), [ADR-020](../architecture/adrs.md#adr-020-typed-two-tier-presence-system)
 
-This document is the canonical implementation contract for ZyncBase's WebSocket messages. It names the message types, stable fields, source files, and routing rules. Detailed query operators, schema dictionaries, and public error codes live in their owner specs.
+This spec defines ZyncBase's WebSocket message types, stable fields, source files, and routing rules. Query operators, schema dictionaries, and public error codes live in their owner specs.
 
 ## Design Principles
 
-- **1:1 SDK mapping** — Every client SDK method maps to exactly one message type. No overloaded messages.
-- **Correlate by ID** — Every client request has a unique `id`. The server response echoes it.
-- **Pushes are unsolicited** — Server-initiated messages (subscription deltas, presence broadcasts) have their own types and do not carry a request `id`.
-- **Spec and SDK move together** — Wire changes are allowed in the green-field stage, but server, SDK, tests, and this spec must be updated together.
+- **1:1 SDK mapping:** Every client SDK method maps to exactly one message type. No overloaded messages.
+- **Correlate by ID:** Every client request has a unique `id`. The server response echoes it.
+- **Pushes are unsolicited:** Server-initiated messages (subscription deltas, presence broadcasts) have their own types and do not carry a request `id`.
+- **Spec and SDK move together:** Wire changes are allowed in the green-field stage, but server, SDK, tests, and this spec must be updated together.
 
 ## Source Files
 
@@ -58,11 +58,11 @@ Sparse field maps are encoded as **sparse field arrays** so omitted fields retai
 
 **Sparse format:** `[field_index, value, field_index, value, ...]`
 
-- `field_index` — uint, the dense positional index within the table (from `SchemaSync`); every even position (0-based) holds an index.
-- `value` — the typed MessagePack value, unchanged encoding; every odd position holds the value belonging to the preceding index.
+- `field_index`: uint, the dense positional index within the table (from `SchemaSync`); every even position (0-based) holds an index.
+- `value`: the typed MessagePack value, unchanged encoding; every odd position holds the value belonging to the preceding index.
 - The array length must be even; an odd-length array is invalid.
 - Indices are unordered, duplicate indices are processed in order with last-wins semantics, and empty `[]` means no fields.
-- Arrays whose elements are themselves tuples — query conditions, sort descriptors, error tuples — are not sparse field arrays.
+- Arrays whose elements are themselves tuples (query conditions, sort descriptors, or error tuples) are not sparse field arrays.
 
 Complete server-to-client store records are encoded as **positional arrays**.
 
@@ -287,9 +287,9 @@ The server fast path and limiter are specified in [Message Handler](./message-ha
 
 Token expiry is signalled in two steps, so a client can replace its token without losing the connection.
 
-1. **Notification.** When a token expires, the server sends an `error` carrying `TOKEN_EXPIRED`. It is **uncorrelated** — `id` is omitted, because no request is being answered and the message must not resolve or reject an unrelated pending request. The connection stays open.
+1. **Notification.** When a token expires, the server sends an `error` carrying `TOKEN_EXPIRED`. It is **uncorrelated**: `id` is omitted because no request is being answered, and the message must not resolve or reject an unrelated pending request. The connection stays open.
 2. **Refresh window.** The client answers with `AuthRefresh`. If the refreshed credentials carry the same projected claims, the session updates in place and active scopes continue. If the claims changed, the server answers `ok`, then closes with `SESSION_CLAIMS_CHANGED` and `4007`; the client reconnects with the new token and re-authorizes. The window is bounded by the server's configured `tokenGracePeriodSeconds`.
-3. **Termination.** If no valid replacement is submitted before the window closes — no provider, provider failure, or timeout — the server sends `ServerDisconnect` with code `TOKEN_EXPIRED` and closes with `4006`. A submitted but invalid, expired, or subject-mismatched token instead fails immediately with `AUTH_FAILED` and `4001`.
+3. **Termination.** If no valid replacement is submitted before the window closes (no provider, provider failure, or timeout), the server sends `ServerDisconnect` with code `TOKEN_EXPIRED` and closes with `4006`. A submitted but invalid, expired, or subject-mismatched token instead fails immediately with `AUTH_FAILED` and `4001`.
 
 The notification is therefore the normal path and the disconnect is the fallback. A client that has no way to obtain a token receives the notification, cannot act on it, and is terminated when the window closes.
 

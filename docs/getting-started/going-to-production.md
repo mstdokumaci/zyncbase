@@ -50,6 +50,6 @@ Before deploying a schema change, rehearse the migration against a production ba
 
 ## Continue to Operations
 
-- [Deployment](../operations/deployment.md) — Docker, Compose + Litestream, TLS, and proxy setup.
-- [Backups and Restore](../operations/backups-and-restore.md) — Snapshot scheduling, Litestream, and restore runbook.
-- [Monitoring and Upgrades](../operations/monitoring-and-upgrades.md) — Metrics alerts and schema migration upgrades.
+- [Deployment](../operations/deployment.md): Docker, Compose + Litestream, TLS, and proxy setup.
+- [Backups and Restore](../operations/backups-and-restore.md): Snapshot scheduling, Litestream, and restore runbook.
+- [Monitoring and Upgrades](../operations/monitoring-and-upgrades.md): Metrics alerts and schema migration upgrades.

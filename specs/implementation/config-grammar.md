@@ -42,7 +42,7 @@ Startup errors log as `<file>: <problem>`, or `<file>:<line>:<column>: invalid J
 
 ## Related Specifications
 
-- [Server Configuration](../../docs/reference/configuration.md) — Public settings and defaults.
+- [Server Configuration](../../docs/reference/configuration.md): Public settings and defaults.
 
 - [Security](./security.md)
 - [Error Taxonomy](./error-taxonomy.md)

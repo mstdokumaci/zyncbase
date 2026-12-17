@@ -66,7 +66,7 @@ TLS is provided through usockets when configured. The build links LibreSSL on su
 | `/stats` | Requires `Authorization: Bearer <security.statsToken>`: `401` when missing or wrong, `404` when no token is configured. `200` with JSON counters and `Cache-Control: no-store`: `uptime_seconds`, `connections`, `messages`, `errors` (including `write_rejections_total`, `read_rejections_total`, `subscription_rejections_total`), `queues` (`write_pending`, `read_pending`), `subscriptions` (`active`), `sends` (`drains_total`, `groups_total`, `frames_total`, `frame_bytes_total`), `storage`. Gauges are lock-free snapshots. |
 | `/metrics` | Same bearer requirement. `200` with Prometheus text exposition (`text/plain; version=0.0.4`) of the same values under Prometheus names: `zyncbase_` prefix, `_total` counters, `_seconds` durations, `_bytes` sizes. Send counters are `zyncbase_send_drains_total`, `zyncbase_drain_groups_total`, `zyncbase_ws_frames_sent_total`, and `zyncbase_ws_frame_bytes_total`. |
 
-The two diagnostics routes are gated by `security.statsToken`; `/health` stays public for liveness probes. The routes expose only aggregate server diagnostics (counters and storage gauges) — never user data or schema. `messages_sent_total` counts each message inside a concatenated frame, not frames. A deployment that does not set `security.statsToken` gets `404` on both diagnostics routes.
+The two diagnostics routes are gated by `security.statsToken`; `/health` stays public for liveness probes. The routes expose only aggregate server diagnostics (counters and storage gauges). They never expose user data or schema. `messages_sent_total` counts each message inside a concatenated frame, not frames. A deployment that does not set `security.statsToken` gets `404` on both diagnostics routes.
 
 ## Backpressure And Sends
 
@@ -147,7 +147,7 @@ behavior.sendPingsAutomatically = true;
 
 uWebSockets treats `idleTimeout` as one total inbound-idle budget: it sends a native Ping after the derived idle period and force-closes the peer if no inbound frame, including Pong, arrives within the remaining grace. At 2 seconds that is 1 second before Ping and 1 second of Pong grace. ZyncBase adds no server-side idle timer, and a reaper close carries no ZyncBase close frame or code.
 
-µSockets sweeps socket timeouts once per second at the end of the loop iteration, after that iteration's inbound frames have been dispatched. A timeout reset by a frame consumed in the same iteration — a Pong, for example — is deferred one tick at the cost of one extra second of slack, so the sweep never reaps a socket that just refreshed it. Expiry is aligned to sweep ticks, so a 2-second timeout closes an unresponsive connection roughly 1–2 seconds after its last inbound frame. Each sweep scans every socket, so sweep cost scales with connection count.
+µSockets sweeps socket timeouts once per second at the end of the loop iteration, after that iteration's inbound frames have been dispatched. A timeout reset by a frame consumed in the same iteration (for example, a Pong) is deferred one tick at the cost of one extra second of slack, so the sweep never reaps a socket that just refreshed it. Expiry is aligned to sweep ticks, so a 2-second timeout closes an unresponsive connection roughly 1–2 seconds after its last inbound frame. Each sweep scans every socket, so sweep cost scales with connection count.
 
 The C bridge adds `uws_ws_end`, wrapping the vendored `WebSocket::end(code)`, and the Zig `WebSocket` wrapper exposes it. On the owning reactor, classified closes best-effort send `ServerDisconnect` and then call `end(code)` so the close frame carries the mapped code. Keep `uws_ws_close` for raw, unclassified transport closes.
 
@@ -160,9 +160,9 @@ When updating the vendored uWebSockets or µSockets source files from upstream:
 - Port-binding failure must propagate back to the host process as `error.ListenFailed`.
 
 Local changes that must be re-applied after that copy:
-- `usockets/libusockets.h`, `loop.c`, `socket.c`, `uwebsockets/App.h`, `WebSocketContextData.h` — 1 s timeout granularity, not upstream's 4 s, so a 2 s idle budget is expressible. `App.h` bounds `idleTimeout` with `>=`, not `>`, because `>` permits a full-wheel timeout that comes due on the sweep that armed it.
+- `usockets/libusockets.h`, `loop.c`, `socket.c`, `uwebsockets/App.h`, `WebSocketContextData.h`: 1 s timeout granularity, not upstream's 4 s, so a 2 s idle budget is expressible. `App.h` bounds `idleTimeout` with `>=`, not `>`, because `>` permits a full-wheel timeout that comes due on the sweep that armed it.
 - `usockets/eventing/epoll_kqueue.c` — async registers once with `EV_ADD | EV_CLEAR` and wakes with a bare `NOTE_TRIGGER`; FreeBSD drops upstream's oneshot pattern.
-- `usockets/loop.c`, `socket.c`, `internal/internal.h`, `internal/loop_data.h` — `sweep_pending` runs the 1 s sweep from `us_internal_loop_post`, after I/O dispatch; `timeout_iteration` defers a timeout armed in that same iteration. Both halves are required.
+- `usockets/loop.c`, `socket.c`, `internal/internal.h`, `internal/loop_data.h`: `sweep_pending` runs the 1 s sweep from `us_internal_loop_post`, after I/O dispatch; `timeout_iteration` defers a timeout armed in that same iteration. Both halves are required.
 
 ## Performance Contract
 

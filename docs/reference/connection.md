@@ -192,13 +192,13 @@ Every deferred continuation carries an owner and is inert when that owner is sta
 
 ## Liveness Detection
 
-A connection can be **closed** or merely **broken**. A closed one receives a FIN or RST and reaches a terminal state. A broken one — a NAT timeout, a dropped mobile network, a server that died — stays `OPEN` at the socket layer while carrying nothing, because a send on a dead path buffers locally and resolves. No client-side signal distinguishes them: `readyState` says `OPEN`, sends succeed, and outstanding promises never settle.
+A connection can be **closed** or merely **broken**. A closed one receives a FIN or RST and reaches a terminal state. A broken one (a NAT timeout, a dropped mobile network, or a server that died) stays `OPEN` at the socket layer while carrying nothing, because a send on a dead path buffers locally and resolves. No client-side signal distinguishes them: `readyState` says `OPEN`, sends succeed, and outstanding promises never settle.
 
 The SDK treats any correlated response (`ok`, `error`, `WriteCommitted`, or `WriteError`) to a client-originated request as proof that the round trip is working. If no such response arrives within `liveness.intervalMs`, it probes; server pushes and successful local sends do not reset the interval. Any correlated response during the probe wait satisfies the check and restarts the interval. If no response arrives within `liveness.timeoutMs`, the SDK closes the socket and enters the ordinary reconnect path.
 
 Client liveness starts after WebSocket open, before store or presence scopes are ready. These options configure only client-side detection; they do not tune the server's separate idle timeout policy.
 
-Applications do not implement a keepalive on top of this. A *domain* liveness need — expiring a user who stops sending, re-admitting a participant whose tab slept — is application policy built on these signals, not a substitute for them.
+Applications do not implement a keepalive on top of this. A *domain* liveness need, such as expiring a user who stops sending or re-admitting a participant whose tab slept, is application policy built on these signals, not a substitute for them.
 
 ---
 
@@ -222,7 +222,7 @@ client.on('synced', () => {
 })
 ```
 
-Subscription registrations issued before `synced` queue and dispatch when recovery completes. The exact queueing rules live under [Store API → Readiness queue](./store.md#readiness-queue). Writes and one-shot reads never queue: they fail fast while the store scope is unresolved, and once it is resolved — from a `connected` handler, or during replay after a drop — they are sent and answered, though against a connection whose subscriptions are not yet restored. Applications that must survive a gap do their writes and action registrations in `synced` and treat a connection failure as retryable from the last confirmed point.
+Subscription registrations issued before `synced` queue and dispatch when recovery completes. The exact queueing rules live under [Store API → Readiness queue](./store.md#readiness-queue). Writes and one-shot reads never queue: they fail fast while the store scope is unresolved. Once resolved (from a `connected` handler or during replay after a drop), the client sends them and returns the response, even if subscriptions are not yet restored. Applications that must survive a gap do their writes and action registrations in `synced` and treat a connection failure as retryable from the last confirmed point.
 
 `reconnected` exists for where the two must differ: an application resuming an interrupted workflow resets state there, while one wanting a clean slate resets on `connected`. Without it, every application guesses with its own flag.
 
@@ -232,7 +232,7 @@ Subscription registrations issued before `synced` queue and dispatch when recove
 
 ### `client.setStoreNamespace(namespace)`
 
-Switch the active store namespace at runtime. The returned promise resolves after the server resolves both the namespace ID and store-scoped internal user ID, and after the client has automatically re-established active store subscriptions against the new namespace — consumers keep their callbacks and snapshots resume from the new namespace with no application code. Presence subscriptions and action registrations are unaffected by a store switch.
+Switch the active store namespace at runtime. The returned promise resolves after the server resolves both the namespace ID and store-scoped internal user ID, and after the client has automatically re-established active store subscriptions against the new namespace. Consumers keep their callbacks and snapshots resume from the new namespace with no application code. Presence subscriptions and action registrations are unaffected by a store switch.
 
 ```typescript
 await client.setStoreNamespace('tenant:acme:workspace:ws-2')
@@ -307,7 +307,7 @@ These signatures are the exported `ClientEvents` type. `client.on` and `client.o
 
 ### `disconnected` Detail
 
-A connection can end for reasons that demand opposite responses — refresh a token, back off, or give up — so the reason is data rather than a bare notification.
+A connection can end for different reasons (refresh a token, back off, or give up), so the reason is data rather than a bare notification.
 
 ```typescript
 client.on('disconnected', (detail) => {
@@ -327,8 +327,8 @@ After `BACKPRESSURE_LIMIT`, the SDK reconnects with the active subscriptions. Re
 
 Two behaviors follow:
 
-- **`retryable: false`** — reconnecting fails until something changes, and the SDK stops. `AUTH_FAILED` is terminal, because nothing it can do produces different credentials. `TOKEN_EXPIRED` is also terminal here, because this disconnect arrives only after the refresh window already closed without a replacement; the same-connection refresh described under [Token Refresh](#token-refresh) belongs to the earlier `tokenExpired` notification. `CLIENT_DISCONNECT` and `RETRIES_EXHAUSTED` are terminal for the obvious reasons.
-- **`retryable: true`** — the SDK reconnects on the normal backoff. The application need not react, though it may need to change something to stop the close recurring.
+- **`retryable: false`:** reconnecting fails until something changes, and the SDK stops. `AUTH_FAILED` is terminal, because nothing it can do produces different credentials. `TOKEN_EXPIRED` is also terminal here, because this disconnect arrives only after the refresh window already closed without a replacement; the same-connection refresh described under [Token Refresh](#token-refresh) belongs to the earlier `tokenExpired` notification. `CLIENT_DISCONNECT` and `RETRIES_EXHAUSTED` are terminal for the obvious reasons.
+- **`retryable: true`:** the SDK reconnects on the normal backoff. The application need not react, though it may need to change something to stop the close recurring.
 
 `disconnected` fires for a client-initiated `disconnect()` and after retries are exhausted as well, so teardown handlers are registered once instead of per exit path.
 
@@ -455,7 +455,7 @@ Attempt 6+: ~30s (capped)
 
 The SDK should continue retrying up to `maxReconnectAttempts`. If exhausted, emit `disconnected` with code `RETRIES_EXHAUSTED` and stop.
 
-Each attempt that reaches a fully restored client emits `connected`/`reconnected` and then `synced`; an attempt that fails during the handshake emits no `synced`, and the next begins from nothing. Reconnect attempts are also subject to [Liveness Detection](#liveness-detection) — a connection that stops responding fails its probe and restarts the backoff schedule rather than counting as healthy.
+Each attempt that reaches a fully restored client emits `connected`/`reconnected` and then `synced`; an attempt that fails during the handshake emits no `synced`, and the next begins from nothing. Reconnect attempts are also subject to [Liveness Detection](#liveness-detection). A connection that stops responding fails its probe and restarts the backoff schedule rather than counting as healthy.
 
 ---
 
@@ -470,7 +470,7 @@ Refresh the connection's session with a new external JWT. The server re-validate
 
 The token submitted through `authRefresh` is remembered for the next ticket when the client uses a static `auth.token`; otherwise the reconnect would present the stale token and be closed again.
 
-`tokenExpired` is emitted **before** the connection closes, so `authRefresh()` is sent on a live socket and a valid refresh with unchanged claims completes without a reconnect. The window is bounded by the server's configured [`session.tokenGracePeriodSeconds`](./configuration.md). If no replacement is submitted — because there is no `auth.tokenProvider`, the provider throws, or the window times out — the server closes with `TOKEN_EXPIRED`/`4006`. With an `auth.tokenProvider`, that close is retryable: the SDK reconnects and asks the provider for a fresh token. Without one, an application supplying tokens itself has until the window closes to call `authRefresh()`; once `disconnected` has fired the socket is gone and reconnecting with a fresh ticket via `connect()` is the only remaining option.
+`tokenExpired` is emitted **before** the connection closes, so `authRefresh()` is sent on a live socket and a valid refresh with unchanged claims completes without a reconnect. The window is bounded by the server's configured [`session.tokenGracePeriodSeconds`](./configuration.md). If no replacement is submitted (because there is no `auth.tokenProvider`, the provider throws, or the window times out), the server closes with `TOKEN_EXPIRED`/`4006`. With an `auth.tokenProvider`, that close is retryable: the SDK reconnects and asks the provider for a fresh token. Without one, an application supplying tokens itself has until the window closes to call `authRefresh()`; once `disconnected` has fired the socket is gone and reconnecting with a fresh ticket via `connect()` is the only remaining option.
 
 If a submitted JWT is invalid, expired, or has a different subject, the server immediately sends `ServerDisconnect` with code `AUTH_FAILED`, closes with code `4001`, and the SDK emits `disconnected` with `retryable: false`. A rejected token is distinct from no submitted replacement: the former is an authentication failure; the latter reaches the end of the grace window and becomes `TOKEN_EXPIRED`/`4006`.
 
@@ -481,7 +481,7 @@ client.on('tokenExpired', async () => {
 })
 ```
 
-**Parameters:** `token` (string) — new external JWT  
+**Parameters:** `token` (string): new external JWT
 **Returns:** `Promise<void>`
 
 ### Token Providers
@@ -517,6 +517,6 @@ const client = createClient({
 
 ## Related Reference Docs
 
-- [Store API](./store.md) — Persistent state operations
-- [Presence API](./presence.md) — Ephemeral user awareness
-- [Error Handling](./errors.md) — Error types and retry behavior
+- [Store API](./store.md): Persistent state operations
+- [Presence API](./presence.md): Ephemeral user awareness
+- [Error Handling](./errors.md): Error types and retry behavior

@@ -52,14 +52,14 @@ bunx zyncbase init my-app [--react | --solid] [--force]
 
 ### Files Created
 
-- `zyncbase-config.json` — server config pointing to `./data`, `./schema.json`, `./authorization.json`, and `${ZYNCBASE_JWT_SECRET}` / `${ZYNCBASE_SERVICE_SECRET}` placeholders.
-- `schema.json` — bare schema (`{ "version": "0.1.0", "store": {} }`).
-- `authorization.json` — fail-closed rule file (`namespaces: []`, `store: []`, `actions: []`).
-- `package.json` — pins `@zyncbase/client` and `@zyncbase/backend` in `dependencies`, plus `zyncbase` and `@zyncbase/testing` in `devDependencies` at the exact same version (alongside `typescript`, `@types/bun`, and `@types/node`), with `dev`, `types`, `types:check`, `typecheck`, `test`, and `migrate:check` scripts.
-- `tsconfig.json` — strict TypeScript configuration covering `src/` and `test/`.
-- `.gitignore` — ignores `data/`, `node_modules/`, `.env`, and `.env.*` while keeping `.env.example`.
-- `.env.example` — documents optional `ZYNCBASE_JWT_SECRET` and `ZYNCBASE_SERVICE_SECRET` overrides.
-- `AGENTS.md` — concise project invariants and a version-locked documentation map pointing to `node_modules/zyncbase/docs/`.
+- `zyncbase-config.json`: server config pointing to `./data`, `./schema.json`, `./authorization.json`, and `${ZYNCBASE_JWT_SECRET}` / `${ZYNCBASE_SERVICE_SECRET}` placeholders.
+- `schema.json`: bare schema (`{ "version": "0.1.0", "store": {} }`).
+- `authorization.json`: fail-closed rule file (`namespaces: []`, `store: []`, `actions: []`).
+- `package.json`: pins `@zyncbase/client` and `@zyncbase/backend` in `dependencies`, plus `zyncbase` and `@zyncbase/testing` in `devDependencies` at the exact same version (alongside `typescript`, `@types/bun`, and `@types/node`), with `dev`, `types`, `types:check`, `typecheck`, `test`, and `migrate:check` scripts.
+- `tsconfig.json`: strict TypeScript configuration covering `src/` and `test/`.
+- `.gitignore`: ignores `data/`, `node_modules/`, `.env`, and `.env.*` while keeping `.env.example`.
+- `.env.example`: documents optional `ZYNCBASE_JWT_SECRET` and `ZYNCBASE_SERVICE_SECRET` overrides.
+- `AGENTS.md`: concise project invariants and a version-locked documentation map pointing to `node_modules/zyncbase/docs/`.
 
 ## Dev Launcher (`zyncbase dev`)
 
@@ -108,7 +108,7 @@ If `--watch` restarts ZyncBase and a schema change requires a migration, the lau
 | `ZYNCBASE_RELEASE_BASE_URL` | Override the release asset base URL for mirrors or testing. |
 
 > [!NOTE]
-> The launcher runs on Bun 1.3.13+ or Node 22+ and supports macOS (`arm64`, `x64`) and Linux (`arm64`, `x64` — glibc 2.28+; Alpine/musl is not supported). On Windows, run the server in WSL 2 (keeping `dataDir` on the Linux filesystem) or Docker and point `ZYNCBASE_URL` at it.
+> The launcher runs on Bun 1.3.13+ or Node 22+ and supports macOS (`arm64`, `x64`) and Linux (`arm64`, `x64`, glibc 2.28+; Alpine/musl is not supported). On Windows, run the server in WSL 2 (keeping `dataDir` on the Linux filesystem) or Docker and point `ZYNCBASE_URL` at it.
 
 ## Type Generator (`zyncbase-generate`)
 

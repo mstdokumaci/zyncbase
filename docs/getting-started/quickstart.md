@@ -74,7 +74,7 @@ const client = createClient({
 
 await client.connect();
 
-// Live subscription — callback fires with the initial rows and on every matching change.
+// Live subscription: callback fires with the initial rows and on every matching change.
 // `subscribe` returns its handle at once; `ready` resolves when the initial rows are in.
 await client.store.subscribe(
   "tasks",
@@ -88,7 +88,7 @@ await client.store.subscribe(
   },
 ).ready;
 
-// Atomic write — matching local subscriptions update optimistically, then settle on commit
+// Atomic write: matching local subscriptions update optimistically, then settle on commit
 await client.store.set("tasks.t1", {
   title: "Ship realtime app",
   status: "active",
@@ -115,7 +115,7 @@ Declare richer presence fields (such as cursors, typing indicators, or shared na
 
 ## 6. Wire React 19 Hooks
 
-`@zyncbase/client/react` provides hooks over the same connected client. `<ZyncBaseProvider>` shares the client instance with descendant components — it does **not** call `client.connect()`, so connect the client in your app bootstrap:
+`@zyncbase/client/react` provides hooks over the same connected client. `<ZyncBaseProvider>` shares the client instance with descendant components. It does **not** call `client.connect()`, so connect the client in your app bootstrap:
 
 ```tsx
 import { createClient } from "@zyncbase/client";
@@ -166,7 +166,7 @@ Using Solid 2 instead? `@zyncbase/client/solid` provides the same provider and t
 
 ## Next Steps
 
-- [Local Development](./local-development.md) — Watch mode, `--run` process supervision, and dev secrets.
-- [Type Generation](../guides/type-generation.md) — Generate strict TypeScript types and typed React hooks from `schema.json`.
-- [Authentication & Multi-Tenancy](../guides/auth-and-multitenancy.md) — Replace anonymous playground rules with JWTs and `authorization.json`.
-- [Action Workers](../guides/action-workers.md) — Run trusted backend workers with `@zyncbase/backend`.
+- [Local Development](./local-development.md): Watch mode, `--run` process supervision, and dev secrets.
+- [Type Generation](../guides/type-generation.md): Generate strict TypeScript types and typed React hooks from `schema.json`.
+- [Authentication & Multi-Tenancy](../guides/auth-and-multitenancy.md): Replace anonymous playground rules with JWTs and `authorization.json`.
+- [Action Workers](../guides/action-workers.md): Run trusted backend workers with `@zyncbase/backend`.

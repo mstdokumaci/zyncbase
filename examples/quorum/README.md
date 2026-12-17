@@ -50,11 +50,11 @@ The browser talks to one origin: Vite proxies `/session` to the app server and
 
 ## The product loop
 
-- **Collect** — anonymous cards in the template's lanes (Start / Stop / Continue, or a single Ideas lane). Cards freeze when voting starts.
-- **Vote** — every member gets the same budget (five by default, max three per idea). Votes are private and can be changed until close.
-- **Results** — the facilitator closes the round; the room sees one frozen ranking.
-- **Discuss** — the facilitator walks the topics in vote order; anyone can record a decision.
-- **Summary** — priorities, decisions, participants, Markdown/CSV export.
+- **Collect:** anonymous cards in the template's lanes (Start / Stop / Continue, or a single Ideas lane). Cards freeze when voting starts.
+- **Vote:** every member gets the same budget (five by default, max three per idea). Votes are private and can be changed until close.
+- **Results:** the facilitator closes the round; the room sees one frozen ranking.
+- **Discuss:** the facilitator walks the topics in vote order; anyone can record a decision.
+- **Summary:** priorities, decisions, participants, Markdown/CSV export.
 
 The facilitator controls phase transitions, vote duration, topic focus, and card removal. The room is open by link; there are no accounts.
 

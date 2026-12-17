@@ -7,7 +7,7 @@ description: Durable path-based CRUD, filtered live subscriptions, conditional w
 
 The Store API handles durable, synchronized data. Values are validated against [Schema](./schema.md), saved by the server, and synchronized to subscribed clients.
 
-Store methods require a ready store scope. `client.connect()` and `client.setStoreNamespace(namespace)` resolve only after the server has resolved the namespace and internal `users.id`. Data operations (`get`, `set`, `remove`, `increment`, `create`, `query`, `batch`) issued before that point fail with `SESSION_NOT_READY`. Subscription registrations (`listen`, `subscribe`) are the exception: they are queued and dispatched when the session becomes ready — see [Subscription Lifecycle](#subscription-lifecycle).
+Store methods require a ready store scope. `client.connect()` and `client.setStoreNamespace(namespace)` resolve only after the server has resolved the namespace and internal `users.id`. Data operations (`get`, `set`, `remove`, `increment`, `create`, `query`, `batch`) issued before that point fail with `SESSION_NOT_READY`. Subscription registrations (`listen`, `subscribe`) are the exception: they are queued and dispatched when the session becomes ready (see [Subscription Lifecycle](#subscription-lifecycle)).
 
 Mutating methods (`set`, `remove`, `increment`, `create`, `batch`) resolve when the write commits and reject on failure. A read issued after a write resolves observes that write unless a later write to the same field has superseded it. With default optimistic writes, subscription callbacks may include pending values before commit; use the callback's `pending` marker to distinguish them from committed state ([Optimistic Writes](#optimistic-writes)).
 
@@ -167,12 +167,12 @@ The second argument is `{ pending: boolean }`: whether the value shows a write n
 
 **Returns** the `ListenHandle` synchronously; registration starts at once:
 
-- `unlisten(): void` — detaches this consumer; its callback stops firing synchronously ([teardown contract](#teardown-and-the-grace-window)).
-- `getSnapshot(): JsonValue | undefined` — last value delivered to callbacks for this path ([snapshot contract](#snapshots)).
-- `isPending: boolean` — whether that value shows a write not committed yet.
-- `ready: Promise<void>`, `disposed: boolean`, `error: ZyncBaseError | null` — registration state ([handles and `ready`](#handles-and-ready)).
+- `unlisten(): void`: detaches this consumer; its callback stops firing synchronously ([teardown contract](#teardown-and-the-grace-window)).
+- `getSnapshot(): JsonValue | undefined`: last value delivered to callbacks for this path ([snapshot contract](#snapshots)).
+- `isPending: boolean`: whether that value shows a write not committed yet.
+- `ready: Promise<void>`, `disposed: boolean`, `error: ZyncBaseError | null`: registration state ([handles and `ready`](#handles-and-ready)).
 
-The callback delivers the initial value and each change to the observed value. For a field path, a delta that leaves the projected value deep-equal — for example a write to a sibling field of the listened document — is not delivered. Document-level listens deliver each updated record.
+The callback delivers the initial value and each change to the observed value. For a field path, a delta that leaves the projected value deep-equal (for example, a write to a sibling field of the listened document) is not delivered. Document-level listens deliver each updated record.
 
 ---
 
@@ -263,12 +263,12 @@ tasks.unsubscribe()
 
 **Returns** the `SubscriptionHandle` synchronously; registration starts at once:
 
-- `unsubscribe(): void` — detaches this consumer; its callback stops firing synchronously ([teardown contract](#teardown-and-the-grace-window)).
-- `loadMore(): Promise<void>` — appends the next page ([shared per key](#keyed-sharing)). Called before the ack, it waits for `ready` and rejects with its error; on a disposed handle it does nothing.
-- `hasMore: boolean` — whether more pages exist ([shared per key](#keyed-sharing)); `false` before the ack.
-- `getSnapshot(): JsonValue[]` — current sorted results, `[]` before the first delivery ([snapshot contract](#snapshots)).
-- `pendingIds: ReadonlySet<string>` — ids of rows in those results that show a write not committed yet.
-- `ready: Promise<void>`, `disposed: boolean`, `error: ZyncBaseError | null` — registration state ([handles and `ready`](#handles-and-ready)).
+- `unsubscribe(): void`: detaches this consumer; its callback stops firing synchronously ([teardown contract](#teardown-and-the-grace-window)).
+- `loadMore(): Promise<void>`: appends the next page ([shared per key](#keyed-sharing)). Called before the ack, it waits for `ready` and rejects with its error; on a disposed handle it does nothing.
+- `hasMore: boolean`: whether more pages exist ([shared per key](#keyed-sharing)); `false` before the ack.
+- `getSnapshot(): JsonValue[]`: current sorted results, `[]` before the first delivery ([snapshot contract](#snapshots)).
+- `pendingIds: ReadonlySet<string>`: ids of rows in those results that show a write not committed yet.
+- `ready: Promise<void>`, `disposed: boolean`, `error: ZyncBaseError | null`: registration state ([handles and `ready`](#handles-and-ready)).
 
 Initial and subsequent results are delivered through the callback.
 
@@ -371,7 +371,7 @@ A registration failure is also reported on `client.on('error')`, once per handle
 
 ### Readiness queue
 
-A registration issued before the session is ready — before `connect()` settles, while reconnecting, or during a namespace switch — is queued and dispatched automatically when the session becomes ready. On recovery that is the `synced` point described in [Recovery Complete](./connection.md#recovery-complete); on a namespace switch the switch itself flushes the queue before its promise resolves. Registrations never fail with `SESSION_NOT_READY`.
+A registration issued before the session is ready (before `connect()` settles, while reconnecting, or during a namespace switch) is queued and dispatched automatically when the session becomes ready. On recovery that is the `synced` point described in [Recovery Complete](./connection.md#recovery-complete); on a namespace switch the switch itself flushes the queue before its promise resolves. Registrations never fail with `SESSION_NOT_READY`.
 
 - `client.disconnect()` discards queued registrations: nothing is dispatched, their handles are disposed with `CONNECTION_FAILED`, `ready` rejects, and `onError` runs.
 - Writes and one-shot reads are **not** queued. They fail fast on purpose: a `set` landing minutes later against stale state is worse than an error.
@@ -387,11 +387,11 @@ Consumers of the same subscription share one server subscription:
 
 The first consumer establishes the server subscription; later consumers of the same key attach locally. A consumer attaching while establishment is in flight shares its outcome: both handles' `ready` settle together. Attaching to an established subscription resolves `ready` at once and delivers the retained snapshot on a microtask, after `listen`/`subscribe` has returned; detaching in the same tick suppresses it. Every call is its own consumer, so passing the same callback twice creates two independent handles.
 
-`hasMore` and `loadMore()` belong to the key, not the handle: every consumer observes and advances one shared cursor. Consumers wanting different pages of the same collection use different `after` values — and therefore different keys and different server subscriptions.
+`hasMore` and `loadMore()` belong to the key, not the handle: every consumer observes and advances one shared cursor. Each `after` value creates a different key and server subscription for that collection.
 
 ### Teardown and the grace window
 
-`unlisten()` / `unsubscribe()` remove **this consumer** synchronously and return nothing: its callback stops firing at once, `disposed` turns `true`, and a pending `ready` resolves. A second call does nothing. Detaching is local, not a server acknowledgement — with sharing, the server subscription usually stays open for other consumers anyway.
+`unlisten()` / `unsubscribe()` remove **this consumer** synchronously and return nothing: its callback stops firing at once, `disposed` turns `true`, and a pending `ready` resolves. A second call does nothing. Detaching is local, not a server acknowledgement. With sharing, the server subscription usually stays open for other consumers.
 
 The SDK may retain the latest snapshot briefly after the last consumer detaches. A new handle for the same query receives the retained snapshot immediately when one is available.
 
@@ -458,7 +458,7 @@ All methods accept both dot-notation strings and Arrays of strings. **The Array 
 
 `createClient<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>(options)` binds the API to types generated from `schema.json` (`bunx -p @zyncbase/client zyncbase-generate --schema schema.json --out zyncbase-schema.ts`). The action and presence arguments are optional. With types bound:
 
-- `get`, `set`, `remove`, `listen` accept only declared paths — dot strings and three-segment tuples alike — with the field's declared value type.
+- `get`, `set`, `remove`, `listen` accept only declared paths, including dot strings and three-segment tuples, with the field's declared value type.
 - `create` and `set` at document depth take the schema document shape; fields listed in `required` are mandatory.
 - `get` on a collection and `query`/`subscribe` rows return the generated document shape plus the server-issued `id: string`; subscription handles expose the same row type from `getSnapshot()`.
 - `query`/`subscribe` `where` predicates are keyed by leaf field paths (nested objects use dot paths) and restrict operators by value type; `orderBy` clauses name exactly one leaf field and one direction. The implicit system columns `id`, `created_at`, and `updated_at` are filterable and sortable; doc ids accept equality/membership operators only.
