@@ -16,7 +16,11 @@ import {
 } from "./harness";
 import { run as runActions } from "./test-actions";
 import { run as runAuthRefresh } from "./test-auth-refresh";
-import { ALLOWED_ORIGIN, run as runAuthTicket } from "./test-auth-ticket";
+import {
+	ALLOWED_ORIGIN,
+	WILDCARD_ORIGIN,
+	run as runAuthTicket,
+} from "./test-auth-ticket";
 import { run as runBackup } from "./test-backup";
 import { run as runBatch } from "./test-batch";
 import { run as runComboStress } from "./test-combo-stress";
@@ -323,7 +327,7 @@ describe("ZyncBase E2E", () => {
 					schemaPath: ctx.schemaPath("schema-sync.json"),
 					dataDir: ctx.dataPath("ticket-body-limit"),
 					configName: "zyncbase-config-ticket-body-limit.json",
-					allowedOrigins: [ALLOWED_ORIGIN],
+					allowedOrigins: [ALLOWED_ORIGIN, WILDCARD_ORIGIN],
 				},
 				async ({ port }) => {
 					await runAuthTicket(port);

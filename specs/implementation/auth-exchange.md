@@ -67,7 +67,7 @@ To rotate sessions without WebSocket disconnection, the client updates security 
 
 ## Origin Policy
 
-`/auth/ticket` and the WebSocket upgrade check the request's `Origin` against `security.allowedOrigins` (exact, case-insensitive) and, when `security.allowLocalhost` is on, any `http`/`https` origin on `localhost`, `127.0.0.1` or `[::1]`. A request without `Origin` is allowed: non-browser clients do not send one, and browsers always do on these requests.
+`/auth/ticket` and the WebSocket upgrade check the request's `Origin` against `security.allowedOrigins` (exact or a leftmost `*.` label matching one or more subdomain labels; case-insensitive, with scheme and port exact) and, when `security.allowLocalhost` is on, any `http`/`https` origin on `localhost`, `127.0.0.1` or `[::1]`. A request without `Origin` is allowed: non-browser clients do not send one, and browsers always do on these requests.
 
 Browsers on another origin call `/auth/ticket` through CORS. The SDK sends either a JSON `Content-Type` or an `Authorization` header, so the browser preflights:
 

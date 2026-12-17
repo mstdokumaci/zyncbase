@@ -24,7 +24,7 @@ See [Authorization](../reference/authorization.md) and [Authentication & Multi-T
 
 ## 3. Restrict Browser Origins & Edge Rate Limits
 
-- Set `security.allowedOrigins` to your exact HTTPS origins (e.g., `["https://app.example.com"]`).
+- Set `security.allowedOrigins` to your HTTPS origins (e.g., `["https://app.example.com"]`, or `["https://*.example.com"]` when every subdomain is trusted).
 - Set `"security": { "allowLocalhost": false }` unless you explicitly want localhost browser origins admitted.
 - Terminate TLS directly (`server.tls`) or behind a reverse proxy forwarding `/ws` (WebSocket upgrade) and `POST /auth/ticket`, and enforce per-IP rate limits at the proxy/CDN edge.
 

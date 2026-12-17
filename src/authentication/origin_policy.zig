@@ -19,12 +19,35 @@ pub const OriginPolicy = struct {
         for (self.allowed) |allowed| {
             if (std.ascii.eqlIgnoreCase(allowed, value)) return true;
         }
+        // Suffix matching alone would accept `https://evil/x.example.com`.
+        if (!isValidOrigin(value)) return false;
+        for (self.allowed) |allowed| {
+            if (matchesWildcard(allowed, value)) return true;
+        }
         return false;
     }
 };
 
+fn matchesWildcard(allowed: []const u8, origin: []const u8) bool {
+    const allowed_authority = stripScheme(allowed) orelse return false;
+    const origin_authority = stripScheme(origin) orelse return false;
+    if (!std.ascii.eqlIgnoreCase(
+        allowed[0 .. allowed.len - allowed_authority.len],
+        origin[0 .. origin.len - origin_authority.len],
+    )) return false;
+    const allowed_host = hostOf(allowed_authority) orelse return false;
+    const origin_host = hostOf(origin_authority) orelse return false;
+    if (!std.mem.startsWith(u8, allowed_host, "*.")) return false;
+    const base = allowed_host[2..];
+    if (origin_host.len <= base.len + 1) return false; // at least one label and a dot
+    if (!std.ascii.endsWithIgnoreCase(origin_host, base)) return false;
+    if (origin_host[origin_host.len - base.len - 1] != '.') return false;
+    return std.mem.eql(u8, allowed_authority[allowed_host.len..], origin_authority[origin_host.len..]);
+}
+
 /// True for `http(s)://host[:port]` with a non-empty host, no path, query,
-/// fragment, userinfo or wildcard. Config entries must have this shape.
+/// fragment or userinfo. A single leftmost `*.` label is allowed and matches
+/// one or more subdomain labels. Config entries must have this shape.
 pub fn isValidOrigin(origin: []const u8) bool {
     if (origin.len > max_origin_len) return false;
     const authority = stripScheme(origin) orelse return false;
@@ -36,7 +59,9 @@ pub fn isValidOrigin(origin: []const u8) bool {
         _ = std.Io.net.IpAddress.parseIp6(name, 0) catch return false;
         return true;
     }
-    for (name) |char| switch (char) {
+    const labels = if (std.mem.startsWith(u8, name, "*.")) name[2..] else name;
+    if (labels.len == 0) return false;
+    for (labels) |char| switch (char) {
         'a'...'z', 'A'...'Z', '0'...'9', '-', '.' => {},
         else => return false,
     };

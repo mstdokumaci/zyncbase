@@ -63,6 +63,32 @@ test "OriginPolicy: over-long origins are rejected" {
     try testing.expect(!policy.allows(long));
 }
 
+test "OriginPolicy: a leftmost wildcard matches one or more subdomain labels" {
+    const policy: OriginPolicy = .{ .allowed = &.{ "https://*.example.com", "http://*.api.example.com:8080" }, .allow_localhost = false };
+    for ([_][]const u8{
+        "https://app.example.com",
+        "https://A.B.Example.com",
+        "http://x.api.example.com:8080",
+    }) |origin| {
+        try testing.expect(policy.allows(origin));
+    }
+    for ([_][]const u8{
+        "https://example.com", // the apex does not match
+        "https://evilexample.com",
+        "https://example.com.evil.test",
+        "http://app.example.com", // scheme differs
+        "https://app.example.com:443", // explicit port differs
+        "https://a.example.com:8080", // port differs
+        "https://app.example.com/",
+        "https://evil.test/x.example.com", // a path must not satisfy the suffix
+        "https://evil.test@a.example.com", // userinfo must not satisfy the suffix
+        "http://x.api.example.com", // missing port
+        "http://x.api.example.com:8081", // wrong port
+    }) |origin| {
+        try testing.expect(!policy.allows(origin));
+    }
+}
+
 test "isValidOrigin: accepts scheme, host and port only" {
     for ([_][]const u8{
         "https://app.example.com",
@@ -70,6 +96,9 @@ test "isValidOrigin: accepts scheme, host and port only" {
         "http://localhost:5173",
         "http://[::1]:8080",
         "HTTPS://Example.com",
+        "https://*.example.com",
+        "HTTPS://*.Example.com",
+        "https://*.example.com:8443",
     }) |origin| {
         try testing.expect(origin_policy.isValidOrigin(origin));
     }
@@ -80,7 +109,12 @@ test "isValidOrigin: accepts scheme, host and port only" {
         "https://",
         "https://example.com/",
         "https://example.com/app",
-        "https://*.example.com",
+        "https://*example.com",
+        "https://app.*.example.com",
+        "https://*.*.example.com",
+        "https://*.",
+        "https://*",
+        "http://*.example.com/",
         "*",
         "https://user@example.com",
         "https://example.com?x=1",
