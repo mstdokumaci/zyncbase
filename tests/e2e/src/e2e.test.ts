@@ -18,8 +18,8 @@ import { run as runActions } from "./test-actions";
 import { run as runAuthRefresh } from "./test-auth-refresh";
 import {
 	ALLOWED_ORIGIN,
-	WILDCARD_ORIGIN,
 	run as runAuthTicket,
+	WILDCARD_ORIGIN,
 } from "./test-auth-ticket";
 import { run as runBackup } from "./test-backup";
 import { run as runBatch } from "./test-batch";
