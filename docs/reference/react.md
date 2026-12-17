@@ -167,6 +167,6 @@ The factory provides typed versions of the same provider and hooks.
 
 - An error that ends the subscription — a registration failure or a [replay drop](./store.md#handles-and-ready) after reconnect — clears `data` to `[]` and `value` to `undefined` along with setting `error`, so a component never keeps showing data the user may no longer read.
 
-## Current Scope
+## Available bindings
 
-The React entry point includes the provider and hooks listed above, plus the Yjs document hook in `@zyncbase/client/yjs/react`. It does not include Suspense hooks, a pagination hook, a TanStack Query adapter, React Native bindings, or devtools.
+The React entry point provides the provider and hooks listed above, plus the Yjs document hook from `@zyncbase/client/yjs/react`.

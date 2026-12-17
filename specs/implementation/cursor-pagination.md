@@ -93,7 +93,7 @@ Binds follow SQL placeholder order: namespace id first, filter predicate values 
 
 ### Statement Cache Stability
 
-Generated SQL and its structural cache hash depend on table/schema identity, predicate shape (including fields, operators, boolean layout, and `in`/`notIn` operand lengths), canonical sort descriptors, cursor presence, and limit presence and value. The reader embeds `limit + 1` in SQL, so changing the requested limit can produce a different statement. Predicate operands and cursor values remain bind parameters; cursor values, including null values, do not change SQL structure. That allows statement reuse across pages with the same query shape.
+Generated SQL depends on table/schema identity, predicate shape (including fields, operators, boolean layout, and `in`/`notIn` operand lengths), canonical sort descriptors, cursor presence, and the effective limit value. The structural cache hash also records whether a limit was supplied and its requested value. The reader embeds `limit + 1` in SQL, so changing the requested limit can produce a different statement. Predicate operands and cursor values remain bind parameters; cursor values, including null values, do not change SQL structure. That allows statement reuse across pages with the same query shape.
 
 ---
 

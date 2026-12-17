@@ -1,18 +1,18 @@
 ---
 title: ZyncBase Documentation
-description: One ~7 MB Zig binary, one SQLite WAL file, and every realtime primitive your app needs, including Store, Presence, Actions, and Yjs over one WebSocket.
+description: One ~7 MB Zig server and one SQLite database for server-filtered queries, presence, actions, and Yjs collaboration over one WebSocket.
 ---
 
 # ZyncBase Documentation
 
-**One ~7 MB Zig binary. One SQLite file. Every realtime primitive your app needs.**
+**One ~7 MB Zig server. One SQLite database. Realtime apps you can self-host.**
 
-ZyncBase combines PocketBase-style single-binary SQLite simplicity with Convex and Liveblocks-grade realtime TypeScript DX. Define your schema and authorization rules in JSON, and get server-filtered live queries, 60fps presence, typed backend action workers, and Yjs CRDT collaboration. All of this runs over one MessagePack WebSocket, with zero per-message or MAU billing.
+ZyncBase brings server-filtered live queries, 60fps presence, typed backend action workers, and Yjs collaboration together in one Zig server. Its TypeScript SDK connects over one MessagePack WebSocket, with no per-message billing. Define your schema and authorization rules in JSON.
 
-| Binary Size | Concurrent Scale | Resource Footprint | Usage / MAU Fees |
+| Binary Size | Burst Scale | Resource Footprint | Per-message Fee |
 | :---: | :---: | :---: | :---: |
 | **`~7 MB`** | **`50,000` clients** | **`~1.3 GB` RAM · ~3 cores** | **`$0`** |
-| Single Zig binary + SQLite WAL | Single-node burst benchmark | Fits on a \$25–\$50/mo VPS | Self-hosted, predictable cost |
+| Single Zig binary + SQLite WAL | Single-node run across five namespaces | Reference run on a 12-logical-CPU host | Self-hosted; infrastructure costs apply |
 
 ## Four Primitives, One Connection
 
@@ -48,19 +48,10 @@ flowchart TD
     Store --> SQL
 ```
 
-## Where ZyncBase Fits
-
-| Capability | PocketBase | Convex / Liveblocks / Firebase | ZyncBase |
-| :--- | :--- | :--- | :--- |
-| **Deploy unit** | Single Go binary + SQLite | Managed cloud (or multi-service self-host) | **Single ~7 MB Zig binary + SQLite WAL** |
-| **Filtered live queries** | Basic SSE / collection-level | Built-in | **Server-side filtered fanout (~5M msg/s burst)** |
-| **60fps presence & Yjs CRDT** | DIY | Liveblocks / separate add-on | **Built-in over the same WebSocket & schema** |
-| **Typed TS, React & Solid DX** | Community / manual | First-class | **Generated `createAppClient`, row aliases & hooks** |
-| **Cost at 50k concurrent users** | Cheap VPS | Steep per-message / MAU bills | **Single \$25–\$50/mo VPS, \$0 per-op fees** |
-| **Multi-region & zero-ops** | Single-node | **Strongest fit** | Single-node (manual recovery / Litestream) |
+## Deployment model
 
 > [!NOTE]
-> **Status:** pre-release, single-node with no automatic failover. Core primitives are tested across unit, E2E, stress, crash-recovery, and sanitizer suites while the API stabilizes. Validate against your workload before production use, and choose a managed service when you need zero-ops or global multi-region failover.
+> ZyncBase is pre-release and runs as a single-node service with no automatic failover. See [Deployment](./operations/deployment.md), [Backups and Restore](./operations/backups-and-restore.md), and [Monitoring and Upgrades](./operations/monitoring-and-upgrades.md) for operating guidance.
 
 ## Packages & Distribution
 
