@@ -48,7 +48,7 @@ const element = await client.store.get('elements.rect-1')
 **Returns** (varies by path depth):
 - **Array of Objects**: If the path points to a collection (e.g., `client.store.get('users')` -> `Array<User>`)
 - **Single Object**: If the path points to a specific document (e.g., `client.store.get('users.u1')` -> `User`)
-- **Scalar value**: If the path points to a specific field (e.g., `client.store.get('users.u1.name')` -> `string`)
+- **Field value**: If the path points to a specific field (e.g., `client.store.get('users.u1.name')` -> `string`). The value can be a scalar, an array, an object, or a `Uint8Array` (bytes field).
 - `undefined`: If the path is not found
 
 ### `store.set(path, value, options?)`
@@ -159,8 +159,8 @@ element.unlisten()
 ```
 
 **Callback receives** (same shape as `store.get()` return values):
-- **Object** when the path names a document.
-- **Scalar** when the path names a field.
+- **Object** for a document path. The value is `null` if the document does not exist.
+- **Field value** for a field path. The value can be a scalar, an array, an object, or a `Uint8Array` (bytes field).
 
 The second argument is `{ pending: boolean }`: whether the value shows a write not committed yet ([Optimistic Writes](#optimistic-writes)).
 
@@ -400,7 +400,7 @@ The SDK may retain the latest snapshot briefly after the last consumer detaches.
 
 Each handle exposes `getSnapshot()`: a synchronous read of current state, shared across all consumers of the key.
 
-- `listen`: the last delivered value. The value is an object for a document path. The value is a scalar for a field path. The value is `undefined` before the first delivery.
+- `listen`: the last delivered value (record or `null` for a document path; field value for a field path). The value is `undefined` before the first delivery.
 - `subscribe`: the current sorted result array, `[]` before the first delivery.
 
 A view's first snapshot is applied inside the ack, so the callback has received it and `getSnapshot()` returns it by the time `ready` resolves. A reconnect replay applies its snapshot the same way, before any delta queued during the outage. Later deltas and `loadMore()` pages are batched and delivered at most once per event-loop tick.

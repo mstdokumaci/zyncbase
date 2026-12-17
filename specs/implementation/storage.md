@@ -116,7 +116,7 @@ Conditional writes and atomic increments reuse the writer transaction and the sa
 
 ### Checkpoint Management
 
-Long-lived readers can pin WAL frames and stall checkpoint progress, which lets the WAL grow and slows reads. The checkpoint worker watches WAL size and elapsed time, then escalates to a full checkpoint when a passive checkpoint makes little progress.
+Long-lived readers can pin WAL frames and stall checkpoint progress, which lets the WAL grow and slows reads. The checkpoint worker watches WAL size and elapsed time. If a successful passive checkpoint leaves frames uncheckpointed, the worker escalates to a truncate checkpoint. Only `truncate` resets the WAL file.
 
 | Property | Value | Notes |
 |----------|-------|-------|
@@ -124,7 +124,7 @@ Long-lived readers can pin WAL frames and stall checkpoint progress, which lets 
 | Time threshold | 300 sec | Triggers checkpoint if 5 minutes since last checkpoint. |
 | Check interval | 10 sec | Background loop interval for checking checkpoint need. |
 | Max retry attempts | 3 | Exponential backoff on transient checkpoint failures. |
-| Escalation rule | Passive checkpoint leaves frames uncheckpointed | The worker escalates to `truncate` mode when `frames_checkpointed < frames_in_wal`. Only `truncate` resets the WAL file. Passive and full modes cannot reset the file. |
+| Escalation rule | Successful passive checkpoint leaves frames uncheckpointed | The worker escalates to `truncate` mode when a passive checkpoint succeeds and `frames_checkpointed < frames_in_wal`. If the truncate retry fails with `error.CheckpointFailed`, the worker returns a failed `truncate` result. |
 
 ### Write Batching
 

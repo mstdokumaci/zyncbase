@@ -78,7 +78,7 @@ Presence is an in-memory, typed, two-tier system. User presence is keyed by reso
 
 | Property | Value | Notes |
 |----------|-------|-------|
-| Flush cadence | Configurable window (default 8 ms; maximum 512 updates) | The worker starts a non-sliding deadline when it dequeues the first op. The worker coalesces mutations until that deadline. The worker flushes at the deadline even when the input queue remains nonempty. Configure the window with `performance.presenceBatchTimeoutMs` and `performance.presenceBatchMaxUpdates`. |
+| Flush cadence | Count or time, whichever comes first | With a non-zero time window, the worker flushes when the pending-update count reaches the configured maximum or when the window expires. The worker starts a non-sliding deadline when it dequeues the first op. Defaults and zero-value behavior: [Server Configuration — Performance](../../docs/reference/configuration.md#performance). |
 | Grace period | 5,000 ms | Time before an empty namespace's shared state is evicted after the last user leaves. |
 | Field limit | 500 per tier | Hard limit on flat presence fields per user/shared tier. |
 | Latency target | Sub-100 ms | Presence operations should complete within 100 ms end-to-end. |

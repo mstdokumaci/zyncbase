@@ -41,7 +41,7 @@ Actions reuse the existing store and presence scopes; there is no separate actio
 - An action's `scope` (default `"store"`) selects which scope resolves its namespace and user identity.
 - Calls and registrations require the bound scope to be ready. Before readiness they fail with `SESSION_NOT_READY`. The SDK requests the presence scope before the first presence-scoped call or registration on a session.
 - Namespace admission uses the bound scope's existing rules: `storeFilter` for store-scoped actions, `presenceRead` for presence-scoped actions.
-- Switch the namespace on the bound scope. The server removes that scope's registrations on that connection. The SDK registers the handlers again automatically. The new scope must be ready first. Do not register the handlers again manually.
+- Switch the namespace on the bound scope. The server removes that scope's registrations on that connection. The SDK registers the handlers again automatically. The new scope must be ready first. If the server rejects a registration, the SDK sends the error to `client.on('error')` callbacks. The handler stays unregistered. The SDK tries again at the next replay, for example on reconnect. The namespace switch call does not reject because of this registration error. Do not register the handlers again manually.
 - Each action uses the scope declared for it in `schema.json`.
 
 ```typescript

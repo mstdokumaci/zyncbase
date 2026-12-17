@@ -69,7 +69,7 @@ description: Filter operators, boolean composition, sorting semantics, and curso
 
 **Note:** For text, `contains`, `startsWith`, and `endsWith` ignore ASCII upper-case and lower-case letters. They match `john` against `John`.
 `eq` and `ne` do not ignore case.
-Do not normalize data only to get case-insensitive substring matching.
+For non-ASCII text, normalize the data and the query text the same way if you need case-insensitive matching.
 
 ---
 

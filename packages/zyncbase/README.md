@@ -31,7 +31,7 @@ bunx zyncbase@latest --help
 ## Project scaffolding (`zyncbase init`)
 
 ```sh
-zyncbase init [dir] [--react] [--solid] [--force]
+zyncbase init [dir] [--react | --solid] [--force]
 ```
 
 - `[dir]` defaults to `.` and fails if the target directory already exists and is non-empty unless `--force` is passed.

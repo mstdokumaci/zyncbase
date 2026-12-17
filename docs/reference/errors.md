@@ -90,7 +90,8 @@ React `useQuery` and `useListen` return subscription errors in the `error` field
 The React `<ZyncBaseProvider onError>` subscribes to client-level errors.
 See [React API](./react.md#loading-and-errors).
 
-Solid primitives return subscription errors in an `error` accessor.
+Solid `createQuery` and `createListen` report subscription errors in the `error` field of their state objects.
+`createPresence` state has no `error` field.
 The Solid `<ZyncBaseProvider onError>` subscribes to client-level errors.
 See [Solid API](./solid.md#loading-and-errors).
 

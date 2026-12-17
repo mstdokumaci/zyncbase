@@ -18,7 +18,7 @@
 
 | Type | Dependencies | Responsibility |
 |------|--------------|----------------|
-| `MemoryStrategy` | parent allocator, `Connection` | Owns `std.heap.smp_allocator` plus pooled arenas, deferred arena handles, and pooled connection objects. |
+| `MemoryStrategy` | parent allocator, `Connection` | Uses `std.heap.smp_allocator` as the parent allocator, passed to `initWithAllocator`. Owns pooled arenas, deferred arena handles, and pooled connection objects. |
 | `MemoryStrategy.Config` | pool capacities | Defines production/test pool sizing. |
 | `ArenaHandle` | arena pool, atomic release state | Owns request/deferred arena memory that must cross an async thread boundary before release. |
 | `IndexPool(T)` | atomics, allocator callbacks | Fixed-capacity pool with tagged free-stack and active-count leak assertion. |
