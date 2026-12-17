@@ -5,7 +5,7 @@
   <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
     <rect x="28" y="20" width="420" height="56" rx="9" fill="#FFFFFF" stroke="#C6D4E6" stroke-width="1"/>
     <text x="46" y="43" fill="#1B2436" font-size="13.5" font-weight="600">Browser &amp; App Clients</text>
-    <text x="46" y="63" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">@zyncbase/client · React 19 · Yjs</text>
+    <text x="46" y="63" fill="#52668A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">@zyncbase/client · React 19 · Solid 2 · Yjs</text>
 
     <rect x="472" y="20" width="420" height="56" rx="9" fill="#FFFFFF" stroke="#C6D4E6" stroke-width="1"/>
     <text x="490" y="43" fill="#1B2436" font-size="13.5" font-weight="600">Your Backend Workers</text>
