@@ -47,9 +47,8 @@ const element = await client.store.get('elements.rect-1')
 ```
 **Returns** (varies by path depth):
 - **Array of Objects**: If the path points to a collection (e.g., `client.store.get('users')` -> `Array<User>`)
-- **Single Object**: If the path points to a specific document (e.g., `client.store.get('users.u1')` -> `User`)
-- **Field value**: If the path points to a specific field (e.g., `client.store.get('users.u1.name')` -> `string`). The value can be a scalar, an array, an object, or a `Uint8Array` (bytes field).
-- `undefined`: If the path is not found
+- **Single Object**: If the path points to a specific document (e.g., `client.store.get('users.u1')` -> `User`). The return value is `null` if the document does not exist.
+- **Field value**: If the path points to a specific field (e.g., `client.store.get('users.u1.name')` -> `string`). The value can be a scalar, an array, an object, or a `Uint8Array` (bytes field). The return value is `undefined` if the document does not exist. The call throws `FIELD_NOT_FOUND` if the document exists but the field does not.
 
 ### `store.set(path, value, options?)`
 Write a value or upsert a document.
@@ -158,9 +157,9 @@ const current = element.getSnapshot()
 element.unlisten()
 ```
 
-**Callback receives** (same shape as `store.get()` return values):
+**Callback receives**:
 - **Object** for a document path. The value is `null` if the document does not exist.
-- **Field value** for a field path. The value can be a scalar, an array, an object, or a `Uint8Array` (bytes field).
+- **Field value** for a field path. The value can be a scalar, an array, an object, or a `Uint8Array` (bytes field). The value is `null` if the document does not exist or the field is absent from the document.
 
 The second argument is `{ pending: boolean }`: whether the value shows a write not committed yet ([Optimistic Writes](#optimistic-writes)).
 
