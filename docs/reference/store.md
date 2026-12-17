@@ -21,7 +21,7 @@ There are strict rules on what you can write based on the depth of the path:
 
 | Path Target | Depth | Allowed Operations | Behavior |
 | :--- | :--- | :--- | :--- |
-| **Collection** (`'users'`) | `1` | `create`, `query`, `listen`, `subscribe` | **Append-only for writes**. You cannot `set` or `remove` an entire collection. |
+| **Collection** (`'users'`) | `1` | `create`, `query`, `get`, `subscribe` | **Append-only for writes.** You cannot `set` or `remove` an entire collection. You cannot use `listen` on a collection. Use `subscribe` instead. |
 | **Document** (`'users.u1'`) | `2` | `get`, `set`, `remove`, `listen` | **Full CRUD**. `set` upserts the document, `remove` deletes it. |
 | **Field** (`'users.u1.name'`) | `3` | `get`, `set`, `listen` | **Updates only**. To clear a field, `set` it to `null`. `remove` is forbidden. |
 
@@ -47,9 +47,8 @@ const element = await client.store.get('elements.rect-1')
 ```
 **Returns** (varies by path depth):
 - **Array of Objects**: If the path points to a collection (e.g., `client.store.get('users')` -> `Array<User>`)
-- **Single Object**: If the path points to a specific document (e.g., `client.store.get('users.u1')` -> `User`)
-- **Scalar value**: If the path points to a specific field (e.g., `client.store.get('users.u1.name')` -> `string`)
-- `undefined`: If the path is not found
+- **Single Object**: If the path points to a specific document (e.g., `client.store.get('users.u1')` -> `User`). The return value is `null` if the document does not exist.
+- **Field value**: If the path points to a specific field (e.g., `client.store.get('users.u1.name')` -> `string`). The value can be a scalar, an array, an object, or a `Uint8Array` (bytes field). The return value is `undefined` if the document does not exist. The call throws `FIELD_NOT_FOUND` if the document exists but the field does not.
 
 ### `store.set(path, value, options?)`
 Write a value or upsert a document.
@@ -142,6 +141,9 @@ await client.store.increment('accounts.a1.coins', -100, {
 
 ### `store.listen(path, callback, controls?)`
 Listen to real-time updates at a specific path.
+The path must name a document or a field.
+A collection path throws `INVALID_PATH` synchronously.
+To watch a collection, use `store.subscribe` instead.
 ```typescript
 const element = client.store.listen('elements.rect-1', (value, { pending }) => {
   render(value, pending)
@@ -155,10 +157,9 @@ const current = element.getSnapshot()
 element.unlisten()
 ```
 
-**Callback receives** (same shape as `store.get()` return values):
-- **Array** when listening to a collection
-- **Object** when listening to a document
-- **Scalar** when listening to a field
+**Callback receives**:
+- **Object** for a document path. The value is `null` if the document does not exist.
+- **Field value** for a field path. The value can be a scalar, an array, an object, or a `Uint8Array` (bytes field). The value is `null` if the document does not exist or the field is absent from the document.
 
 The second argument is `{ pending: boolean }`: whether the value shows a write not committed yet ([Optimistic Writes](#optimistic-writes)).
 
@@ -398,7 +399,7 @@ The SDK may retain the latest snapshot briefly after the last consumer detaches.
 
 Each handle exposes `getSnapshot()`: a synchronous read of current state, shared across all consumers of the key.
 
-- `listen`: the last delivered value (array/object/scalar by path depth), `undefined` before the first.
+- `listen`: the last delivered value (record or `null` for a document path; field value for a field path). The value is `undefined` before the first delivery.
 - `subscribe`: the current sorted result array, `[]` before the first delivery.
 
 A view's first snapshot is applied inside the ack, so the callback has received it and `getSnapshot()` returns it by the time `ready` resolves. A reconnect replay applies its snapshot the same way, before any delta queued during the outage. Later deltas and `loadMore()` pages are batched and delivered at most once per event-loop tick.

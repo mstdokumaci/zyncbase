@@ -2,7 +2,7 @@
 
 **Drivers**: [ADR-007](../architecture/adrs.md#adr-007-uwebsockets-as-the-network-layer), [ADR-008](../architecture/adrs.md#adr-008-wire-encoding), [Auth Exchange](./auth-exchange.md), [Wire Protocol](./wire-protocol.md), [Security](./security.md)
 
-ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The network layer owns transport lifecycle, WebSocket callback bridging, TLS/OpenSSL linkage, connection registration, and delivery of binary MessagePack frames to `MessageHandler`.
+ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The network layer owns transport lifecycle, WebSocket callback bridging, TLS linkage, connection registration, and delivery of binary MessagePack frames to `MessageHandler`. The build links LibreSSL on supported platforms. The build links system OpenSSL on FreeBSD and other Unix targets.
 
 ## Source Files
 
@@ -18,7 +18,7 @@ ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The ne
 | `src/message_handler.zig` | Message callback consumer and request router. |
 | `src/observability/http_handlers.zig` | Unauthenticated `GET /health` and bearer-token-gated `GET /stats` (JSON) and `GET /metrics` (Prometheus text) handlers. |
 | `src/observability/metrics.zig` | In-process counters read by the diagnostics endpoints. |
-| `build.zig` | uWebSockets/usockets/OpenSSL/C++ link configuration. |
+| `build.zig` | uWebSockets/usockets/TLS/C++ link configuration. The TLS library is LibreSSL on supported platforms and system OpenSSL on FreeBSD and other Unix targets. |
 | `vendor/uwebsockets`, `vendor/usockets` | Pinned upstream networking dependencies. |
 
 ## Important Types
@@ -39,13 +39,13 @@ ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The ne
 - Production payloads are binary MessagePack, not JSON.
 - Text frames are rejected through the canonical error path.
 - Compression is disabled; MessagePack size/depth limits are enforced before domain routing.
-- TLS is provided by OpenSSL through usockets when configured.
+- TLS is provided through usockets when configured. The build links LibreSSL on supported platforms. The build links system OpenSSL on FreeBSD and other Unix targets.
 - The network layer does not authorize store/presence operations; it authenticates/initializes the connection and delegates authorization to `MessageHandler` and `authorization/*`.
 - A binary frame carries one or more complete MessagePack messages, byte-concatenated back-to-back. Messages are never split across frames. `Connection.send` submits the provided bytes directly to uWS; the SDK decodes frames with `decodeMulti`.
 
 ### TLS Transport
 
-TLS is provided by OpenSSL through usockets when configured. Config shape is owned by [Server configuration](../../docs/reference/configuration.md#server): when `server.tls` is set, the same listener serves WSS and HTTPS ticket exchange; when omitted, it serves plaintext WS/HTTP. Certificate loading failures stop startup rather than falling back to plaintext. Restart the server after replacing certificates.
+TLS is provided through usockets when configured. The build links LibreSSL on supported platforms. The build links system OpenSSL on FreeBSD and other Unix targets. Config shape is owned by [Server configuration](../../docs/reference/configuration.md#server): when `server.tls` is set, the same listener serves WSS and HTTPS ticket exchange; when omitted, it serves plaintext WS/HTTP. Certificate loading failures stop startup rather than falling back to plaintext. Restart the server after replacing certificates.
 
 ## Connection Lifecycle
 
@@ -58,13 +58,13 @@ TLS is provided by OpenSSL through usockets when configured. Config shape is own
 
 ## HTTP Observability
 
-`src/server.zig` registers two plain HTTP `GET` routes on the same listener as WebSocket traffic:
+`src/server.zig` registers three plain HTTP `GET` routes on the same listener as WebSocket traffic:
 
 | Route | Response |
 |-------|----------|
 | `/health` | `200` with `{"status":"ok"}` while the owning reactor is responsive and the storage writer is alive; `503` with `{"status":"unhealthy"}` once the write engine has degraded (terminal, restart the process). |
-| `/stats` | Requires `Authorization: Bearer <security.statsToken>`: `401` when missing or wrong, `404` when no token is configured. `200` with JSON counters and `Cache-Control: no-store`: `uptime_seconds`, `connections`, `messages`, `errors` (including `write_rejections_total`, `read_rejections_total`, `subscription_rejections_total`), `queues` (`write_pending`, `read_pending`), `subscriptions` (`active`), `storage`. Gauges are lock-free snapshots. |
-| `/metrics` | Same bearer requirement. `200` with Prometheus text exposition (`text/plain; version=0.0.4`) of the same values under Prometheus names: `zyncbase_` prefix, `_total` counters, `_seconds` durations, `_bytes` sizes. |
+| `/stats` | Requires `Authorization: Bearer <security.statsToken>`: `401` when missing or wrong, `404` when no token is configured. `200` with JSON counters and `Cache-Control: no-store`: `uptime_seconds`, `connections`, `messages`, `errors` (including `write_rejections_total`, `read_rejections_total`, `subscription_rejections_total`), `queues` (`write_pending`, `read_pending`), `subscriptions` (`active`), `sends` (`drains_total`, `groups_total`, `frames_total`, `frame_bytes_total`), `storage`. Gauges are lock-free snapshots. |
+| `/metrics` | Same bearer requirement. `200` with Prometheus text exposition (`text/plain; version=0.0.4`) of the same values under Prometheus names: `zyncbase_` prefix, `_total` counters, `_seconds` durations, `_bytes` sizes. Send counters are `zyncbase_send_drains_total`, `zyncbase_drain_groups_total`, `zyncbase_ws_frames_sent_total`, and `zyncbase_ws_frame_bytes_total`. |
 
 The two diagnostics routes are gated by `security.statsToken`; `/health` stays public for liveness probes. The routes expose only aggregate server diagnostics (counters and storage gauges) — never user data or schema. `messages_sent_total` counts each message inside a concatenated frame, not frames. A deployment that does not set `security.statsToken` gets `404` on both diagnostics routes.
 
@@ -187,7 +187,7 @@ Local changes that must be re-applied after that copy:
 
 | Property | Value | Notes |
 |----------|-------|-------|
-| Subscription ID pre-alloc | 16 | Pre-allocated capacity to avoid heap allocs on reactor. |
+| Subscription ID storage | No pre-allocation | `Connection.initPool` sets `subscription_ids = .empty`. The list grows on demand. |
 
 ### MessagePack Parse Limits
 

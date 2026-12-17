@@ -30,8 +30,8 @@ ZyncBase uses runtime sanitizers to enforce concurrency safety, prevent data rac
 
 - **Zero Race Tolerance**: Any TSan warning emitted to `stderr` during testing is treated as a CI failure.
 - **Zero Leak Tolerance**: The presence of any memory leak report from GPA at exit fails the build pipeline.
-- **Command coverage**: `bun run test:tsan` runs `zig build test -Dsanitize=thread --summary all`; `bun run test:safe` runs the safe-mode Zig test suite.
-- **Valgrind coverage**: Exercised on the C interop interface boundaries (uWebSockets, SQLite) to trace allocations outside the Zig runtime.
+- **Command coverage**: `bun run test:tsan` runs `zig build test -Dsanitize=thread --summary all --error-style minimal`. `bun run test:safe` runs the safe-mode Zig test suite.
+- No Valgrind step runs in this repository. Do not claim Valgrind coverage.
 
 ---
 

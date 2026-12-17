@@ -413,6 +413,8 @@ export class ZyncBaseClient<
 		// We replay all active subscriptions with the new namespace context.
 		this.storeImpl.commitNamespaceSwitch();
 		await this._restoreStore();
+		const replay = this.actionsImpl.replayRegistrations("store");
+		replay.store.catch(() => {});
 	}
 
 	/** Switch the active presence namespace. */
@@ -459,8 +461,7 @@ export class ZyncBaseClient<
 		this.presenceImpl.invalidate();
 		await this.presenceImpl.replaySubscriptions();
 		this.presenceImpl.reapplyLayers();
-		const replay = this.actionsImpl.replayRegistrations();
-		replay.store.catch(() => {});
+		const replay = this.actionsImpl.replayRegistrations("presence");
 		replay.presence.catch(() => {});
 	}
 

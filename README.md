@@ -12,7 +12,7 @@
 
   <p>
     <a href="https://github.com/mstdokumaci/zyncbase/actions/workflows/ci.yml"><img src="https://github.com/mstdokumaci/zyncbase/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-    <img src="https://img.shields.io/badge/Zig-0.16-F7A41D?style=flat&logo=zig&logoColor=white" alt="Zig 0.16">
+    <img src="https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=flat&logo=zig&logoColor=white" alt="Zig 0.17.1">
     <img src="https://img.shields.io/badge/Server-FSL--1.1--ALv2-52668A?style=flat" alt="Server License: FSL-1.1-ALv2">
     <img src="https://img.shields.io/badge/SDKs-Apache--2.0-52668A?style=flat" alt="SDK License: Apache-2.0">
   </p>
@@ -134,7 +134,7 @@ Complete applications demonstrating ZyncBase end-to-end (build from source via [
 |---|---|---|
 | **[Annex](examples/annex/README.md)** | Multiplayer territory game with a Bun simulation loop and independently sized chunk-table subscriptions | `Store` · `Actions` · `Service Workers` |
 | **[Quorum](examples/quorum/README.md)** | Live decision room with private vote budgets and an atomic reveal | `Store` · `Presence` · `Actions` · `React 19` |
-| **[Verso](examples/verso/README.md)** | Notion-style collaborative workspace with page history and live editor carets | `Store` · `Yjs` · `Awareness` · `Compactor` · `React 19` |
+| **[Verso](examples/verso/README.md)** | Notion-style collaborative workspace with page history and live editor carets | `Store` · `Yjs` · `Awareness` · `Compactor` · `Solid 2` |
 
 ## Where ZyncBase fits
 
@@ -145,7 +145,7 @@ ZyncBase sits between simple single-binary backends and expensive managed realti
 | **Deploy unit** | Single Go binary + SQLite | Managed cloud (or multi-service self-host) | **Single ~7 MB Zig binary + SQLite WAL** |
 | **Filtered live queries** | Basic SSE / collection-level | Built-in | **Server-side filtered fanout (~5M msg/s burst)** |
 | **60fps presence & Yjs CRDT** | DIY | Liveblocks / separate add-on | **Built-in over the same WebSocket & schema** |
-| **Typed TS & React 19 DX** | Community / manual | First-class | **Generated `createAppClient`, row aliases & hooks** |
+| **Typed TS, React & Solid DX** | Community / manual | First-class | **Generated `createAppClient`, row aliases & hooks** |
 | **Cost at 50k concurrent users** | Cheap VPS | Steep per-message / MAU bills | **Single \$25–\$50/mo VPS, \$0 per-op fees** |
 | **Multi-region & zero-ops** | Single-node | **Strongest fit** | Single-node (manual recovery / Litestream) |
 
@@ -173,12 +173,12 @@ ZyncBase sits between simple single-binary backends and expensive managed realti
 
 ## Performance
 
-A single modern VPS handles tens of thousands of active connections vertically without cluster coordination. Reference run on a 12-logical-CPU host:
+A single modern VPS handles tens of thousands of active connections vertically without cluster coordination. Reference run measured 2026-12-16 on a 12-logical-CPU host at commit `fea42e0`:
 
-| Scenario | CPU | Memory | Throughput | Store p99 |
+| Scenario | CPU | Memory | Store fanout rate | Store create p99 |
 |---|---|---|---|---|
-| **50k clients, 5 namespaces** | ~2.9–3.0 cores | ~1.16–1.31 GB | ~4.9–5.5M fanout msg/s | 0.75–1.13 s |
-| **100k clients, 10 namespaces** | ~3.2–3.3 cores | ~2.31–2.39 GB | ~4.0–4.8M fanout msg/s | 2.23–2.71 s |
+| **50k clients, 5 namespaces** | ~3.0–3.1 cores | ~1.24–1.33 GB | ~5.4–5.9M msg/s | 0.84–0.86 s |
+| **100k clients, 10 namespaces** | ~3.35–3.44 cores | ~2.23–2.45 GB | ~4.3–4.5M msg/s | 1.99–2.12 s |
 
 CPU, memory, and store throughput come from runs without latency probes; latency comes from separate runs with `BENCH_LATENCY=1`.
 
@@ -192,7 +192,7 @@ All npm packages release at the exact same version — upgrade them together wit
 | Package / Image | Runtime | License | Role |
 |---|---|---|---|
 | [`zyncbase`](packages/zyncbase/README.md) | Bun 1.3.13+ / Node 22+ | FSL-1.1-ALv2 | Server CLI (`zyncbase`, `zyncbase dev`) and `zyncbase/dev` runtime |
-| [`@zyncbase/client`](sdk/typescript/client/README.md) | Browser, Bun, Node | Apache-2.0 | Client SDK, `zyncbase-generate`, `/react`, `/yjs`, `/yjs/react` |
+| [`@zyncbase/client`](sdk/typescript/client/README.md) | Browser, Bun, Node | Apache-2.0 | Client SDK, `zyncbase-generate`, `/react`, `/solid`, `/yjs`, `/yjs/react`, `/yjs/solid` |
 | [`@zyncbase/backend`](sdk/typescript/backend/README.md) | Bun / Node 22+ | Apache-2.0 | `mintToken`, `serviceAuth`, action workers, conflict helpers, `/yjs` compactor |
 | [`@zyncbase/testing`](sdk/typescript/testing/README.md) | Bun / Node 22+ (dev) | Apache-2.0 | Ephemeral `createTestRuntime`, auth helpers, snapshot/presence waiters |
 | `ghcr.io/mstdokumaci/zyncbase` | Linux (`>= 2` vCPUs) | FSL-1.1-ALv2 | Multi-arch distroless Docker image with built-in `HEALTHCHECK` |
@@ -221,7 +221,7 @@ Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default confi
 | Browse the full developer documentation | [docs.zyncbase.dev](https://docs.zyncbase.dev/) · [llms.txt](https://docs.zyncbase.dev/llms.txt) |
 | Follow the 5-minute quickstart & local dev guide | [Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) |
 | Configure server, schema, authorization, or migrations | [Config](https://docs.zyncbase.dev/reference/configuration/) · [Schema](https://docs.zyncbase.dev/reference/schema/) · [Authz](https://docs.zyncbase.dev/reference/authorization/) · [Migrations](https://docs.zyncbase.dev/reference/migrations/) |
-| Look up SDK, CLI, or error references | [Store](https://docs.zyncbase.dev/reference/store/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [React](https://docs.zyncbase.dev/reference/react/) · [CLI](https://docs.zyncbase.dev/reference/cli/) · [Errors](https://docs.zyncbase.dev/reference/errors/) |
+| Look up SDK, CLI, or error references | [Store](https://docs.zyncbase.dev/reference/store/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [CLI](https://docs.zyncbase.dev/reference/cli/) · [Errors](https://docs.zyncbase.dev/reference/errors/) |
 | Deploy, back up, monitor, and upgrade | [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Backups](https://docs.zyncbase.dev/operations/backups-and-restore/) · [Monitoring](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/) |
 
 ### For contributors & internals

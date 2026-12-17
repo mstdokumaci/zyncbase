@@ -8,7 +8,7 @@
 
 | File | Responsibility |
 |------|----------------|
-| `src/memory_strategy.zig` | General allocator, arena pool, connection pool, and `IndexPool(T)`. |
+| `src/memory/strategy.zig` | General allocator, arena pool, connection pool, and `IndexPool(T)`. |
 | `src/connection/state.zig` | Pooled `Connection` state and teardown behavior. |
 | `src/message_handler.zig` | Per-message arena acquisition/release. |
 | `src/server.zig` | Server-lifetime ownership of `MemoryStrategy`. |
@@ -18,11 +18,11 @@
 
 | Type | Dependencies | Responsibility |
 |------|--------------|----------------|
-| `MemoryStrategy` | parent allocator, `Connection` | Owns the thread-safe GPA plus pooled arenas, deferred arena handles, and pooled connection objects. |
+| `MemoryStrategy` | parent allocator, `Connection` | Uses `std.heap.smp_allocator` as the parent allocator, passed to `initWithAllocator`. Owns pooled arenas, deferred arena handles, and pooled connection objects. |
 | `MemoryStrategy.Config` | pool capacities | Defines production/test pool sizing. |
 | `ArenaHandle` | arena pool, atomic release state | Owns request/deferred arena memory that must cross an async thread boundary before release. |
 | `IndexPool(T)` | atomics, allocator callbacks | Fixed-capacity pool with tagged free-stack and active-count leak assertion. |
-| `std.heap.ArenaAllocator` | GPA allocator | Handles request-temporary allocations released in bulk. |
+| `std.heap.ArenaAllocator` | `std.heap.smp_allocator` | Handles request-temporary allocations released in bulk. |
 | `Connection` | connection allocator | High-churn transport/session state reused through the connection pool. |
 
 ## Allocation Classes

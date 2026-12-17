@@ -6,7 +6,7 @@ Everyone joins with a link, adds ideas anonymously, and spends a small budget of
 
 ## Run it
 
-From the repository root, with Zig 0.16, Bun, and the native build prerequisites installed:
+From the repository root, with Zig 0.17.1, Bun, and the native build prerequisites installed:
 
 ```sh
 bun install

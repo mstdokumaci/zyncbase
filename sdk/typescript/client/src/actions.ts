@@ -93,8 +93,8 @@ export class ActionsImpl implements Actions {
 		return registered;
 	}
 
-	/** Re-register all handlers after reconnect or a bound-scope namespace switch. */
-	replayRegistrations(): {
+	/** Re-register handlers after reconnect or a bound-scope namespace switch. */
+	replayRegistrations(scope?: "store" | "presence"): {
 		store: Promise<void>;
 		presence: Promise<void>;
 	} {
@@ -108,8 +108,8 @@ export class ActionsImpl implements Actions {
 			try {
 				const action = this.conn.schemaDictionary.getAction(name);
 				if (action.scope === "presence") {
-					presenceNames.push(name);
-				} else {
+					if (scope !== "store") presenceNames.push(name);
+				} else if (scope !== "presence") {
 					storeNames.push(name);
 				}
 			} catch {

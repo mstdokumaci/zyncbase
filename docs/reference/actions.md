@@ -41,7 +41,7 @@ Actions reuse the existing store and presence scopes; there is no separate actio
 - An action's `scope` (default `"store"`) selects which scope resolves its namespace and user identity.
 - Calls and registrations require the bound scope to be ready. Before readiness they fail with `SESSION_NOT_READY`. The SDK requests the presence scope before the first presence-scoped call or registration on a session.
 - Namespace admission uses the bound scope's existing rules: `storeFilter` for store-scoped actions, `presenceRead` for presence-scoped actions.
-- Switching the bound scope's namespace clears that connection's registrations for the scope, mirroring subscription invalidation. Workers must re-register after a switch.
+- Switch the namespace on the bound scope. The server removes that scope's registrations on that connection. The SDK registers the handlers again automatically. The new scope must be ready first. If the server rejects a registration, the SDK sends the error to `client.on('error')` callbacks. The handler stays unregistered. The SDK tries again at the next replay for that scope. A reconnect replays both scopes. The namespace switch call does not reject because of this registration error. Do not register the handlers again manually.
 - Each action uses the scope declared for it in `schema.json`.
 
 ```typescript
@@ -167,7 +167,7 @@ await server.actions.handle('checkout', async (ctx, params) => {
 - Registrations are per-connection and removed on disconnect.
 - A token refresh that changes the worker's projected claims closes the connection with `SESSION_CLAIMS_CHANGED`/`4007`. The worker reconnects and replays its registrations; `register` runs against the new `$session`, and a registration that no longer passes is rejected with `PERMISSION_DENIED` (the handler may already have executed).
 - The SDK re-registers handlers automatically after reconnect.
-- A namespace switch on the action's bound scope invalidates that scope's registrations; the SDK re-registers when the new scope is ready.
+- A namespace switch on the bound scope removes that scope's registrations. The SDK registers the handlers again when the new scope is ready.
 - Round-robin provides no sticky routing: handlers must be stateless across invocations or share state explicitly.
 
 #### Multiple Connections per User
@@ -266,7 +266,8 @@ An unhandled handler exception surfaces to the caller as `INTERNAL_ERROR` with a
 
 ---
 
-React action hooks are documented in [React API](./react.md). For worker pools, conflict-safe batch handlers, and idempotency patterns, see [Action Workers Guide](../guides/action-workers.md) and [Backend & Dev API](./backend.md).
+React action hooks are documented in [React API](./react.md).
+Solid action hooks are documented in [Solid API](./solid.md). For worker pools, conflict-safe batch handlers, and idempotency patterns, see [Action Workers Guide](../guides/action-workers.md) and [Backend & Dev API](./backend.md).
 
 ## Limits
 

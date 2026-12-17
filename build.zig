@@ -10,7 +10,7 @@ pub fn build(b: *std.Build) void {
     const sanitize = b.option(
         []const u8,
         "sanitize",
-        "Enable sanitizer: address, leak, or thread",
+        "Enable the thread sanitizer. Only the value \"thread\" has an effect.",
     );
     const strip = b.option(bool, "strip", "Strip the executable (default: true with ReleaseFast)");
 

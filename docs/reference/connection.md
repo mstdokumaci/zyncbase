@@ -45,6 +45,10 @@ const client = createClient({
 | `liveness.intervalMs` | number | `15000` | Maximum silence after a correlated response to a client request before probing. The first probe phase is randomized within this interval to spread reconnect bursts; this is fixed SDK behavior independent of `reconnectJitter`. Must be an integer of at least `1000` ms. |
 | `liveness.timeoutMs` | number | `10000` | Maximum wait for a correlated response after a probe before declaring the connection dead. Must be a positive integer no greater than `2147483647` ms. |
 | `writeTimeoutMs` | number | `30000` | Maximum wait for a store write's outcome before its promise rejects with `TIMEOUT`; the write may still commit. Must be a positive integer no greater than `2147483647` ms. |
+| `retryRateLimits` | boolean | `true` | Retry a request automatically when the server returns `RATE_LIMITED`. Set `false` to reject the request immediately. |
+| `retryServerErrors` | boolean | `true` | Retry a request automatically on `INTERNAL_ERROR` and `ENGINE_UNHEALTHY`. Set `false` to reject the request immediately. |
+| `maxServerRetries` | number | `3` | Maximum number of automatic retries for server errors. This limit applies only when `retryServerErrors` is `true`. |
+| `debug` | boolean | `false` | Write SDK debug diagnostics. Set `true` only to collect diagnostics. Do not leave it enabled in production. |
 
 ### Namespace Examples
 

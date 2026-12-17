@@ -2,7 +2,7 @@
 
 TypeScript client for ZyncBase: realtime store access, subscriptions, presence, and actions over WebSocket.
 
-Full documentation: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Store](https://docs.zyncbase.dev/reference/store/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [React](https://docs.zyncbase.dev/reference/react/) · [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/)).
+Full documentation: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Store](https://docs.zyncbase.dev/reference/store/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/)).
 
 ```bash
 bun add --exact @zyncbase/client
@@ -56,6 +56,9 @@ alongside the types:
 ```bash
 bunx -p @zyncbase/client zyncbase-generate --schema path/to/schema.json --out src/zyncbase-schema.ts --react src/zyncbase-bindings.ts
 ```
+
+Solid apps can pass `--solid <path>` to emit Solid bindings.
+The bindings use `createZyncBaseSolid` from `@zyncbase/client/solid`.
 
 The file also exports `AppClient`, the client type bound to your schema, and
 `createAppClient`, a `createClient` with the type arguments filled in:
@@ -167,12 +170,18 @@ root.render(
 - `@zyncbase/client/yjs/react` adds `useYjsDocument(documentId, options?)`, which
   runs `watchYjsDocument` for a component and reads the client from the same
   `<ZyncBaseProvider>`.
+- `@zyncbase/client/yjs/solid` adds `createYjsDocument`.
+  `createYjsDocument` takes accessors for the document id and the options.
+  It returns an accessor for the document state.
 - Pass `onError` to the provider to subscribe to client errors:
   `<ZyncBaseProvider client={client} onError={report}>`.
 - The provider never connects; call `await client.connect()` yourself.
 - With a generated schema, bind types once for fully typed hooks:
   `const z = createZyncBaseReact<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>();`
 - React 19 is an optional peer dependency; the core client works without it.
+- Solid 2 bindings ship under `@zyncbase/client/solid`.
+  Call `createZyncBaseSolid` once with the generated schema for typed Solid bindings.
+  See the [Solid API](https://docs.zyncbase.dev/reference/solid/).
 
 ## Yjs
 
@@ -307,7 +316,8 @@ await provider.connect();
 for one document and reports its phase (`loading`, `ready`, `reconnecting`,
 `failed`, `idle`); `editorDocOf(phase, doc)` gives the document an editor should
 hold. In React, `useYjsDocument` from `@zyncbase/client/yjs/react` runs it for a
-component. See the
+component. In Solid, `createYjsDocument` from `@zyncbase/client/yjs/solid` runs it
+for an owner. See the
 [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/#3-document-lifecycle-watchyjsdocument).
 
 ### Awareness
@@ -372,10 +382,12 @@ provider.awareness?.setLocalStateField("cursor", { anchor: at, head: at });
 }
 ```
 
-- The provider adds the `yjsClientId` field automatically; every other local
-  state key is copied into `presence.user` unless you supply `toPresence` /
-  `fromPresence`. Tiptap's caret extension also writes `lastSelection`; declare
-  it or filter it out with `toPresence`.
+- The provider adds the `yjsClientId` field automatically.
+  The provider copies each other local state key to `presence.user`.
+  Supply `toPresence` or `fromPresence` to change this behavior.
+  Tiptap also writes `lastSelection`.
+  With `preset: "prosemirror"`, the provider excludes `lastSelection` automatically.
+  Without the preset, declare `lastSelection` or remove it with `toPresence`.
 - `preset: "prosemirror"` selects the built-in Tiptap cursor mapping and cannot
   be combined with `toPresence` / `fromPresence`.
 - Presence is per user, so two tabs of the same user share one awareness state

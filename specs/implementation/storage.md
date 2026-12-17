@@ -11,7 +11,7 @@ The storage layer persists store data in SQLite with WAL mode. It owns schema-to
 | `src/storage_engine.zig` | Public storage facade and re-exports for storage submodules. |
 | `src/storage_engine/connection.zig` | SQLite configuration, WAL/checkpoint helpers, and reconnect behavior. |
 | `src/storage_engine/write_worker.zig` | `WriteWorker` type: dedicated writer OS thread, SPSC write queue, WaitGroup flush backpressure, Notifier, mutation methods, and committed change production. |
-| `src/storage_engine/write_queue.zig` | `WriteOp` union, `write_queue_type` alias (`spscQueue(WriteOp, IndexPool)`), `getOpTarget` helper, checkpoint types, and `ReconnectionConfig`. |
+| `src/storage_engine/write_queue.zig` | `WriteOp` union, `write_queue_type` alias (`spscQueue(WriteOp, IndexPool)`), `getOpTarget` helper, and checkpoint types. |
 | `src/storage_engine/reader.zig` | Select/query execution, record decoding, and query result ownership. |
 | `src/storage_engine/read_worker_pool.zig` | `ReadWorkerPool` and `ReadWorker`: dedicated reader OS threads using `managedThread` and `workerPool`. Consume `ReadRequest`, encode responses, push to the target send queue. |
 | `src/storage_engine/read_buffer.zig` | `ReadRequest`, `ReadResponse` types and `read_request_queue` alias (`spmcBlockingQueue(ReadRequest)`). |
@@ -116,7 +116,7 @@ Conditional writes and atomic increments reuse the writer transaction and the sa
 
 ### Checkpoint Management
 
-Long-lived readers can pin WAL frames and stall checkpoint progress, which lets the WAL grow and slows reads. The checkpoint worker watches WAL size and elapsed time, then escalates to a full checkpoint when a passive checkpoint makes little progress.
+Long-lived readers can pin WAL frames and stall checkpoint progress, which lets the WAL grow and slows reads. The checkpoint worker watches WAL size and elapsed time. If a successful passive checkpoint leaves frames uncheckpointed, the worker escalates to a truncate checkpoint. Only `truncate` resets the WAL file.
 
 | Property | Value | Notes |
 |----------|-------|-------|
@@ -124,7 +124,7 @@ Long-lived readers can pin WAL frames and stall checkpoint progress, which lets 
 | Time threshold | 300 sec | Triggers checkpoint if 5 minutes since last checkpoint. |
 | Check interval | 10 sec | Background loop interval for checking checkpoint need. |
 | Max retry attempts | 3 | Exponential backoff on transient checkpoint failures. |
-| Escalation threshold | < 10% reduction | If passive checkpoint reduces WAL by less than 10%, escalates to full mode. |
+| Escalation rule | Successful passive checkpoint leaves frames uncheckpointed | The worker escalates to `truncate` mode when a passive checkpoint succeeds and `frames_checkpointed < frames_in_wal`. If the truncate retry fails with `error.CheckpointFailed`, the worker returns a failed `truncate` result. |
 
 ### Write Batching
 
@@ -145,29 +145,20 @@ Reader OS threads consuming from an SPMC blocking work queue. Each reader thread
 | Response delivery | Lock-free MPSC (atomic tail swap) | Reader threads encode responses to MessagePack, push owned `{conn_id, encoded_bytes}` to the target loop's send queue, then wake the owning reactor. The owning reactor drains in its post-handler. |
 | Statement cache | 100 per connection | LRU eviction for prepared statements. |
 
-### Reconnection
-
-| Property | Value | Notes |
-|----------|-------|-------|
-| Max attempts | 5 | After database failure. |
-| Initial backoff | 100 ms | Exponential backoff start. |
-| Max backoff | 5,000 ms | Exponential backoff cap. |
-| Backoff multiplier | 2.0 | Doubles delay each retry. |
-
 ### Buffer Capacities
 
 | Buffer | Capacity | Notes |
 |--------|----------|-------|
 | Change queue | Sharded linked-list SPMC | Writer pushes committed record changes by `(namespace_id, table_index, doc_id)` shard for subscription workers. |
-| Session resolution buffer | 256 + 512 overflow | Ring buffer for namespace/user resolutions. |
-| Read request queue | Unbounded (linked list) | SPMC blocking queue for async read requests. |
+| Session resolution delivery | Per-loop send queue | The writer batches `resolve_session` ops. The writer pushes each `ResolutionApply` outcome to the origin loop's send queue. The owning reactor applies the outcome. |
+| Read request queue | Bounded at 65,536 requests (`max_pending_reads`) | SPMC blocking queue for async read requests. The queue rejects a request when the queue is full. |
 
 ## Threading Model
 
 | Subsystem | Thread | Synchronization | Ownership Boundary |
 |-----------|--------|-----------------|-------------------|
 | `WriteWorker` | Dedicated writer thread | `managedThread` mutex/condvar + `WaitGroup` (`flush_wg`) + atomics | Sole consumer of the write queue; produces `ChangeJob` entries, session resolutions, and per-loop outcome messages. |
-| Write queue | Reactors 0 and 1 (producers) + writer thread (consumer) | Lock-free SPSC queue whose producer push is serialized by the writer's work mutex | One producer at a time; total write order is the serialized commit order. |
+| Write queue | All active reactors (loops 0 to 3; up to 4) (producers) + writer thread (consumer) | Lock-free SPSC queue whose producer push is serialized by the writer's work mutex | One producer at a time; total write order is the serialized commit order. |
 | `ReadWorkerPool` | Dedicated reader threads (1–4) | SPMC blocking queue (mutex + CV) for requests; per-loop send queue for owned encoded responses | Each `ReadWorker` owns its `ReaderNode` (SQLite conn + stmt cache) exclusively; requests/responses carry the target loop. |
 | `ChangeQueue` | Writer thread (producer) → `SubscriptionWorkerPool` (consumers) | Sharded SPMC blocking queue (mutex + CV per shard); shard selected by `(namespace_id, table_index, doc_id)` hash | Writer pushes non-blocking; each subscription worker blocks on its own shard. |
 | Session resolution delivery | Writer thread (producer) → connection's owning reactor (consumer) | Per-loop send queue; resolution carries target loop | Outcomes route directly to the origin reactor. |
