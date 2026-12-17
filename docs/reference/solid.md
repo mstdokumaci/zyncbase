@@ -182,6 +182,6 @@ The factory provides typed versions of the same provider and bindings.
 
 - An error that ends the subscription, such as a registration failure or a [replay drop](./store.md#handles-and-ready) after reconnect, clears `data` to `[]` and `value` to `undefined` along with setting `error`, so a component never keeps showing data the user may no longer read.
 
-## Current Scope
+## Available bindings
 
-The Solid entry point includes the provider and bindings listed above, plus the Yjs document binding in `@zyncbase/client/yjs/solid`. It does not include async-resource (`createResource`-style) wrappers, a pagination binding, a TanStack Query adapter, SolidStart-specific helpers, or devtools.
+The Solid entry point provides the provider and bindings listed above, plus the Yjs document binding from `@zyncbase/client/yjs/solid`.

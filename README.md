@@ -4,10 +4,10 @@
     <img alt="ZyncBase" src="assets/brand/lockup-on-light.svg" height="56">
   </picture>
 
-  <h3>One ~7 MB Zig binary. One SQLite file. Every realtime primitive your app needs.</h3>
+  <h3>One ~7 MB Zig server. One SQLite database. Realtime apps you can self-host.</h3>
 
   <p>
-PocketBase-style single-binary SQLite simplicity meets Convex &amp; Liveblocks-grade realtime TypeScript DX. It gives you filtered live queries, 60fps presence, typed server actions, and Yjs collaboration over one MessagePack WebSocket, with zero per-message billing.
+ZyncBase brings server-filtered live queries, 60fps presence, typed backend actions, and Yjs collaboration together in one Zig server. Its TypeScript SDK connects over one MessagePack WebSocket, with no per-message billing.
   </p>
 
   <p>
@@ -27,10 +27,10 @@ PocketBase-style single-binary SQLite simplicity meets Convex &amp; Liveblocks-g
   </p>
 </div>
 
-| Binary Size | Concurrent Scale | Resource Footprint | Usage / MAU Fees |
+| Binary Size | Burst Scale | Resource Footprint | Per-message Fee |
 | :---: | :---: | :---: | :---: |
 | **`~7 MB`** | **`50,000` clients** | **`~1.3 GB` RAM · ~3 cores** | **`$0`** |
-| Single Zig binary + SQLite WAL | Single-node burst benchmark | Fits on a \$25–\$50/mo VPS | Self-hosted, predictable cost |
+| Single Zig binary + SQLite WAL | Single-node run across five namespaces | Reference run on a 12-logical-CPU host | Self-hosted; infrastructure costs apply |
 
 <p align="center">
   <picture>
@@ -101,7 +101,7 @@ import { createClient } from "@zyncbase/client";
 import { ZyncBaseProvider, useListen, usePresence, useQuery } from "@zyncbase/client/react";
 
 const client = createClient({ url: "ws://localhost:3000", auth: { anonymous: true } });
-await client.connect(); // <ZyncBaseProvider> does not call connect()
+await client.connect(); // Connect before rendering <ZyncBaseProvider>
 
 function Tasks() {
   const { data, isLoading } = useQuery("tasks", { where: { status: { eq: "active" } } });
@@ -136,21 +136,9 @@ Complete applications demonstrating ZyncBase end-to-end (build from source via [
 | **[Quorum](examples/quorum/README.md)** | Live decision room with private vote budgets and an atomic reveal | `Store` · `Presence` · `Actions` · `React 19` |
 | **[Verso](examples/verso/README.md)** | Notion-style collaborative workspace with page history and live editor carets | `Store` · `Yjs` · `Awareness` · `Compactor` · `Solid 2` |
 
-## Where ZyncBase fits
+## Deployment model
 
-ZyncBase sits between simple single-binary backends and expensive managed realtime clouds:
-
-| Capability | PocketBase | Convex / Liveblocks / Firebase | ZyncBase |
-| :--- | :--- | :--- | :--- |
-| **Deploy unit** | Single Go binary + SQLite | Managed cloud (or multi-service self-host) | **Single ~7 MB Zig binary + SQLite WAL** |
-| **Filtered live queries** | Basic SSE / collection-level | Built-in | **Server-side filtered fanout (~5M msg/s burst)** |
-| **60fps presence & Yjs CRDT** | DIY | Liveblocks / separate add-on | **Built-in over the same WebSocket & schema** |
-| **Typed TS, React & Solid DX** | Community / manual | First-class | **Generated `createAppClient`, row aliases & hooks** |
-| **Cost at 50k concurrent users** | Cheap VPS | Steep per-message / MAU bills | **Single \$25–\$50/mo VPS, \$0 per-op fees** |
-| **Multi-region & zero-ops** | Single-node | **Strongest fit** | Single-node (manual recovery / Litestream) |
-
-> [!NOTE]
-> **Status:** pre-release, single-node with no automatic failover. Core primitives are covered by unit, E2E, stress, crash-recovery, and TSan/ReleaseSafe sanitizer suites while the API stabilizes. Use a managed service like Convex, Supabase, Firebase, or Liveblocks when you need zero-ops or global multi-region failover; choose ZyncBase when you want your realtime layer to be one file on hardware you control.
+ZyncBase is pre-release and runs as a single-node service with no automatic failover. See [Deployment](https://docs.zyncbase.dev/operations/deployment/), [Backups and Restore](https://docs.zyncbase.dev/operations/backups-and-restore/), and [Monitoring and Upgrades](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/) for operating guidance.
 
 ## How it works
 
@@ -180,10 +168,7 @@ A single modern VPS handles tens of thousands of active connections vertically w
 | **50k clients, 5 namespaces** | ~3.0–3.1 cores | ~1.24–1.33 GB | ~5.4–5.9M msg/s | 0.84–0.86 s |
 | **100k clients, 10 namespaces** | ~3.35–3.44 cores | ~2.23–2.45 GB | ~4.3–4.5M msg/s | 1.99–2.12 s |
 
-CPU, memory, and store throughput come from runs without latency probes; latency comes from separate runs with `BENCH_LATENCY=1`.
-
-> [!NOTE]
-> **Caveat:** These are synchronized-burst numbers, not sustained throughput or steady-state p99. The 100k result is ten namespaces of 10k clients, not one 100k-subscriber namespace. Methodology and isolation checks: [benchmark/README.md](benchmark/README.md).
+The reference runs measure synchronized bursts. The 100k-client run uses ten namespaces of 10k clients. CPU, memory, and store throughput were measured without latency probes; create latency was measured separately with `BENCH_LATENCY=1`. Methodology and isolation checks: [benchmark/README.md](benchmark/README.md).
 
 ## Packages & production
 

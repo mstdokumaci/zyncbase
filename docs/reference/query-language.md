@@ -604,23 +604,18 @@ client.store.subscribe('tasks', {
 
 ---
 
-## Limitations
+## Query shape
 
-### Current Limitations
+Queries target one path and support one root-level `or` group. An `or` group cannot contain another `or`. Query expressions focus on selecting rows; aggregates such as `count`, `sum`, and `avg`, and joins, are outside the query syntax.
 
-1. **Single OR group** - Only one `or` key at root level
-2. **No nested OR** - Cannot nest OR within OR
-3. **No aggregations** - No `count`, `sum`, `avg` (use client-side or separate endpoint)
-4. **No joins** - Query one path at a time (denormalize data if needed)
+## Building broader views
 
-### Workarounds
+For views that combine related records or computed values:
 
-For complex queries beyond these limitations:
-
-1. **Denormalize data** - Duplicate data to avoid joins
-2. **Multiple queries** - Fetch related data separately
-3. **Client-side filtering** - For very complex logic
-4. **Computed fields** - Pre-compute values on write
+1. **Denormalize related data** - Store fields together when they are queried together.
+2. **Run multiple queries** - Fetch related paths separately.
+3. **Filter client-side** - Apply complex predicates in the application.
+4. **Store computed fields** - Pre-compute values on write.
 
 ---
 
