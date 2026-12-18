@@ -294,8 +294,8 @@ export interface ClientOptions {
 	 */
 	url: string;
 	auth?: AuthConfig;
-	storeNamespace?: string; // default: 'public'
-	presenceNamespace?: string; // default: same as storeNamespace
+	storeNamespace?: string | null; // default: 'public'; null skips the store scope
+	presenceNamespace?: string | null; // default: same as storeNamespace
 	reconnect?: boolean; // default: true
 	reconnectDelay?: number; // ms, default: 1000
 	maxReconnectDelay?: number; // ms, default: 30_000
@@ -926,6 +926,15 @@ export interface ActionRegister {
 	type: "ActionRegister";
 	id: number;
 	action_ids: (string | number)[];
+	/** Namespace pattern; omitted registers for the connection's bound namespace. */
+	pattern?: string;
+}
+
+export interface ActionUnregister {
+	type: "ActionUnregister";
+	id: number;
+	/** Omitted unregisters every action of this connection. */
+	action_ids?: (string | number)[];
 }
 
 /** Union of all outbound message types. */
@@ -950,7 +959,8 @@ export type OutboundMessage =
 	| PresenceRemove
 	| ActionCall
 	| ActionReply
-	| ActionRegister;
+	| ActionRegister
+	| ActionUnregister;
 
 // ─── Inbound wire messages ────────────────────────────────────────────────────
 
@@ -1078,6 +1088,8 @@ export interface ActionForward {
 	 * forward time. Keys are session variable names; absent claims are omitted.
 	 */
 	claims: Readonly<Record<string, JsonValue>>;
+	/** Caller's namespace in the action's bound scope. */
+	namespace: string;
 }
 
 /** Presence user payload for a generated presence schema. */
@@ -1170,7 +1182,7 @@ export interface ActionCallOptions {
 export interface ActionContext {
 	/** Canonical UUIDv7 string of the authenticated user resolved by the bound scope. */
 	readonly userId: string;
-	/** Active namespace of the action's bound scope. */
+	/** Caller's namespace in the action's bound scope, carried by the forward. */
 	readonly namespace: string;
 	/** Server-assigned execution id for this invocation. */
 	readonly execId: number;
@@ -1224,21 +1236,48 @@ export interface Actions<A = never> {
 			: [params: ActionParams<A, K>, options?: ActionCallOptions]
 	): Promise<ActionReturns<A, K>>;
 	/**
-	 * Register a handler for an action. Throws `SESSION_NOT_READY` when the
-	 * action's bound scope is not ready. Resolves when the server accepts the
-	 * registration. A worker is an ordinary client.
+	 * Register a handler for an action. Only service sessions may register.
+	 * Without `pattern`, registers for the connection's namespace in the
+	 * action's bound scope and throws `SESSION_NOT_READY` when that scope is
+	 * not ready. With `pattern`, registers for every matching namespace.
+	 * Resolves when the server accepts the registration.
 	 */
 	handle<K extends ActionName<A>>(
 		name: K,
-		handler: [A] extends [never]
-			? ActionHandler
-			: (
-					ctx: ActionContext,
-					params: ActionParams<A, K>,
-					// biome-ignore lint/suspicious/noConfusingVoidType: async action handlers may return nothing.
-				) => ActionReturns<A, K> | Promise<ActionReturns<A, K>> | void,
+		handler: TypedActionHandler<A, K>,
+		options?: ActionRegisterOptions,
 	): Promise<void>;
+	/** Register several handlers with one `ActionRegister`. */
+	handleAll(
+		handlers: ActionHandlers<A>,
+		options?: ActionRegisterOptions,
+	): Promise<void>;
+	/**
+	 * Stop receiving forwards (`ActionUnregister`) and resolve once in-flight
+	 * handlers settle or `timeoutMs` (default 10000) passes. Handlers are not
+	 * registered again after a reconnect.
+	 */
+	drain(options?: { timeoutMs?: number }): Promise<void>;
 }
+
+export interface ActionRegisterOptions {
+	/** Namespace pattern (`room:*`, `tenant:{id}`); `*` and `{name}` match one segment. */
+	pattern?: string;
+}
+
+/** Handler type for one action, typed by a generated action map. */
+export type TypedActionHandler<A, K extends string> = [A] extends [never]
+	? ActionHandler
+	: (
+			ctx: ActionContext,
+			params: ActionParams<A, K>,
+			// biome-ignore lint/suspicious/noConfusingVoidType: async action handlers may return nothing.
+		) => ActionReturns<A, K> | Promise<ActionReturns<A, K>> | void;
+
+/** Handler map accepted by `handleAll`. */
+export type ActionHandlers<A> = {
+	[K in ActionName<A>]?: TypedActionHandler<A, K>;
+};
 
 /** Union of all inbound message types. */
 export type InboundMessage =

@@ -31,6 +31,16 @@ import { generateUUIDv7 } from "./uuid.js";
 /** Events the client emits itself rather than forwarding from the connection. */
 type LocalEvent = "synced" | "reconnected" | "syncStatus";
 
+/** Rethrow a retryable replay failure so the restore runs again; others were already emitted. */
+function throwIfRetryable(
+	result: PromiseSettledResult<void>,
+	message: string,
+): void {
+	if (result.status !== "rejected") return;
+	const error = toZyncError(result.reason, message, false);
+	if (error.retryable) throw error;
+}
+
 function isLocalEvent(event: string): event is LocalEvent {
 	return (
 		event === "synced" || event === "reconnected" || event === "syncStatus"
@@ -179,7 +189,7 @@ export class ZyncBaseClient<
 	}
 
 	/** The presence namespace configured for this connection. */
-	get presenceNamespace(): string {
+	get presenceNamespace(): string | null {
 		return this.conn.getPresenceNamespace();
 	}
 
@@ -553,29 +563,7 @@ export class ZyncBaseClient<
 			this.presenceImpl.replaySubscriptions(),
 		]);
 		await this.conn.awaitSchemaSync();
-		const actions = this.actionsImpl.replayRegistrations();
-		const [storeActions, presenceActions] = await Promise.allSettled([
-			actions.store,
-			actions.presence,
-		]);
-		if (storeActions.status === "rejected") {
-			const error = toZyncError(
-				storeActions.reason,
-				"Store action registration failed",
-				false,
-			);
-			if (error.retryable) throw error;
-		}
-		if (presenceActions.status === "rejected") {
-			const error = toZyncError(
-				presenceActions.reason,
-				"Presence action registration failed",
-				false,
-			);
-			if (error.retryable && store.status !== "rejected") {
-				throw error;
-			}
-		}
+		await this._restoreActions(store.status === "rejected");
 		if (presence.status === "rejected") {
 			const error = toZyncError(presence.reason, "Restore failed", false);
 			if (!error.retryable || store.status === "rejected") {
@@ -585,6 +573,25 @@ export class ZyncBaseClient<
 			}
 		}
 		if (store.status === "rejected") throw store.reason;
+	}
+
+	/**
+	 * Replay action registrations. A retryable failure restarts the restore;
+	 * presence registrations retry only when the store restore succeeded.
+	 */
+	private async _restoreActions(storeFailed: boolean): Promise<void> {
+		const actions = this.actionsImpl.replayRegistrations();
+		const [storeActions, presenceActions, patternActions] =
+			await Promise.allSettled([
+				actions.store,
+				actions.presence,
+				actions.patterns,
+			]);
+		throwIfRetryable(storeActions, "Store action registration failed");
+		throwIfRetryable(patternActions, "Pattern action registration failed");
+		if (!storeFailed) {
+			throwIfRetryable(presenceActions, "Presence action registration failed");
+		}
 	}
 
 	/**

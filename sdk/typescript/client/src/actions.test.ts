@@ -60,8 +60,6 @@ function createMockConnection(options?: {
 			forwardHandler = handler;
 		},
 		isSchemaReady: () => options?.ready ?? true,
-		getStoreNamespace: () => "public",
-		getPresenceNamespace: () => "public",
 		schemaDictionary: schema,
 		dispatched,
 		replies,
@@ -215,12 +213,14 @@ describe("ActionsImpl.handle", () => {
 			action_id: 1,
 			params: [0, "cart-9"],
 			claims: { role: "member", corr: "trace-1" },
+			namespace: "room:9",
 		});
 		await nextTick();
 
+		// The namespace comes from the forward, not the worker's own scope.
 		expect(contexts[0]).toMatchObject({
 			userId: "user-1",
-			namespace: "public",
+			namespace: "room:9",
 			execId: 42,
 			claims: { role: "member", corr: "trace-1" },
 		});
@@ -249,6 +249,7 @@ describe("ActionsImpl.handle", () => {
 			action_id: 1,
 			params: [0, "cart-1"],
 			claims: {},
+			namespace: "public",
 		});
 		await nextTick();
 
@@ -276,6 +277,7 @@ describe("ActionsImpl.handle", () => {
 			action_id: 1,
 			params: [0, "cart-1"],
 			claims: {},
+			namespace: "public",
 		});
 		await nextTick();
 
@@ -310,6 +312,7 @@ describe("ActionsImpl.handle", () => {
 			action_id: 0,
 			params: [0, "up"],
 			claims: {},
+			namespace: "public",
 		});
 		await nextTick();
 
@@ -330,6 +333,7 @@ describe("ActionsImpl.handle", () => {
 			action_id: 1,
 			params: [0, "cart-1"],
 			claims: {},
+			namespace: "public",
 		});
 		await nextTick();
 
@@ -446,5 +450,104 @@ describe("ActionsImpl.handle", () => {
 			(err: { retryable?: boolean }) => err,
 		);
 		expect(rejected?.retryable).toBe(true);
+	});
+});
+
+describe("ActionsImpl pattern registration and drain", () => {
+	function forward(execId: number, actionId: number): ActionForward {
+		return {
+			type: "ActionForward",
+			execId,
+			userId: "user-1",
+			action_id: actionId,
+			params: actionId === 1 ? [0, "cart-1"] : [0, "up"],
+			claims: {},
+			namespace: "room:a",
+		};
+	}
+
+	test("handleAll sends one ActionRegister for every handler", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		await actions.handleAll({ checkout: () => ({}), player_move: () => {} });
+		expect(conn.dispatched).toEqual([
+			{ type: "ActionRegister", action_ids: ["checkout", "player_move"] },
+		]);
+	});
+
+	test("pattern registrations replay on reconnect but not on scope switches", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		await actions.handleAll(
+			{ checkout: () => ({}), player_move: () => {} },
+			{ pattern: "room:*" },
+		);
+		expect(conn.dispatched).toEqual([
+			{
+				type: "ActionRegister",
+				action_ids: ["checkout", "player_move"],
+				pattern: "room:*",
+			},
+		]);
+
+		conn.dispatched.length = 0;
+		const scoped = actions.replayRegistrations("presence");
+		await Promise.all([scoped.store, scoped.presence, scoped.patterns]);
+		expect(conn.dispatched).toEqual([]);
+
+		const full = actions.replayRegistrations();
+		await Promise.all([full.store, full.presence, full.patterns]);
+		expect(conn.dispatched).toEqual([
+			{
+				type: "ActionRegister",
+				action_ids: ["checkout", "player_move"],
+				pattern: "room:*",
+			},
+		]);
+	});
+
+	test("drain unregisters, waits for in-flight handlers, and stops replay", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		let release: () => void = () => {};
+		const running = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await actions.handle("checkout", async () => {
+			await running;
+			return { order_id: "o-1" };
+		});
+		conn.fireForward(forward(1, 1));
+
+		let drained = false;
+		const drain = actions.drain().then(() => {
+			drained = true;
+		});
+		await nextTick();
+		expect(conn.dispatched.at(-1)).toEqual({ type: "ActionUnregister" });
+		expect(drained).toBe(false);
+
+		release();
+		await drain;
+		expect(drained).toBe(true);
+		expect(conn.replies[0]).toMatchObject({ execId: 1, ok: true });
+
+		conn.dispatched.length = 0;
+		const replay = actions.replayRegistrations();
+		await Promise.all([replay.store, replay.presence, replay.patterns]);
+		expect(conn.dispatched).toEqual([]);
+	});
+
+	test("drain stops waiting at its timeout", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		await actions.handle("player_move", () => new Promise<void>(() => {}));
+		conn.fireForward(forward(2, 0));
+		await actions.drain({ timeoutMs: 5 });
+		expect(conn.dispatched.at(-1)).toEqual({ type: "ActionUnregister" });
 	});
 });

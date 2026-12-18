@@ -17,7 +17,7 @@ const MAX_CLIENT_ID = 0xffff_ffff;
 /** Bridges one Yjs Awareness instance onto the connection's presence namespace. */
 export interface AwarenessPresence<P = never> {
 	readonly presence: Presence<P>;
-	readonly presenceNamespace: string;
+	readonly presenceNamespace: string | null;
 }
 
 /** Built-in awareness field mapping. */

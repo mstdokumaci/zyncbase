@@ -185,9 +185,10 @@ export class ConnectionManager {
 	/** Internal lifecycle listener; runs before the public disconnected event. */
 	private terminalListener: ((detail: DisconnectDetail) => void) | null = null;
 
-	private storeNamespace: string;
+	/** null: no store scope (for example an action dispatcher). */
+	private storeNamespace: string | null;
 	private currentUserId: string | null = null;
-	private presenceNamespace: string;
+	private presenceNamespace: string | null;
 	/** The presence scope request of this socket; null until presence is first used. */
 	private presenceScopePromise: Promise<void> | null = null;
 	private presenceScopeReady = false;
@@ -223,11 +224,15 @@ export class ConnectionManager {
 		this.livenessIntervalMs = liveness.intervalMs;
 		this.livenessTimeoutMs = liveness.timeoutMs;
 		this.writeTimeoutMs = resolveWriteTimeoutMs(options.writeTimeoutMs);
-		this.storeNamespace = options.storeNamespace ?? "public";
-		this.presenceNamespace = options.presenceNamespace ?? this.storeNamespace;
+		this.storeNamespace =
+			options.storeNamespace === undefined ? "public" : options.storeNamespace;
+		this.presenceNamespace =
+			options.presenceNamespace === undefined
+				? this.storeNamespace
+				: options.presenceNamespace;
 	}
 
-	getStoreNamespace(): string {
+	getStoreNamespace(): string | null {
 		return this.storeNamespace;
 	}
 
@@ -274,7 +279,7 @@ export class ConnectionManager {
 		this.storeNamespace = ns;
 	}
 
-	getPresenceNamespace(): string {
+	getPresenceNamespace(): string | null {
 		return this.presenceNamespace;
 	}
 
@@ -378,6 +383,15 @@ export class ConnectionManager {
 			return Promise.reject(this.supersededError());
 		}
 		if (this.presenceScopeReady) return send();
+		if (target === null) {
+			return Promise.reject(
+				new ZyncBaseError("Presence namespace is not configured", {
+					code: ErrorCodes.SESSION_NOT_READY,
+					category: "state",
+					retryable: false,
+				}),
+			);
+		}
 		return this.setPresenceNamespace(target).then(() =>
 			this.withPresenceScope(msg, send, target),
 		);
@@ -396,7 +410,11 @@ export class ConnectionManager {
 			case "ActionCall":
 				return this.isPresenceAction(msg.action_id);
 			case "ActionRegister":
-				return msg.action_ids.some((id) => this.isPresenceAction(id));
+				// A pattern registration is not bound to this connection's scopes.
+				return (
+					msg.pattern === undefined &&
+					msg.action_ids.some((id) => this.isPresenceAction(id))
+				);
 			default:
 				return (
 					msg.type.startsWith("Presence") && msg.type !== "PresenceSetNamespace"
@@ -670,7 +688,11 @@ export class ConnectionManager {
 			ws.onopen = () => {
 				if (!current()) return abandon();
 				this.startLiveness();
-				this.setStoreNamespace(this.storeNamespace)
+				const storeNamespace = this.storeNamespace;
+				(storeNamespace === null
+					? Promise.resolve()
+					: this.setStoreNamespace(storeNamespace)
+				)
 					.then(() => {
 						if (!current()) return abandon();
 						this.reconnectAttempt = 0;
@@ -886,7 +908,7 @@ export class ConnectionManager {
 			targetNamespace ??
 			("targetNamespace" in msg && typeof msg.targetNamespace === "string"
 				? msg.targetNamespace
-				: this.presenceNamespace);
+				: (this.presenceNamespace ?? undefined));
 		const session =
 			sessionGeneration ??
 			(this.needsPresenceScope(msg) || msg.type === "PresenceSetNamespace"
