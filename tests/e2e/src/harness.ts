@@ -72,6 +72,8 @@ export type ServerOptions = {
 	maxMessagesPerSecond?: number;
 	/** Override `security.maxConnections` for load tests. */
 	maxConnections?: number;
+	/** Override `security.maxConnectionsPerSubject`. */
+	maxConnectionsPerSubject?: number;
 	/** Override `security.allowedOrigins`. */
 	allowedOrigins?: string[];
 	/** Override `security.allowLocalhost`. */
@@ -585,6 +587,8 @@ export function writeServerConfig(
 		security.maxMessagesPerSecond = options.maxMessagesPerSecond;
 	if (options.maxConnections !== undefined)
 		security.maxConnections = options.maxConnections;
+	if (options.maxConnectionsPerSubject !== undefined)
+		security.maxConnectionsPerSubject = options.maxConnectionsPerSubject;
 	if (Object.keys(security).length > 0) config.security = security;
 	if (options.performance) config.performance = options.performance;
 	fs.writeFileSync(configPath, JSON.stringify(config));

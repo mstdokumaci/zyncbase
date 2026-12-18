@@ -258,7 +258,7 @@ pub const AppTestContext = struct {
         errdefer self.handler.deinit();
 
         // 9. Initialize Connection Manager
-        try self.connection_manager.init(std.testing.io, gpa, &self.memory_strategy, &self.handler, &self.schema, 100_000, 30);
+        try self.connection_manager.init(std.testing.io, gpa, &self.memory_strategy, &self.handler, &self.schema, 100_000, 0, 30);
         errdefer self.connection_manager.deinit();
         self.actions_service.setConnectionManager(&self.connection_manager);
         if (self.test_context.send_queue) |*sq| self.connection_manager.setSendQueue(sq);

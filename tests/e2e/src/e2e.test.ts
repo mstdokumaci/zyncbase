@@ -48,6 +48,7 @@ import { run as runShutdown } from "./test-shutdown";
 import { run as runSorting } from "./test-sorting";
 import { run as runStartupErrors } from "./test-startup-errors";
 import { run as runStoreOnly } from "./test-store-only";
+import { run as runSubjectLimit } from "./test-subject-limit";
 import { run as runSync } from "./test-sync";
 import { run as runYjs } from "./test-yjs";
 
@@ -425,6 +426,25 @@ describe("ZyncBase E2E", () => {
 	test("connection limit rejects without wedging the server", async () => {
 		await runE2ETest("Connection limit", async (ctx) => {
 			await runConnectionLimit(ctx);
+		});
+	});
+
+	test("connection limit per subject rejects only that subject", async () => {
+		await runE2ETest("Subject connection limit", async (ctx) => {
+			await withServer(
+				ctx,
+				{
+					schemaPath: ctx.schemaPath("schema-sync.json"),
+					dataDir: ctx.dataPath("subject-limit"),
+					configName: "zyncbase-config-subject-limit.json",
+					authPath: ctx.schemaPath("auth-allow-all.json"),
+					jwtSecret: PRESENCE_E2E_JWT_SECRET,
+					maxConnectionsPerSubject: 1,
+				},
+				async ({ port }) => {
+					await runSubjectLimit(port, PRESENCE_E2E_JWT_SECRET);
+				},
+			);
 		});
 	});
 

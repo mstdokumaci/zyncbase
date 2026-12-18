@@ -71,6 +71,8 @@ pub const Config = struct {
         allow_localhost: bool = true,
         max_messages_per_second: u32 = 100,
         max_connections: u32 = 100_000,
+        /// Maximum simultaneous connections per authenticated subject; 0 disables.
+        max_connections_per_subject: u32 = 0,
         /// Store subscriptions across all connections.
         max_subscriptions: usize = 1_000_000,
         violation_threshold: u32 = 10,

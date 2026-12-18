@@ -536,6 +536,7 @@ pub const ZyncBaseServer = struct {
             &self.message_handler,
             &self.schema,
             config.security.max_connections,
+            config.security.max_connections_per_subject,
             config.authentication.session.token_grace_period_seconds,
         );
         self.connection_manager.setMetrics(&self.server_metrics);

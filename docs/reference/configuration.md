@@ -88,6 +88,7 @@ When `zyncbase-config.json` is missing, the server uses these defaults. When `sc
     "allowLocalhost": true,
     "maxMessagesPerSecond": 100,
     "maxConnections": 100000,
+    "maxConnectionsPerSubject": 0,
     "maxSubscriptions": 1000000,
     "maxMessageSize": 1048576,
     "maxQueryResponseSize": 8388608,
@@ -198,14 +199,15 @@ Anonymous subjects start with `anon:` followed by at least 32 hex digits; the SD
 | `security.allowedOrigins` | array of strings | `[]` | Browser origins such as `https://app.example.com`. A leftmost `*.` label matches one or more subdomain labels: `https://*.example.com` matches `https://app.example.com` and `https://a.b.example.com`, not `https://example.com`. Scheme and port must match exactly. Each entry must be a valid HTTP or HTTPS origin with no path. Matching is case-insensitive. Requests without an `Origin` header are allowed. |
 | `security.allowLocalhost` | boolean | `true` | Also allows `localhost`, `127.0.0.1`, and `[::1]` on any port. |
 | `security.maxMessagesPerSecond` | integer | `100` | Message rate limit per connection. |
-| `security.maxConnections` | integer | `100000` | Maximum simultaneous connections. |
+| `security.maxConnections` | integer | `100000` | Maximum simultaneous connections across all subjects. |
+| `security.maxConnectionsPerSubject` | integer | `0` | Maximum simultaneous connections per authenticated subject (external id), across all namespaces. `0` disables the cap. Anonymous sessions and `service:` subjects are excluded. Production apps should set a value matching their device-per-user expectations, typically `64`–`256`. |
 | `security.maxSubscriptions` | integer | `1000000` | Maximum store subscriptions across all connections. Must be greater than zero. |
 | `security.maxMessageSize` | integer | `1048576` | Maximum WebSocket message size in bytes. Must be greater than zero. |
 | `security.maxQueryResponseSize` | integer | `8388608` | Maximum store read response size in bytes. Must be greater than zero. |
 | `security.violationThreshold` | integer | `10` | Number of messages exceeding the MessagePack decoding limits (nesting depth, or array, map, string, binary, or extension size) after which the server closes the connection. The server closes when the count reaches this threshold, so the default of 10 closes on the tenth violating message. The count is per connection; a new connection starts at zero. |
 | `security.statsToken` | string | `null` | Bearer token required by `GET /stats` and `GET /metrics`, sent as `Authorization: Bearer <token>`. When unset, both endpoints return `404`. Must not be empty or contain `${`. |
 
-ZyncBase does not use client IPs; per-IP policy lives at the edge. Every limit above applies per connection or per server. Rate-limit `POST /auth/ticket` and WebSocket upgrades per client IP at your proxy, CDN, or load balancer, and expose the backend only to that edge with a firewall or private listener so clients cannot bypass the proxy limits by connecting directly.
+ZyncBase does not use client IPs; per-IP policy lives at the edge. Every limit above applies per connection, per server, or per subject (`security.maxConnectionsPerSubject`, counted per external id across all namespaces). Rate-limit `POST /auth/ticket` and WebSocket upgrades per client IP at your proxy, CDN, or load balancer, and expose the backend only to that edge with a firewall or private listener so clients cannot bypass the proxy limits by connecting directly.
 
 ## Logging
 
