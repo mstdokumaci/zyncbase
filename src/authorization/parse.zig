@@ -139,7 +139,6 @@ pub fn validateConfig(config: *const types.AuthConfig, schema: *const schema_typ
     }
 
     for (config.action_rules) |rule| {
-        try checkProperty(diag, rule.register, base, "register", &.{}, .none);
         if (rule.is_wildcard) {
             if (schema.actions.len == 0) try checkProperty(diag, rule.invoke, base, "invoke", &.{.value}, .unchecked);
             for (schema.actions) |action| {
@@ -398,7 +397,7 @@ fn parseStoreRule(allocator: Allocator, diag: ?*Diagnostics, value: std.json.Val
 fn parseActionRule(allocator: Allocator, diag: ?*Diagnostics, value: std.json.Value) !types.ActionRule {
     if (value != .object) return fail(diag, error.InvalidActionRule, "action rules must be objects", .{});
     const obj = value.object;
-    try json_read.rejectUnknownKeys(diag, error.UnknownAuthKey, &.{ "action", "invoke", "register" }, obj);
+    try json_read.rejectUnknownKeys(diag, error.UnknownAuthKey, &.{ "action", "invoke" }, obj);
 
     const action_val = (json_read.getString(diag, obj, "action") catch return error.InvalidActionRule) orelse
         return fail(diag, error.InvalidActionRule, "an action rule is missing \"action\"", .{});
@@ -407,16 +406,11 @@ fn parseActionRule(allocator: Allocator, diag: ?*Diagnostics, value: std.json.Va
 
     const invoke = try parseCondition(allocator, diag, obj.get("invoke") orelse
         return fail(diag, error.InvalidActionRule, "action rule \"{s}\" is missing \"invoke\"", .{action_val}));
-    errdefer invoke.deinit(allocator);
-    const register = try parseCondition(allocator, diag, obj.get("register") orelse
-        return fail(diag, error.InvalidActionRule, "action rule \"{s}\" is missing \"register\"", .{action_val}));
-    errdefer register.deinit(allocator);
 
     return types.ActionRule{
         .action = action,
         .is_wildcard = std.mem.eql(u8, action_val, "*"),
         .invoke = invoke,
-        .register = register,
     };
 }
 

@@ -34,6 +34,13 @@ fn connectionContext(conn: anytype) RequestContext {
     };
 }
 
+/// Mock connections carry a user subject; registration needs a service session.
+fn workerContext(conn: anytype) RequestContext {
+    var ctx = connectionContext(conn);
+    ctx.external_user_id = "service:worker";
+    return ctx;
+}
+
 const Pair = struct { index: usize, value: msgpack.Payload };
 
 fn makePairs(allocator: std.mem.Allocator, pairs: []const Pair) !msgpack.Payload {
@@ -72,7 +79,7 @@ test "ActionsService: async forward dispatch throughput (1 worker)" {
     worker.conn.ws.test_send_observer_ctx = &recorder;
     recorder.reset();
 
-    try app.actions_service.register(connectionContext(worker.conn), &.{0});
+    try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
 
     var params = try makePairs(allocator, &.{
         .{ .index = 0, .value = msgpack.Payload.uintToPayload(7) },
@@ -122,7 +129,7 @@ test "ActionsService: async forward dispatch throughput (1 worker)" {
     const user_id = caller.conn.user_doc_id;
     const encode_start_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
     for (0..total_calls) |i| {
-        const bytes = try wire_encode.encodeActionForward(allocator, @intCast(i + 1), user_id, 0, &params, &.{}, null);
+        const bytes = try wire_encode.encodeActionForward(allocator, @intCast(i + 1), user_id, 0, &params, &.{}, null, "public");
         allocator.free(bytes);
     }
     const encode_ns: u64 = @intCast(std.Io.Clock.awake.now(testing.io).toNanoseconds() - encode_start_ns);

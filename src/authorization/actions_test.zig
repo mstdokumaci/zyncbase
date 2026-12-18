@@ -39,7 +39,7 @@ test "authorizeActionInvoke evaluates $value against params" {
     const json =
         \\{"namespaces":[{"pattern":"room:{room_id}","storeFilter":true,"presenceRead":true,"presenceWrite":true}],
         \\ "store":[],
-        \\ "actions":[{"action":"checkout","invoke":{"$value.amount":{"lte":100}},"register":{"$session.role":{"eq":"worker"}}}]}
+        \\ "actions":[{"action":"checkout","invoke":{"$value.amount":{"lte":100}}}]}
     ;
     var claims = try auth_helpers.testClaims(allocator);
     defer claims.deinit(allocator);
@@ -74,7 +74,7 @@ test "authorizeActionInvoke denies a $value comparison on a missing or null para
     const json =
         \\{"namespaces":[{"pattern":"room:{room_id}","storeFilter":true,"presenceRead":true,"presenceWrite":true}],
         \\ "store":[],
-        \\ "actions":[{"action":"checkout","invoke":{"$value.amount":{"lte":100}},"register":false}]}
+        \\ "actions":[{"action":"checkout","invoke":{"$value.amount":{"lte":100}}}]}
     ;
     var config = try authorization_parse.initFromJson(allocator, json, &schema, .{});
     defer config.deinit();
@@ -91,7 +91,7 @@ test "authorizeActionInvoke denies a $value comparison on a missing or null para
     try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", null, &explicit_null));
 }
 
-test "authorizeActionRegister evaluates $session claims and wildcard fallback" {
+test "authorizeActionInvoke evaluates $session claims and wildcard fallback" {
     const allocator = std.heap.smp_allocator;
 
     var schema = try makeActionSchema(allocator);
@@ -101,8 +101,8 @@ test "authorizeActionRegister evaluates $session claims and wildcard fallback" {
         \\{"namespaces":[{"pattern":"room:{room_id}","storeFilter":true,"presenceRead":true,"presenceWrite":true}],
         \\ "store":[],
         \\ "actions":[
-        \\   {"action":"checkout","invoke":true,"register":{"$session.role":{"eq":"worker"}}},
-        \\   {"action":"*","invoke":false,"register":false}
+        \\   {"action":"checkout","invoke":{"$session.role":{"eq":"member"}}},
+        \\   {"action":"*","invoke":false}
         \\ ]}
     ;
     var claims = try auth_helpers.testClaims(allocator);
@@ -112,26 +112,26 @@ test "authorizeActionRegister evaluates $session claims and wildcard fallback" {
 
     const checkout = schema.action("checkout") orelse return error.TestExpectedValue;
     const user_id = try typed_doc_id.generateUuidV7(std.testing.io);
+    var params = try makePairs(allocator, 0, msgpack.Payload.uintToPayload(1));
+    defer params.free(allocator);
 
-    var worker_claims = std.StringHashMapUnmanaged(typed.Value){};
-    defer worker_claims.deinit(allocator);
-    try worker_claims.put(allocator, "role", .{ .scalar = .{ .text = "worker" } });
-    try authorization_actions.authorizeActionRegister(allocator, &config, checkout, "room:lobby", user_id, "external-1", &worker_claims);
-
-    var user_claims = std.StringHashMapUnmanaged(typed.Value){};
-    defer user_claims.deinit(allocator);
-    try user_claims.put(allocator, "role", .{ .scalar = .{ .text = "member" } });
-    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionRegister(allocator, &config, checkout, "room:lobby", user_id, "external-1", &user_claims));
-
+    var member_claims = std.StringHashMapUnmanaged(typed.Value){};
+    defer member_claims.deinit(allocator);
+    try member_claims.put(allocator, "role", .{ .scalar = .{ .text = "member" } });
     // Exact match wins over the wildcard deny.
-    try authorization_actions.authorizeActionRegister(allocator, &config, checkout, "room:lobby", user_id, "external-1", &worker_claims);
+    try authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", &member_claims, &params);
+
+    var guest_claims = std.StringHashMapUnmanaged(typed.Value){};
+    defer guest_claims.deinit(allocator);
+    try guest_claims.put(allocator, "role", .{ .scalar = .{ .text = "guest" } });
+    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", &guest_claims, &params));
 
     // Actions without an exact rule fall through to the wildcard.
     const ping = schema.action("ping") orelse return error.TestExpectedValue;
-    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionRegister(allocator, &config, ping, "room:lobby", user_id, "external-1", &worker_claims));
+    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, ping, "room:lobby", user_id, "external-1", &member_claims, &params));
 }
 
-test "implicit defaults allow invoke and deny register" {
+test "implicit defaults allow invoke" {
     const allocator = std.heap.smp_allocator;
 
     var schema = try makeActionSchema(allocator);
@@ -146,7 +146,6 @@ test "implicit defaults allow invoke and deny register" {
     var params = try makePairs(allocator, 0, msgpack.Payload.uintToPayload(1));
     defer params.free(allocator);
     try authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "public", user_id, "external-1", null, &params);
-    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionRegister(allocator, &config, checkout, "public", user_id, "external-1", null));
 }
 
 test "authorization parse: rejects malformed action rules" {
@@ -173,11 +172,17 @@ test "authorization parse: rejects malformed action rules" {
 
     buf.clearRetainingCapacity();
     try buf.appendSlice(allocator, base);
-    try buf.appendSlice(allocator, "\"actions\":[{\"action\":\"a\",\"invoke\":true}]}");
+    try buf.appendSlice(allocator, "\"actions\":[{\"action\":\"checkout\"}]}");
     try testing.expectError(error.InvalidActionRule, authorization_parse.initFromJson(allocator, buf.items, &schema, .{}));
 
     buf.clearRetainingCapacity();
     try buf.appendSlice(allocator, base);
-    try buf.appendSlice(allocator, "\"actions\":[{\"action\":\"a\",\"invoke\":true,\"register\":true,\"extra\":1}]}");
+    try buf.appendSlice(allocator, "\"actions\":[{\"action\":\"checkout\",\"invoke\":true,\"extra\":1}]}");
+    try testing.expectError(error.UnknownAuthKey, authorization_parse.initFromJson(allocator, buf.items, &schema, .{}));
+
+    // Registration is service-only; the former `register` rule fails to load.
+    buf.clearRetainingCapacity();
+    try buf.appendSlice(allocator, base);
+    try buf.appendSlice(allocator, "\"actions\":[{\"action\":\"checkout\",\"invoke\":true,\"register\":true}]}");
     try testing.expectError(error.UnknownAuthKey, authorization_parse.initFromJson(allocator, buf.items, &schema, .{}));
 }

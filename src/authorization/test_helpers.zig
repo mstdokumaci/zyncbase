@@ -71,7 +71,6 @@ pub fn permissiveTestConfig(allocator: std.mem.Allocator, schema: *const schema_
         .action = action_name,
         .is_wildcard = true,
         .invoke = .{ .boolean = true },
-        .register = .{ .boolean = true },
     };
     ac_rules_len = 1;
 

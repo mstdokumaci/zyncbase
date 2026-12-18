@@ -373,12 +373,34 @@ pub fn extractActionCallFast(bytes: []const u8, allocator: std.mem.Allocator) !A
 
 pub const ActionRegisterRequest = struct {
     action_ids: Payload,
+    /// `null` registers for the connection's bound namespace.
+    pattern: ?[]const u8,
 };
 
 pub fn extractActionRegisterFast(bytes: []const u8, allocator: std.mem.Allocator) !ActionRegisterRequest {
     var pos: usize = 0;
+    try readRequestPrefix(bytes, &pos, 4);
+    const action_ids = try readSubtree(bytes, &pos, allocator);
+    const pattern = blk: {
+        if (pos >= bytes.len) return error.InvalidMessageFormat;
+        if (bytes[pos] == 0xc0) {
+            pos += 1;
+            break :blk null;
+        }
+        break :blk try readStr(bytes, &pos);
+    };
+    return .{ .action_ids = action_ids, .pattern = pattern };
+}
+
+pub const ActionUnregisterRequest = struct {
+    /// `null` unregisters every action of the sending connection.
+    action_ids: ?Payload,
+};
+
+pub fn extractActionUnregisterFast(bytes: []const u8, allocator: std.mem.Allocator) !ActionUnregisterRequest {
+    var pos: usize = 0;
     try readRequestPrefix(bytes, &pos, 3);
-    return .{ .action_ids = try readSubtree(bytes, &pos, allocator) };
+    return .{ .action_ids = try readOptionalSubtree(bytes, &pos, allocator) };
 }
 
 pub const ActionReplyRequest = struct {

@@ -84,7 +84,6 @@ fn makeWildcardActionRule(allocator: Allocator) !ActionRule {
         .action = action,
         .is_wildcard = true,
         .invoke = .{ .boolean = true },
-        .register = .{ .boolean = false },
     };
 }
 

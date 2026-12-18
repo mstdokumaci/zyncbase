@@ -1,6 +1,8 @@
 const std = @import("std");
 
+const authentication_subject = @import("../authentication/subject.zig");
 const authorization_actions = @import("../authorization/actions.zig");
+const authorization_pattern = @import("../authorization/pattern.zig");
 const auth_types = @import("../authorization/types.zig");
 const connection_manager_mod = @import("../connection/manager.zig");
 const msgpack = @import("../msgpack_utils.zig");
@@ -28,6 +30,8 @@ const max_pending_per_connection: usize = 256;
 /// larger buffers are released after the frame is sent.
 const max_retained_staging_capacity: usize = 64 * 1024;
 const sweep_interval_ms: u32 = 500;
+/// Distinct namespace patterns one connection may register.
+const max_patterns_per_connection: usize = 64;
 
 pub const CallOutcome = enum {
     /// Async action admitted to the forward path; caller already got `ok`.
@@ -45,6 +49,19 @@ pub const RegistryKey = struct {
 const Bucket = struct {
     workers: std.ArrayList(u64) = .empty,
     next: usize = 0,
+};
+
+/// One connection's registration of an action for a namespace pattern.
+const PatternWorker = struct {
+    conn_id: u64,
+    pattern: []u8,
+    segments: []auth_types.PatternSegment,
+
+    fn deinit(self: PatternWorker, allocator: Allocator) void {
+        allocator.free(self.pattern);
+        for (self.segments) |seg| seg.deinit(allocator);
+        allocator.free(self.segments);
+    }
 };
 
 /// Event-loop-staged async forwards for one worker connection. Bytes are
@@ -77,6 +94,9 @@ pub const ActionsService = struct {
     auth_config: *const auth_types.AuthConfig,
     connection_manager: ?*ConnectionManager = null,
     registry: std.AutoHashMapUnmanaged(RegistryKey, Bucket) = .{},
+    /// Pattern registrations by action id; consulted only when `registry`
+    /// has no worker for the call's exact key.
+    pattern_registry: std.AutoHashMapUnmanaged(u32, std.ArrayList(PatternWorker)) = .{},
     pending: std.AutoHashMapUnmanaged(u64, PendingCall) = .{},
     pending_counts: std.AutoHashMapUnmanaged(u64, usize) = .{},
     outbox: std.AutoHashMapUnmanaged(u64, StagedForwards) = .{},
@@ -118,6 +138,12 @@ pub const ActionsService = struct {
         var it = self.registry.valueIterator();
         while (it.next()) |bucket| bucket.workers.deinit(self.allocator);
         self.registry.deinit(self.allocator);
+        var pattern_it = self.pattern_registry.valueIterator();
+        while (pattern_it.next()) |list| {
+            for (list.items) |entry| entry.deinit(self.allocator);
+            list.deinit(self.allocator);
+        }
+        self.pattern_registry.deinit(self.allocator);
         self.pending.deinit(self.allocator);
         self.pending_counts.deinit(self.allocator);
     }
@@ -147,26 +173,21 @@ pub const ActionsService = struct {
 
     // === Registration ===
 
-    /// Validate and register every action id atomically: authorization and
-    /// readiness gate the whole message before any bucket is mutated.
-    pub fn register(self: *ActionsService, ctx: RequestContext, action_ids: []const u64) !void {
+    /// Register action ids for the connection's bound namespace, or for every
+    /// namespace matching `pattern`. Only service sessions may register, and
+    /// the whole message is validated before any registration changes.
+    pub fn register(self: *ActionsService, ctx: RequestContext, action_ids: []const u64, pattern: ?[]const u8) !void {
+        const subject = ctx.external_user_id orelse return error.SessionNotReady;
+        if (!authentication_subject.isService(subject)) return error.PermissionDenied;
+        if (pattern) |value| return self.registerPattern(ctx.conn_id, action_ids, value);
+
         var keys = std.ArrayList(RegistryKey).empty;
         defer keys.deinit(self.allocator);
 
         for (action_ids) |action_id_raw| {
-            if (action_id_raw > std.math.maxInt(u32)) return error.UnknownAction;
-            const action_id: u32 = @intCast(action_id_raw);
+            const action_id = try self.knownActionId(action_id_raw);
             const action = self.schema.actionByIndex(action_id) orelse return error.UnknownAction;
             const info = scopeInfo(ctx, action.scope) orelse return error.SessionNotReady;
-            try authorization_actions.authorizeActionRegister(
-                self.allocator,
-                self.auth_config,
-                action,
-                info.namespace,
-                ctx.user_doc_id,
-                ctx.external_user_id,
-                ctx.session_claims,
-            );
             try keys.append(self.allocator, .{
                 .scope = action.scope,
                 .namespace_id = info.namespace_id,
@@ -179,6 +200,83 @@ pub const ActionsService = struct {
             if (!gop.found_existing) gop.value_ptr.* = .{};
             if (std.mem.indexOfScalar(u64, gop.value_ptr.workers.items, ctx.conn_id) == null) {
                 try gop.value_ptr.workers.append(self.allocator, ctx.conn_id);
+            }
+        }
+    }
+
+    fn registerPattern(self: *ActionsService, conn_id: u64, action_ids: []const u64, pattern: []const u8) !void {
+        const ids = try self.allocator.alloc(u32, action_ids.len);
+        defer self.allocator.free(ids);
+        for (action_ids, ids) |raw, *id| id.* = try self.knownActionId(raw);
+
+        const probe = authorization_pattern.parsePattern(self.allocator, pattern) catch |err| {
+            return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidMessageFormat;
+        };
+        freeSegments(self.allocator, probe);
+
+        var patterns = std.StringHashMapUnmanaged(void){};
+        defer patterns.deinit(self.allocator);
+        var it = self.pattern_registry.valueIterator();
+        while (it.next()) |list| {
+            for (list.items) |entry| {
+                if (entry.conn_id == conn_id) try patterns.put(self.allocator, entry.pattern, {});
+            }
+        }
+        if (!patterns.contains(pattern) and patterns.count() >= max_patterns_per_connection) return error.TooManyPatterns;
+
+        for (ids) |action_id| {
+            const gop = try self.pattern_registry.getOrPut(self.allocator, action_id);
+            if (!gop.found_existing) gop.value_ptr.* = .empty;
+            const exists = for (gop.value_ptr.items) |entry| {
+                if (entry.conn_id == conn_id and std.mem.eql(u8, entry.pattern, pattern)) break true;
+            } else false;
+            if (exists) continue;
+
+            const pattern_copy = try self.allocator.dupe(u8, pattern);
+            errdefer self.allocator.free(pattern_copy);
+            const segments = try authorization_pattern.parsePattern(self.allocator, pattern);
+            errdefer freeSegments(self.allocator, segments);
+            try gop.value_ptr.append(self.allocator, .{ .conn_id = conn_id, .pattern = pattern_copy, .segments = segments });
+        }
+    }
+
+    fn knownActionId(self: *ActionsService, raw: u64) !u32 {
+        if (raw > std.math.maxInt(u32)) return error.UnknownAction;
+        const action_id: u32 = @intCast(raw);
+        _ = self.schema.actionByIndex(action_id) orelse return error.UnknownAction;
+        return action_id;
+    }
+
+    /// Stop forwards for the listed actions, exact and pattern, or for every
+    /// action when `null`. Staged async forwards were admitted while
+    /// registered, so they are flushed first; the caller drains the owning
+    /// loop before answering so no forward follows the `ok`.
+    pub fn unregisterActions(self: *ActionsService, conn_id: u64, action_ids: ?[]const u64) !void {
+        if (action_ids) |ids| {
+            for (ids) |raw| _ = try self.knownActionId(raw);
+        }
+        self.flushWorker(conn_id);
+        var it = self.registry.iterator();
+        while (it.next()) |entry| {
+            if (!listsAction(action_ids, entry.key_ptr.action_id)) continue;
+            removeWorker(entry.value_ptr, conn_id);
+        }
+        self.pruneEmptyBuckets();
+        self.removePatternWorkers(conn_id, action_ids);
+    }
+
+    fn removePatternWorkers(self: *ActionsService, conn_id: u64, action_ids: ?[]const u64) void {
+        var it = self.pattern_registry.iterator();
+        while (it.next()) |entry| {
+            if (!listsAction(action_ids, entry.key_ptr.*)) continue;
+            const list = entry.value_ptr;
+            var i: usize = 0;
+            while (i < list.items.len) {
+                if (list.items[i].conn_id == conn_id) {
+                    list.swapRemove(i).deinit(self.allocator);
+                } else {
+                    i += 1;
+                }
             }
         }
     }
@@ -246,7 +344,9 @@ pub const ActionsService = struct {
             .namespace_id = info.namespace_id,
             .action_id = @intCast(action_id),
         };
-        const worker_conn_id = self.pickWorker(key) orelse return error.NoActionWorker;
+        const worker_conn_id = self.pickWorker(key) orelse
+            self.pickPatternWorker(key.action_id, info.namespace) orelse
+            return error.NoActionWorker;
 
         const exec_id = self.next_exec_id;
         self.next_exec_id +%= 1;
@@ -259,6 +359,7 @@ pub const ActionsService = struct {
             params,
             action.claims,
             ctx.session_claims,
+            info.namespace,
         );
         defer self.allocator.free(forward);
 
@@ -337,6 +438,28 @@ pub const ActionsService = struct {
         return bucket.workers.items[idx];
     }
 
+    /// Rendezvous choice among pattern registrations matching `namespace`:
+    /// the highest hash of (connection, namespace) wins, so a namespace stays
+    /// on one connection and a membership change moves only that share.
+    pub fn pickPatternWorker(self: *ActionsService, action_id: u32, namespace: []const u8) ?u64 {
+        const list = self.pattern_registry.get(action_id) orelse return null;
+        var best: ?u64 = null;
+        var best_weight: u64 = 0;
+        for (list.items) |entry| {
+            if (!authorization_pattern.matchesNamespace(entry.segments, namespace)) continue;
+            const weight = std.hash.Wyhash.hash(entry.conn_id, namespace);
+            const wins = if (best) |current|
+                weight > best_weight or (weight == best_weight and entry.conn_id < current)
+            else
+                true;
+            if (wins) {
+                best = entry.conn_id;
+                best_weight = weight;
+            }
+        }
+        return best;
+    }
+
     fn addPending(self: *ActionsService, exec_id: u64, call_state: PendingCall) !void {
         const count = try self.pending_counts.getOrPut(self.allocator, call_state.caller_conn_id);
         if (!count.found_existing) count.value_ptr.* = 0;
@@ -408,6 +531,7 @@ pub const ActionsService = struct {
     pub fn removeAllForConnection(self: *ActionsService, conn_id: u64) void {
         self.dropStaged(conn_id);
         self.unregister(conn_id, null);
+        self.removePatternWorkers(conn_id, null);
 
         var caller_exec_ids = std.ArrayList(u64).empty;
         defer caller_exec_ids.deinit(self.allocator);
@@ -424,9 +548,12 @@ pub const ActionsService = struct {
         }
 
         for (caller_exec_ids.items) |exec_id| _ = self.removePending(exec_id);
+        const now = nowNs(self.io);
         for (worker_exec_ids.items) |exec_id| {
             const pending = self.removePending(exec_id) orelse continue;
-            self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(error.WorkerDisconnected));
+            // Past its deadline the call already timed out; the sweep just has not run.
+            const err = if (pending.deadline_ns <= now) error.ActionTimeout else error.WorkerDisconnected;
+            self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(err));
         }
     }
 
@@ -524,6 +651,17 @@ fn scopeInfo(ctx: RequestContext, scope: ActionScope) ?ScopeInfo {
         else
             null,
     };
+}
+
+fn freeSegments(allocator: Allocator, segments: []auth_types.PatternSegment) void {
+    for (segments) |seg| seg.deinit(allocator);
+    allocator.free(segments);
+}
+
+/// `null` lists every action.
+fn listsAction(action_ids: ?[]const u64, action_id: u32) bool {
+    const ids = action_ids orelse return true;
+    return std.mem.indexOfScalar(u64, ids, action_id) != null;
 }
 
 fn removeWorker(bucket: *Bucket, conn_id: u64) void {

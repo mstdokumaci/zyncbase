@@ -178,7 +178,8 @@ test "AuthConfig errors name the offending rule target or variable" {
 
     const cases = [_]struct { json: []const u8, expected: anyerror, line: []const u8 }{
         .{ .json = rules(room, "{\"collection\":\"taskz\",\"read\":true,\"write\":true}", ""), .expected = error.UnknownTable, .line = "unknown table \"taskz\"" },
-        .{ .json = rules(room, "", "{\"action\":\"chekout\",\"invoke\":true,\"register\":true}"), .expected = error.UnknownAction, .line = "unknown action \"chekout\"" },
+        .{ .json = rules(room, "", "{\"action\":\"chekout\",\"invoke\":true}"), .expected = error.UnknownAction, .line = "unknown action \"chekout\"" },
+        .{ .json = rules(room, "", "{\"action\":\"checkout\",\"invoke\":true,\"register\":true}"), .expected = error.UnknownAuthKey, .line = "unknown key \"register\"" },
         .{
             .json = rules(room, "{\"collection\":\"tasks\",\"read\":true,\"write\":{\"$session.rol\":{\"eq\":\"admin\"}}}", ""),
             .expected = error.UnknownSessionVariable,
@@ -236,14 +237,9 @@ test "AuthConfig errors name the offending rule target or variable" {
             .line = "unknown field \"$value.cursor\"",
         },
         .{
-            .json = rules(room, "", "{\"action\":\"checkout\",\"invoke\":{\"$value.amonut\":{\"lte\":100}},\"register\":true}"),
+            .json = rules(room, "", "{\"action\":\"checkout\",\"invoke\":{\"$value.amonut\":{\"lte\":100}}}"),
             .expected = error.InvalidFieldName,
             .line = "unknown field \"$value.amonut\"",
-        },
-        .{
-            .json = rules(room, "", "{\"action\":\"checkout\",\"invoke\":true,\"register\":{\"$value.amount\":{\"lte\":100}}}"),
-            .expected = error.VariableNotAvailable,
-            .line = "\"$value\" is not available in \"register\"",
         },
         .{
             .json = rules(room, "{\"collection\":\"tasks\",\"read\":{\"and\":[]},\"write\":true}", ""),
@@ -294,7 +290,7 @@ test "AuthConfig accepts variables that resolve" {
             "\"presenceWrite\":{\"$value.cursor\":{\"gte\":0}},\"presenceSharedWrite\":{\"$value.topic\":\"isNotNull\"}}",
         "{\"collection\":\"tasks\",\"read\":{\"$namespace.room_id\":{\"eq\":\"$session.role\"}}," ++
             "\"write\":{\"and\":[{\"$doc.owner_id\":{\"eq\":\"$session.userId\"}},{\"$value.title\":{\"ne\":\"\"}},{\"$path.table\":{\"eq\":\"tasks\"}}]}}",
-        "{\"action\":\"checkout\",\"invoke\":{\"$value.amount\":{\"lte\":100}},\"register\":{\"$session.role\":{\"eq\":\"worker\"}}}",
+        "{\"action\":\"checkout\",\"invoke\":{\"$value.amount\":{\"lte\":100}}}",
     );
     var diag = Diagnostics.init(allocator);
     defer diag.deinit();

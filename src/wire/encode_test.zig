@@ -614,20 +614,21 @@ test "encodeActionForward: fixed tuple with bin16 userId, params, and empty clai
     const user_id = try typed_doc_id.generateUuidV7(std.testing.io);
 
     const params = msgpack.Payload{ .arr = &.{} };
-    const bytes = try wire_encode.encodeActionForward(allocator, 7, user_id, 2, &params, &.{"role"}, null);
+    const bytes = try wire_encode.encodeActionForward(allocator, 7, user_id, 2, &params, &.{"role"}, null, "room:abc");
     defer allocator.free(bytes);
 
     var reader: std.Io.Reader = .fixed(bytes);
     const parsed = try msgpack.decode(allocator, &reader);
     defer parsed.free(allocator);
 
-    try testing.expectEqual(@as(usize, 6), parsed.arr.len);
+    try testing.expectEqual(@as(usize, 7), parsed.arr.len);
     try testing.expectEqual(@as(u64, 0x31), parsed.arr[0].uint);
     try testing.expectEqual(@as(u64, 7), parsed.arr[1].uint);
     try testing.expectEqualSlices(u8, &typed_doc_id.toBytes(user_id), parsed.arr[2].bin.value());
     try testing.expectEqual(@as(u64, 2), parsed.arr[3].uint);
     try testing.expectEqual(@as(usize, 0), parsed.arr[4].arr.len);
     try testing.expectEqual(@as(usize, 0), parsed.arr[5].map.count());
+    try testing.expectEqualStrings("room:abc", parsed.arr[6].str.value());
 }
 
 test "encodeActionForward: projects declared session claims, omits absent ones" {
@@ -641,14 +642,14 @@ test "encodeActionForward: projects declared session claims, omits absent ones" 
 
     const params = msgpack.Payload{ .arr = &.{} };
     const claim_names = [_][]const u8{ "role", "tenant_id", "correlation" };
-    const bytes = try wire_encode.encodeActionForward(allocator, 9, user_id, 3, &params, &claim_names, &claims);
+    const bytes = try wire_encode.encodeActionForward(allocator, 9, user_id, 3, &params, &claim_names, &claims, "public");
     defer allocator.free(bytes);
 
     var reader: std.Io.Reader = .fixed(bytes);
     const parsed = try msgpack.decode(allocator, &reader);
     defer parsed.free(allocator);
 
-    try testing.expectEqual(@as(usize, 6), parsed.arr.len);
+    try testing.expectEqual(@as(usize, 7), parsed.arr.len);
     const forwarded_claims = parsed.arr[5];
     // "correlation" is declared but absent from the session → omitted.
     try testing.expectEqual(@as(usize, 2), forwarded_claims.map.count());

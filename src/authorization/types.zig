@@ -113,12 +113,10 @@ pub const ActionRule = struct {
     action: []const u8,
     is_wildcard: bool,
     invoke: Condition,
-    register: Condition,
 
     pub fn deinit(self: *ActionRule, allocator: Allocator) void {
         allocator.free(self.action);
         self.invoke.deinit(allocator);
-        self.register.deinit(allocator);
     }
 };
 

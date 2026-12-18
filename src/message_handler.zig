@@ -292,6 +292,7 @@ pub const MessageHandler = struct {
             .action_call => try wrap(&MessageHandler.handleActionCall)(self, arena_allocator, conn, envelope.id, message),
             .action_register => try wrap(&MessageHandler.handleActionRegister)(self, arena_allocator, conn, envelope.id, message),
             .action_reply => try wrap(&MessageHandler.handleActionReply)(self, arena_allocator, conn, envelope.id, message),
+            .action_unregister => try wrap(&MessageHandler.handleActionUnregister)(self, arena_allocator, conn, envelope.id, message),
             // Server response/push types must never be received as client requests.
             .ok,
             .@"error",
@@ -956,17 +957,40 @@ pub const MessageHandler = struct {
         message: []const u8,
     ) !?[]const u8 {
         const req = try wire_decode.extractActionRegisterFast(message, arena_allocator);
-        if (req.action_ids != .arr) return error.InvalidPayload;
-
-        const action_ids = try arena_allocator.alloc(u64, req.action_ids.arr.len);
-        for (req.action_ids.arr, 0..) |item, i| {
-            action_ids[i] = msgpack.extractPayloadUsize(item) orelse return error.InvalidPayload;
-        }
+        const action_ids = try actionIdList(arena_allocator, req.action_ids);
 
         self.actions_service.lock();
         defer self.actions_service.unlock();
-        try self.actions_service.register(try requireActionCtx(conn), action_ids);
+        try self.actions_service.register(try requireActionCtx(conn), action_ids, req.pattern);
         return try wire_encode.encodeSuccess(arena_allocator, msg_id);
+    }
+
+    fn handleActionUnregister(
+        self: *MessageHandler,
+        arena_allocator: std.mem.Allocator,
+        conn: *Connection,
+        msg_id: u64,
+        message: []const u8,
+    ) !?[]const u8 {
+        const req = try wire_decode.extractActionUnregisterFast(message, arena_allocator);
+        const action_ids = if (req.action_ids) |payload| try actionIdList(arena_allocator, payload) else null;
+        {
+            self.actions_service.lock();
+            defer self.actions_service.unlock();
+            try self.actions_service.unregisterActions(conn.id, action_ids);
+        }
+        // Deliver forwards already queued for this worker ahead of the `ok`.
+        self.actions_service.drainOwningLoop(conn.id);
+        return try wire_encode.encodeSuccess(arena_allocator, msg_id);
+    }
+
+    fn actionIdList(arena_allocator: std.mem.Allocator, payload: msgpack.Payload) ![]u64 {
+        if (payload != .arr) return error.InvalidPayload;
+        const action_ids = try arena_allocator.alloc(u64, payload.arr.len);
+        for (payload.arr, 0..) |item, i| {
+            action_ids[i] = msgpack.extractPayloadUsize(item) orelse return error.InvalidPayload;
+        }
+        return action_ids;
     }
 
     fn handleActionReply(

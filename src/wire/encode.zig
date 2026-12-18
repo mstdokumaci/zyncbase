@@ -232,10 +232,11 @@ pub fn encodeActionOkWithValue(
     return output.toOwnedSlice();
 }
 
-/// `ActionForward` push tuple: `[0x31, execId, userId(bin16), actionId, paramsSparseFieldArray, claimsMap]`.
+/// `ActionForward` push tuple: `[0x31, execId, userId(bin16), actionId, paramsSparseFieldArray, claimsMap, namespace]`.
 /// `claimsMap` projects `claim_names` (the action's schema `claims`) from
 /// `session_claims` at forward time; names absent from the session are
-/// omitted. The map is always present, possibly empty.
+/// omitted. The map is always present, possibly empty. `namespace` is the
+/// caller's namespace in the action's bound scope.
 pub fn encodeActionForward(
     allocator: Allocator,
     exec_id: u64,
@@ -244,6 +245,7 @@ pub fn encodeActionForward(
     params: *const msgpack.Payload,
     claim_names: []const []const u8,
     session_claims: ?*const std.StringHashMapUnmanaged(typed.Value),
+    namespace: []const u8,
 ) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     errdefer output.deinit();
@@ -256,7 +258,7 @@ pub fn encodeActionForward(
         }
     }
 
-    try writer.writeByte(0x96);
+    try writer.writeByte(0x97);
     try writer.writeByte(@backingInt(MessageType.action_forward));
     try msgpack.encode(msgpack.Payload.uintToPayload(exec_id), writer);
     const id_bytes = typed_doc_id.toBytes(user_id);
@@ -271,6 +273,7 @@ pub fn encodeActionForward(
             try typed_codec.writeMsgPack(value, writer);
         }
     }
+    try msgpack.writeMsgPackStr(writer, namespace);
 
     return output.toOwnedSlice();
 }

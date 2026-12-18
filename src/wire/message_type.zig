@@ -43,7 +43,8 @@ pub const MessageType = enum(u8) {
     action_call = 0x30, // C->S invoke an action
     action_forward = 0x31, // S->W forward a call to a registered worker
     action_reply = 0x32, // W->S worker reply to a synchronous action call
-    action_register = 0x33, // W->S advertise handled actions
+    action_register = 0x33, // W->S advertise handled actions for the bound namespace or a pattern
+    action_unregister = 0x34, // W->S stop receiving forwards for actions
 };
 
 /// `StoreBatch` operation tags. Permanent protocol values; string tags are invalid.

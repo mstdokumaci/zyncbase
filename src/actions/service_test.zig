@@ -2,6 +2,7 @@ const std = @import("std");
 
 const helpers = @import("../app_test_helpers.zig");
 const authorization_parse = @import("../authorization/parse.zig");
+const authorization_test_helpers = @import("../authorization/test_helpers.zig");
 const authorization_types = @import("../authorization/types.zig");
 const msgpack = @import("../msgpack_utils.zig");
 const schema_parse = @import("../schema/parse.zig");
@@ -43,6 +44,13 @@ fn connectionContext(conn: anytype) RequestContext {
     };
 }
 
+/// Mock connections carry a user subject; registration needs a service session.
+fn workerContext(conn: anytype) RequestContext {
+    var ctx = connectionContext(conn);
+    ctx.external_user_id = "service:worker";
+    return ctx;
+}
+
 const schema_json =
     \\{"version":"1.0.0","store":{},"actions":{
     \\  "checkout":{
@@ -58,8 +66,8 @@ const auth_json =
     \\{"namespaces":[{"pattern":"public","storeFilter":true,"presenceRead":true,"presenceWrite":true}],
     \\ "store":[],
     \\ "actions":[
-    \\   {"action":"checkout","invoke":true,"register":{"$session.role":{"eq":"worker"}}},
-    \\   {"action":"ping","invoke":true,"register":true}
+    \\   {"action":"checkout","invoke":true},
+    \\   {"action":"ping","invoke":true}
     \\ ]}
 ;
 
@@ -94,7 +102,7 @@ fn workerCtx(conn_id: u64, user_id: typed_doc_id.DocId, claims: ?*const std.Stri
         .conn_id = conn_id,
         .loop_id = 0,
         .user_doc_id = user_id,
-        .external_user_id = "worker",
+        .external_user_id = "service:worker",
         .session_claims = claims,
         .store_namespace = "public",
         .store_namespace_id = 1,
@@ -129,8 +137,8 @@ test "actions service: pickWorker round-robins across registered workers" {
     var claims = try makeClaims(allocator, "worker");
     defer claims.deinit(allocator);
 
-    try service.register(workerCtx(10, user_id, &claims), &.{0});
-    try service.register(workerCtx(11, user_id, &claims), &.{0});
+    try service.register(workerCtx(10, user_id, &claims), &.{0}, null);
+    try service.register(workerCtx(11, user_id, &claims), &.{0}, null);
 
     const key = RegistryKey{ .scope = .store, .namespace_id = 1, .action_id = 0 };
     try testing.expectEqual(@as(?u64, 10), service.pickWorker(key));
@@ -160,8 +168,8 @@ test "actions service: round-robin registration and sync pending bookkeeping" {
     var claims = try makeClaims(allocator, "worker");
     defer claims.deinit(allocator);
 
-    try service.register(workerCtx(10, user_id, &claims), &.{0});
-    try service.register(workerCtx(11, user_id, &claims), &.{0});
+    try service.register(workerCtx(10, user_id, &claims), &.{0}, null);
+    try service.register(workerCtx(11, user_id, &claims), &.{0}, null);
 
     const key = RegistryKey{ .scope = .store, .namespace_id = 1, .action_id = 0 };
     try testing.expectEqual(@as(usize, 2), if (service.registry.getPtr(key)) |bucket| bucket.workers.items.len else 0);
@@ -217,7 +225,7 @@ test "actions service: rate-limited sync calls are not forwarded" {
     worker.conn.ws.test_send_observer_ctx = &recorder;
     recorder.reset();
 
-    try app.actions_service.register(connectionContext(worker.conn), &.{0});
+    try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
     var params = try makePairs(allocator, &.{
         .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
     });
@@ -255,7 +263,7 @@ test "actions service: late worker reply times out instead of succeeding" {
     caller.conn.ws.test_send_observer_ctx = &recorder;
     recorder.reset();
 
-    try app.actions_service.register(connectionContext(worker.conn), &.{0});
+    try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
     var params = try makePairs(allocator, &.{
         .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
     });
@@ -299,7 +307,7 @@ test "actions service: validates params and requires ready bound scope" {
 
     var claims = try makeClaims(allocator, "worker");
     defer claims.deinit(allocator);
-    try service.register(workerCtx(10, user_id, &claims), &.{0});
+    try service.register(workerCtx(10, user_id, &claims), &.{0}, null);
 
     // Required param missing.
     var empty = try makePairs(allocator, &.{});
@@ -338,7 +346,7 @@ test "actions service: validates params and requires ready bound scope" {
     try testing.expectError(error.SessionNotReady, service.call(offline, 1, 0, &params, null));
 }
 
-test "actions service: register requires authorization and ready scope" {
+test "actions service: register requires a service session and ready scope" {
     const allocator = std.testing.allocator;
 
     var schema = try schema_parse.initFromJson(allocator, schema_json);
@@ -351,16 +359,27 @@ test "actions service: register requires authorization and ready scope" {
 
     const user_id = try typed_doc_id.generateUuidV7(std.testing.io);
 
-    // register rule needs the worker claim.
-    try testing.expectError(error.PermissionDenied, service.register(workerCtx(10, user_id, null), &.{0}));
+    // User sessions cannot register, exact or pattern; no session is not ready.
+    var user = workerCtx(10, user_id, null);
+    user.external_user_id = "user-1";
+    try testing.expectError(error.PermissionDenied, service.register(user, &.{0}, null));
+    try testing.expectError(error.PermissionDenied, service.register(user, &.{0}, "room:*"));
+    var anonymous = workerCtx(10, user_id, null);
+    anonymous.external_user_id = null;
+    try testing.expectError(error.SessionNotReady, service.register(anonymous, &.{0}, null));
+    try testing.expectEqual(@as(usize, 0), service.registry.count());
+    try testing.expectEqual(@as(usize, 0), service.pattern_registry.count());
 
     // Presence-scoped action requires the presence scope.
     var no_presence = workerCtx(10, user_id, null);
     no_presence.presence_namespace = null;
-    try testing.expectError(error.SessionNotReady, service.register(no_presence, &.{1}));
+    try testing.expectError(error.SessionNotReady, service.register(no_presence, &.{1}, null));
 
     // Unknown action id.
-    try testing.expectError(error.UnknownAction, service.register(workerCtx(10, user_id, null), &.{42}));
+    try testing.expectError(error.UnknownAction, service.register(workerCtx(10, user_id, null), &.{42}, null));
+
+    // A service session needs no claims.
+    try service.register(workerCtx(10, user_id, null), &.{0}, null);
 }
 
 test "actions service: namespace change drops registrations and pending calls" {
@@ -379,7 +398,7 @@ test "actions service: namespace change drops registrations and pending calls" {
     defer claims.deinit(allocator);
 
     const worker = workerCtx(10, user_id, &claims);
-    try service.register(worker, &.{0});
+    try service.register(worker, &.{0}, null);
 
     const caller = callerCtx(20, user_id);
     var params = try makePairs(allocator, &.{
@@ -414,7 +433,7 @@ test "actions service: worker error tuples and return validation settle callers"
     caller.conn.ws.test_send_observer_ctx = &recorder;
     recorder.reset();
 
-    try app.actions_service.register(connectionContext(worker.conn), &.{0});
+    try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
     var params = try makePairs(allocator, &.{
         .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
     });
@@ -519,7 +538,7 @@ test "actions service: async forwards stage until flush and concatenate in order
     worker.conn.ws.test_send_observer_ctx = &recorder;
     recorder.reset();
 
-    try app.actions_service.register(connectionContext(worker.conn), &.{0});
+    try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
 
     var params = try makePairs(allocator, &.{
         .{ .index = 0, .value = msgpack.Payload.uintToPayload(5) },
@@ -545,7 +564,7 @@ test "actions service: async forwards stage until flush and concatenate in order
     for (1..4) |exec_id| {
         const msg = try msgpack.decode(allocator, &reader);
         defer msg.free(allocator);
-        try testing.expectEqual(@as(usize, 6), msg.arr.len);
+        try testing.expectEqual(@as(usize, 7), msg.arr.len);
         try testing.expectEqual(@as(u64, 0x31), msg.arr[0].uint);
         try testing.expectEqual(@as(u64, exec_id), msg.arr[1].uint);
         try testing.expectEqual(@as(u64, 0), msg.arr[3].uint);
@@ -582,7 +601,7 @@ test "actions service: sync forward flushes staged async forwards first" {
     worker.conn.ws.test_send_observer_ctx = &recorder;
     recorder.reset();
 
-    try app.actions_service.register(connectionContext(worker.conn), &.{ 0, 1 });
+    try app.actions_service.register(workerContext(worker.conn), &.{ 0, 1 }, null);
 
     var params = try makePairs(allocator, &.{
         .{ .index = 0, .value = msgpack.Payload.uintToPayload(1) },
@@ -605,7 +624,7 @@ test "actions service: sync forward flushes staged async forwards first" {
     for (expected_action_ids, 1..) |action_id, exec_id| {
         const msg = try msgpack.decode(allocator, &reader);
         defer msg.free(allocator);
-        try testing.expectEqual(@as(usize, 6), msg.arr.len);
+        try testing.expectEqual(@as(usize, 7), msg.arr.len);
         try testing.expectEqual(@as(u64, 0x31), msg.arr[0].uint);
         try testing.expectEqual(@as(u64, exec_id), msg.arr[1].uint);
         try testing.expectEqual(action_id, msg.arr[3].uint);
@@ -636,7 +655,7 @@ test "actions service: projects declared session claims and omits absent ones" {
     worker.conn.ws.test_send_observer_ctx = &recorder;
     recorder.reset();
 
-    try app.actions_service.register(connectionContext(worker.conn), &.{0});
+    try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
 
     // Declared and present (`role`), declared but absent (`tenant_id`), and
     // session-held but undeclared (`corr`).
@@ -658,7 +677,7 @@ test "actions service: projects declared session claims and omits absent ones" {
     var reader: std.Io.Reader = .fixed(recorder.bytes());
     const msg = try msgpack.decode(allocator, &reader);
     defer msg.free(allocator);
-    try testing.expectEqual(@as(usize, 6), msg.arr.len);
+    try testing.expectEqual(@as(usize, 7), msg.arr.len);
 
     const forwarded = msg.arr[5];
     try testing.expectEqual(@as(usize, 1), forwarded.map.count());
@@ -684,7 +703,7 @@ test "actions service: re-reads session claims at forward time" {
     worker.conn.ws.test_send_observer_ctx = &recorder;
     recorder.reset();
 
-    try app.actions_service.register(connectionContext(worker.conn), &.{0});
+    try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
 
     var claims = try makeClaims(allocator, "member");
     defer claims.deinit(allocator);
@@ -710,7 +729,7 @@ test "actions service: re-reads session claims at forward time" {
     for ([_][]const u8{ "member", "admin" }, 1..) |expected_role, exec_id| {
         const msg = try msgpack.decode(allocator, &reader);
         defer msg.free(allocator);
-        try testing.expectEqual(@as(usize, 6), msg.arr.len);
+        try testing.expectEqual(@as(usize, 7), msg.arr.len);
         try testing.expectEqual(@as(u64, exec_id), msg.arr[1].uint);
         try testing.expectEqualStrings(expected_role, (try msg.arr[5].mapGet("role")).?.str.value());
     }
@@ -733,7 +752,7 @@ test "actions service: oversized staging buffers release capacity after flush" {
     const caller = try app.setupMockConnection();
     defer caller.deinit();
 
-    try app.actions_service.register(connectionContext(worker.conn), &.{0});
+    try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
     const caller_ctx = connectionContext(caller.conn);
 
     // 96 KiB exceeds the 64 KiB retain threshold, so the buffer is released
@@ -760,4 +779,306 @@ test "actions service: oversized staging buffers release capacity after flush" {
     try testing.expectEqual(service_mod.CallOutcome.accepted, try app.actions_service.call(caller_ctx, 2, 0, &small_params, null));
     flushAndDrain(&app);
     try testing.expect(staged.bytes.capacity > 0);
+}
+
+// === Pattern registrations (dispatchers) ===
+
+const rooms_auth_json =
+    \\{"namespaces":[
+    \\   {"pattern":"room:{room_id}","storeFilter":true,"presenceRead":true,"presenceWrite":true},
+    \\   {"pattern":"public","storeFilter":true,"presenceRead":true,"presenceWrite":true}
+    \\ ],
+    \\ "store":[],
+    \\ "actions":[{"action":"*","invoke":true}]}
+;
+
+/// A dispatcher is a service session with no bound scope.
+fn dispatcherCtx(conn_id: u64) RequestContext {
+    return .{
+        .conn_id = conn_id,
+        .loop_id = 0,
+        .user_doc_id = typed_doc_id.zero,
+        .external_user_id = "service:dispatcher",
+    };
+}
+
+fn roomCaller(conn_id: u64, user_id: typed_doc_id.DocId, namespace: []const u8, namespace_id: i64) RequestContext {
+    var ctx = callerCtx(conn_id, user_id);
+    ctx.store_namespace = namespace;
+    ctx.store_namespace_id = namespace_id;
+    return ctx;
+}
+
+fn pendingWorker(service: *ActionsService, exec_id: u64) ?u64 {
+    const pending = service.pending.get(exec_id) orelse return null;
+    return pending.worker_conn_id;
+}
+
+const RoomsFixture = struct {
+    schema: schema_types.Schema,
+    config: authorization_types.AuthConfig,
+    service: ActionsService,
+
+    fn init(self: *RoomsFixture, allocator: std.mem.Allocator) !void {
+        self.schema = try schema_parse.initFromJson(allocator, schema_json);
+        errdefer self.schema.deinit();
+        self.config = try authorization_parse.initFromJson(allocator, rooms_auth_json, &self.schema, .{});
+        errdefer self.config.deinit();
+        self.service = ActionsService.init(allocator, std.testing.io, &self.schema, &self.config);
+    }
+
+    fn deinit(self: *RoomsFixture) void {
+        self.service.deinit();
+        self.config.deinit();
+        self.schema.deinit();
+    }
+};
+
+test "actions service: exact registrations win and patterns serve the rest" {
+    const allocator = std.testing.allocator;
+    var fx: RoomsFixture = undefined;
+    try fx.init(allocator);
+    defer fx.deinit();
+    const service = &fx.service;
+
+    const user_id = try typed_doc_id.generateUuidV7(std.testing.io);
+    try service.register(dispatcherCtx(30), &.{0}, "room:*");
+    var exact = workerCtx(40, user_id, null);
+    exact.store_namespace = "room:a";
+    exact.store_namespace_id = 11;
+    try service.register(exact, &.{0}, null);
+
+    var params = try makePairs(allocator, &.{
+        .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
+    });
+    defer params.free(allocator);
+
+    // room:a has an exact worker; room:b only matches the pattern.
+    try testing.expectEqual(service_mod.CallOutcome.pending, try service.call(roomCaller(20, user_id, "room:a", 11), 1, 0, &params, null));
+    try testing.expectEqual(@as(?u64, 40), pendingWorker(service, 1));
+    try testing.expectEqual(service_mod.CallOutcome.pending, try service.call(roomCaller(20, user_id, "room:b", 12), 2, 0, &params, null));
+    try testing.expectEqual(@as(?u64, 30), pendingWorker(service, 2));
+
+    // No exact worker and no matching pattern: the call is not forwarded.
+    try testing.expectError(error.NoActionWorker, service.call(roomCaller(20, user_id, "public", 1), 3, 0, &params, null));
+    try testing.expectEqual(@as(usize, 2), service.pending.count());
+
+    // The pattern covers only the registered action.
+    var ping_caller = roomCaller(20, user_id, "room:b", 12);
+    ping_caller.presence_namespace = "room:b";
+    ping_caller.presence_namespace_id = 12;
+    var ping_params = try makePairs(allocator, &.{.{ .index = 0, .value = msgpack.Payload.uintToPayload(1) }});
+    defer ping_params.free(allocator);
+    try testing.expectError(error.NoActionWorker, service.call(ping_caller, 4, 1, &ping_params, null));
+}
+
+test "actions service: rendezvous keeps a namespace on one dispatcher and moves only its share" {
+    const allocator = std.testing.allocator;
+    var fx: RoomsFixture = undefined;
+    try fx.init(allocator);
+    defer fx.deinit();
+    const service = &fx.service;
+
+    for ([_]u64{ 30, 31, 32 }) |conn_id| try service.register(dispatcherCtx(conn_id), &.{0}, "room:*");
+
+    var before: [48]u64 = undefined;
+    var used = [_]bool{ false, false, false };
+    var name_buf: [16]u8 = undefined;
+    for (&before, 0..) |*owner, i| {
+        const namespace = try std.fmt.bufPrint(&name_buf, "room:{d}", .{i});
+        owner.* = service.pickPatternWorker(0, namespace) orelse return error.TestExpectedValue;
+        // Repeated picks are stable.
+        try testing.expectEqual(owner.*, service.pickPatternWorker(0, namespace).?);
+        used[@intCast(owner.* - 30)] = true;
+    }
+    try testing.expect(used[0] and used[1] and used[2]);
+
+    service.removeAllForConnection(31);
+    for (before, 0..) |owner, i| {
+        const namespace = try std.fmt.bufPrint(&name_buf, "room:{d}", .{i});
+        const after = service.pickPatternWorker(0, namespace) orelse return error.TestExpectedValue;
+        if (owner == 31) {
+            try testing.expect(after == 30 or after == 32);
+        } else {
+            try testing.expectEqual(owner, after);
+        }
+    }
+}
+
+test "actions service: pattern registration validates and caps patterns" {
+    const allocator = std.testing.allocator;
+    var fx: RoomsFixture = undefined;
+    try fx.init(allocator);
+    defer fx.deinit();
+    const service = &fx.service;
+
+    try testing.expectError(error.InvalidMessageFormat, service.register(dispatcherCtx(30), &.{0}, ""));
+    try testing.expectError(error.InvalidMessageFormat, service.register(dispatcherCtx(30), &.{0}, "room::a"));
+    try testing.expectError(error.UnknownAction, service.register(dispatcherCtx(30), &.{ 0, 42 }, "room:*"));
+    try testing.expectEqual(@as(usize, 0), service.pattern_registry.count());
+
+    // No bound scope is needed, and registering again is idempotent.
+    try service.register(dispatcherCtx(30), &.{ 0, 1 }, "room:*");
+    try service.register(dispatcherCtx(30), &.{0}, "room:*");
+    try testing.expectEqual(@as(usize, 1), service.pattern_registry.get(0).?.items.len);
+    try testing.expectEqual(@as(usize, 1), service.pattern_registry.get(1).?.items.len);
+
+    var name_buf: [32]u8 = undefined;
+    var i: usize = 1;
+    while (i < 64) : (i += 1) {
+        const pattern = try std.fmt.bufPrint(&name_buf, "tenant{d}:*", .{i});
+        try service.register(dispatcherCtx(30), &.{0}, pattern);
+    }
+    try testing.expectError(error.TooManyPatterns, service.register(dispatcherCtx(30), &.{0}, "extra:*"));
+    // An existing pattern is still accepted at the cap; other connections have their own cap.
+    try service.register(dispatcherCtx(30), &.{1}, "tenant1:*");
+    try service.register(dispatcherCtx(31), &.{0}, "extra:*");
+}
+
+test "actions service: pattern registrations outlive scope changes and end with the connection" {
+    const allocator = std.testing.allocator;
+    var fx: RoomsFixture = undefined;
+    try fx.init(allocator);
+    defer fx.deinit();
+    const service = &fx.service;
+
+    try service.register(dispatcherCtx(30), &.{ 0, 1 }, "room:*");
+    service.invalidateScope(30, .store);
+    service.invalidateScope(30, .presence);
+    try testing.expectEqual(@as(?u64, 30), service.pickPatternWorker(0, "room:a"));
+
+    // Unregistering one action leaves the other.
+    try service.unregisterActions(30, &.{0});
+    try testing.expectEqual(@as(?u64, null), service.pickPatternWorker(0, "room:a"));
+    try testing.expectEqual(@as(?u64, 30), service.pickPatternWorker(1, "room:a"));
+    try testing.expectError(error.UnknownAction, service.unregisterActions(30, &.{42}));
+
+    service.removeAllForConnection(30);
+    try testing.expectEqual(@as(?u64, null), service.pickPatternWorker(1, "room:a"));
+}
+
+test "actions service: unregistered worker resolves pending replies and gets no new calls" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "actions-unregister-pending", schema_json);
+    defer app.deinit();
+
+    const worker = try app.setupMockConnection();
+    defer worker.deinit();
+    const caller = try app.setupMockConnection();
+    defer caller.deinit();
+
+    var capture: [512]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&capture);
+    caller.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    caller.conn.ws.test_send_observer_ctx = &recorder;
+
+    try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
+    var params = try makePairs(allocator, &.{
+        .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
+    });
+    defer params.free(allocator);
+    try testing.expectEqual(service_mod.CallOutcome.pending, try app.actions_service.call(connectionContext(caller.conn), 7, 0, &params, null));
+
+    try app.actions_service.unregisterActions(worker.conn.id, null);
+    try testing.expectError(error.NoActionWorker, app.actions_service.call(connectionContext(caller.conn), 8, 0, &params, null));
+
+    var returns = try makePairs(allocator, &.{
+        .{ .index = 0, .value = try msgpack.Payload.strToPayload("order-1", allocator) },
+    });
+    defer returns.free(allocator);
+    drain(&app);
+    recorder.reset();
+    app.actions_service.resolveReply(worker.conn.id, 1, true, &returns);
+    drain(&app);
+    const response = try helpers.parseResponse(allocator, recorder.bytes());
+    defer if (response.code) |code| allocator.free(code);
+    try testing.expectEqual(MessageType.ok, response.resp_type);
+}
+
+test "actions service: forwards carry the caller's namespace" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "actions-forward-namespace", schema_json);
+    defer app.deinit();
+
+    const dispatcher = try app.setupMockConnection();
+    defer dispatcher.deinit();
+    const caller = try app.setupMockConnection();
+    defer caller.deinit();
+
+    var capture: [512]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&capture);
+    dispatcher.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    dispatcher.conn.ws.test_send_observer_ctx = &recorder;
+    recorder.reset();
+
+    // The permissive test rules admit any single-segment namespace.
+    try app.actions_service.register(dispatcherCtx(dispatcher.conn.id), &.{0}, "*");
+    var params = try makePairs(allocator, &.{
+        .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
+    });
+    defer params.free(allocator);
+    var ctx = connectionContext(caller.conn);
+    ctx.store_namespace = "lobby";
+    ctx.store_namespace_id = 9001;
+    try testing.expectEqual(service_mod.CallOutcome.pending, try app.actions_service.call(ctx, 3, 0, &params, null));
+    drain(&app);
+
+    var reader: std.Io.Reader = .fixed(recorder.bytes());
+    const forward = try msgpack.decode(allocator, &reader);
+    defer forward.free(allocator);
+    try testing.expectEqual(@as(usize, 7), forward.arr.len);
+    try testing.expectEqualStrings("lobby", forward.arr[6].str.value());
+}
+
+test "actions service: worker disconnect after the deadline reports ACTION_TIMEOUT" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "actions-disconnect-deadline", schema_json);
+    defer app.deinit();
+
+    const worker = try app.setupMockConnection();
+    defer worker.deinit();
+    const caller = try app.setupMockConnection();
+    defer caller.deinit();
+
+    var capture: [512]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&capture);
+    caller.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    caller.conn.ws.test_send_observer_ctx = &recorder;
+
+    try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
+    var params = try makePairs(allocator, &.{
+        .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
+    });
+    defer params.free(allocator);
+    try testing.expectEqual(service_mod.CallOutcome.pending, try app.actions_service.call(connectionContext(caller.conn), 7, 0, &params, null));
+    drain(&app);
+    recorder.reset();
+
+    // The sweep has not run yet when the worker disconnects past the deadline.
+    var pending_it = app.actions_service.pending.valueIterator();
+    const pending = pending_it.next() orelse return error.TestExpectedValue;
+    pending.deadline_ns = std.math.minInt(i96);
+    app.actions_service.removeAllForConnection(worker.conn.id);
+    drain(&app);
+
+    const response = try helpers.parseResponse(allocator, recorder.bytes());
+    defer if (response.code) |code| allocator.free(code);
+    try testing.expectEqualStrings("ACTION_TIMEOUT", response.code.?);
+}
+
+test "actions service: default authorization rules let a service register" {
+    const allocator = std.testing.allocator;
+    var schema = try schema_parse.initFromJson(allocator, schema_json);
+    defer schema.deinit();
+    var config = try authorization_test_helpers.implicitTestConfig(allocator);
+    defer config.deinit();
+    var service = ActionsService.init(allocator, std.testing.io, &schema, &config);
+    defer service.deinit();
+
+    const user_id = try typed_doc_id.generateUuidV7(std.testing.io);
+    try service.register(workerCtx(10, user_id, null), &.{0}, null);
+    try service.register(dispatcherCtx(11), &.{0}, "room:*");
 }
