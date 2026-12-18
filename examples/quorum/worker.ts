@@ -199,17 +199,21 @@ export async function startWorker(options: {
 			);
 			const operations: AppBatchOperation[] = [];
 			for (const entry of rows) {
+				// Demo users follow the rows that reference them; the room row goes
+				// last, so a failed batch leaves its demo_user_ids for the next purge.
+				if (entry.collection === ROOM_COLLECTION) {
+					for (const userId of (room?.demo_user_ids ?? []).filter(
+						(value): value is string => typeof value === "string",
+					)) {
+						operations.push({ op: "remove", path: ["users", userId] });
+					}
+				}
 				for (const doc of entry.docs) {
 					operations.push({
 						op: "remove",
 						path: `${entry.collection}.${doc.id}`,
 					} as AppBatchOperation);
 				}
-			}
-			for (const userId of (room?.demo_user_ids ?? []).filter(
-				(value): value is string => typeof value === "string",
-			)) {
-				operations.push({ op: "remove", path: ["users", userId] });
 			}
 			for (let index = 0; index < operations.length; index += 400) {
 				await client.store.batch(operations.slice(index, index + 400));

@@ -210,8 +210,10 @@ fallback binding is not installed by a normal `bun install` either, so
 `Cannot find module '@rolldown/binding-freebsd-arm64'`. `Bun.build` needs no
 native bindings, and Verso's Solid JSX transform (Babel) is pure JS, so the
 same commands work unchanged. Vite is used only for local development on
-macOS/Linux. Quorum assets are published separately with `bunx wrangler deploy`
-after `bun run demo:quorum:build`. Set `VITE_ZYNCBASE_URL` while building when
+macOS/Linux. Quorum assets are published separately after
+`bun run demo:quorum:build`, which writes `examples/quorum/dist/`, the directory
+`examples/quorum/wrangler.jsonc` deploys. Run Wrangler from that directory:
+`(cd examples/quorum && bunx wrangler deploy)`. Set `VITE_ZYNCBASE_URL` while building when
 the browser-facing database URL differs from the static site's origin.
 
 Create persistent runtime directories outside the git checkout so updates never touch live data:

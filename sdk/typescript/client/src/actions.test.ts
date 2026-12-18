@@ -551,6 +551,66 @@ describe("ActionsImpl pattern registration and drain", () => {
 		expect(conn.dispatched.at(-1)).toEqual({ type: "ActionUnregister" });
 	});
 
+	/** Holds every ActionUnregister open until `confirm()` runs. */
+	function holdUnregister(conn: ReturnType<typeof createMockConnection>) {
+		const send = conn.dispatchNoRetry;
+		let confirm = () => {};
+		conn.dispatchNoRetry = (msg) => {
+			if (msg.type !== "ActionUnregister") return send(msg);
+			conn.dispatched.push(msg);
+			return new Promise<OkResponse>((resolve) => {
+				confirm = () => resolve({ type: "ok", id: 0 } as OkResponse);
+			});
+		};
+		return { confirm: () => confirm() };
+	}
+
+	test("a handler registered while drain waits survives it; drained ones do not", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		await actions.handle("checkout", () => ({ order_id: "drained" }));
+		const unregister = holdUnregister(conn);
+		const drain = actions.drain();
+		await actions.handle("player_move", () => {});
+
+		// Forwards sent before the unregister `ok` still reach the drained handler.
+		conn.fireForward(forward(3, 1));
+		await nextTick();
+		expect(conn.replies).toHaveLength(1);
+
+		unregister.confirm();
+		await drain;
+		conn.dispatched.length = 0;
+		const replay = actions.replayRegistrations();
+		await Promise.all([replay.store, replay.presence, replay.patterns]);
+		expect(conn.dispatched).toEqual([
+			{ type: "ActionRegister", action_ids: ["player_move"] },
+		]);
+		conn.fireForward(forward(4, 1));
+		await nextTick();
+		expect(conn.replies).toHaveLength(1);
+	});
+
+	test("a different handler for an action registered under another target is rejected", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		const handler = () => ({});
+		await actions.handle("checkout", handler, { pattern: "room:*" });
+
+		expect(() =>
+			actions.handle("checkout", () => ({}), { pattern: "lobby:*" }),
+		).toThrow(ActionValidationError);
+		expect(() => actions.handle("checkout", () => ({}))).toThrow(
+			ActionValidationError,
+		);
+		// The same handler may serve more targets, and the only target may be replaced.
+		await actions.handle("checkout", handler, { pattern: "lobby:*" });
+		await actions.handle("player_move", () => {});
+		await actions.handle("player_move", () => {});
+	});
+
 	test("re-registering after drain does not resurrect drained handlers on replay", async () => {
 		const conn = createMockConnection();
 		await setupSchema(conn.schemaDictionary);
@@ -571,8 +631,9 @@ describe("ActionsImpl pattern registration and drain", () => {
 		const conn = createMockConnection();
 		await setupSchema(conn.schemaDictionary);
 		const actions = new ActionsImpl(conn);
-		await actions.handle("checkout", () => ({}), { pattern: "room:*" });
-		await actions.handle("checkout", () => ({}), { pattern: "lobby:*" });
+		const handler = () => ({});
+		await actions.handle("checkout", handler, { pattern: "room:*" });
+		await actions.handle("checkout", handler, { pattern: "lobby:*" });
 
 		conn.dispatched.length = 0;
 		const replay = actions.replayRegistrations();
@@ -608,9 +669,7 @@ describe("ActionsImpl pattern registration and drain", () => {
 		const first = () => ({ order_id: "room" });
 		await actions.handle("checkout", first, { pattern: "room:*" });
 		await expect(
-			actions.handle("checkout", () => ({ order_id: "lobby" }), {
-				pattern: "lobby:*",
-			}),
+			actions.handle("checkout", first, { pattern: "lobby:*" }),
 		).rejects.toMatchObject({ code: ErrorCodes.INVALID_MESSAGE_FORMAT });
 		await expect(
 			actions.handle("player_move", () => {}, { pattern: "lobby:*" }),

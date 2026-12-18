@@ -113,7 +113,7 @@ A worker is a service-session client that handles actions. Only service sessions
 > [!IMPORTANT]
 > A worker receives raw action params and replies on the action's behalf. Run workers as trusted backend processes. A worker that should not hold the service secret can receive short-lived service tokens minted by your backend with `mintServiceToken` ([Backend & Dev API](./backend.md)).
 
-Calling `server.actions.handle()` registers the handler locally and sends `ActionRegister` to the server. It returns a promise that resolves when the server accepts the registration. Without a `pattern` option, the registration is for the connection's namespace in the action's bound scope, which must be ready; calling `handle()` before that throws `SESSION_NOT_READY`. `handleAll()` sends one `ActionRegister` for every handler it receives.
+Calling `server.actions.handle()` registers the handler locally and sends `ActionRegister` to the server. It returns a promise that resolves when the server accepts the registration. Without a `pattern` option, the registration is for the connection's namespace in the action's bound scope, which must be ready; calling `handle()` before that throws `SESSION_NOT_READY`. `handleAll()` sends one `ActionRegister` for every handler it receives. A client has one handler per action: registering it again for another namespace or pattern must pass the same handler, otherwise `handle()` throws `ActionValidationError`. Registering a new handler for the only target replaces it.
 
 ```typescript
 import { serviceAuth } from '@zyncbase/backend';

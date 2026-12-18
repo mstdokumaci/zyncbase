@@ -133,8 +133,8 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `TOKEN_EXPIRED` | `authentication` | Server | Session token expired. The client is notified and may replace the token in place before the connection is terminated. |
 | `SESSION_CLAIMS_CHANGED` | `authentication` | Server | Refreshed credentials carry different session claims. The server answers `ok`, closes with `4007`, and the client reconnects to re-authorize. |
 | `NAMESPACE_UNAUTHORIZED` | `authorization` | Server | Namespace-level authorization denied access. |
-| `PERMISSION_DENIED` | `authorization` | Server | Store, presence, or action rule denied the operation. |
-| `SESSION_NOT_READY` | `state` | Server | Store/presence operation arrived before the required scoped session was ready. |
+| `PERMISSION_DENIED` | `authorization` | Server | Store, presence, or action rule denied the operation, or a session that is not a service session (including anonymous ones) tried to register or unregister action handlers. |
+| `SESSION_NOT_READY` | `state` | Server | Store/presence operation, action call, or exact action registration arrived before the required scoped session was ready, or a connection with no authenticated identity tried to register or unregister action handlers. |
 | `PRECONDITION_FAILED` | `state` | Server | A conditional write's `if` predicate did not hold, or an atomic increment's result was NULL, out of range, or would overflow. The write was not applied. Re-read state before deciding whether to try again. |
 | `REQUEST_SUPERSEDED` | `state` | Server | A newer scope request superseded in-flight work (scope resolution or a pending action call). |
 | `NAMESPACE_SWITCH_REJECTED` | `state` | Server | Namespace switching is forbidden for the active `users.namespaced` model. |

@@ -26,7 +26,7 @@ Only service sessions may register handlers, so every worker connects with `serv
 
 | Export | Behavior |
 |---|---|
-| `createActionWorker(options)` | Creates and connects a single-namespace client (`ClientOptions`), keeping reconnect retries active until connected unless `maxReconnectAttempts` is bounded. Returns `ActionWorker` (`{ client, register(handlers), stop() }`). `register` sends one `ActionRegister` for the whole map and disconnects if the server rejects it. `stop()` drains (stops new forwards and waits up to 10 s for in-flight handlers), then disconnects. |
+| `createActionWorker(options)` | Creates and connects a single-namespace client (`ClientOptions`), keeping reconnect retries active until connected unless `maxReconnectAttempts` is bounded. Returns `ActionWorker` (`{ client, register(handlers), stop() }`). `register` sends one `ActionRegister` for the whole map and disconnects if the server rejects it. `stop()` drains (stops new forwards and waits up to 10 s for in-flight handlers), then disconnects; handlers still running after the timeout are not cancelled, but can no longer reply. |
 | `registerActionHandlers(client, handlers, options?)` | Registers an `ActionWorkerHandlers` map onto an existing connected client with one `client.actions.handleAll(handlers, options)` call, without taking over its connection lifecycle. `options.pattern` registers for a namespace pattern. |
 | `createActionDispatcher(options)` | Serves every namespace that matches a pattern from one service connection. Registers `actions` for `pattern`, calls `start(namespace)` the first time a namespace is called, and routes each call to that entry's handler. Options and handle are listed below. |
 | `createActionWorkerPool(options)` | Lazy per-key worker pool (`{ acquire(key), sweep(), stop(), size }`). Options: `{ start, maxWorkers?, idleMs?, sweepIntervalMs?, canEvict?, onError? }`. Defaults: `maxWorkers = Infinity`, `idleMs = 600_000` (10 min), `sweepIntervalMs = 60_000` (set `0` to sweep manually). A worker that exposes a `closed` promise is dropped and stopped when it settles; the next `acquire` starts a new one. |
@@ -46,7 +46,7 @@ Only service sessions may register handlers, so every worker connects with `serv
 | `canEvict(namespace, entry)` | `true` | Checked for an idle entry with no call in flight. |
 | `onError(error, namespace)` | unset | Receives errors from starting, evicting, and stopping entries, and calls rejected at `maxWorkers`. |
 
-The handle is `{ readonly size, sweep(), stop() }`. `stop()` drains the dispatcher's client, waits for in-flight calls, then stops every entry (its `stop`, then `client.disconnect()`). An entry whose client stops reconnecting is dropped and started again on the next call. A call whose entry has no handler for the action fails with `NO_ACTION_WORKER`.
+The handle is `{ readonly size, sweep(), stop() }`. `stop()` drains the dispatcher's client, waits up to 10 seconds for in-flight calls, then stops every entry (its `stop`, then `client.disconnect()`). The timeout does not cancel handlers: one still running keeps going, but its entry client is already disconnected, so its store and presence calls fail. An entry whose client stops reconnecting is dropped and started again on the next call. A call whose entry has no handler for the action fails with `NO_ACTION_WORKER`.
 
 ### Environment Helpers
 
