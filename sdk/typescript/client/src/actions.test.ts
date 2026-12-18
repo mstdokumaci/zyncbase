@@ -592,6 +592,27 @@ describe("ActionsImpl pattern registration and drain", () => {
 		expect(conn.replies).toHaveLength(1);
 	});
 
+	test("forwards before the unregister ok use the drained handler even after re-registration", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		await actions.handle("checkout", () => ({ order_id: "old" }));
+		const unregister = holdUnregister(conn);
+		const drain = actions.drain();
+		await actions.handle("checkout", () => ({ order_id: "new" }));
+
+		conn.fireForward(forward(5, 1));
+		await nextTick();
+		unregister.confirm();
+		await drain;
+		conn.fireForward(forward(6, 1));
+		await nextTick();
+		expect(conn.replies).toMatchObject([
+			{ execId: 5, payload: [0, "old"] },
+			{ execId: 6, payload: [0, "new"] },
+		]);
+	});
+
 	test("a different handler for an action registered under another target is rejected", async () => {
 		const conn = createMockConnection();
 		await setupSchema(conn.schemaDictionary);

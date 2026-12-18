@@ -146,7 +146,7 @@ process.once("SIGTERM", () => void dispatcher.stop().then(() => client.disconnec
 - Each handler receives the caller's namespace as `ctx.namespace`. The entry's own client is bound to that namespace, so its store and presence calls stay in the room.
 - A worker registered for the exact namespace wins over the pattern. Use one for a namespace that needs special handling.
 - Several dispatcher processes can serve the same pattern. The server hashes each namespace to one of them, so a namespace's calls stay in one process; when that process stops, its namespaces move to the others.
-- A failed `start`, a full pool (`maxWorkers`), or a missing handler fails a sync call with `NO_ACTION_WORKER`. The action did not run. An async call has already resolved when the server forwards it, so its caller gets no report of these failures; `onError` still sees failed starts and a full pool.
+- Calls the dispatcher cannot serve fail with `NO_ACTION_WORKER`, and the action did not run ([details](../reference/backend.md#createactiondispatcheroptions)).
 - Idle entries are stopped after `idleMs` (10 minutes by default) unless `canEvict` says no. A namespace with a call in flight is never stopped.
 - Anyone allowed to invoke can name a new namespace and make you start an entry for it. Keep `maxWorkers` bounded, evict entries for namespaces that do not exist, and rate-limit new sessions at your proxy.
 

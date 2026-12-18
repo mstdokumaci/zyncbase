@@ -178,7 +178,7 @@ await dispatcher.actions.handleAll(handlers, { pattern: 'room:*' });
 - Patterns use the namespace pattern grammar of [Authorization](./authorization.md): segments split on `:`, and `*` or `{name}` matches exactly one segment. A pattern registration needs no store or presence scope.
 - A call goes to a worker registered for its namespace first, round-robin. Without one, it goes to a dispatcher whose pattern matches. Among several dispatchers, the server hashes the namespace, so one namespace keeps reaching the same dispatcher; adding or removing a dispatcher moves only its share of namespaces. Without either, the call fails with `NO_ACTION_WORKER` and was not forwarded.
 - `ctx.namespace` is the caller's namespace. A dispatcher typically keeps one client per namespace for store and presence access; `createActionDispatcher` in [Backend & Dev API](./backend.md) manages those clients.
-- A dispatcher that cannot serve a namespace throws `ActionError('NO_ACTION_WORKER', message)`. The caller receives `NoActionWorkerError`, which means the action did not run.
+- A dispatcher that cannot serve a namespace throws `ActionError('NO_ACTION_WORKER', message)`. A sync caller receives `NoActionWorkerError`, which means the action did not run.
 - A connection can hold 64 distinct patterns; more fail with `RESOURCE_EXHAUSTED`. Registering the same pattern again is a no-op.
 
 ### Registration Lifecycle

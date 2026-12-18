@@ -320,7 +320,8 @@ export class ActionsImpl implements Actions {
 	private async handleForward(msg: ActionForward): Promise<void> {
 		const name = this.actionNameFor(msg.action_id);
 		if (name === null) return;
-		const entry = this.handlers.get(name) ?? this.drained.get(name);
+		// Until the unregister `ok`, every forward belongs to the drained registration.
+		const entry = this.drained.get(name) ?? this.handlers.get(name);
 		if (!entry) return;
 		// Counted before the first await, so drain() sees every forward that
 		// arrived ahead of the unregister confirmation.

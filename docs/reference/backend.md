@@ -39,14 +39,14 @@ Only service sessions may register handlers, so every worker connects with `serv
 | `client` | required | Connected service-session client. `storeNamespace: null` is enough; the dispatcher never disconnects it. |
 | `pattern` | required | Namespace pattern to serve, such as `room:*` or `tenant:{id}`. |
 | `actions` | required | Action names registered for the pattern. |
-| `start(namespace)` | required | Returns `{ client, handlers, stop? }` for one namespace. The namespace comes from the caller, so validate it first. A throw fails the call with `NO_ACTION_WORKER` and is passed to `onError`. |
-| `maxWorkers` | `Infinity` | Maximum namespaces served at once. A call beyond it fails with `NO_ACTION_WORKER`. |
+| `start(namespace)` | required | Returns `{ client, handlers, stop? }` for one namespace. The namespace comes from the caller, so validate it first. A throw is passed to `onError`. |
+| `maxWorkers` | `Infinity` | Maximum namespaces served at once. |
 | `idleMs` | `600_000` | Time without calls before an entry may be stopped. |
 | `sweepIntervalMs` | `60_000` | Sweep interval; `0` sweeps only through `sweep()`. |
 | `canEvict(namespace, entry)` | `true` | Checked for an idle entry with no call in flight. |
 | `onError(error, namespace)` | unset | Receives errors from starting, evicting, and stopping entries, and calls rejected at `maxWorkers`. |
 
-The handle is `{ readonly size, sweep(), stop() }`. `stop()` drains the dispatcher's client, waits up to 10 seconds for in-flight calls, then stops every entry (its `stop`, then `client.disconnect()`). The timeout does not cancel handlers: one still running keeps going, but its entry client is already disconnected, so its store and presence calls fail. An entry whose client stops reconnecting is dropped and started again on the next call. A call whose entry has no handler for the action fails with `NO_ACTION_WORKER`.
+The handle is `{ readonly size, sweep(), stop() }`. `stop()` drains the dispatcher's client, waits up to 10 seconds for in-flight calls, then stops every entry (its `stop`, then `client.disconnect()`). The timeout does not cancel handlers: one still running keeps going, but its entry client is already disconnected, so its store and presence calls fail. An entry whose client stops reconnecting is dropped and started again on the next call. A failed `start`, a full pool, or a missing handler fails a sync call with `NO_ACTION_WORKER`; an async call has already resolved and is not told.
 
 ### Environment Helpers
 

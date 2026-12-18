@@ -139,7 +139,7 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `REQUEST_SUPERSEDED` | `state` | Server | A newer scope request superseded in-flight work (scope resolution or a pending action call). |
 | `NAMESPACE_SWITCH_REJECTED` | `state` | Server | Namespace switching is forbidden for the active `users.namespaced` model. |
 | `SUBSCRIPTION_NOT_FOUND` | `state` | Server | Requested subscription id is not known for the connection. |
-| `NO_ACTION_WORKER` | `state` | Server + SDK | No connected worker is registered for the action in the bound scope and namespace, either exactly or through a pattern. A dispatcher returns the same code when it cannot start the namespace or has no handler for the action. The action was not executed, so calling again is safe. |
+| `NO_ACTION_WORKER` | `state` | Server + SDK | No connected worker is registered for the action in the bound scope and namespace, either exactly or through a pattern. Dispatchers also return it for calls they cannot serve ([Backend & Dev API](./backend.md#createactiondispatcheroptions)). The action was not executed, so calling again is safe. |
 | `COLLECTION_NOT_FOUND` | `validation` | Server | Store table/collection is not present in the loaded schema. |
 | `FIELD_NOT_FOUND` | `validation` | Server | Referenced field is not present in the table schema. |
 | `IMMUTABLE_FIELD` | `validation` | Server | Request attempted to write a protected system field. |
