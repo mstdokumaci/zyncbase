@@ -1260,8 +1260,8 @@ export interface Actions<A = never> {
 	 * Stop receiving forwards (`ActionUnregister`) and resolve once in-flight
 	 * handlers settle or `timeoutMs` (default 10000) passes after the server
 	 * confirms the unregister. Handlers are not registered again after a
-	 * reconnect. Rejects, keeping the handlers, when the server refuses the
-	 * unregister on a live connection.
+	 * reconnect. Rejects when the server refuses the unregister on a live
+	 * connection; disconnect to end the registrations.
 	 */
 	drain(options?: { timeoutMs?: number }): Promise<void>;
 }

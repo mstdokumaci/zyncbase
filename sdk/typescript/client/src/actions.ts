@@ -127,6 +127,8 @@ export class ActionsImpl implements Actions {
 
 	async drain(options: { timeoutMs?: number } = {}): Promise<void> {
 		await this.serial(async () => {
+			// shortcut: drain is a shutdown step; replays skipped while draining are not re-sent if
+			// the unregister is refused. Reconcile them if drain() must survive namespace switches.
 			this.draining = true;
 			try {
 				if (this.handlers.size > 0 && this.conn.isSchemaReady()) {
