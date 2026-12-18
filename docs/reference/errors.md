@@ -139,7 +139,7 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `REQUEST_SUPERSEDED` | `state` | Server | A newer scope request superseded in-flight work (scope resolution or a pending action call). |
 | `NAMESPACE_SWITCH_REJECTED` | `state` | Server | Namespace switching is forbidden for the active `users.namespaced` model. |
 | `SUBSCRIPTION_NOT_FOUND` | `state` | Server | Requested subscription id is not known for the connection. |
-| `NO_ACTION_WORKER` | `state` | Server | No connected worker is registered for the action in the bound scope and namespace. |
+| `NO_ACTION_WORKER` | `state` | Server + SDK | No connected worker is registered for the action in the bound scope and namespace, either exactly or through a pattern. A dispatcher returns the same code when it cannot start the namespace or has no handler for the action. The action was not executed, so calling again is safe. |
 | `COLLECTION_NOT_FOUND` | `validation` | Server | Store table/collection is not present in the loaded schema. |
 | `FIELD_NOT_FOUND` | `validation` | Server | Referenced field is not present in the table schema. |
 | `IMMUTABLE_FIELD` | `validation` | Server | Request attempted to write a protected system field. |
@@ -157,8 +157,8 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `RATE_LIMITED` | `rate_limit` | Server | A per-connection request or Ping limit rejected the message, or the server's write or read queue was full. A refused write was not applied. |
 | `RESOURCE_EXHAUSTED` | `server` | Server | A subscribe exceeded the per-connection cap (4,096) or `security.maxSubscriptions`. Not retryable. Release subscriptions on this connection: that is required if the connection is at 4,096, and it also frees server-wide capacity. Server-wide capacity also returns when subscriptions on other connections are released or an operator raises `security.maxSubscriptions`. |
 | `MAX_CONNECTIONS` | `rate_limit` | Server | Server connection cap reached; the connection was not accepted. |
-| `ACTION_TIMEOUT` | `server` | Server | Sync action worker failed to reply before the server deadline. The action may still execute; action calls are never auto-retried. |
-| `WORKER_DISCONNECTED` | `server` | Server | Worker disconnected while processing a sync action. The action may have partially executed; action calls are never auto-retried. |
+| `ACTION_TIMEOUT` | `server` | Server | Sync action worker failed to reply before the server deadline, including a worker that disconnects after the deadline passed. The action may still execute; action calls are never auto-retried. |
+| `WORKER_DISCONNECTED` | `server` | Server | Worker disconnected while processing a sync action, before its deadline. The action may have partially executed; action calls are never auto-retried. |
 | `INTERNAL_ERROR` | `server` | Server | Unclassified internal failure. This is a bug or operational problem. |
 | `ENGINE_UNHEALTHY` | `server` | Server | Storage/write engine is degraded and cannot complete the request now. |
 | `SERVER_SHUTDOWN` | `server` | Server | Server is draining or restarting and closed the connection. |

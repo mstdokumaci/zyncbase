@@ -70,6 +70,7 @@ async function startDispatcher(
 		actions: ["checkout"],
 		sweepIntervalMs: 0,
 		start: async (namespace) => {
+			if (namespace === "room:refused") throw new Error("refused room");
 			const entry = createClient({ url, auth, storeNamespace: namespace });
 			try {
 				await entry.connect();
@@ -298,6 +299,16 @@ async function runDispatchers(url: string, jwtSecret: string): Promise<void> {
 			`unexpected cold-start result ${JSON.stringify(cold)}`,
 		);
 		assert(a.dispatcher.size === 1, "expected one dispatcher entry");
+
+		// A namespace the dispatcher refuses to start reaches the caller as no worker.
+		const refused = await expectReject(
+			checkout("room:refused", "x"),
+			"expected NO_ACTION_WORKER for a refused namespace",
+		);
+		assert(
+			refused instanceof NoActionWorkerError,
+			`expected NoActionWorkerError for a refused start, got ${String(refused)}`,
+		);
 
 		// 2. An exact registration beats the pattern until it unregisters.
 		const exact = await createActionWorker({

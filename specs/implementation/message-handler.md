@@ -45,6 +45,7 @@ Before ordinary request rate limiting or arena acquisition, `MessageHandler` att
 5. Route to the store, auth, presence, or action handler with an exhaustive `switch` over `MessageType` (adding a registry member is a compile-time routing decision). Each handler reads its own positional fields after the prefix; no second map scan occurs.
 6. Send an immediate response when the route completes synchronously.
 7. Return `null` for store writes and for asynchronous read, subscribe, load-more, presence, or scope-resolution paths; the relevant worker later sends the response if the connection state is still current. Action paths settle as follows:
+   - `ActionCall` picks its worker in `ActionsService` (`src/actions/service.zig`) under the service mutex: an exact registration for `(scope, namespace, action)`, round-robin; otherwise the matching pattern registration with the highest `Wyhash(conn_id, namespace)`, ties to the lower `conn_id`; otherwise `NO_ACTION_WORKER` with nothing forwarded. Public guarantees: [Actions API](../../docs/reference/actions.md#dispatchers-pattern-registration).
    - Async `ActionCall` answers immediately with `0x00 OK` once admitted to the forward path; it has no deferred response.
    - Sync `ActionCall` records a pending entry and answers only when the worker's `ActionReply` resolves it, or fails it with `ACTION_TIMEOUT` / `WORKER_DISCONNECTED` / `REQUEST_SUPERSEDED`.
    - `ActionRegister` completes on the owning reactor and answers immediately.

@@ -79,8 +79,10 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | File | Responsibility |
 |------|----------------|
 | `src/mint.ts` | `mintToken` (user tokens for apps that issue their own) and `mintServiceToken`/`serviceAuth` (service tokens with the reserved `kid`): HS256 signing; secrets of at least 32 bytes; subject namespaces checked before signing. |
-| `src/worker.ts` | `createActionWorker` and `registerActionHandlers`: connect a worker and register typed handler maps. |
-| `src/worker-pool.ts` | Lazy per-namespace workers with cap, idle sweep, eviction guard, and stop-all. |
+| `src/worker.ts` | `createActionWorker` and `registerActionHandlers`: connect a worker and register a typed handler map with one `handleAll`; `stop()` drains before disconnecting. |
+| `src/worker-pool.ts` | Lazy per-key workers with cap, idle sweep, eviction guard, and stop-all; a worker whose `closed` promise settles is dropped and stopped. |
+| `src/dispatcher.ts` | `createActionDispatcher`: registers one wrapper per action for a pattern on the given client. A wrapper counts the call as in flight for `ctx.namespace`, acquires that namespace's entry from a worker pool (`start` on first use), and calls the entry's handler; a failed start, full pool, or missing handler throws `ActionError('NO_ACTION_WORKER')`. Eviction skips namespaces with calls in flight; an entry's client that stops reconnecting closes the entry. `stop()` drains the client, then stops the pool. |
+| `src/env.ts` | `databaseUrlFromEnv` and `serviceAuthFromEnv` for worker processes (`ZYNCBASE_URL`, `ZYNCBASE_SERVICE_SECRET`). |
 | `src/conflict.ts` | `retryOnConflict` and `isConflict`: rerun a guarded read-decide-write step on `PRECONDITION_FAILED`. |
 | `src/http.ts` | `appUrl`, `databaseUrlFor`, and `isAllowedOrigin`: browser-facing app and ZyncBase URL derivation plus origin checks for app servers. |
 | `src/yjs/index.ts`, `src/yjs/worker.ts` | `@zyncbase/backend/yjs`: the [Yjs compactor](./yjs-compactor.md). A separate entry so the package root never imports `yjs`. |

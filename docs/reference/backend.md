@@ -24,10 +24,38 @@ This reference covers server-side application helpers in `@zyncbase/backend` and
 
 | Export | Behavior |
 |---|---|
-| `createActionWorker(options)` | Creates and connects a single-namespace client (`ClientOptions`), keeping reconnect retries active until connected unless `maxReconnectAttempts` is bounded. Returns `ActionWorker` (`{ client, register(handlers), stop() }`). Calling `register` disconnects on partial registration failure so no half-registered worker remains. |
-| `registerActionHandlers(client, handlers)` | Registers an `ActionWorkerHandlers` map onto an existing connected client without taking over its connection lifecycle. |
-| `createActionWorkerPool(options)` | Lazy per-namespace worker pool (`{ acquire(key), sweep(), stop(), size }`). Options: `{ start, maxWorkers?, idleMs?, sweepIntervalMs?, canEvict?, onError? }`. Defaults: `maxWorkers = Infinity`, `idleMs = 600_000` (10 min), `sweepIntervalMs = 60_000` (set `0` to sweep manually). |
+Only service sessions may register handlers, so every worker connects with `serviceAuth`.
+
+| Export | Behavior |
+|---|---|
+| `createActionWorker(options)` | Creates and connects a single-namespace client (`ClientOptions`), keeping reconnect retries active until connected unless `maxReconnectAttempts` is bounded. Returns `ActionWorker` (`{ client, register(handlers), stop() }`). `register` sends one `ActionRegister` for the whole map and disconnects if the server rejects it. `stop()` drains (stops new forwards and waits up to 10 s for in-flight handlers), then disconnects. |
+| `registerActionHandlers(client, handlers, options?)` | Registers an `ActionWorkerHandlers` map onto an existing connected client with one `client.actions.handleAll(handlers, options)` call, without taking over its connection lifecycle. `options.pattern` registers for a namespace pattern. |
+| `createActionDispatcher(options)` | Serves every namespace that matches a pattern from one service connection. Registers `actions` for `pattern`, calls `start(namespace)` the first time a namespace is called, and routes each call to that entry's handler. Options and handle are listed below. |
+| `createActionWorkerPool(options)` | Lazy per-key worker pool (`{ acquire(key), sweep(), stop(), size }`). Options: `{ start, maxWorkers?, idleMs?, sweepIntervalMs?, canEvict?, onError? }`. Defaults: `maxWorkers = Infinity`, `idleMs = 600_000` (10 min), `sweepIntervalMs = 60_000` (set `0` to sweep manually). A worker that exposes a `closed` promise is dropped and stopped when it settles; the next `acquire` starts a new one. |
 | `ActionError` | Re-exported from `@zyncbase/client`; throw `new ActionError(code, message)` inside a handler to surface a typed `ActionExecutionError` to the caller. |
+
+#### `createActionDispatcher(options)`
+
+| Option | Default | Purpose |
+|---|---|---|
+| `client` | required | Connected service-session client. `storeNamespace: null` is enough; the dispatcher never disconnects it. |
+| `pattern` | required | Namespace pattern to serve, such as `room:*` or `tenant:{id}`. |
+| `actions` | required | Action names registered for the pattern. |
+| `start(namespace)` | required | Returns `{ client, handlers, stop? }` for one namespace. The namespace comes from the caller, so validate it first. A throw fails the call with `NO_ACTION_WORKER` and is passed to `onError`. |
+| `maxWorkers` | `Infinity` | Maximum namespaces served at once. A call beyond it fails with `NO_ACTION_WORKER`. |
+| `idleMs` | `600_000` | Time without calls before an entry may be stopped. |
+| `sweepIntervalMs` | `60_000` | Sweep interval; `0` sweeps only through `sweep()`. |
+| `canEvict(namespace, entry)` | `true` | Checked for an idle entry with no call in flight. |
+| `onError(error, namespace)` | unset | Receives errors from starting, evicting, and stopping entries, and calls rejected at `maxWorkers`. |
+
+The handle is `{ readonly size, sweep(), stop() }`. `stop()` drains the dispatcher's client, waits for in-flight calls, then stops every entry (its `stop`, then `client.disconnect()`). An entry whose client stops reconnecting is dropped and started again on the next call. A call whose entry has no handler for the action fails with `NO_ACTION_WORKER`.
+
+### Environment Helpers
+
+| Export | Behavior |
+|---|---|
+| `databaseUrlFromEnv()` | Returns `ZYNCBASE_URL`; throws when it is unset. |
+| `serviceAuthFromEnv(sub, claims?)` | `serviceAuth` with the secret from `ZYNCBASE_SERVICE_SECRET`; throws when it is unset. |
 
 See [Action Workers Guide](../guides/action-workers.md) and [Actions API](./actions.md) for handler semantics and registration lifecycle.
 

@@ -5,7 +5,7 @@ description: Run trusted backend workers with @zyncbase/backend and write confli
 
 # Action Workers
 
-Actions send schema-validated client requests to your own backend worker processes ([Actions API](../reference/actions.md)). `@zyncbase/backend` provides `serviceAuth`, `createActionWorker`, `createActionWorkerPool`, and conflict-retry helpers to run workers reliably.
+Actions send schema-validated client requests to your own backend worker processes ([Actions API](../reference/actions.md)). `@zyncbase/backend` provides `serviceAuth`, `createActionWorker`, `createActionDispatcher`, and conflict-retry helpers to run workers reliably.
 
 ## 1. Declare the Action & Permissions
 
@@ -28,16 +28,12 @@ Define the action in `schema.json`:
 }
 ```
 
-Grant clients `invoke` permission and **only** service tokens `register` permission in `authorization.json`, and ensure workers have store write access on affected collections:
+Grant clients `invoke` permission in `authorization.json`, and give workers store write access on affected collections. Workers need no rule to register: only service sessions (tokens from `serviceAuth`) may register handlers.
 
 ```json
 {
   "actions": [
-    {
-      "action": "extend_vote",
-      "invoke": true,
-      "register": { "$session.isService": { "eq": true } }
-    }
+    { "action": "extend_vote", "invoke": true }
   ],
   "store": [
     {
@@ -51,7 +47,7 @@ Grant clients `invoke` permission and **only** service tokens `register` permiss
 
 ## 2. Start a Worker (`createActionWorker`)
 
-`createActionWorker` connects to a namespace, keeps retrying with backoff until the server is reachable, and registers your handlers (which automatically re-register on reconnect):
+`createActionWorker` connects to a namespace, keeps retrying with backoff until the server is reachable, and registers your handlers with one `ActionRegister` (they re-register on reconnect):
 
 ```ts
 import {
@@ -104,35 +100,57 @@ await worker.register({
 
 Use `registerActionHandlers(client, handlers)` instead when your backend process already owns a connected client.
 
-## 3. Serve Many Namespaces (`createActionWorkerPool`)
+On shutdown, call `await worker.stop()`. It unregisters the handlers so no new call is forwarded, waits up to 10 seconds for calls already running, then disconnects. Callers see `NO_ACTION_WORKER` (never executed) instead of `WORKER_DISCONNECTED` for calls that arrive after the stop.
 
-When one backend process serves many dynamic namespaces (e.g. active rooms or tenants), `createActionWorkerPool` lazily acquires one worker connection per namespace and evicts idle ones:
+## 3. Serve Many Namespaces Without an App Server (`createActionDispatcher`)
+
+When namespaces are created on the fly (rooms, tenants, documents), nothing tells your backend which ones need a worker. A dispatcher registers the actions for a namespace pattern instead, and starts a namespace's handlers the first time a call for it arrives:
 
 ```ts
-import { createActionWorker, createActionWorkerPool, serviceAuth } from "@zyncbase/backend";
+import {
+  createActionDispatcher,
+  databaseUrlFromEnv,
+  serviceAuthFromEnv,
+} from "@zyncbase/backend";
+import { createClient } from "@zyncbase/client";
 
-const pool = createActionWorkerPool({
-  start: async (namespace: string) => {
-    const worker = await createActionWorker({
-      url: process.env.ZYNCBASE_URL ?? "ws://localhost:3000",
-      auth: serviceAuth({
-        secret: process.env.ZYNCBASE_SERVICE_SECRET!,
-        sub: `service:${namespace}`,
-      }),
+const url = databaseUrlFromEnv();
+const client = createClient({
+  url,
+  auth: serviceAuthFromEnv("service:rooms"),
+  storeNamespace: null, // the dispatcher connection itself makes no store calls
+});
+await client.connect();
+
+const dispatcher = await createActionDispatcher({
+  client,
+  pattern: "room:*",
+  actions: ["extend_vote"],
+  maxWorkers: 100,
+  start: async (namespace) => {
+    // Callers pick the namespace: validate it before starting anything.
+    if (!/^room:[a-z0-9]{8}$/.test(namespace)) throw new Error("bad room");
+    const room = createClient({
+      url,
+      auth: serviceAuthFromEnv("service:rooms"),
       storeNamespace: namespace,
     });
-    await worker.register(handlers);
-    return worker;
+    await room.connect({ timeoutMs: 5_000 });
+    return { client: room, handlers: roomHandlers(room) };
   },
-  maxWorkers: 100,
-  idleMs: 10 * 60_000,
-  canEvict: async (_namespace, _worker) => true,
 });
 
-await pool.acquire("room:1");
+process.once("SIGTERM", () => void dispatcher.stop().then(() => client.disconnect()));
 ```
 
-Call `await pool.stop()` on process shutdown.
+- Each handler receives the caller's namespace as `ctx.namespace`. The entry's own client is bound to that namespace, so its store and presence calls stay in the room.
+- A worker registered for the exact namespace wins over the pattern. Use one for a namespace that needs special handling.
+- Several dispatcher processes can serve the same pattern. The server hashes each namespace to one of them, so a namespace's calls stay in one process; when that process stops, its namespaces move to the others.
+- A failed `start`, a full pool (`maxWorkers`), or a missing handler fails the call with `NO_ACTION_WORKER`. The action did not run.
+- Idle entries are stopped after `idleMs` (10 minutes by default) unless `canEvict` says no. A namespace with a call in flight is never stopped.
+- Anyone allowed to invoke can name a new namespace and make you start an entry for it. Keep `maxWorkers` bounded, evict entries for namespaces that do not exist, and rate-limit new sessions at your proxy.
+
+See [Backend & Dev API](../reference/backend.md#createactiondispatcheroptions) for every option. The Quorum example (`examples/quorum/worker-main.ts`) runs a complete dispatcher.
 
 ## 4. Five Rules for Conflict-Safe Handlers
 
@@ -144,7 +162,7 @@ An action handler is **not** a database transaction: each `store` call inside a 
 4. **Make timed-out calls safe to repeat.** A client call that times out (`ACTION_TIMEOUT`) may still have run on the worker. Have callers pass a client-generated `request_id` (`client.utils.id()`):
    - Use `request_id` as the document ID for created records so a retry hits the same row.
    - For increments or side effects, insert a ledger row in the same `store.batch` whose `request_id` has a `unique` constraint in `schema.json`. A duplicate attempt fails with `UNIQUE_CONSTRAINT_VIOLATED` (`isUniqueViolation(error)`), rolling back the batch cleanly so you can treat it as already applied. (An `if` guard alone cannot do this for new rows because conditional `set` only updates existing rows.)
-5. **Never assume a single worker per namespace.** Nothing on the server enforces single-worker routing (and during rolling deploys two workers often overlap). Guarded batches stay correct regardless of worker count.
+5. **Never assume a single worker per namespace.** Exact registrations for one namespace share calls round-robin, dispatchers move namespaces when one stops, and during rolling deploys two workers often overlap. Guarded batches stay correct regardless of worker count.
 
 ## 5. App Server HTTP Helpers
 

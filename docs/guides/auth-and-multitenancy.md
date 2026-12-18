@@ -128,10 +128,9 @@ Combine namespace pattern captures (`tenant:{tenant_id}`) with `$session` checks
   "actions": [
     {
       "action": "complete_task",
-      "invoke": { "$session.role": { "in": ["admin", "member"] } },
-      "register": { "$session.isService": { "eq": true } }
+      "invoke": { "$session.role": { "in": ["admin", "member"] } }
     },
-    { "action": "*", "invoke": false, "register": false }
+    { "action": "*", "invoke": false }
   ]
 }
 ```
