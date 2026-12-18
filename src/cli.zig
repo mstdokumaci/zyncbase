@@ -1,8 +1,9 @@
 const std = @import("std");
 
 const backup = @import("backup.zig");
+const migration_cli = @import("cli/migration.zig");
+const namespace_cli = @import("cli/namespace.zig");
 const http_client = @import("http_client.zig");
-const migration_cli = @import("migration/cli.zig");
 const observability_log = @import("observability/log.zig");
 const ConfigLoader = @import("config/loader.zig").ConfigLoader;
 const Config = @import("config/state.zig").Config;
@@ -30,6 +31,7 @@ pub fn isCommand(arg: []const u8) bool {
         std.mem.eql(u8, arg, "healthcheck") or
         std.mem.eql(u8, arg, "migrate") or
         std.mem.eql(u8, arg, "reset") or
+        std.mem.eql(u8, arg, "namespace") or
         std.mem.eql(u8, arg, "help") or
         std.mem.eql(u8, arg, "--help");
 }
@@ -89,8 +91,45 @@ pub fn run(
         };
         return runMigrationCommand(io, environ, allocator, cmd);
     }
+    if (std.mem.eql(u8, command, "namespace")) {
+        const cmd = namespace_cli.parse(rest) catch |err| {
+            printUsage(io, true);
+            return err;
+        };
+        return runNamespaceCommand(io, environ, allocator, cmd);
+    }
 
     return error.UnknownCommand;
+}
+
+fn runNamespaceCommand(
+    io: std.Io,
+    environ: std.process.Environ,
+    allocator: Allocator,
+    cmd: namespace_cli.Command,
+) !void {
+    var env_map = try environ.createMap(allocator);
+    defer env_map.deinit();
+    const config_path = cmd.config_path orelse "zyncbase-config.json";
+    if (cmd.config_path != null) {
+        std.Io.Dir.cwd().access(io, config_path, .{}) catch |err| {
+            std.log.err("Cannot read config file {s}: {s}", .{ config_path, @errorName(err) });
+            return err;
+        };
+    }
+    var config = try ConfigLoader.load(io, &env_map, allocator, config_path);
+    defer config.deinit();
+
+    var buffer: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+    const result = namespace_cli.execute(.{
+        .io = io,
+        .allocator = allocator,
+        .config = &config,
+        .out = &stdout.interface,
+    }, cmd);
+    try stdout.interface.flush();
+    return result;
 }
 
 fn runMigrationCommand(
@@ -373,6 +412,7 @@ fn printUsage(io: std.Io, to_stderr: bool) void {
         \\  zyncbase migrate check [--config <path>]
         \\  zyncbase migrate apply [--dry-run] [--config <path>] [--data-dir <dir>] [--db <file>]
         \\  zyncbase reset --yes [--config <path>] [--data-dir <dir>] [--no-safety-copy]
+        \\  zyncbase namespace delete <name> [--yes] [--config <path>] [--data-dir <dir>] [--db <file>]
         \\
     ) catch return;
 }

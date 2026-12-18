@@ -26,6 +26,7 @@ test {
     _ = @import("schema/constraints_test.zig");
     _ = @import("schema/version_test.zig");
     _ = @import("schema/canonical_test.zig");
+    _ = @import("schema/diff_test.zig");
     _ = @import("sqlite_contract_test.zig");
     _ = @import("authorization/parse_test.zig");
     _ = @import("authorization/pattern_test.zig");
@@ -74,13 +75,23 @@ test {
     _ = @import("subscription/outcome_ordering_test.zig");
     _ = @import("subscription/worker_pool_perf_test.zig");
     _ = @import("subscription/consistency_test.zig");
+    _ = @import("observability/http_handlers_test.zig");
+    _ = @import("observability/log_test.zig");
+    _ = @import("observability/metrics_test.zig");
     _ = @import("memory/strategy_test.zig");
     _ = @import("config/loader_test.zig");
-    _ = @import("backup_test.zig");
     _ = @import("cli_test.zig");
+    _ = @import("cli/namespace_test.zig");
+    _ = @import("cli/migration_test.zig");
+    _ = @import("migration/catalog_test.zig");
+    _ = @import("migration/startup_test.zig");
+    _ = @import("migration/source_test.zig");
+    _ = @import("migration/migrate_test.zig");
+    _ = @import("migration/scaffold_test.zig");
+
     _ = @import("http_client_test.zig");
     _ = @import("data_lock_test.zig");
-
+    _ = @import("backup_test.zig");
     _ = @import("uwebsockets_wrapper_test.zig");
     _ = @import("storage_engine_test.zig");
     _ = @import("storage_engine_sql_test.zig");
@@ -96,17 +107,7 @@ test {
     _ = @import("signal_test.zig");
     _ = @import("storage_engine_error_test.zig");
     _ = @import("logging_test.zig");
-    _ = @import("schema/diff_test.zig");
-    _ = @import("migration/catalog_test.zig");
-    _ = @import("migration/startup_test.zig");
-    _ = @import("migration/source_test.zig");
-    _ = @import("migration/migrate_test.zig");
-    _ = @import("migration/scaffold_test.zig");
-    _ = @import("migration/cli_test.zig");
     _ = @import("contains_array_equivalence_test.zig");
-    _ = @import("observability/http_handlers_test.zig");
-    _ = @import("observability/log_test.zig");
-    _ = @import("observability/metrics_test.zig");
 
     // Integration tests
     _ = @import("integration_wiring_test.zig");
