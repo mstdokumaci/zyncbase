@@ -13,11 +13,11 @@ bun install
 bun run demo:quorum
 ```
 
-Open **http://localhost:5173**. The launcher starts ZyncBase, the app server, the
-type/bindings watcher, and Vite. `zyncbase dev --watch` restarts ZyncBase when
-the schema, authorization, config, migrations, or TLS files change; Vite reloads
-the page when the generated types change. The launcher builds the SDK and a
-ReleaseFast ZyncBase binary. For later starts without rebuilding:
+Open **http://localhost:5173**. The launcher starts ZyncBase, the action
+dispatcher, the type/bindings watcher, and Vite. `zyncbase dev --watch` restarts
+ZyncBase when its schema, authorization, config, or TLS files change; Vite
+reloads the page when the generated types change. The launcher builds the SDK
+and a ReleaseFast ZyncBase binary. For later starts without rebuilding:
 
 ```sh
 bun run demo:quorum:dev
@@ -29,16 +29,15 @@ Add `--reset` to discard the local data directory before starting:
 bun run demo:quorum:dev --reset
 ```
 
-A data directory written by a ZyncBase build from before schema migrations is refused at startup with `UnrecognizedDatabase`. Start once with `--reset`.
+Quorum 0.9.0 changes identity fields to references and has no data migration. Start with `--reset` to discard an existing local Quorum database.
 
 Stop with Ctrl+C.
 
 ZyncBase runs [`zyncbase-config.json`](./zyncbase-config.json); data lives in
-`examples/quorum/data/`. Runtime settings use the shared `PORT`, `HOST`,
-`ORIGINS`, and `ZYNCBASE_*` variables; see [the shared README](../shared/README.md).
+`examples/quorum/data/`. Runtime settings use `HOST`, `ORIGINS`, `ZYNCBASE_*`,
+and `QUORUM_ROOM_TTL_MS`; see [the shared README](../shared/README.md).
 
-The browser talks to one origin: Vite proxies `/session` to the app server and
-`/ws` plus `/auth` to ZyncBase (see [`vite.config.mts`](./vite.config.mts)). For production deployment on Cloudflare Workers Static Assets + FreeBSD Nginx, follow [the shared deployment guide](../DEPLOYMENT.md) and build with `bun run demo:quorum:build`. The server accepts `QUORUM_SAME_ORIGIN_WS=1`, `QUORUM_ROOM_TTL_MS` (defaults to `604800000`, 7 days from creation), `QUORUM_ASSETS_DIR`, `QUORUM_DEPLOY` (`0` disables boot publishing), plus `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The UI fetches `/session`, `/ws`, and `/auth` relatively, so Vite dev/preview or Nginx must route those paths to Bun and ZyncBase on the same origin.
+The browser talks to one origin: Vite proxies `/ws` and `/auth` to ZyncBase (see [`vite.config.mts`](./vite.config.mts)). For production, build with `bun run demo:quorum:build` and publish `dist/` from this directory with `bunx wrangler deploy`. Set `VITE_ZYNCBASE_URL` at build time when the database uses a different origin; otherwise the browser uses the same-origin `/ws` route. The dispatcher reads `QUORUM_ROOM_TTL_MS` (defaults to `604800000`, 7 days from creation), `ZYNCBASE_URL`, and `ZYNCBASE_SERVICE_SECRET` from its environment.
 
 ### The 60-second demo
 
@@ -62,9 +61,11 @@ The facilitator controls phase transitions, vote duration, topic focus, and card
 
 ### One namespace per room
 
-A room lives in the store namespace `room:<code>`. The browser's JWT carries the room code, and the namespace rule requires `$session.room` to match `$namespace.room_code`. The same namespace holds presence, so rooms never see each other's members or typing state.
+A room lives in the store namespace `room:<code>`. Each browser uses an anonymous ZyncBase session, and the room code scopes its store and presence. Rooms never share member or typing state.
 
-The app server lazily starts **one worker connection per active room** when `POST /session` first asks for that code. The worker registers the room's actions in that namespace. Creating a room does not require a connection per user, and a token for room A cannot enter room B's namespace.
+`worker-main.ts` runs one action dispatcher (`createActionDispatcher` from `@zyncbase/backend`). Its service connection registers every room action for the pattern `room:*`. The first call for a room starts that room's worker on a connection bound to `room:<code>`, and later calls for the room go to the same worker. The dispatcher validates the namespace before starting anything, holds at most 100 rooms, and every 10 seconds releases the workers of rooms that are gone or closed. Several dispatcher processes can run at once: the server hashes each room to one of them, so a room's calls stay in one process.
+
+Anyone can call an action for any room code, and each new code starts a worker until the next sweep. A client calling made-up codes fast enough can keep the pool full, so the deployment guide rate-limits new sessions per IP at the proxy (see [the deployment guide](../DEPLOYMENT.md)).
 
 ### The browser does not write the ledger
 
@@ -74,18 +75,18 @@ That is deliberate: the room's rules are cross-row and phase-bound. The authoriz
 
 ### Private ballots, public reveal
 
-Each member has a public row in `members` and a private row in `budgets`. Ballots are private rows with a `count` per member/card. The read rules on those two collections are:
+Each member has a public row in `members` and a private row in `budgets`. `user_id` references a row in the reserved `users` collection and matches `$session.userId`. Ballots are private rows with a `count` per member/card. The read rules on those two collections are:
 
 ```json
 { "or": [
   { "$session.isService": { "eq": true } },
-  { "$doc.user_id": { "eq": "$session.externalId" } }
+  { "$doc.user_id": { "eq": "$session.userId" } }
 ] }
 ```
 
-`user_id` is the JWT subject (`sub`), so the rule matches the stable external identity. `presence_id` is the internal `$session.userId` used to join presence entries to the roster. The worker connects with a service token (`serviceAuth` from `@zyncbase/backend`), so it can read all ballots for the close; members only ever see their own. No member token can become a service session, whatever claims it carries.
+The anonymous user ID also joins presence entries to the roster. The worker connects with a service token (`serviceAuth` from `@zyncbase/backend`), so it can read all ballots for the close; members only ever see their own. Anonymous clients cannot become service sessions.
 
-The subject is issued by the app server and bound to a signed credential stored in the browser. Public `user_id`/`host_user_id` values are identifiers, not bearer tokens; a member who reads the host's id cannot mint a host session.
+ZyncBase creates the anonymous identity row; the worker seeds a `users` row for each demo member in the same batch as the rest of the demo data. Demo user ids are recorded on the room and removed when it is purged.
 
 ### Casting a vote
 
@@ -122,17 +123,18 @@ This is the part a whiteboard sticker vote cannot guarantee: the reveal is a tra
 | `schema.json` | Rooms, members, private budgets/ballots, frozen results, decisions, actions, presence |
 | `authorization.json` | Room-scoped namespace; service-only writes; private budget/ballot reads |
 | `worker.ts` | Action handlers, ballot ledger, close/reveal, demo seed |
-| `server.ts` | ZyncBase runtime, room worker pool, `/session`, `/health` |
+| `worker-main.ts` | `room:*` action dispatcher, room worker eviction, process shutdown |
 | `vite.config.mts` | Vite React plugin and the dev/preview proxy |
 | `build.ts` | Production browser bundle via `Bun.build` |
 | `app.tsx` | Landing, create/join, session gate |
 | `room.tsx` | Phase UI: collect, vote, results, discuss, summary |
-| `session.ts` | Server-issued identity credential, token exchange, client creation |
+| `session.ts` | Anonymous room connection and saved-name helpers |
 | `shared.ts` | Templates, room codes, limits, row types |
-| `smoke.ts` | Two-client end-to-end flow |
-| `authorization.test.ts` | `authorization.json` against a real ZyncBase, with tokens minted per test |
+| `test-runtime.ts` | Testing ZyncBase runtime plus the action dispatcher |
+| `smoke.ts` | Anonymous clients exercising cold room starts and room actions |
+| `authorization.test.ts` | `authorization.json` against a real ZyncBase with anonymous users and a service worker |
 | `room.test.ts` | Concurrency, privacy, close-race, isolation, demo seed |
-| `ui.test.tsx` | Real server + happy-dom walk through the demo UI |
+| `ui.test.tsx` | Real runtime + happy-dom walk through the demo UI |
 
 ## Test
 
@@ -140,23 +142,18 @@ This is the part a whiteboard sticker vote cannot guarantee: the reveal is a tra
 bun run test:quorum
 ```
 
-This checks generated types, runs the unit/integration/UI tests, and runs the two-client smoke. The integration tests start a real ZyncBase with `test: true`: a free port, a temporary data directory, and none of your shell's `ZYNCBASE_*` settings. The UI test starts the app server and clicks through the demo in happy-dom with native WebSocket and fetch.
+This checks generated types, runs the unit/integration/UI tests, and runs the two-client smoke. The tests start a real ZyncBase with a temporary data directory and a dispatcher using that runtime's service secret. The UI test connects anonymous clients in happy-dom with native WebSocket and fetch.
 
-`authorization.test.ts` is the pattern to copy for your own rules. It starts ZyncBase from the app's config without the app server, signs in users with `mintToken` and workers with `serviceAuth`, the same calls `server.ts` makes, and checks what each identity may read, write, call, and handle:
+`authorization.test.ts` is the pattern to copy for your own rules. It starts ZyncBase from the app's config, connects anonymous users and a service worker, and checks what each identity may read, write, call, and handle:
 
 ```ts
-const db = await startZyncBase({
-  config: join(import.meta.dir, "zyncbase-config.json"),
-  test: true,
-});
+const db = await startQuorumTestRuntime();
 afterAll(() => db.stop());
 
-const member = createAppClient({
-  url: db.databaseUrl,
-  auth: { token: mintToken({ secret: db.jwtSecret, sub, claims: { role: "member", room } }) },
+const member = await db.connect({
+  auth: db.anonymousAuth(),
   storeNamespace: roomNamespace(room),
 });
-db.onStop(() => member.disconnect());
 ```
 
 ```sh

@@ -6,8 +6,7 @@ import { defineConfig } from "vite";
 const root = fileURLToPath(new URL(".", import.meta.url));
 
 // `zyncbase dev --run` provides these; the defaults match the example config.
-const app = `http://127.0.0.1:${process.env.PORT ?? 8080}`;
-const database = `ws://127.0.0.1:${process.env.ZYNCBASE_PORT ?? 3001}`;
+const database = `ws://127.0.0.1:${process.env.ZYNCBASE_PORT ?? 3102}`;
 
 // Runtime data lives under the root; never serve it to the browser.
 const dataDir = process.env.ZYNCBASE_DATA_DIR ?? resolve(root, "data");
@@ -30,8 +29,6 @@ function denyList(): string[] {
 
 function proxy() {
 	return {
-		// Regex keys: a plain "/session" would also proxy the app's session.ts.
-		"^/session(\\?|$)": app,
 		"^/ws(\\?|$)": { target: database, ws: true },
 		"^/auth/": database.replace("ws:", "http:"),
 	};

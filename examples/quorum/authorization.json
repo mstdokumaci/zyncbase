@@ -2,18 +2,18 @@
 	"namespaces": [
 		{
 			"pattern": "room:{room_code}",
-			"storeFilter": { "$session.room": { "eq": "$namespace.room_code" } },
-			"presenceRead": { "$session.room": { "eq": "$namespace.room_code" } },
-			"presenceWrite": {
-				"and": [
-					{ "$session.room": { "eq": "$namespace.room_code" } },
-					{ "$session.role": { "eq": "member" } }
-				]
-			},
+			"storeFilter": true,
+			"presenceRead": true,
+			"presenceWrite": true,
 			"presenceSharedWrite": false
 		}
 	],
 	"store": [
+		{
+			"collection": "users",
+			"read": true,
+			"write": { "$session.isService": { "eq": true } }
+		},
 		{
 			"collection": "rooms",
 			"read": true,
@@ -28,8 +28,8 @@
 			"collection": "budgets",
 			"read": {
 				"or": [
-					{ "$session.isService": { "eq": true } },
-					{ "$doc.user_id": { "eq": "$session.externalId" } }
+					{ "$doc.user_id": { "eq": "$session.userId" } },
+					{ "$session.isService": { "eq": true } }
 				]
 			},
 			"write": { "$session.isService": { "eq": true } }
@@ -43,8 +43,8 @@
 			"collection": "ballots",
 			"read": {
 				"or": [
-					{ "$session.isService": { "eq": true } },
-					{ "$doc.user_id": { "eq": "$session.externalId" } }
+					{ "$doc.user_id": { "eq": "$session.userId" } },
+					{ "$session.isService": { "eq": true } }
 				]
 			},
 			"write": { "$session.isService": { "eq": true } }
@@ -63,8 +63,7 @@
 	"actions": [
 		{
 			"action": "*",
-			"invoke": { "$session.role": { "eq": "member" } },
-			"register": { "$session.isService": { "eq": true } }
+			"invoke": { "$session.isAnonymous": { "eq": true } }
 		}
 	]
 }

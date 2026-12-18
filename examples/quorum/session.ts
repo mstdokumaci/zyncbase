@@ -1,14 +1,7 @@
-// biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: token exchange and credential retry form one linear session flow.
 import { type AppClient, createAppClient } from "./schema-types";
 import { roomNamespace } from "./shared";
 
-const CREDENTIAL_KEY = "quorum:credential";
-const CREDENTIAL_COOKIE = "quorum_credential";
-const CREDENTIAL_COOKIE_MAX_AGE = 31_536_000;
 const NAME_KEY = "quorum:name";
-
-let memoryCredential: string | null = null;
-let connectAttempts = 0;
 
 function storageGet(key: string): string | null {
 	try {
@@ -22,57 +15,6 @@ function storageSet(key: string, value: string): void {
 	try {
 		localStorage.setItem(key, value);
 	} catch {}
-}
-
-function storageRemove(key: string): void {
-	try {
-		localStorage.removeItem(key);
-	} catch {}
-}
-
-function readCredentialCookie(): string | null {
-	if (typeof document === "undefined") return null;
-	try {
-		const prefix = `${CREDENTIAL_COOKIE}=`;
-		for (const part of document.cookie.split("; ")) {
-			if (part.startsWith(prefix)) {
-				return decodeURIComponent(part.slice(prefix.length));
-			}
-		}
-	} catch {}
-	return null;
-}
-
-function writeCredentialCookie(value: string | null): void {
-	if (typeof document === "undefined") return;
-	try {
-		// biome-ignore lint/suspicious/noDocumentCookie: Cookie Store is async and not available in every browser; this is the synchronous fallback.
-		document.cookie = `${CREDENTIAL_COOKIE}=${value ? encodeURIComponent(value) : ""}; Path=/; SameSite=Lax; Max-Age=${value ? CREDENTIAL_COOKIE_MAX_AGE : 0}`;
-	} catch {}
-}
-
-function storedCredential(): string | null {
-	if (memoryCredential) return memoryCredential;
-	const stored = storageGet(CREDENTIAL_KEY);
-	if (stored) {
-		memoryCredential = stored;
-		return memoryCredential;
-	}
-	const cookie = readCredentialCookie();
-	if (cookie) memoryCredential = cookie;
-	return memoryCredential;
-}
-
-function rememberCredential(credential: string): void {
-	memoryCredential = credential;
-	storageSet(CREDENTIAL_KEY, credential);
-	writeCredentialCookie(credential);
-}
-
-function forgetCredential(): void {
-	memoryCredential = null;
-	storageRemove(CREDENTIAL_KEY);
-	writeCredentialCookie(null);
 }
 
 export function savedName(): string {
@@ -89,104 +31,21 @@ export interface RoomSession {
 	roomId: string;
 	memberId: string;
 	userId: string;
-	presenceId: string;
 	readOnly: boolean;
 	name: string;
 }
 
-interface SessionResponse {
-	token: string;
-	/** The credential this token was minted for. */
-	credential: string;
-	database_url?: string;
-}
-
-/**
- * `joined` pins a reconnecting client to the identity it joined with; `null`
- * means the server refused that identity.
- */
-async function requestSession(
-	code: string,
-	connectionAttempt: number,
-	signal?: AbortSignal,
-	joined?: string,
-): Promise<SessionResponse | null> {
-	for (let retry = 0; retry < 2; retry++) {
-		const credential = joined ?? storedCredential();
-		const response = await fetch("/session", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({
-				room: code,
-				...(credential ? { credential } : {}),
-			}),
-			signal,
-		});
-		if (response.status === 401 && credential) {
-			// A fresh identity would silently drop the room membership; end the
-			// session instead of reconnecting as someone else.
-			if (joined) return null;
-			if (connectionAttempt === connectAttempts) forgetCredential();
-			continue;
-		}
-		if (!response.ok) {
-			let message = "Could not start the room";
-			try {
-				const body = (await response.json()) as { error?: string };
-				if (body.error) message = body.error;
-			} catch {}
-			throw new Error(message);
-		}
-		const body = (await response.json()) as Partial<SessionResponse>;
-		if (body.credential && connectionAttempt === connectAttempts) {
-			rememberCredential(body.credential);
-		}
-		const identity = body.credential ?? credential;
-		if (!body.token || !identity) {
-			throw new Error("The room returned no session");
-		}
-		return {
-			token: body.token,
-			credential: identity,
-			database_url: body.database_url,
-		};
-	}
-	throw new Error("Could not start the room");
-}
-
 export async function connectRoom(code: string): Promise<AppClient> {
-	const connectionAttempt = ++connectAttempts;
-	// One deadline covers the session request and the connection.
-	const deadline = AbortSignal.timeout(15_000);
+	const client = createAppClient({
+		url: import.meta.env.VITE_ZYNCBASE_URL ?? "/ws",
+		auth: { anonymous: true },
+		storeNamespace: roomNamespace(code),
+	});
 	try {
-		const initial = await requestSession(code, connectionAttempt, deadline);
-		// Only a pinned reconnect can be refused, so this never fires on join.
-		if (!initial) throw new Error("Could not start the room");
-		const client = createAppClient({
-			url: initial.database_url ?? "/ws",
-			auth: {
-				token: initial.token,
-				// A refused identity resolves null, which stops reconnecting.
-				tokenProvider: async () =>
-					(
-						await requestSession(
-							code,
-							connectionAttempt,
-							undefined,
-							initial.credential,
-						)
-					)?.token ?? null,
-			},
-			storeNamespace: roomNamespace(code),
-		});
-		// Giving up disconnects, so no reconnect loop is left behind.
-		await client.connect({ signal: deadline }).catch((error: unknown) => {
-			client.disconnect();
-			throw error;
-		});
+		await client.connect({ signal: AbortSignal.timeout(15_000) });
 		return client;
 	} catch (error) {
-		if (deadline.aborted) throw new Error("The room took too long to connect");
+		client.disconnect();
 		throw error;
 	}
 }

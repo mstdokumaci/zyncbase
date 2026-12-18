@@ -11,7 +11,12 @@ export async function buildBrowser(
 		outdir,
 		target: "browser",
 		minify: true,
-		define: { "process.env.NODE_ENV": '"production"' },
+		define: {
+			"process.env.NODE_ENV": '"production"',
+			"import.meta.env.VITE_ZYNCBASE_URL": JSON.stringify(
+				process.env.VITE_ZYNCBASE_URL ?? "/ws",
+			),
+		},
 	});
 	if (!bundle.success) {
 		throw new AggregateError(bundle.logs, "Browser build failed");

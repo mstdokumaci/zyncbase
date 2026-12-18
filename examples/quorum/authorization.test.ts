@@ -1,106 +1,101 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
-import { join } from "node:path";
-import type { AuthConfig } from "@zyncbase/client";
-import { createTestRuntime } from "@zyncbase/testing";
-import type {
-	AppClient,
-	ZyncBaseActions,
-	ZyncBasePresence,
-	ZyncBaseSchema,
-} from "./schema-types";
+import type { AppClient } from "./schema-types";
 import { generateRoomCode, roomNamespace } from "./shared";
+import { createQuorumTestClient, startQuorumTestRuntime } from "./test-runtime";
 
 setDefaultTimeout(60_000);
 
-// Quorum's own config and authorization.json, without the app server: each
-// test signs in users and workers the way /session and the worker pool do.
-const runtime = await createTestRuntime({
-	config: join(import.meta.dir, "zyncbase-config.json"),
+const runtime = await startQuorumTestRuntime();
+const clients: AppClient[] = [];
+afterAll(async () => {
+	for (const client of clients) client.disconnect();
+	await runtime.stop();
 });
-afterAll(() => runtime.stop());
 
-const newUser = () => runtime.uniqueNamespace("u");
-
-/** A user token for `room`, with the claims /session gives a member. */
-function userAuth(room: string, sub = newUser(), role = "member"): AuthConfig {
-	return runtime.userAuth({ sub, claims: { role, room } });
-}
-
-/** The room's worker: a service token, as the worker pool mints it. */
-function workerAuth(room: string): AuthConfig {
-	return runtime.serviceAuth({ sub: `service:${room}`, claims: { room } });
-}
-
-/** Opens `room`'s namespace; the runtime disconnects the client on stop. */
-function connect(room: string, auth: AuthConfig): Promise<AppClient> {
-	return runtime.connect<ZyncBaseSchema, ZyncBaseActions, ZyncBasePresence>({
-		auth,
+async function connect(room: string, service = false): Promise<AppClient> {
+	const client = createQuorumTestClient({
+		url: runtime.url,
+		auth: service
+			? runtime.serviceAuth({ sub: "service:authorization-test" })
+			: runtime.anonymousAuth(),
 		storeNamespace: roomNamespace(room),
 		reconnect: false,
 	});
+	await client.connect();
+	clients.push(client);
+	return client;
 }
 
-test("only the room's worker writes room data", async () => {
+test("anonymous clients call actions while direct writes stay service-only", async () => {
 	const room = generateRoomCode();
-	const worker = await connect(room, workerAuth(room));
-	const member = await connect(room, userAuth(room));
+	const member = await connect(room);
+	const worker = await connect(room, true);
 	const card = { room_code: room, round: 1, lane: "Start", text: "Hi" };
 
 	await expect(member.store.create("cards", card)).rejects.toMatchObject({
 		code: "PERMISSION_DENIED",
 	});
-	const cardId = await worker.store.create("cards", card);
-	// Everyone in the room reads cards.
-	expect(await member.store.get(["cards", cardId])).toMatchObject(card);
-});
-
-test("members read only their own ballots", async () => {
-	const room = generateRoomCode();
-	const alice = newUser();
-	const worker = await connect(room, workerAuth(room));
-	for (const user_id of [alice, newUser()]) {
-		await worker.store.create("ballots", {
-			room_code: room,
-			round: 1,
-			user_id,
-			card_id: "card-1",
-			count: 2,
-		});
-	}
-
-	const asAlice = await connect(room, userAuth(room, alice));
-	const own = await asAlice.store.query("ballots", {
-		where: { room_code: room },
-	});
-	expect(own.map((ballot) => ballot.user_id)).toEqual([alice]);
-	// The worker reads every ballot to count the vote.
-	const all = await worker.store.query("ballots", {
-		where: { room_code: room },
-	});
-	expect(all).toHaveLength(2);
-});
-
-test("a token opens only its own room", async () => {
-	const room = generateRoomCode();
 	await expect(
-		connect(room, userAuth(generateRoomCode())),
-	).rejects.toMatchObject({ code: "NAMESPACE_UNAUTHORIZED" });
-});
-
-test("members call actions and only workers handle them", async () => {
-	const room = generateRoomCode();
-	const worker = await connect(room, workerAuth(room));
-	await worker.actions.handle("close_room", () => ({ ok: true }));
-
-	const member = await connect(room, userAuth(room));
-	expect(await member.actions.call("close_room", {})).toEqual({ ok: true });
-	// `invoke` needs the member role.
-	const viewer = await connect(room, userAuth(room, newUser(), "viewer"));
-	await expect(viewer.actions.call("close_room", {})).rejects.toMatchObject({
-		code: "PERMISSION_DENIED",
-	});
-	// `register` needs a service token.
-	await expect(
-		member.actions.handle("close_room", () => ({ ok: true })),
+		worker.actions.call("create_room", {
+			name: "Service",
+			title: "No user invocation",
+			template: "list",
+		}),
 	).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+
+	const created = await member.actions.call("create_room", {
+		name: "Host",
+		title: "Anonymous room",
+		template: "list",
+	});
+	const cardId = await member.actions.call("add_card", {
+		lane: "Ideas",
+		text: "Created through the service worker",
+	});
+	expect(cardId.card_id).toBeTruthy();
+	expect(await member.store.get(["rooms", created.room_id])).not.toBeNull();
+});
+
+test("reference-backed ballot rules expose only the current anonymous user's rows", async () => {
+	const room = generateRoomCode();
+	const host = await connect(room);
+	await host.actions.call("create_room", {
+		name: "Host",
+		title: "Private ballots",
+		template: "list",
+	});
+	const card = await host.actions.call("add_card", {
+		lane: "Ideas",
+		text: "One idea",
+	});
+	await host.actions.call("start_vote", { duration_ms: 60_000 });
+	await host.actions.call("cast_vote", { card_id: card.card_id });
+
+	const guest = await connect(room);
+	const joined = await guest.actions.call("join_room", { name: "Guest" });
+	const hostBallots = await host.store.query("ballots", {
+		where: { room_code: room },
+	});
+	const guestBallots = await guest.store.query("ballots", {
+		where: { room_code: room },
+	});
+	expect(hostBallots).toHaveLength(1);
+	expect(hostBallots[0]?.user_id).not.toBe(joined.user_id);
+	expect(guestBallots).toHaveLength(1);
+	expect(guestBallots[0]?.user_id).toBe(joined.user_id);
+	expect(await guest.store.get(["ballots", hostBallots[0]?.id])).toBeNull();
+	expect(await host.store.get(["ballots", guestBallots[0]?.id])).toBeNull();
+});
+
+test("anonymous sessions can enter a room namespace by its link code", async () => {
+	const sourceRoom = generateRoomCode();
+	const targetRoom = generateRoomCode();
+	const host = await connect(sourceRoom);
+	await host.actions.call("create_room", {
+		name: "Host",
+		title: "Namespace",
+		template: "list",
+	});
+	const visitor = await connect(targetRoom);
+	expect(await visitor.store.query("rooms")).toHaveLength(0);
 });

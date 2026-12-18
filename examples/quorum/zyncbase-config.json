@@ -1,17 +1,14 @@
 {
-	"server": { "host": "127.0.0.1", "port": 3001, "idleTimeoutSeconds": 10 },
+	"server": { "host": "127.0.0.1", "port": 3102, "idleTimeoutSeconds": 10 },
 	"dataDir": "./data",
 	"schema": "./schema.json",
 	"authorization": "./authorization.json",
 	"authentication": {
-		"jwt": { "secret": "${ZYNCBASE_JWT_SECRET}" },
-		"service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" },
-		"session": {
-			"claims": { "role": "role", "room": "room", "sub": "external" }
-		}
+		"anonymous": { "enabled": true },
+		"service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" }
 	},
 	"security": {
-		"allowedOrigins": ["http://localhost:8080"],
+		"allowedOrigins": ["https://quorum.zyncbase.dev"],
 		"maxConnections": 2048,
 		"maxMessagesPerSecond": 2000,
 		"maxMessageSize": 1048576

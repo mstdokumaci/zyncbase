@@ -5,13 +5,15 @@ import {
 	type ClientOptions,
 	createClient,
 	type DocumentRowOf,
+	type JsonValue,
 	type ZyncBaseClient,
 } from "@zyncbase/client";
 
 /** The schema `version` these types describe. Compare it with `client.schemaVersion`. */
-export const schemaVersion = "0.8.1";
+export const schemaVersion = "0.9.0";
 
 export type ZyncBaseSchema = {
+	users: Record<never, never>;
 	rooms: {
 		room_code: string;
 		title: string;
@@ -33,13 +35,13 @@ export type ZyncBaseSchema = {
 		vote_ends_at?: number;
 		vote_closed_at?: number;
 		focus_card_id?: string;
+		demo_user_ids?: JsonValue[];
 		demo?: boolean;
 		expires_at: number;
 	};
 	members: {
 		room_code: string;
 		user_id: string;
-		presence_id: string;
 		name: string;
 		color: string;
 		role: "host" | "member";
@@ -85,6 +87,7 @@ export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<
 	ZyncBaseSchema,
 	C
 >;
+export type UsersRow = DocumentRowOf<ZyncBaseSchema, "users">;
 export type RoomsRow = DocumentRowOf<ZyncBaseSchema, "rooms">;
 export type MembersRow = DocumentRowOf<ZyncBaseSchema, "members">;
 export type BudgetsRow = DocumentRowOf<ZyncBaseSchema, "budgets">;
@@ -107,7 +110,6 @@ export type ZyncBaseActions = {
 			room_id: string;
 			member_id: string;
 			user_id: string;
-			presence_id: string;
 		};
 	};
 	join_room: {
@@ -119,7 +121,6 @@ export type ZyncBaseActions = {
 			member_id: string;
 			user_id: string;
 			read_only: boolean;
-			presence_id: string;
 		};
 	};
 	add_card: {
@@ -259,14 +260,11 @@ export const limits = {
 		},
 		members: {
 			room_code: { minLength: 6, maxLength: 12 },
-			user_id: { minLength: 1, maxLength: 40 },
-			presence_id: { minLength: 1, maxLength: 40 },
 			name: { minLength: 1, maxLength: 24 },
 			color: { pattern: "^#[0-9a-fA-F]{6}$" },
 		},
 		budgets: {
 			room_code: { minLength: 6, maxLength: 12 },
-			user_id: { minLength: 1, maxLength: 40 },
 			votes_left: { minimum: 0, maximum: 20 },
 		},
 		cards: {
@@ -278,7 +276,6 @@ export const limits = {
 		ballots: {
 			room_code: { minLength: 6, maxLength: 12 },
 			round: { minimum: 1 },
-			user_id: { minLength: 1, maxLength: 40 },
 			card_id: { minLength: 1, maxLength: 40 },
 			count: { minimum: 0, maximum: 20 },
 		},

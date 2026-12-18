@@ -1,6 +1,7 @@
 {
-	"version": "0.8.1",
+	"version": "0.9.0",
 	"store": {
+		"users": { "fields": {} },
 		"rooms": {
 			"required": [
 				"room_code",
@@ -110,6 +111,7 @@
 					"type": "string",
 					"maxLength": 36
 				},
+				"demo_user_ids": { "type": "array", "items": "string" },
 				"demo": {
 					"type": "boolean"
 				},
@@ -120,14 +122,7 @@
 			}
 		},
 		"members": {
-			"required": [
-				"room_code",
-				"user_id",
-				"presence_id",
-				"name",
-				"color",
-				"role"
-			],
+			"required": ["room_code", "user_id", "name", "color", "role"],
 			"unique": [["room_code", "user_id"]],
 			"fields": {
 				"room_code": {
@@ -137,13 +132,7 @@
 				},
 				"user_id": {
 					"type": "string",
-					"minLength": 1,
-					"maxLength": 40
-				},
-				"presence_id": {
-					"type": "string",
-					"minLength": 1,
-					"maxLength": 40
+					"references": "users"
 				},
 				"name": {
 					"type": "string",
@@ -171,8 +160,7 @@
 				},
 				"user_id": {
 					"type": "string",
-					"minLength": 1,
-					"maxLength": 40
+					"references": "users"
 				},
 				"votes_left": {
 					"type": "integer",
@@ -220,8 +208,7 @@
 				},
 				"user_id": {
 					"type": "string",
-					"minLength": 1,
-					"maxLength": 40
+					"references": "users"
 				},
 				"card_id": {
 					"type": "string",
@@ -351,12 +338,8 @@
 				},
 				"user_id": {
 					"type": "string"
-				},
-				"presence_id": {
-					"type": "string"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"join_room": {
 			"params": {
@@ -379,12 +362,8 @@
 				},
 				"read_only": {
 					"type": "boolean"
-				},
-				"presence_id": {
-					"type": "string"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"add_card": {
 			"params": {
@@ -404,8 +383,7 @@
 				"card_id": {
 					"type": "string"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"remove_card": {
 			"params": {
@@ -420,8 +398,7 @@
 				"ok": {
 					"type": "boolean"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"start_vote": {
 			"params": {
@@ -436,8 +413,7 @@
 				"vote_ends_at": {
 					"type": "integer"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"extend_vote": {
 			"params": {
@@ -452,8 +428,7 @@
 				"vote_ends_at": {
 					"type": "integer"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"cast_vote": {
 			"params": {
@@ -471,8 +446,7 @@
 				"card_votes": {
 					"type": "integer"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"retract_vote": {
 			"params": {
@@ -490,8 +464,7 @@
 				"card_votes": {
 					"type": "integer"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"close_vote": {
 			"returns": {
@@ -501,16 +474,14 @@
 				"results_count": {
 					"type": "integer"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"start_discussion": {
 			"returns": {
 				"focus_card_id": {
 					"type": "string"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"focus_topic": {
 			"params": {
@@ -525,8 +496,7 @@
 				"ok": {
 					"type": "boolean"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"add_decision": {
 			"params": {
@@ -541,16 +511,14 @@
 				"decision_id": {
 					"type": "string"
 				}
-			},
-			"claims": ["external"]
+			}
 		},
 		"close_room": {
 			"returns": {
 				"ok": {
 					"type": "boolean"
 				}
-			},
-			"claims": ["external"]
+			}
 		}
 	},
 	"presence": {

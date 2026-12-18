@@ -105,7 +105,6 @@ async function createRoomSession(input: {
 			roomId: created.room_id,
 			memberId: created.member_id,
 			userId: created.user_id,
-			presenceId: created.presence_id,
 			readOnly: false,
 			name: input.name,
 		};
@@ -410,7 +409,6 @@ function JoinGate({
 				roomId: joined.room_id,
 				memberId: joined.member_id,
 				userId: joined.user_id,
-				presenceId: joined.presence_id,
 				readOnly: joined.read_only,
 				name: person,
 			});
