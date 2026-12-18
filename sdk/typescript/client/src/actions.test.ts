@@ -572,7 +572,7 @@ describe("ActionsImpl pattern registration and drain", () => {
 		await actions.handle("checkout", () => ({ order_id: "drained" }));
 		const unregister = holdUnregister(conn);
 		const drain = actions.drain();
-		await actions.handle("player_move", () => {});
+		const registering = actions.handle("player_move", () => {});
 
 		// Forwards sent before the unregister `ok` still reach the drained handler.
 		conn.fireForward(forward(3, 1));
@@ -580,7 +580,7 @@ describe("ActionsImpl pattern registration and drain", () => {
 		expect(conn.replies).toHaveLength(1);
 
 		unregister.confirm();
-		await drain;
+		await Promise.all([drain, registering]);
 		conn.dispatched.length = 0;
 		const replay = actions.replayRegistrations();
 		await Promise.all([replay.store, replay.presence, replay.patterns]);
@@ -592,24 +592,68 @@ describe("ActionsImpl pattern registration and drain", () => {
 		expect(conn.replies).toHaveLength(1);
 	});
 
-	test("forwards before the unregister ok use the drained handler even after re-registration", async () => {
+	test("overlapping drains and registrations run one at a time", async () => {
 		const conn = createMockConnection();
 		await setupSchema(conn.schemaDictionary);
 		const actions = new ActionsImpl(conn);
 		await actions.handle("checkout", () => ({ order_id: "old" }));
 		const unregister = holdUnregister(conn);
-		const drain = actions.drain();
-		await actions.handle("checkout", () => ({ order_id: "new" }));
+		const unregisters = () =>
+			conn.dispatched.filter((msg) => msg.type === "ActionUnregister").length;
+		const first = actions.drain();
+		const registering = actions.handle("checkout", () => ({
+			order_id: "new",
+		}));
+		const second = actions.drain();
+		await nextTick();
+		expect(unregisters()).toBe(1);
+		expect(conn.dispatched.at(-1)).toEqual({ type: "ActionUnregister" });
 
-		conn.fireForward(forward(5, 1));
+		conn.fireForward(forward(7, 1));
 		await nextTick();
 		unregister.confirm();
-		await drain;
-		conn.fireForward(forward(6, 1));
+		await Promise.all([first, registering]);
 		await nextTick();
+		expect(unregisters()).toBe(2);
+		conn.fireForward(forward(8, 1));
+		await nextTick();
+		unregister.confirm();
+		await second;
 		expect(conn.replies).toMatchObject([
-			{ execId: 5, payload: [0, "old"] },
-			{ execId: 6, payload: [0, "new"] },
+			{ execId: 7, payload: [0, "old"] },
+			{ execId: 8, payload: [0, "new"] },
+		]);
+	});
+
+	test("a failed registration does not remove a concurrent one for the same target", async () => {
+		let failures = 1;
+		const conn = createMockConnection({
+			errorFor: (msg) =>
+				msg.type === "ActionRegister" && failures-- > 0
+					? new ZyncBaseError("busy", {
+							code: ErrorCodes.INVALID_MESSAGE_FORMAT,
+							category: "validation",
+							retryable: false,
+						})
+					: undefined,
+		});
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		const handler = () => ({});
+		const failed = actions.handle("checkout", handler, { pattern: "room:*" });
+		const succeeded = actions.handle("checkout", handler, {
+			pattern: "room:*",
+		});
+		await expect(failed).rejects.toMatchObject({
+			code: ErrorCodes.INVALID_MESSAGE_FORMAT,
+		});
+		await succeeded;
+
+		conn.dispatched.length = 0;
+		const replay = actions.replayRegistrations();
+		await Promise.all([replay.store, replay.presence, replay.patterns]);
+		expect(conn.dispatched).toEqual([
+			{ type: "ActionRegister", action_ids: ["checkout"], pattern: "room:*" },
 		]);
 	});
 
@@ -620,10 +664,10 @@ describe("ActionsImpl pattern registration and drain", () => {
 		const handler = () => ({});
 		await actions.handle("checkout", handler, { pattern: "room:*" });
 
-		expect(() =>
+		await expect(
 			actions.handle("checkout", () => ({}), { pattern: "lobby:*" }),
-		).toThrow(ActionValidationError);
-		expect(() => actions.handle("checkout", () => ({}))).toThrow(
+		).rejects.toBeInstanceOf(ActionValidationError);
+		await expect(actions.handle("checkout", () => ({}))).rejects.toBeInstanceOf(
 			ActionValidationError,
 		);
 		// The same handler may serve more targets, and the only target may be replaced.

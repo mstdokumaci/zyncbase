@@ -58,8 +58,10 @@ export class ActionsImpl implements Actions {
 	/** Forwards whose handler has not settled, counted from arrival. */
 	private inFlight = 0;
 	private readonly idleWaiters = new Set<() => void>();
-	/** Handlers taken out by drain(), serving forwards sent before its unregister `ok`. */
-	private readonly drained = new Map<string, HandlerEntry>();
+	/** Last queued registration or drain; null when none is pending. */
+	private tail: Promise<void> | null = null;
+	/** True while a drain's unregister is in flight: replays must not re-add registrations. */
+	private draining = false;
 
 	constructor(
 		conn: ActionsConnection,
@@ -113,9 +115,52 @@ export class ActionsImpl implements Actions {
 			(entry): entry is [string, ActionHandler] =>
 				typeof entry[1] === "function",
 		);
-		const target = options.pattern;
+		for (const [name] of entries) this.requireAction(name);
+		this.requireReady();
+		if (entries.length === 0) return Promise.resolve();
+		const registered = this.serial(() =>
+			this.install(entries, options.pattern),
+		);
+		registered.catch(() => {});
+		return registered;
+	}
+
+	async drain(options: { timeoutMs?: number } = {}): Promise<void> {
+		await this.serial(async () => {
+			this.draining = true;
+			if (this.handlers.size > 0 && this.conn.isSchemaReady()) {
+				try {
+					await this.conn.dispatchNoRetry({ type: "ActionUnregister" });
+				} catch {
+					// Not connected: registrations ended with the connection.
+				}
+			}
+			// No forward for these registrations follows the unregister `ok`.
+			this.handlers.clear();
+			this.draining = false;
+		});
+		await this.waitForIdle(options.timeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS);
+	}
+
+	/** Runs registrations and drains one at a time, starting at once when idle. */
+	private serial<T>(step: () => Promise<T>): Promise<T> {
+		const run = this.tail ? this.tail.then(step) : step();
+		const tail: Promise<void> = run
+			.catch(() => {})
+			.then(() => {
+				if (this.tail === tail) this.tail = null;
+			});
+		this.tail = tail;
+		return run;
+	}
+
+	/** Adds `target` to each action's entry and registers; a failure restores the entries. */
+	private async install(
+		entries: [string, ActionHandler][],
+		target: string | undefined,
+	): Promise<void> {
+		const previous = new Map<string, HandlerEntry | undefined>();
 		for (const [name, handler] of entries) {
-			this.requireAction(name);
 			const prev = this.handlers.get(name);
 			// A forward does not say which target matched, so one handler serves them all.
 			if (
@@ -127,57 +172,24 @@ export class ActionsImpl implements Actions {
 					`"${name}" already has a different handler for another target`,
 				);
 			}
+			previous.set(name, prev);
 		}
-		this.requireReady();
-		if (entries.length === 0) return Promise.resolve();
-		const added: Array<
-			[string, ActionHandler, ActionHandler | undefined, boolean]
-		> = [];
 		for (const [name, handler] of entries) {
-			const prev = this.handlers.get(name);
-			const hadTarget = prev?.targets.has(target) ?? false;
-			const targets = prev?.targets ?? new Set<string | undefined>();
-			targets.add(target);
+			const targets = new Set(previous.get(name)?.targets).add(target);
 			this.handlers.set(name, { handler, targets });
-			added.push([name, handler, prev?.handler, hadTarget]);
 		}
-		const registered = this.register(
-			entries.map(([name]) => name),
-			target,
-		).catch((err) => {
-			for (const [name, handler, prevHandler, hadTarget] of added) {
-				const entry = this.handlers.get(name);
-				if (!entry || entry.handler !== handler) continue;
-				if (!hadTarget) entry.targets.delete(target);
-				if (entry.targets.size === 0) {
-					this.handlers.delete(name);
-				} else if (prevHandler !== undefined) {
-					entry.handler = prevHandler;
-				}
+		try {
+			await this.register(
+				entries.map(([name]) => name),
+				target,
+			);
+		} catch (err) {
+			for (const [name, prev] of previous) {
+				if (prev) this.handlers.set(name, prev);
+				else this.handlers.delete(name);
 			}
 			throw err;
-		});
-		registered.catch(() => {});
-		return registered;
-	}
-
-	async drain(options: { timeoutMs?: number } = {}): Promise<void> {
-		// Out of the registry, so neither replays nor registrations made while
-		// the unregister is in flight bring the drained handlers back.
-		const drained = new Map(this.handlers);
-		this.handlers.clear();
-		for (const [name, entry] of drained) this.drained.set(name, entry);
-		if (drained.size > 0 && this.conn.isSchemaReady()) {
-			try {
-				await this.conn.dispatchNoRetry({ type: "ActionUnregister" });
-			} catch {
-				// Not connected: registrations ended with the connection.
-			}
 		}
-		for (const [name, entry] of drained) {
-			if (this.drained.get(name) === entry) this.drained.delete(name);
-		}
-		await this.waitForIdle(options.timeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS);
 	}
 
 	/**
@@ -195,7 +207,7 @@ export class ActionsImpl implements Actions {
 			presence: Promise.resolve(),
 			patterns: Promise.resolve(),
 		};
-		if (this.handlers.size === 0) return none;
+		if (this.draining || this.handlers.size === 0) return none;
 		if (!this.conn.isSchemaReady()) return none;
 
 		const groups = this.registrationGroups();
@@ -320,8 +332,7 @@ export class ActionsImpl implements Actions {
 	private async handleForward(msg: ActionForward): Promise<void> {
 		const name = this.actionNameFor(msg.action_id);
 		if (name === null) return;
-		// Until the unregister `ok`, every forward belongs to the drained registration.
-		const entry = this.drained.get(name) ?? this.handlers.get(name);
+		const entry = this.handlers.get(name);
 		if (!entry) return;
 		// Counted before the first await, so drain() sees every forward that
 		// arrived ahead of the unregister confirmation.

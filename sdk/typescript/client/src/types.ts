@@ -1241,7 +1241,9 @@ export interface Actions<A = never> {
 	 * action's bound scope and throws `SESSION_NOT_READY` when that scope is
 	 * not ready. With `pattern`, registers for every matching namespace.
 	 * One handler serves every target of an action: a different handler for
-	 * an action registered under another target throws `ActionValidationError`.
+	 * an action registered under another target rejects with
+	 * `ActionValidationError`. Registrations and `drain()` run one at a time,
+	 * in call order.
 	 * Resolves when the server accepts the registration.
 	 */
 	handle<K extends ActionName<A>>(

@@ -113,7 +113,7 @@ A worker is a service-session client that handles actions. Only service sessions
 > [!IMPORTANT]
 > A worker receives raw action params and replies on the action's behalf. Run workers as trusted backend processes. A worker that should not hold the service secret can receive short-lived service tokens minted by your backend with `mintServiceToken` ([Backend & Dev API](./backend.md)).
 
-Calling `server.actions.handle()` registers the handler locally and sends `ActionRegister` to the server. It returns a promise that resolves when the server accepts the registration. Without a `pattern` option, the registration is for the connection's namespace in the action's bound scope, which must be ready; calling `handle()` before that throws `SESSION_NOT_READY`. `handleAll()` sends one `ActionRegister` for every handler it receives. A client has one handler per action: registering it again for another namespace or pattern must pass the same handler, otherwise `handle()` throws `ActionValidationError`. Registering a new handler for the only target replaces it.
+Calling `server.actions.handle()` registers the handler locally and sends `ActionRegister` to the server. It returns a promise that resolves when the server accepts the registration. Without a `pattern` option, the registration is for the connection's namespace in the action's bound scope, which must be ready; calling `handle()` before that throws `SESSION_NOT_READY`. `handleAll()` sends one `ActionRegister` for every handler it receives. A client has one handler per action: registering it again for another namespace or pattern must pass the same handler, otherwise `handle()` rejects with `ActionValidationError`. Registering a new handler for the only target replaces it.
 
 ```typescript
 import { serviceAuth } from '@zyncbase/backend';
@@ -187,7 +187,7 @@ await dispatcher.actions.handleAll(handlers, { pattern: 'room:*' });
 - A token refresh that changes the worker's projected claims closes the connection with `SESSION_CLAIMS_CHANGED`/`4007`. The worker reconnects and replays its registrations.
 - The SDK re-registers handlers automatically after reconnect.
 - A namespace switch on the bound scope removes that scope's namespace-bound registrations. The SDK registers the handlers again when the new scope is ready. Pattern registrations are not affected.
-- `server.actions.drain({ timeoutMs })` stops new forwards with `ActionUnregister` and resolves once in-flight handlers finish or `timeoutMs` (default 10000) passes. No forward arrives after the server confirms the unregister, so disconnecting after `drain()` fails no calls that finished in time.
+- `server.actions.drain({ timeoutMs })` stops new forwards with `ActionUnregister` and resolves once in-flight handlers finish or `timeoutMs` (default 10000) passes. No forward arrives after the server confirms the unregister, so disconnecting after `drain()` fails no calls that finished in time. Registrations and drains on one client run one at a time, in call order: a `handle()` issued during a drain registers after the unregister is confirmed.
 - A worker that disconnects fails its in-flight sync calls with `WORKER_DISCONNECTED`; calls already past their deadline fail with `ACTION_TIMEOUT`. The server does not retry on another worker, because the first attempt may have executed.
 - Round-robin across workers registered for one namespace provides no sticky routing: handlers must be stateless across invocations or share state explicitly. `ActionContext` exposes the caller's `userId`, not the caller's connection.
 
