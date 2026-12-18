@@ -22,8 +22,6 @@ This reference covers server-side application helpers in `@zyncbase/backend` and
 
 ### Action Workers
 
-| Export | Behavior |
-|---|---|
 Only service sessions may register handlers, so every worker connects with `serviceAuth`.
 
 | Export | Behavior |

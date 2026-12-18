@@ -47,8 +47,8 @@ const DEFAULT_DRAIN_TIMEOUT_MS = 10_000;
 
 interface HandlerEntry {
 	handler: ActionHandler;
-	/** Namespace pattern; undefined registers for the bound namespace. */
-	pattern: string | undefined;
+	/** Registered targets: pattern strings, or undefined for the bound namespace. */
+	targets: Set<string | undefined>;
 }
 
 export class ActionsImpl implements Actions {
@@ -117,13 +117,34 @@ export class ActionsImpl implements Actions {
 		this.requireReady();
 		if (entries.length === 0) return Promise.resolve();
 		this.draining = false;
+		const target = options.pattern;
+		const added: Array<
+			[string, ActionHandler, ActionHandler | undefined, boolean]
+		> = [];
 		for (const [name, handler] of entries) {
-			this.handlers.set(name, { handler, pattern: options.pattern });
+			const prev = this.handlers.get(name);
+			const hadTarget = prev?.targets.has(target) ?? false;
+			const targets = prev?.targets ?? new Set<string | undefined>();
+			targets.add(target);
+			this.handlers.set(name, { handler, targets });
+			added.push([name, handler, prev?.handler, hadTarget]);
 		}
 		const registered = this.register(
 			entries.map(([name]) => name),
-			options.pattern,
-		);
+			target,
+		).catch((err) => {
+			for (const [name, handler, prevHandler, hadTarget] of added) {
+				const entry = this.handlers.get(name);
+				if (!entry || entry.handler !== handler) continue;
+				if (!hadTarget) entry.targets.delete(target);
+				if (entry.targets.size === 0) {
+					this.handlers.delete(name);
+				} else if (prevHandler !== undefined) {
+					entry.handler = prevHandler;
+				}
+			}
+			throw err;
+		});
 		registered.catch(() => {});
 		return registered;
 	}
@@ -137,6 +158,7 @@ export class ActionsImpl implements Actions {
 				// Not connected: registrations ended with the connection.
 			}
 		}
+		if (this.draining) this.handlers.clear();
 		await this.waitForIdle(options.timeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS);
 	}
 
@@ -194,12 +216,16 @@ export class ActionsImpl implements Actions {
 			const actionScope = this.actionScopeFor(name);
 			if (actionScope === null) {
 				this.handlers.delete(name);
-			} else if (entry.pattern !== undefined) {
-				const names = groups.patterns.get(entry.pattern) ?? [];
-				names.push(name);
-				groups.patterns.set(entry.pattern, names);
-			} else {
-				groups[actionScope].push(name);
+				continue;
+			}
+			for (const target of entry.targets) {
+				if (target !== undefined) {
+					const names = groups.patterns.get(target) ?? [];
+					names.push(name);
+					groups.patterns.set(target, names);
+				} else {
+					groups[actionScope].push(name);
+				}
 			}
 		}
 		return groups;
@@ -411,6 +437,7 @@ export function mapActionError(err: unknown): ZyncBaseError {
 		case ErrorCodes.REQUEST_SUPERSEDED:
 		case ErrorCodes.CONNECTION_FAILED:
 		case ErrorCodes.RATE_LIMITED:
+		case ErrorCodes.RESOURCE_EXHAUSTED:
 		case ErrorCodes.AUTH_FAILED:
 		case ErrorCodes.TOKEN_EXPIRED:
 			return err;

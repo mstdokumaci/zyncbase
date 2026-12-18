@@ -200,4 +200,33 @@ describe("createActionDispatcher", () => {
 		await Promise.all([dispatcher.stop(), dispatcher.stop()]);
 		expect(log).toEqual(["root:drain", "room:a:stop", "room:a:disconnect"]);
 	});
+
+	test("drops an entry whose client was already disconnected before start returned", async () => {
+		const log: string[] = [];
+		let count = 0;
+		const { dispatcher, call } = await setup({
+			start: async (namespace) => {
+				count++;
+				const entry = fakeClient(log, `${namespace}#${count}`);
+				if (count === 1) {
+					(entry.client as unknown as { status: string }).status =
+						"disconnected";
+				}
+				return {
+					client: entry.client,
+					handlers: {
+						echo: async () => ({ count }),
+					},
+					stop: () => {
+						log.push(`${namespace}#${count}:stop`);
+					},
+				};
+			},
+		});
+		expect(await call("room:a")).toEqual({ count: 1 });
+		await tick();
+		expect(dispatcher.size).toBe(0);
+		expect(await call("room:a")).toEqual({ count: 2 });
+		await dispatcher.stop();
+	});
 });

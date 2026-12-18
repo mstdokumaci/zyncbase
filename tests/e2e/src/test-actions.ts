@@ -145,6 +145,7 @@ async function runExactWorker(url: string, jwtSecret: string): Promise<void> {
 		}> = [];
 		const moves: Array<Record<string, unknown>> = [];
 		let slowStarted = false;
+		let slowFinished = false;
 		await worker.register({
 			checkout: async (ctx, params) => {
 				contexts.push(ctx);
@@ -154,6 +155,7 @@ async function runExactWorker(url: string, jwtSecret: string): Promise<void> {
 				if (params.cart_id === "slow") {
 					slowStarted = true;
 					await sleep(300);
+					slowFinished = true;
 				}
 				return { order_id: `order-${params.cart_id}` };
 			},
@@ -254,7 +256,16 @@ async function runExactWorker(url: string, jwtSecret: string): Promise<void> {
 		// 9. stop() unregisters, lets the in-flight call finish, then disconnects.
 		const slow = caller.actions.call("checkout", { cart_id: "slow" });
 		await eventually("slow handler to start", () => slowStarted, 2000);
-		const [slowResult] = await Promise.all([slow, worker.stop()]);
+		const [slowResult] = await Promise.all([
+			slow,
+			worker.stop(),
+			worker.stop().then(() => {
+				assert(
+					slowFinished,
+					"concurrent stop() resolved before drain finished",
+				);
+			}),
+		]);
 		assert(
 			(slowResult as { order_id?: string })?.order_id === "order-slow",
 			`in-flight call lost on stop: ${JSON.stringify(slowResult)}`,

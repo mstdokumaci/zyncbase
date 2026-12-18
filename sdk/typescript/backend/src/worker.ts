@@ -66,7 +66,7 @@ export async function createActionWorker<
 		throw error;
 	}
 
-	let stopped = false;
+	let stopping: Promise<void> | undefined;
 	return {
 		client,
 		async register(handlers) {
@@ -77,14 +77,15 @@ export async function createActionWorker<
 				throw error;
 			}
 		},
-		async stop() {
-			if (stopped) return;
-			stopped = true;
-			try {
-				await client.actions.drain();
-			} finally {
-				client.disconnect();
-			}
+		stop() {
+			stopping ??= (async () => {
+				try {
+					await client.actions.drain();
+				} finally {
+					client.disconnect();
+				}
+			})();
+			return stopping;
 		},
 	};
 }

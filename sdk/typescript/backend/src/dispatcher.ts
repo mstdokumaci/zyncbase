@@ -182,6 +182,7 @@ export async function createActionDispatcher<
 function permanentDisconnect<S extends object, A, P>(
 	client: ZyncBaseClient<S, A, P>,
 ): Promise<void> {
+	if (client.status === "disconnected") return Promise.resolve();
 	return new Promise((resolve) => {
 		client.on("disconnected", (detail) => {
 			if (!detail.retryable) resolve();

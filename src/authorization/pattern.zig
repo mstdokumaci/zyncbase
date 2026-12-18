@@ -50,13 +50,13 @@ fn matchNamespaceSegments(
     var iter = std.mem.splitScalar(u8, namespace, ':');
     for (segments) |seg| {
         const part = iter.next() orelse return false;
+        if (part.len == 0) return false;
 
         switch (seg) {
             .literal => |lit| if (!std.mem.eql(u8, lit, "*") and !std.mem.eql(u8, lit, part)) {
                 return false;
             },
             .capture => |name| {
-                if (part.len == 0) return false;
                 if (sink) |s| try s.put(name, part);
             },
         }

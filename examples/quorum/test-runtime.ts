@@ -27,23 +27,10 @@ export async function startQuorumTestRuntime(
 		overrides?: Parameters<typeof createTestRuntime>[0]["overrides"];
 	} = {},
 ): Promise<TestRuntime> {
-	const previousOrigins = process.env.ORIGINS;
-	process.env.ORIGINS = [
-		...(previousOrigins?.split(",") ?? []),
-		"http://localhost:5173",
-	]
-		.filter(Boolean)
-		.join(",");
-	let runtime: TestRuntime;
-	try {
-		runtime = await createTestRuntime({
-			config: join(import.meta.dir, "zyncbase-config.json"),
-			overrides: options.overrides,
-		});
-	} finally {
-		if (previousOrigins === undefined) delete process.env.ORIGINS;
-		else process.env.ORIGINS = previousOrigins;
-	}
+	const runtime = await createTestRuntime({
+		config: join(import.meta.dir, "zyncbase-config.json"),
+		overrides: options.overrides,
+	});
 	try {
 		const workers = await startQuorumWorkers({
 			url: runtime.url,

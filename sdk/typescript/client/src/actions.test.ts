@@ -550,4 +550,113 @@ describe("ActionsImpl pattern registration and drain", () => {
 		await actions.drain({ timeoutMs: 5 });
 		expect(conn.dispatched.at(-1)).toEqual({ type: "ActionUnregister" });
 	});
+
+	test("re-registering after drain does not resurrect drained handlers on replay", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		await actions.handle("checkout", () => ({}));
+		await actions.drain();
+		await actions.handle("player_move", () => {});
+
+		conn.dispatched.length = 0;
+		const replay = actions.replayRegistrations();
+		await Promise.all([replay.store, replay.presence, replay.patterns]);
+		expect(conn.dispatched).toEqual([
+			{ type: "ActionRegister", action_ids: ["player_move"] },
+		]);
+	});
+
+	test("registering one action under two patterns replays both", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		await actions.handle("checkout", () => ({}), { pattern: "room:*" });
+		await actions.handle("checkout", () => ({}), { pattern: "lobby:*" });
+
+		conn.dispatched.length = 0;
+		const replay = actions.replayRegistrations();
+		await Promise.all([replay.store, replay.presence, replay.patterns]);
+		expect(conn.dispatched).toEqual([
+			{
+				type: "ActionRegister",
+				action_ids: ["checkout"],
+				pattern: "room:*",
+			},
+			{
+				type: "ActionRegister",
+				action_ids: ["checkout"],
+				pattern: "lobby:*",
+			},
+		]);
+	});
+
+	test("rejected registration is rolled back so reconnect does not replay it", async () => {
+		let failPattern: string | undefined = "lobby:*";
+		const conn = createMockConnection({
+			errorFor: (msg) =>
+				msg.type === "ActionRegister" && msg.pattern === failPattern
+					? new ZyncBaseError("bad pattern", {
+							code: ErrorCodes.INVALID_MESSAGE_FORMAT,
+							category: "validation",
+							retryable: false,
+						})
+					: undefined,
+		});
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		const first = () => ({ order_id: "room" });
+		await actions.handle("checkout", first, { pattern: "room:*" });
+		await expect(
+			actions.handle("checkout", () => ({ order_id: "lobby" }), {
+				pattern: "lobby:*",
+			}),
+		).rejects.toMatchObject({ code: ErrorCodes.INVALID_MESSAGE_FORMAT });
+		await expect(
+			actions.handle("player_move", () => {}, { pattern: "lobby:*" }),
+		).rejects.toMatchObject({ code: ErrorCodes.INVALID_MESSAGE_FORMAT });
+
+		failPattern = undefined;
+		conn.dispatched.length = 0;
+		const replay = actions.replayRegistrations();
+		await Promise.all([replay.store, replay.presence, replay.patterns]);
+		expect(conn.dispatched).toEqual([
+			{
+				type: "ActionRegister",
+				action_ids: ["checkout"],
+				pattern: "room:*",
+			},
+		]);
+		conn.fireForward(forward(11, 1));
+		await nextTick();
+		expect(conn.replies[0]).toMatchObject({
+			execId: 11,
+			ok: true,
+			payload: [0, "room"],
+		});
+	});
+
+	test("RESOURCE_EXHAUSTED from ActionRegister is not wrapped as ActionExecutionError", async () => {
+		const conn = createMockConnection({
+			errorFor: (msg) =>
+				msg.type === "ActionRegister"
+					? new ZyncBaseError("limit", {
+							code: ErrorCodes.RESOURCE_EXHAUSTED,
+							category: "server",
+							retryable: false,
+						})
+					: undefined,
+		});
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		const err = await actions
+			.handle("checkout", () => ({}), { pattern: "room:*" })
+			.then(
+				() => null,
+				(reason: unknown) => reason,
+			);
+		expect(err).toBeInstanceOf(ZyncBaseError);
+		expect(err).not.toBeInstanceOf(ActionExecutionError);
+		expect((err as ZyncBaseError).code).toBe(ErrorCodes.RESOURCE_EXHAUSTED);
+	});
 });

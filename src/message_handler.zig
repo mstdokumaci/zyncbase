@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const actions_service_mod = @import("actions/service.zig");
+const authentication_subject = @import("authentication/subject.zig");
 const authorization_evaluate = @import("authorization/evaluate.zig");
 const authorization_types = @import("authorization/types.zig");
 const connection_mod = @import("connection/state.zig");
@@ -972,6 +973,8 @@ pub const MessageHandler = struct {
         msg_id: u64,
         message: []const u8,
     ) !?[]const u8 {
+        const subject = (try requireActionCtx(conn)).external_user_id orelse return error.SessionNotReady;
+        if (!authentication_subject.isService(subject)) return error.PermissionDenied;
         const req = try wire_decode.extractActionUnregisterFast(message, arena_allocator);
         const action_ids = if (req.action_ids) |payload| try actionIdList(arena_allocator, payload) else null;
         {
@@ -981,6 +984,7 @@ pub const MessageHandler = struct {
         }
         // Deliver forwards already queued for this worker ahead of the `ok`.
         self.actions_service.drainOwningLoop(conn.id);
+        if (!conn.isOpen()) return null;
         return try wire_encode.encodeSuccess(arena_allocator, msg_id);
     }
 

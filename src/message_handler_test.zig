@@ -1256,6 +1256,11 @@ test "MessageHandler: ActionUnregister delivers staged forwards before ok" {
 
     // Nothing routes to the worker any more.
     try expectRouteError(allocator, &app, caller.conn, call_bytes, "NO_ACTION_WORKER");
+
+    // Non-service and session-less connections cannot unregister.
+    try expectRouteError(allocator, &app, caller.conn, unregister_bytes, "PERMISSION_DENIED");
+    caller.conn.resetSessionLocked();
+    try expectRouteError(allocator, &app, caller.conn, unregister_bytes, "SESSION_NOT_READY");
 }
 
 test "StoreSubscribe: per-connection and server caps answer RESOURCE_EXHAUSTED" {
