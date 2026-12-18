@@ -26,7 +26,7 @@ An action's operational mode is determined directly by the presence or absence o
 | **Acknowledgment** | Resolves when accepted for delivery | Resolves with the worker response |
 | **Client Return Type** | `Promise<unknown>` (resolves to `undefined`) | `Promise<unknown>` |
 | **Delivery** | At-most-once: no persistence, no redelivery, no failure report | Exactly one reply per call, or a typed failure |
-| **Routing** | Round-robin to registered workers in the bound scope | Round-robin to registered workers in the bound scope |
+| **Routing** | Round-robin to workers registered for the namespace, else a matching dispatcher | Round-robin to workers registered for the namespace, else a matching dispatcher |
 | **Peer Visibility** | Private (Delivered to worker only) | Private (Delivered to caller only) |
 
 > [!IMPORTANT]
@@ -39,9 +39,9 @@ An action's operational mode is determined directly by the presence or absence o
 Actions reuse the existing store and presence scopes; there is no separate action namespace.
 
 - An action's `scope` (default `"store"`) selects which scope resolves its namespace and user identity.
-- Calls and registrations require the bound scope to be ready. Before readiness they fail with `SESSION_NOT_READY`. The SDK requests the presence scope before the first presence-scoped call or registration on a session.
+- Calls and namespace-bound registrations require the bound scope to be ready. Before readiness they fail with `SESSION_NOT_READY`. The SDK requests the presence scope before the first presence-scoped call or registration on a session. [Pattern registrations](#dispatchers-pattern-registration) need no scope.
 - Namespace admission uses the bound scope's existing rules: `storeFilter` for store-scoped actions, `presenceRead` for presence-scoped actions.
-- Switch the namespace on the bound scope. The server removes that scope's registrations on that connection. The SDK registers the handlers again automatically. The new scope must be ready first. If the server rejects a registration, the SDK sends the error to `client.on('error')` callbacks. The handler stays unregistered. The SDK tries again at the next replay for that scope. A reconnect replays both scopes. The namespace switch call does not reject because of this registration error. Do not register the handlers again manually.
+- Switch the namespace on the bound scope. The server removes that scope's namespace-bound registrations on that connection. The SDK registers the handlers again automatically. The new scope must be ready first. If the server rejects a registration, the SDK sends the error to `client.on('error')` callbacks. The handler stays unregistered. The SDK tries again at the next replay for that scope. A reconnect replays both scopes. The namespace switch call does not reject because of this registration error. Do not register the handlers again manually.
 - Each action uses the scope declared for it in `schema.json`.
 
 ```typescript
@@ -108,18 +108,17 @@ try {
 
 ## Backend Worker API (`server.actions.handle`)
 
-A worker is a client that handles actions. A backend service becomes a worker by connecting like any other client and satisfying the action's `register` authorization rule; the server then forwards that action's calls to it. Any client whose session passes the rule can be a worker. Workers handle actions using `server.actions.handle(name, handler)`.
+A worker is a service-session client that handles actions. Only service sessions can register handlers; any other session gets `PERMISSION_DENIED`, and a connection without a session gets `SESSION_NOT_READY`. Workers handle actions with `server.actions.handle(name, handler, options?)`, or register several at once with `server.actions.handleAll(handlers, options?)`.
 
 > [!IMPORTANT]
-> **Granting `register` is a trust decision.** A worker receives raw action params and replies on the action's behalf. Run workers as trusted backend service processes with service tokens, deployed alongside your infrastructure, and keep `register` rules narrow (for example, `$session.isService`, which no user token can satisfy).
+> A worker receives raw action params and replies on the action's behalf. Run workers as trusted backend processes. A worker that should not hold the service secret can receive short-lived service tokens minted by your backend with `mintServiceToken` ([Backend & Dev API](./backend.md)).
 
-Calling `server.actions.handle()` registers the handler locally and sends `ActionRegister` to the server. It returns a promise that resolves when the server accepts the registration. Registration requires the connection to be established with the action's bound scope ready; calling `handle()` before that throws `SESSION_NOT_READY`.
+Calling `server.actions.handle()` registers the handler locally and sends `ActionRegister` to the server. It returns a promise that resolves when the server accepts the registration. Without a `pattern` option, the registration is for the connection's namespace in the action's bound scope, which must be ready; calling `handle()` before that throws `SESSION_NOT_READY`. `handleAll()` sends one `ActionRegister` for every handler it receives.
 
 ```typescript
 import { serviceAuth } from '@zyncbase/backend';
 import { createClient } from '@zyncbase/client';
 
-// authorization.json grants it: "register": { "$session.isService": { "eq": true } }
 const server = createClient({
   url: 'ws://localhost:3000',
   auth: serviceAuth({
@@ -162,24 +161,35 @@ await server.actions.handle('checkout', async (ctx, params) => {
 });
 ```
 
+### Dispatchers (Pattern Registration)
+
+A worker registered for one namespace cannot serve a namespace that has no worker yet. A dispatcher registers actions for a namespace pattern instead and serves every matching namespace:
+
+```typescript
+const dispatcher = createClient({
+  url: 'ws://localhost:3000',
+  auth: serviceAuth({ secret: process.env.ZYNCBASE_SERVICE_SECRET!, sub: 'service:rooms' }),
+  storeNamespace: null, // a dispatcher needs no store scope
+});
+await dispatcher.connect();
+await dispatcher.actions.handleAll(handlers, { pattern: 'room:*' });
+```
+
+- Patterns use the namespace pattern grammar of [Authorization](./authorization.md): segments split on `:`, and `*` or `{name}` matches exactly one segment. A pattern registration needs no store or presence scope.
+- A call goes to a worker registered for its namespace first, round-robin. Without one, it goes to a dispatcher whose pattern matches. Among several dispatchers, the server hashes the namespace, so one namespace keeps reaching the same dispatcher; adding or removing a dispatcher moves only its share of namespaces. Without either, the call fails with `NO_ACTION_WORKER` and was not forwarded.
+- `ctx.namespace` is the caller's namespace. A dispatcher typically keeps one client per namespace for store and presence access; `createActionDispatcher` in [Backend & Dev API](./backend.md) manages those clients.
+- A dispatcher that cannot serve a namespace throws `ActionError('NO_ACTION_WORKER', message)`. The caller receives `NoActionWorkerError`, which means the action did not run.
+- A connection can hold 64 distinct patterns; more fail with `RESOURCE_EXHAUSTED`. Registering the same pattern again is a no-op.
+
 ### Registration Lifecycle
 
 - Registrations are per-connection and removed on disconnect.
-- A token refresh that changes the worker's projected claims closes the connection with `SESSION_CLAIMS_CHANGED`/`4007`. The worker reconnects and replays its registrations; `register` runs against the new `$session`, and a registration that no longer passes is rejected with `PERMISSION_DENIED` (the handler may already have executed).
+- A token refresh that changes the worker's projected claims closes the connection with `SESSION_CLAIMS_CHANGED`/`4007`. The worker reconnects and replays its registrations.
 - The SDK re-registers handlers automatically after reconnect.
-- A namespace switch on the bound scope removes that scope's registrations. The SDK registers the handlers again when the new scope is ready.
-- Round-robin provides no sticky routing: handlers must be stateless across invocations or share state explicitly.
-
-#### Multiple Connections per User
-
-Actions route to connections, not users. If two tabs of the same user call `server.actions.handle()` for the same action in the same namespace, both register as workers and calls alternate between them:
-
-- A call may run in a different tab than the caller. Handlers must not depend on tab-local state (timers, media, DOM, device capabilities).
-- Closing one tab unregisters only that tab and fails its in-flight sync calls with `WORKER_DISCONNECTED`. The server does **not** fail over to another registered tab, because retrying an action whose first attempt may have executed breaks the at-most-once contract.
-- `ActionContext` exposes the caller's `userId`, not the connection. A handler cannot tell which tab invoked it, and there is no targeted routing to a specific connection.
-- The same logical user action triggered from two tabs is two calls; deduplicate with an idempotency key in `params` plus a unique store row or `if` guard.
-
-Run workers as dedicated service connections with a narrow `register` grant, not from user tabs. For a local-first app that must handle actions in a tab, elect one tab in application code (through the store or shared presence) instead of registering from every tab.
+- A namespace switch on the bound scope removes that scope's namespace-bound registrations. The SDK registers the handlers again when the new scope is ready. Pattern registrations are not affected.
+- `server.actions.drain({ timeoutMs })` stops new forwards with `ActionUnregister` and resolves once in-flight handlers finish or `timeoutMs` (default 10000) passes. No forward arrives after the server confirms the unregister, so disconnecting after `drain()` fails no calls that finished in time.
+- A worker that disconnects fails its in-flight sync calls with `WORKER_DISCONNECTED`; calls already past their deadline fail with `ACTION_TIMEOUT`. The server does not retry on another worker, because the first attempt may have executed.
+- Round-robin across workers registered for one namespace provides no sticky routing: handlers must be stateless across invocations or share state explicitly. `ActionContext` exposes the caller's `userId`, not the caller's connection.
 
 > [!WARNING]
 > The `checkout` handler is safe for a single-document counter because `store.increment` + `if` is one atomic statement. It is still **not** a multi-step transaction: a handler that reads other documents, decides, and writes across them can interleave with another handler. Use a batch with per-op `if` for multi-document compare-and-set, or serialize that logic through a single worker. The returned `remaining_coins` is a post-commit read, not the value produced by this handler's write.
@@ -194,7 +204,7 @@ Every worker handler receives an `ActionContext` containing verified request met
 interface ActionContext {
   /** Canonical UUIDv7 string of the authenticated user resolved by the action's bound scope. */
   readonly userId: string;
-  /** Active namespace of the action's bound scope. */
+  /** Caller's namespace in the action's bound scope, carried by the forward. */
   readonly namespace: string;
   /**
    * Server-assigned execution id for this invocation. Matches the `execId`
@@ -219,7 +229,7 @@ Worker-side cancellation is not part of this version: a caller timeout or discon
 
 ## Authorization
 
-The action's scope determines which namespace rules apply. `invoke` rules authorize clients to call an action, while `register` rules authorize workers to handle it. See [Authorization](./authorization.md) for rule syntax and defaults.
+The action's scope determines which namespace rules apply. `invoke` rules authorize clients to call an action. Only service sessions can register handlers; there is no per-action registration rule. See [Authorization](./authorization.md) for rule syntax and defaults.
 
 ## Error Handling & Timeouts
 
@@ -227,12 +237,12 @@ The action's scope determines which namespace rules apply. `invoke` rules author
 
 | Class | Public Error Code | Category | Cause |
 | :--- | :--- | :--- | :--- |
-| `NoActionWorkerError` | `NO_ACTION_WORKER` | `state` | No connected worker is registered for this action in the bound namespace. |
+| `NoActionWorkerError` | `NO_ACTION_WORKER` | `state` | No worker is registered for this action in the namespace and no dispatcher pattern matches, or a dispatcher reported it could not serve the namespace. The action did not run. |
 | `ActionTimeoutError` | `ACTION_TIMEOUT` | `server` | Worker failed to reply before the server deadline. The action may still execute. |
 | `WorkerDisconnectedError` | `WORKER_DISCONNECTED` | `server` | Worker disconnected while processing a sync action. The action may have partially executed. |
 | `ActionValidationError` | `SCHEMA_VALIDATION_FAILED` | `validation` | Input params or worker return payload violated schema constraints. |
 | `ActionExecutionError` | Custom (e.g. `INSUFFICIENT_FUNDS`) | `server` | Worker threw an application-level `ActionError`. |
-| — | `PERMISSION_DENIED` | `authorization` | The `invoke` rule denied the call. |
+| — | `PERMISSION_DENIED` | `authorization` | The `invoke` rule denied the call, or a non-service session tried to register a handler. |
 
 ### Timeout Semantics
 

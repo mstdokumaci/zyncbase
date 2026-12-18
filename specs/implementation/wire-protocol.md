@@ -129,14 +129,16 @@ fixint.
 | `0x30` | `ActionCall` | C→S | Invoke an action. |
 | `0x31` | `ActionForward` | S→W | Forward an action call to a registered worker. |
 | `0x32` | `ActionReply` | W→S | Worker reply to a synchronous action call. |
-| `0x33` | `ActionRegister` | W→S | Advertise handled actions. |
+| `0x33` | `ActionRegister` | W→S | Advertise handled actions for the bound namespace or a namespace pattern. |
+| `0x34` | `ActionUnregister` | W→S | Stop receiving forwards for actions. |
 
 **Direction rules:** server-only IDs (`0x00`–`0x01`, `0x03`, `0x05`,
 `0x18`–`0x1a`, `0x28`–`0x29`, `0x31`) received as client requests are rejected
 with `INVALID_MESSAGE_TYPE`. `0x02` (`Ping`), `0x04` (`AuthRefresh`), and
 `0x30` (`ActionCall`) are client requests. `0x32` (`ActionReply`) is accepted
 only from the worker the call was forwarded to; `0x33` (`ActionRegister`) is
-accepted from any client whose `$session` passes the action `register` rule.
+accepted only from service sessions; `0x34` (`ActionUnregister`) touches only
+the sender's own registrations.
 Unknown or unassigned IDs are rejected the same way.
 Legacy string `type` values and map-form requests fail envelope decoding with
 `INVALID_MESSAGE_FORMAT`. The map-form responses (`ok`, `error`, `SchemaSync`,
@@ -161,6 +163,8 @@ as MessagePack `nil`; a short array is invalid.
 | `StoreLoadMore` | `subId`, `nextCursor` | Ready store scope and known subscription. | Page historical results for an active subscription. The server resolves the retained query by `subId`; the SDK keeps the response table index in local request context. |
 | `StoreUnsubscribe` | `subId` | Connection-local subscription id. | Stop a store subscription. |
 | `ActionCall` | `action_id`, optional `timeoutMs`, `params` | Ready bound scope (store or presence per the action's schema `scope`) and `invoke` authorization. | Invoke an action. |
+| `ActionRegister` | `action_ids`, optional `pattern` | Service session. Without `pattern`, each action's bound scope must be ready; with `pattern`, no scope is required. | Receive forwards for the listed actions in the bound namespace, or in every namespace matching `pattern`. |
+| `ActionUnregister` | optional `action_ids` | Sender's own registrations; no scope required. | Stop receiving forwards for the listed actions, or for all when `nil`. |
 | `AuthRefresh` | `token` | Existing connection. | Refresh base session claims and token expiry. |
 | `Ping` | *(none)* | Established connection; requires no scope. | Minimal liveness request containing only the common `type` and `id` fields. See Liveness Probing for its response contract. |
 | `PresenceSetNamespace` | `namespace` | Authenticated connection; may run before presence scope is ready. | Resolve and activate presence namespace/user scope. |
@@ -251,12 +255,15 @@ Public error codes and retry categories are owned by [Error Taxonomy](./error-ta
 ## Action Messages
 
 - `ActionCall` is the tuple `[0x30, id, action_id, timeoutMsOrNil, params]`. `id` is the client envelope id used for the correlated response; `timeoutMs` is a non-negative integer or `nil` and may only shorten the server deadline; `params` is a sparse field array of `field_index, value` entries.
-- `ActionForward` uses the fixed six-element tuple `[0x31, execId, userId, actionId, params, claimsMap]`. `execId` is minted by the server for this execution and is the only cross-connection correlation key; `userId` is `bin16` from the action's bound scope; `params` is the caller's sparse field array. `claimsMap` is a MessagePack map of string keys to claim values: the caller's session claims projected through the action's schema `claims` list when each forward is encoded, so a claim added or replaced by `AuthRefresh` affects subsequent calls, not forwards already encoded. Keys absent from the caller's session are omitted; the map is present (possibly empty) on every forward. A five-element `ActionForward` is invalid.
+- `ActionForward` uses the fixed seven-element tuple `[0x31, execId, userId, actionId, params, claimsMap, namespace]`. `execId` is minted by the server for this execution and is the only cross-connection correlation key; `userId` is `bin16` from the action's bound scope; `params` is the caller's sparse field array. `claimsMap` is a MessagePack map of string keys to claim values: the caller's session claims projected through the action's schema `claims` list when each forward is encoded, so a claim added or replaced by `AuthRefresh` affects subsequent calls, not forwards already encoded. Keys absent from the caller's session are omitted; the map is present (possibly empty) on every forward. `namespace` is the caller's namespace for the action's bound scope; workers read it instead of their own bound namespace. Tuples of any other length are invalid.
 - `ActionReply` is the tuple `[0x32, id, execId, ok, payload]`. When `ok` is `true`, `payload` is a sparse field array of return fields. When `ok` is `false`, `payload` is an error tuple `[code, message]`. The `id` satisfies the standard client envelope but the server does not answer `ActionReply`. The server accepts a reply only from the worker the call was forwarded to; unknown or foreign replies are discarded. Workers send `ActionReply` only for synchronous actions; a reply received for an asynchronous execution id is discarded.
-- `ActionRegister` is the tuple `[0x33, id, action_ids]`. `action_ids` is an array of registered action ids. Registration is correlated with `id` and answers `ok` or `error` (for example `SESSION_NOT_READY` or `PERMISSION_DENIED`). The bound scope and namespace are derived from the schema and the worker's resolved scopes; they are not carried on the wire.
+- `ActionRegister` is the tuple `[0x33, id, action_ids, patternOrNil]`. `action_ids` is an array of action ids. Only service sessions may register: a session-less connection gets `SESSION_NOT_READY`, any other session `PERMISSION_DENIED`. Unknown ids fail with `SCHEMA_VALIDATION_FAILED`, and the whole message is validated before any registration changes. With `nil`, each action registers for the worker's bound namespace in that action's scope, which must be ready (`SESSION_NOT_READY` otherwise); the namespace is derived from the worker's resolved scopes, not carried on the wire. With a `pattern`, the actions register for every namespace the pattern matches and no scope is required. Patterns use the authorization namespace grammar: segments split on `:`, `*` or `{name}` matches exactly one segment, and empty segments fail with `INVALID_MESSAGE_FORMAT`. Registering the same pattern again is idempotent. A connection may hold 64 distinct patterns; more fail with `RESOURCE_EXHAUSTED`. Pattern registrations are not affected by bound-scope changes and end with the connection.
+- `ActionUnregister` is the tuple `[0x34, id, action_ids | nil]`. It removes the sender's exact and pattern registrations for the listed actions, or all of them for `nil`; unknown ids fail with `SCHEMA_VALIDATION_FAILED`. The server flushes the worker's staged async forwards, removes the registrations, delivers every frame already queued for the worker, and then answers `ok`, so no `ActionForward` follows the `ok`. Pending sync calls stay bound to the worker and still resolve through `ActionReply`.
+- **Routing.** A call goes to an exact registration for its `(scope, namespace, action)`, chosen round-robin. Without one, it goes to a pattern registration for the action whose pattern matches the caller's namespace; among several, the server picks the connection with the highest rendezvous hash of `(connection id, namespace)`, so one namespace keeps reaching the same connection while the registered set is unchanged, and adding or removing a connection moves only that connection's share. With neither, the call fails with `NO_ACTION_WORKER` and was not forwarded. Public routing guarantees are owned by [Actions API](../../docs/reference/actions.md#dispatchers-pattern-registration).
+- A worker that disconnects fails its pending sync calls with `WORKER_DISCONNECTED`, except calls already past their deadline, which fail with `ACTION_TIMEOUT`.
 - `0x31` is a server-only message type. Application clients sending it are rejected with `INVALID_MESSAGE_TYPE`.
 - `0x32` (`ActionReply`) is accepted only from the worker the call was forwarded to.
-- `0x33` (`ActionRegister`) is accepted from any client whose `$session` passes the action `register` rule.
+- `0x33` (`ActionRegister`) is accepted only from service sessions.
 - A synchronous `ActionCall` success responds `ok` with `value` set to the validated returns sparse field array. Return-payload validation failures reject the caller's pending call with `SCHEMA_VALIDATION_FAILED`; a worker error tuple rejects it with the carried code.
 
 ## Scoped Session Rules
@@ -264,7 +271,7 @@ Public error codes and retry categories are owned by [Error Taxonomy](./error-ta
 - `StoreSetNamespace` and `PresenceSetNamespace` establish independent scoped sessions.
 - Store operations before store scope readiness return `SESSION_NOT_READY`.
 - Presence operations before presence scope readiness return `SESSION_NOT_READY`.
-- Action calls and registrations require the action's bound scope (store or presence per the schema `scope`) to be ready; otherwise they return `SESSION_NOT_READY`.
+- Action calls and exact registrations require the action's bound scope (store or presence per the schema `scope`) to be ready; otherwise they return `SESSION_NOT_READY`. Pattern registrations require no scope.
 - Every successful `StoreSetNamespace` and `PresenceSetNamespace` returns the connection's internal `users.id` as bin16; the SDK uses that canonical UUID for self-filtering.
 - External JWT and anonymous subjects remain server-internal after ticket exchange and are not sent over WebSocket.
 - A superseded namespace resolution must not activate an older scope.
