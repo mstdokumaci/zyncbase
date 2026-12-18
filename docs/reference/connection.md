@@ -323,6 +323,8 @@ client.on('disconnected', (detail) => {
 
 `code` is always set.
 
+`MAX_CONNECTIONS` is reported when either the global `security.maxConnections` cap or the per-subject `security.maxConnectionsPerSubject` cap rejects the connection.
+
 After `BACKPRESSURE_LIMIT`, the SDK reconnects with the active subscriptions. Reduce subscription fan-out if the close recurs. See [Error Handling](./errors.md#disconnect-codes) for the retry behavior of each disconnect code.
 
 Two behaviors follow:

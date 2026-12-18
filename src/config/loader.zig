@@ -20,7 +20,7 @@ const service_keys = [_][]const u8{"secret"};
 const anonymous_keys = [_][]const u8{"enabled"};
 const session_keys = [_][]const u8{ "tokenGracePeriodSeconds", "claims" };
 const migrations_keys = [_][]const u8{ "dir", "snapshot" };
-const security_keys = [_][]const u8{ "allowedOrigins", "allowLocalhost", "maxMessagesPerSecond", "maxConnections", "maxSubscriptions", "maxMessageSize", "maxQueryResponseSize", "violationThreshold", "statsToken" };
+const security_keys = [_][]const u8{ "allowedOrigins", "allowLocalhost", "maxMessagesPerSecond", "maxConnections", "maxConnectionsPerSubject", "maxSubscriptions", "maxMessageSize", "maxQueryResponseSize", "violationThreshold", "statsToken" };
 const logging_keys = [_][]const u8{ "level", "format" };
 const performance_keys = [_][]const u8{ "messageBufferSize", "batchWrites", "batchSize", "batchTimeout", "presenceBatchTimeoutMs", "presenceBatchMaxUpdates", "statementCacheSize" };
 const storage_keys = [_][]const u8{"synchronous"};
@@ -344,6 +344,7 @@ pub const ConfigLoader = struct {
         try json_read.setBool(diag, &config.security.allow_localhost, security_obj, "allowLocalhost");
         try json_read.setInt(diag, u32, &config.security.max_messages_per_second, security_obj, "maxMessagesPerSecond");
         try json_read.setInt(diag, u32, &config.security.max_connections, security_obj, "maxConnections");
+        try json_read.setInt(diag, u32, &config.security.max_connections_per_subject, security_obj, "maxConnectionsPerSubject");
         try json_read.setInt(diag, usize, &config.security.max_subscriptions, security_obj, "maxSubscriptions");
         try json_read.setInt(diag, usize, &config.security.max_message_size, security_obj, "maxMessageSize");
         try json_read.setInt(diag, usize, &config.security.max_query_response_size, security_obj, "maxQueryResponseSize");

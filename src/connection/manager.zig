@@ -1,8 +1,10 @@
 const std = @import("std");
 
+const authentication_subject = @import("../authentication/subject.zig");
 const uws_timer = @import("../uws_timer.zig");
 const wire_encode = @import("../wire/encode.zig");
 const wire_errors = @import("../wire/errors.zig");
+const Session = @import("../authentication/session.zig").Session;
 const ArenaHandle = @import("../memory/strategy.zig").ArenaHandle;
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
 const MessageHandler = @import("../message_handler.zig").MessageHandler;
@@ -81,6 +83,9 @@ pub const ConnectionManager = struct {
     mutex: std.Io.Mutex,
 
     max_connections: usize,
+    max_connections_per_subject: usize,
+    /// Open connection counts keyed by authenticated subject external id.
+    subject_connection_counts: std.StringHashMapUnmanaged(usize) = .empty,
 
     /// Pre-encoded SchemaSync message sent to every new connection on open.
     schema_sync_msg: []const u8,
@@ -132,6 +137,7 @@ pub const ConnectionManager = struct {
         message_handler: *MessageHandler,
         schema: *const Schema,
         max_connections: usize,
+        max_connections_per_subject: usize,
         token_grace_period_seconds: u32,
     ) !void {
         // Pre-build SchemaSync message once at startup
@@ -145,6 +151,7 @@ pub const ConnectionManager = struct {
             .map = .empty,
             .mutex = .init,
             .max_connections = max_connections,
+            .max_connections_per_subject = max_connections_per_subject,
             .schema_sync_msg = schema_sync_msg,
             .token_grace_period_seconds = token_grace_period_seconds,
             // SAFETY: populated for every loop in the loop below before any drain runs.
@@ -182,7 +189,46 @@ pub const ConnectionManager = struct {
         }
         drained.deinit(self.allocator);
 
+        var counts_it = self.subject_connection_counts.iterator();
+        while (counts_it.next()) |entry| self.allocator.free(entry.key_ptr.*);
+        self.subject_connection_counts.deinit(self.allocator);
+
         self.allocator.free(self.schema_sync_msg);
+    }
+
+    /// Subjects excluded from the per-subject cap: anonymous ids can rotate
+    /// freely, and service workers are infrastructure that may pool.
+    fn countableSubject(sess: Session) ?[]const u8 {
+        if (sess.is_anonymous) return null;
+        if (authentication_subject.isService(sess.external_id)) return null;
+        return sess.external_id;
+    }
+
+    /// Caller holds `mutex`. Returns false when the subject is at its cap.
+    fn admitSubjectLocked(self: *ConnectionManager, subject: []const u8) !bool {
+        const gop = try self.subject_connection_counts.getOrPut(self.allocator, subject);
+        if (gop.found_existing) {
+            if (gop.value_ptr.* >= self.max_connections_per_subject) return false;
+            gop.value_ptr.* += 1;
+            return true;
+        }
+        const key = self.allocator.dupe(u8, subject) catch |err| {
+            self.subject_connection_counts.removeByPtr(gop.key_ptr);
+            return err;
+        };
+        gop.key_ptr.* = key;
+        gop.value_ptr.* = 1;
+        return true;
+    }
+
+    /// Caller holds `mutex`. Missing counts are a no-op.
+    fn releaseSubjectLocked(self: *ConnectionManager, subject: []const u8) void {
+        const count_ptr = self.subject_connection_counts.getPtr(subject) orelse return;
+        if (count_ptr.* > 1) {
+            count_ptr.* -= 1;
+            return;
+        }
+        if (self.subject_connection_counts.fetchRemove(subject)) |entry| self.allocator.free(entry.key);
     }
 
     pub fn onOpen(self: *ConnectionManager, ws: *WebSocket) !void {
@@ -208,16 +254,38 @@ pub const ConnectionManager = struct {
         // released before any socket send/end: µWS fires the close handler
         // synchronously from end(), and onClose re-locks this mutex, so
         // sending under it self-deadlocks the event loop thread.
-        const conn = blk: {
+        const OpenOutcome = union(enum) {
+            conn: *Connection,
+            global_limit,
+            subject_limit,
+        };
+        const outcome: OpenOutcome = blk: {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
 
-            if (self.map.count() >= self.max_connections) break :blk null;
+            if (self.map.count() >= self.max_connections) break :blk .global_limit;
+
+            var admitted_subject: ?[]const u8 = null;
+            if (self.max_connections_per_subject != 0) {
+                if (countableSubject(sess)) |subject| {
+                    if (!try self.admitSubjectLocked(subject)) break :blk .subject_limit;
+                    admitted_subject = subject;
+                }
+            }
+            errdefer if (admitted_subject) |subject| self.releaseSubjectLocked(subject);
 
             const acquired = try self.memory_strategy.acquireConnection();
-            errdefer if (acquired.release()) {
-                self.memory_strategy.releaseConnection(acquired);
-            };
+            errdefer {
+                // Release the subject before the connection: its slice borrows
+                // sess.external_id, which the pooled connection may free first.
+                if (admitted_subject) |subject| {
+                    self.releaseSubjectLocked(subject);
+                    admitted_subject = null;
+                }
+                if (acquired.release()) {
+                    self.memory_strategy.releaseConnection(acquired);
+                }
+            }
 
             acquired.activate(self.io, conn_id, ws.*);
             acquired.setSession(sess);
@@ -225,14 +293,23 @@ pub const ConnectionManager = struct {
 
             try self.map.put(self.allocator, conn_id, acquired);
             _ = self.active_connection_count.fetchAdd(1, .acq_rel);
-            break :blk acquired;
+            break :blk .{ .conn = acquired };
         };
 
-        const live_conn = conn orelse {
-            std.log.warn("Rejecting connection {}: limit reached", .{conn_id});
-            sess.deinit(self.allocator);
-            sendDisconnectAndEnd(ws, self.allocator, "MAX_CONNECTIONS", "Server connection limit reached.", 4005, self.metrics);
-            return;
+        const live_conn = switch (outcome) {
+            .conn => |conn| conn,
+            .global_limit => {
+                std.log.warn("Rejecting connection {}: limit reached", .{conn_id});
+                sess.deinit(self.allocator);
+                sendDisconnectAndEnd(ws, self.allocator, "MAX_CONNECTIONS", "Server connection limit reached.", 4005, self.metrics);
+                return;
+            },
+            .subject_limit => {
+                std.log.warn("Rejecting connection {}: subject limit reached", .{conn_id});
+                sess.deinit(self.allocator);
+                sendDisconnectAndEnd(ws, self.allocator, "MAX_CONNECTIONS", "Too many connections for this subject.", 4005, self.metrics);
+                return;
+            },
         };
         if (self.metrics) |m| m.recordConnectionOpen();
         std.log.info("Client connected: id={}", .{conn_id});
@@ -296,7 +373,17 @@ pub const ConnectionManager = struct {
         const maybe_conn = blk: {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
-            break :blk self.map.fetchRemove(conn_id);
+            const removed = self.map.fetchRemove(conn_id);
+            if (removed) |entry| {
+                // Read the subject under the claims lock before teardown frees it.
+                const conn = entry.value;
+                conn.lockClaims();
+                defer conn.unlockClaims();
+                if (conn.session) |sess| {
+                    if (countableSubject(sess)) |subject| self.releaseSubjectLocked(subject);
+                }
+            }
+            break :blk removed;
         };
 
         if (maybe_conn) |entry| {

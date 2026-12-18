@@ -536,6 +536,7 @@ pub const ZyncBaseServer = struct {
             &self.message_handler,
             &self.schema,
             config.security.max_connections,
+            config.security.max_connections_per_subject,
             config.authentication.session.token_grace_period_seconds,
         );
         self.connection_manager.setMetrics(&self.server_metrics);
@@ -1136,6 +1137,9 @@ fn onWebSocketOpen(ws: *WebSocket, user_data: ?*anyopaque) void {
     const server: *ZyncBaseServer = @ptrCast(@alignCast(user_data.?));
     server.connection_manager.onOpen(ws) catch |err| {
         std.log.err("Error handling WebSocket open: {}", .{err});
+        // onOpen has unwound (manager mutex released), so closing here cannot
+        // re-enter onClose under the lock. µWS close() ignores repeats.
+        ws.close();
     };
 }
 

@@ -308,7 +308,7 @@ Classified server-initiated closes pair `ServerDisconnect` with a WebSocket clos
 | `4001` | Submitted credentials are invalid or the session identity cannot be authenticated. | `AUTH_FAILED` |
 | `4002` | Server is draining or restarting. | `SERVER_SHUTDOWN` |
 | `4004` | Outbound buffer exceeded the per-connection limit. | `BACKPRESSURE_LIMIT` |
-| `4005` | Server connection cap reached. | `MAX_CONNECTIONS` |
+| `4005` | Connection cap reached (global or per subject). | `MAX_CONNECTIONS` |
 | `4006` | Session token expired and the refresh window closed. | `TOKEN_EXPIRED` |
 | `4007` | Refreshed credentials carry different session claims; reconnect to re-authorize. | `SESSION_CLAIMS_CHANGED` |
 

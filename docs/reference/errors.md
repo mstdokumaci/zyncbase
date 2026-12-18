@@ -156,7 +156,7 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `RESPONSE_TOO_LARGE` | `client` | Server | Store read response exceeded `security.maxQueryResponseSize`, or a query without `limit` matched more than 10000 rows. Narrow the query or page it with `limit` and a cursor. A failed subscribe is unregistered. |
 | `RATE_LIMITED` | `rate_limit` | Server | A per-connection request or Ping limit rejected the message, or the server's write or read queue was full. A refused write was not applied. |
 | `RESOURCE_EXHAUSTED` | `server` | Server | A subscribe exceeded the per-connection cap (4,096) or `security.maxSubscriptions`, or an action registration exceeded the per-connection cap of 64 distinct patterns. Not retryable. Release subscriptions or unregister action patterns on this connection to free per-connection capacity; server-wide subscription capacity returns when subscriptions on other connections are released or an operator raises `security.maxSubscriptions`. |
-| `MAX_CONNECTIONS` | `rate_limit` | Server | Server connection cap reached; the connection was not accepted. |
+| `MAX_CONNECTIONS` | `rate_limit` | Server | Server connection cap reached, globally or per subject; the connection was not accepted. |
 | `ACTION_TIMEOUT` | `server` | Server | Sync action worker failed to reply before the server deadline, including a worker that disconnects after the deadline passed. The action may still execute; action calls are never auto-retried. |
 | `WORKER_DISCONNECTED` | `server` | Server | Worker disconnected while processing a sync action, before its deadline. The action may have partially executed; action calls are never auto-retried. |
 | `INTERNAL_ERROR` | `server` | Server | Unclassified internal failure. This is a bug or operational problem. |
@@ -177,7 +177,7 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `SESSION_CLAIMS_CHANGED` | Yes | Reconnect with the refreshed token; every registration is re-authorized on the new connection. |
 | `SERVER_SHUTDOWN` | Yes | Reconnect on the standard backoff. |
 | `BACKPRESSURE_LIMIT` | Yes | Reconnect on normal backoff. See [Connection Management](./connection.md#reconnection-strategy) if it recurs. |
-| `MAX_CONNECTIONS` | Yes | Reconnect on the standard backoff. |
+| `MAX_CONNECTIONS` | Yes | Reconnect on the standard backoff. A per-subject rejection succeeds once that subject frees a slot, so do not treat it as permanent. |
 
 Any other `ServerDisconnect` code is treated as `INTERNAL_ERROR`: not retryable, and a bug or operational problem on the server.
 

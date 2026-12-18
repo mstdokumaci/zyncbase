@@ -296,7 +296,7 @@ test "ConfigLoader parses security config" {
     const schema_file = try std.fs.path.join(allocator, &.{ context.test_dir, "security-schema.json" });
     defer allocator.free(schema_file);
 
-    const final_config_content = try std.mem.concat(allocator, u8, &.{ "{\"security\": {\"allowedOrigins\": [\"https://example.com\", \"https://app.example.com\"], \"allowLocalhost\": false, \"maxMessagesPerSecond\": 200, \"maxConnections\": 20, \"maxSubscriptions\": 5000, \"maxMessageSize\": 2097152, \"statsToken\": \"s3cret-stats-token\"}, \"schema\": \"", context.test_dir, "/security-schema.json\"}" });
+    const final_config_content = try std.mem.concat(allocator, u8, &.{ "{\"security\": {\"allowedOrigins\": [\"https://example.com\", \"https://app.example.com\"], \"allowLocalhost\": false, \"maxMessagesPerSecond\": 200, \"maxConnections\": 20, \"maxConnectionsPerSubject\": 8, \"maxSubscriptions\": 5000, \"maxMessageSize\": 2097152, \"statsToken\": \"s3cret-stats-token\"}, \"schema\": \"", context.test_dir, "/security-schema.json\"}" });
     defer allocator.free(final_config_content);
 
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = temp_file, .data = final_config_content });
@@ -312,6 +312,7 @@ test "ConfigLoader parses security config" {
     try std.testing.expectEqual(false, config.security.allow_localhost);
     try std.testing.expectEqual(@as(u32, 200), config.security.max_messages_per_second);
     try std.testing.expectEqual(@as(u32, 20), config.security.max_connections);
+    try std.testing.expectEqual(@as(u32, 8), config.security.max_connections_per_subject);
     try std.testing.expectEqual(@as(usize, 5000), config.security.max_subscriptions);
     try std.testing.expectEqual(@as(usize, 2097152), config.security.max_message_size);
     try std.testing.expectEqualStrings("s3cret-stats-token", config.security.stats_token.?);
@@ -1191,6 +1192,7 @@ test "config: load - complete config" {
         \\    "allowLocalhost": false,
         \\    "maxMessagesPerSecond": 200,
         \\    "maxConnections": 20,
+        \\    "maxConnectionsPerSubject": 8,
         \\    "violationThreshold": 5,
         \\    "maxMessageSize": 2097152
         \\  }},
@@ -1234,6 +1236,7 @@ test "config: load - complete config" {
     try std.testing.expectEqual(false, config.security.allow_localhost);
     try std.testing.expectEqual(@as(u32, 200), config.security.max_messages_per_second);
     try std.testing.expectEqual(@as(u32, 20), config.security.max_connections);
+    try std.testing.expectEqual(@as(u32, 8), config.security.max_connections_per_subject);
     try std.testing.expectEqual(@as(u32, 5), config.security.violation_threshold);
     try std.testing.expectEqual(@as(usize, 2097152), config.security.max_message_size);
 

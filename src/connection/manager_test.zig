@@ -139,6 +139,75 @@ test "ConnectionManager - max connections" {
     try testing.expectError(error.ConnectionNotFound, app.connection_manager.acquireConnection(ws3.getConnId()));
 }
 
+test "ConnectionManager - max connections per subject" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.init(allocator, "cm-subject-max", &.{});
+    defer app.deinit();
+
+    app.connection_manager.max_connections_per_subject = 2;
+    const gpa = app.memory_strategy.generalAllocator();
+
+    {
+        var ws_a1 = helpers.createMockWebSocketWithExternalId(gpa, "subject-a");
+        var ws_a2 = helpers.createMockWebSocketWithExternalId(gpa, "subject-a");
+        var ws_a3 = helpers.createMockWebSocketWithExternalId(gpa, "subject-a");
+        var ws_a4 = helpers.createMockWebSocketWithExternalId(gpa, "subject-a");
+        var ws_b = helpers.createMockWebSocketWithExternalId(gpa, "subject-b");
+
+        var a1: ?AppTestContext.ScopedConnection = try app.openScopedConnection(&ws_a1);
+        defer if (a1) |sc| sc.deinit();
+        const a2 = try app.openScopedConnection(&ws_a2);
+        defer a2.deinit();
+
+        var rejected_buf: [256]u8 = undefined;
+        var rejected = helpers.SendRecorder.init(&rejected_buf);
+        ws_a3.test_send_observer = helpers.sendRecorderObserver;
+        ws_a3.test_send_observer_ctx = &rejected;
+        try app.connection_manager.onOpen(&ws_a3);
+        try testing.expectEqual(@as(usize, 2), app.connection_manager.map.count());
+        try testing.expectError(error.ConnectionNotFound, app.connection_manager.acquireConnection(ws_a3.getConnId()));
+        try testing.expect(std.mem.indexOf(u8, rejected.bytes(), "MAX_CONNECTIONS") != null);
+        try testing.expect(std.mem.indexOf(u8, rejected.bytes(), "Too many connections for this subject.") != null);
+
+        const b = try app.openScopedConnection(&ws_b);
+        defer b.deinit();
+        try testing.expectEqual(@as(usize, 3), app.connection_manager.map.count());
+
+        if (a1) |sc| sc.deinit();
+        a1 = null;
+        const a4 = try app.openScopedConnection(&ws_a4);
+        defer a4.deinit();
+
+        var anon1 = helpers.createMockWebSocketWithExternalId(gpa, "anon:shared");
+        var anon2 = helpers.createMockWebSocketWithExternalId(gpa, "anon:shared");
+        var anon3 = helpers.createMockWebSocketWithExternalId(gpa, "anon:shared");
+        if (anon1.session) |*session| session.is_anonymous = true;
+        if (anon2.session) |*session| session.is_anonymous = true;
+        if (anon3.session) |*session| session.is_anonymous = true;
+        const anon1_sc = try app.openScopedConnection(&anon1);
+        defer anon1_sc.deinit();
+        const anon2_sc = try app.openScopedConnection(&anon2);
+        defer anon2_sc.deinit();
+        const anon3_sc = try app.openScopedConnection(&anon3);
+        defer anon3_sc.deinit();
+        try testing.expect(app.connection_manager.subject_connection_counts.get("anon:shared") == null);
+
+        var svc1 = helpers.createMockWebSocketWithExternalId(gpa, "service:worker");
+        var svc2 = helpers.createMockWebSocketWithExternalId(gpa, "service:worker");
+        var svc3 = helpers.createMockWebSocketWithExternalId(gpa, "service:worker");
+        const svc1_sc = try app.openScopedConnection(&svc1);
+        defer svc1_sc.deinit();
+        const svc2_sc = try app.openScopedConnection(&svc2);
+        defer svc2_sc.deinit();
+        const svc3_sc = try app.openScopedConnection(&svc3);
+        defer svc3_sc.deinit();
+        try testing.expect(app.connection_manager.subject_connection_counts.get("service:worker") == null);
+    }
+
+    try testing.expectEqual(@as(usize, 0), app.connection_manager.subject_connection_counts.count());
+}
+
 test "ConnectionManager - acquire and release" {
     const allocator = std.heap.smp_allocator;
     var app: AppTestContext = undefined;

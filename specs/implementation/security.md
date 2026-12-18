@@ -56,6 +56,7 @@ Security is layered: transport admission, parser/resource limits, authentication
 - Message size/depth/string/array/map limits are parser concerns, not domain concerns.
 - Rate limiting returns a public `RATE_LIMITED` error with optional `retryAfter`.
 - Repeated malformed/security-sensitive payloads close the connection.
+- Per-subject admission (`security.maxConnectionsPerSubject`) follows [Security Limits](../../docs/reference/configuration.md#security-limits).
 - Allocator exhaustion is treated as request/server failure, never as partial authorization success.
 
 ## Related Specifications
