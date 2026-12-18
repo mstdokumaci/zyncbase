@@ -1137,6 +1137,9 @@ fn onWebSocketOpen(ws: *WebSocket, user_data: ?*anyopaque) void {
     const server: *ZyncBaseServer = @ptrCast(@alignCast(user_data.?));
     server.connection_manager.onOpen(ws) catch |err| {
         std.log.err("Error handling WebSocket open: {}", .{err});
+        // onOpen has unwound (manager mutex released), so closing here cannot
+        // re-enter onClose under the lock. µWS close() ignores repeats.
+        ws.close();
     };
 }
 
