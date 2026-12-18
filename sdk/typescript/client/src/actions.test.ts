@@ -592,6 +592,29 @@ describe("ActionsImpl pattern registration and drain", () => {
 		expect(conn.replies).toHaveLength(1);
 	});
 
+	test("a refused unregister on a live connection keeps the handlers and rejects", async () => {
+		const conn = createMockConnection({
+			errorFor: (msg) =>
+				msg.type === "ActionUnregister"
+					? new ZyncBaseError("slow down", {
+							code: ErrorCodes.RATE_LIMITED,
+							category: "rate_limit",
+							retryable: true,
+						})
+					: undefined,
+		});
+		await setupSchema(conn.schemaDictionary);
+		const actions = new ActionsImpl(conn);
+		await actions.handle("checkout", () => ({ order_id: "kept" }));
+
+		await expect(actions.drain()).rejects.toMatchObject({
+			code: ErrorCodes.RATE_LIMITED,
+		});
+		conn.fireForward(forward(9, 1));
+		await nextTick();
+		expect(conn.replies).toMatchObject([{ execId: 9, payload: [0, "kept"] }]);
+	});
+
 	test("overlapping drains and registrations run one at a time", async () => {
 		const conn = createMockConnection();
 		await setupSchema(conn.schemaDictionary);

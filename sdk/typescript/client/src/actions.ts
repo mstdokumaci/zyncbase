@@ -128,16 +128,20 @@ export class ActionsImpl implements Actions {
 	async drain(options: { timeoutMs?: number } = {}): Promise<void> {
 		await this.serial(async () => {
 			this.draining = true;
-			if (this.handlers.size > 0 && this.conn.isSchemaReady()) {
-				try {
-					await this.conn.dispatchNoRetry({ type: "ActionUnregister" });
-				} catch {
-					// Not connected: registrations ended with the connection.
+			try {
+				if (this.handlers.size > 0 && this.conn.isSchemaReady()) {
+					try {
+						await this.conn.dispatchNoRetry({ type: "ActionUnregister" });
+					} catch (err) {
+						// Still connected: the server kept the registrations, so keep their handlers.
+						if (this.conn.isSchemaReady()) throw err;
+					}
 				}
+				// No forward for these registrations follows the unregister `ok`.
+				this.handlers.clear();
+			} finally {
+				this.draining = false;
 			}
-			// No forward for these registrations follows the unregister `ok`.
-			this.handlers.clear();
-			this.draining = false;
 		});
 		await this.waitForIdle(options.timeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS);
 	}

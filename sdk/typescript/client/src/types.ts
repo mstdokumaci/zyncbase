@@ -1258,8 +1258,10 @@ export interface Actions<A = never> {
 	): Promise<void>;
 	/**
 	 * Stop receiving forwards (`ActionUnregister`) and resolve once in-flight
-	 * handlers settle or `timeoutMs` (default 10000) passes. Handlers are not
-	 * registered again after a reconnect.
+	 * handlers settle or `timeoutMs` (default 10000) passes after the server
+	 * confirms the unregister. Handlers are not registered again after a
+	 * reconnect. Rejects, keeping the handlers, when the server refuses the
+	 * unregister on a live connection.
 	 */
 	drain(options?: { timeoutMs?: number }): Promise<void>;
 }
