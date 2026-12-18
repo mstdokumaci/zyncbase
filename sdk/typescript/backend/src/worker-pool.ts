@@ -1,5 +1,7 @@
 export interface ActionWorkerHandle {
 	stop(): Promise<void>;
+	/** Settles when the worker can no longer serve; the pool then drops and stops it. */
+	readonly closed?: Promise<unknown>;
 }
 
 export interface ActionWorkerPoolOptions<K, W extends ActionWorkerHandle> {
@@ -50,6 +52,14 @@ export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 		options.onError?.(error, key);
 	}
 
+	/** Stop a closed worker that is still current; the next acquire starts a new one. */
+	function dropClosed(key: K, entry: PooledWorker, worker: W): void {
+		if (workers.get(key) !== entry) return;
+		workers.delete(key);
+		lastSeen.delete(key);
+		void retire(worker, key);
+	}
+
 	function atCapacity(): boolean {
 		return workers.size + retiring.size >= maxWorkers;
 	}
@@ -82,7 +92,10 @@ export function createActionWorkerPool<K, W extends ActionWorkerHandle>(
 		};
 		workers.set(key, entry);
 		try {
-			return await entry.pending;
+			const worker = await entry.pending;
+			const drop = () => dropClosed(key, entry, worker);
+			worker.closed?.then(drop, drop);
+			return worker;
 		} catch (error) {
 			if (workers.get(key) === entry) {
 				workers.delete(key);

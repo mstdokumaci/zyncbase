@@ -243,6 +243,31 @@ describe("createActionWorkerPool", () => {
 		}
 	});
 
+	test("a closed worker is stopped and replaced on the next acquire", async () => {
+		const workers: (FakeWorker & { close(): void })[] = [];
+		const pool = createActionWorkerPool<string, FakeWorker>({
+			sweepIntervalMs: 0,
+			start: async (key) => {
+				let close = () => {};
+				const closed = new Promise<void>((resolveClosed) => {
+					close = resolveClosed;
+				});
+				const worker = { ...fakeWorker(key), closed, close };
+				workers.push(worker);
+				return worker;
+			},
+		});
+
+		const first = await pool.acquire("room:1");
+		workers[0]?.close();
+		await tick();
+		expect(pool.size).toBe(0);
+		expect(workers[0]?.stopped).toBe(true);
+		const second = await pool.acquire("room:1");
+		expect(second).not.toBe(first);
+		await pool.stop();
+	});
+
 	test("stop stops every worker and rejects new acquisitions", async () => {
 		const workers: FakeWorker[] = [];
 		const pool = createActionWorkerPool<string, FakeWorker>({
