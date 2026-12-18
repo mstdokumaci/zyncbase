@@ -4,19 +4,20 @@ Host **Annex**, **Quorum**, and **Verso** together on one FreeBSD VM while keepi
 
 ## Architecture
 
-| App | Public URL | Cloudflare Worker | VM Bun App (`127.0.0.1`) | VM ZyncBase (`127.0.0.1`) | Lifetime / Reset |
+| App | Public URL | Cloudflare Worker | VM Bun Process (`127.0.0.1`) | VM ZyncBase (`127.0.0.1`) | Lifetime / Reset |
 |---|---|---|---|---|---|
 | **Annex** | `https://annex.zyncbase.dev` | `annex` | `:8101` | `:3101` | Hourly round reset + static `dist/history/` publish |
-| **Quorum** | `https://quorum.zyncbase.dev` | `quorum` | `:8102` | `:3102` | Rooms auto-delete 7 days after creation |
+| **Quorum** | `https://quorum.zyncbase.dev` | `quorum` | Action dispatcher (no HTTP listener) | `:3102` | Rooms auto-delete 7 days after creation |
 | **Verso** | `https://verso.zyncbase.dev` | `verso` | `:8103` | `:3103` | Shared sandbox reset daily at `04:00 UTC` |
 
 ```text
 Browser
   └── https://<app>.zyncbase.dev
         ├── Cloudflare Worker (CDN) ──► static HTML/JS/CSS/assets (zero VM hits)
-        └── Bypassed routes (/session*, /health*, /auth/ticket*, /ws*)
+        └── Bypassed routes (/session* and /health* for Annex/Verso;
+                          /auth/ticket* and /ws* for all three apps)
               └── Proxied AAAA ──► FreeBSD VM :443 (Nginx + wildcard *.zyncbase.dev Origin Cert)
-                    ├── /session*, /health*      ──► 127.0.0.1:8101..8103 (Bun)
+                    ├── /session*, /health*      ──► 127.0.0.1:8101 / 8103 (Annex / Verso)
                     └── /auth/ticket*, /ws*      ──► 127.0.0.1:3101..3103 (ZyncBase)
 ```
 
@@ -52,11 +53,11 @@ sudo chmod 600 /usr/local/etc/ssl/zyncbase/origin-key.pem
 
 ### API Token for Static Asset Deploys
 
-Create a Cloudflare API token scoped to that single account with **only** **Workers Scripts: Edit** permission (optionally restrict **Client IP Address Filtering** to the VM's outbound IP address(es)) and note your **Account ID** (`CLOUDFLARE_ACCOUNT_ID`). All three demo servers publish their own `dist/` directory on boot (and Annex re-publishes whenever `dist/history/` updates) directly via the Cloudflare API when its content hash changes — Wrangler and Node do not need to run on the VM.
+Create a Cloudflare API token scoped to that single account with **only** **Workers Scripts: Edit** permission (optionally restrict **Client IP Address Filtering** to the VM's outbound IP address(es)) and note your **Account ID** (`CLOUDFLARE_ACCOUNT_ID`). Annex and Verso publish their own `dist/` directories on boot; deploy Quorum's static bundle with `bunx wrangler deploy` after `bun run demo:quorum:build`.
 
 ### Worker Routes
 
-First run each app server once (Step 4) so the `annex`, `quorum`, and `verso` Workers are created on your account. Then add these routes under **Workers Routes** (matching the host exactly, so static requests hit the CDN Worker while API and WebSocket paths pass straight through to Nginx on `:443`):
+First deploy Quorum with Wrangler and run Annex and Verso once (Step 4) so the `annex`, `quorum`, and `verso` Workers are created on your account. Then add these routes under **Workers Routes** (matching the host exactly, so static requests hit the CDN Worker while API and WebSocket paths pass straight through to Nginx on `:443`):
 
 | Route | Worker |
 |---|---|
@@ -66,8 +67,6 @@ First run each app server once (Step 4) so the `annex`, `quorum`, and `verso` Wo
 | `annex.zyncbase.dev/auth/ticket*` | None |
 | `annex.zyncbase.dev/ws*` | None |
 | `quorum.zyncbase.dev/*` | `quorum` |
-| `quorum.zyncbase.dev/session*` | None |
-| `quorum.zyncbase.dev/health*` | None |
 | `quorum.zyncbase.dev/auth/ticket*` | None |
 | `quorum.zyncbase.dev/ws*` | None |
 | `verso.zyncbase.dev/*` | `verso` |
@@ -115,6 +114,11 @@ http {
     proxy_read_timeout 3600s;
     proxy_send_timeout 3600s;
 
+    # Quorum starts a room worker for any room code a caller names; cap new
+    # sessions per client IP so one client cannot churn through the worker pool.
+    limit_req_zone $http_cf_connecting_ip zone=quorum_sessions:10m rate=30r/m;
+    limit_req_status 429;
+
     server {
         listen [::]:443 ssl;
         http2 on;
@@ -142,14 +146,8 @@ http {
         http2 on;
         server_name quorum.zyncbase.dev;
 
-        location ~ ^/(session|health) {
-            proxy_set_header Host $host;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
-            proxy_pass http://127.0.0.1:8102;
-        }
-
         location ~ ^/(auth/ticket|ws) {
+            limit_req zone=quorum_sessions burst=20 nodelay;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
             proxy_set_header Host $host;
@@ -212,7 +210,11 @@ fallback binding is not installed by a normal `bun install` either, so
 `Cannot find module '@rolldown/binding-freebsd-arm64'`. `Bun.build` needs no
 native bindings, and Verso's Solid JSX transform (Babel) is pure JS, so the
 same commands work unchanged. Vite is used only for local development on
-macOS/Linux.
+macOS/Linux. Quorum assets are published separately after
+`bun run demo:quorum:build`, which writes `examples/quorum/dist/`, the directory
+`examples/quorum/wrangler.jsonc` deploys. Run Wrangler from that directory:
+`(cd examples/quorum && bunx wrangler deploy)`. Set `VITE_ZYNCBASE_URL` while building when
+the browser-facing database URL differs from the static site's origin.
 
 Create persistent runtime directories outside the git checkout so updates never touch live data:
 
@@ -220,6 +222,7 @@ Create persistent runtime directories outside the git checkout so updates never 
 mkdir -p /home/freebsd/data/annex /home/freebsd/data/quorum /home/freebsd/data/verso
 mkdir -p /home/freebsd/run /home/freebsd/logs /home/freebsd/env
 chmod 700 /home/freebsd/env
+ln -sfn /home/freebsd/data/quorum /home/freebsd/zyncbase/examples/quorum/data
 ```
 
 Note that `examples/annex/server.ts` writes finished rounds into `$ANNEX_ASSETS_DIR/history` before deploying. Keep `/home/freebsd/zyncbase/examples/annex/dist` writable by the service user (or copy `dist` to `/home/freebsd/assets/annex` and point `ANNEX_ASSETS_DIR` there).
@@ -237,6 +240,13 @@ export ZYNCBASE_SERVER_BIN="/home/freebsd/zyncbase/zig-out/bin/zyncbase"
 export HOST="127.0.0.1"
 ```
 
+Create `/home/freebsd/env/quorum.env` (`chmod 600`) with the service secret
+used by both the database config and the action dispatcher:
+
+```sh
+export ZYNCBASE_SERVICE_SECRET="<long-random-secret>"
+```
+
 Start all three services under FreeBSD's `daemon -r` (which auto-restarts them on crash and after Annex's hourly round exit):
 
 ```sh
@@ -247,10 +257,15 @@ daemon -f -r -R 2 -P /home/freebsd/run/annex-sup.pid -p /home/freebsd/run/annex.
   -o /home/freebsd/logs/annex.log \
   /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://annex.zyncbase.dev PORT=8101 ZYNCBASE_PORT=3101 ZYNCBASE_DATA_DIR=/home/freebsd/data/annex exec bun examples/annex/server.ts'
 
-# 2. Quorum (Bun :8102, ZyncBase :3102)
-daemon -f -r -R 2 -P /home/freebsd/run/quorum-sup.pid -p /home/freebsd/run/quorum.pid \
+# 2. Quorum ZyncBase (:3102)
+daemon -f -r -R 2 -P /home/freebsd/run/quorum-db-sup.pid -p /home/freebsd/run/quorum-db.pid \
   -o /home/freebsd/logs/quorum.log \
-  /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://quorum.zyncbase.dev QUORUM_SAME_ORIGIN_WS=1 PORT=8102 ZYNCBASE_PORT=3102 ZYNCBASE_DATA_DIR=/home/freebsd/data/quorum exec bun examples/quorum/server.ts'
+  /bin/sh -c '. /home/freebsd/env/quorum.env && exec zig-out/bin/zyncbase --config examples/quorum/zyncbase-config.json'
+
+# Quorum action dispatcher (no HTTP listener; exits 1 if its connection ends for good)
+daemon -f -r -R 2 -P /home/freebsd/run/quorum-worker-sup.pid -p /home/freebsd/run/quorum-worker.pid \
+  -o /home/freebsd/logs/quorum-worker.log \
+  /bin/sh -c '. /home/freebsd/env/quorum.env && ZYNCBASE_URL=ws://127.0.0.1:3102/ws exec bun examples/quorum/worker-main.ts'
 
 # 3. Verso (Bun :8103, ZyncBase :3103, daily reset at 04:00 UTC)
 daemon -f -r -R 2 -P /home/freebsd/run/verso-sup.pid -p /home/freebsd/run/verso.pid \
@@ -258,7 +273,9 @@ daemon -f -r -R 2 -P /home/freebsd/run/verso-sup.pid -p /home/freebsd/run/verso.
   /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://verso.zyncbase.dev VERSO_SAME_ORIGIN_WS=1 VERSO_DAILY_RESET_UTC_HOUR=4 PORT=8103 ZYNCBASE_PORT=3103 ZYNCBASE_DATA_DIR=/home/freebsd/data/verso exec bun examples/verso/server.ts'
 ```
 
-On first start, each server hashes its `dist/` directory, uploads its static assets (including `_headers` and Quorum's `not_found_handling: "single-page-application"`) to Cloudflare, and writes `deploy-hash` into `ZYNCBASE_DATA_DIR`. Subsequent restarts skip re-uploading unless the built assets (or Annex round history) changed.
+Annex and Verso hash and publish their assets on boot. Quorum's `dist/` is
+published by Wrangler during the build/deploy step; its action dispatcher only
+serves room actions and does not serve or publish browser assets.
 
 Verso's `VERSO_DAILY_RESET_UTC_HOUR=4` handles the `04:00 UTC` daily sandbox reset in-process (clearing pages and re-seeding Welcome with zero downtime and no cron job required).
 
@@ -277,12 +294,12 @@ curl -I https://verso.zyncbase.dev/
 
 # 2. Backend /health endpoints bypassed cleanly to Nginx -> Bun
 curl -s https://annex.zyncbase.dev/health
-curl -s https://quorum.zyncbase.dev/health
 curl -s https://verso.zyncbase.dev/health
 ```
 
 In browser DevTools across two windows for each app, verify:
-- `POST /session` returns HTTP `200` (with `"database_url": "wss://quorum.zyncbase.dev/ws"` / `"wss://verso.zyncbase.dev/ws"`).
+- Quorum uses anonymous tickets at `POST /auth/ticket`; there is no app `/session` endpoint.
+- Verso's `POST /session` returns HTTP `200` with its database URL.
 - `wss://<app>.zyncbase.dev/ws?ticket=...` upgrades with status `101 Switching Protocols`.
 - **Annex:** territory claims sync, countdown shows UTC hour boundary, lobby credits link to ZyncBase.
 - **Quorum:** direct link `/r/<code>` loads cleanly, room header shows `Expires in 7 days`, Reveal updates all clients.

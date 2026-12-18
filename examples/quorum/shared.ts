@@ -72,6 +72,12 @@ export function roomNamespace(code: string): string {
 	return `${ROOM_NAMESPACE_PREFIX}${code}`;
 }
 
+export function roomCodeFromNamespace(namespace: string): string | null {
+	if (!namespace.startsWith(ROOM_NAMESPACE_PREFIX)) return null;
+	const code = namespace.slice(ROOM_NAMESPACE_PREFIX.length);
+	return isRoomCode(code) ? code : null;
+}
+
 export function isTemplate(value: string): value is TemplateId {
 	return (enums.store.rooms.template as readonly string[]).includes(value);
 }

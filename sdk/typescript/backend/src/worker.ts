@@ -1,25 +1,16 @@
 import {
-	type ActionContext,
-	type ActionHandler,
-	type ActionName,
-	type ActionParams,
-	type ActionReturns,
+	type ActionHandlers,
+	type ActionRegisterOptions,
 	type ClientOptions,
 	createClient,
 	type SchemaLike,
+	type TypedActionHandler,
 	type ZyncBaseClient,
 } from "@zyncbase/client";
 
-export type ActionWorkerHandler<A, K extends string> = [A] extends [never]
-	? ActionHandler
-	: (
-			ctx: ActionContext,
-			params: ActionParams<A, K>,
-		) => ActionReturns<A, K> | Promise<ActionReturns<A, K>> | undefined;
+export type ActionWorkerHandler<A, K extends string> = TypedActionHandler<A, K>;
 
-export type ActionWorkerHandlers<A> = {
-	[K in ActionName<A>]?: ActionWorkerHandler<A, K>;
-};
+export type ActionWorkerHandlers<A> = ActionHandlers<A>;
 
 export interface ActionWorker<
 	S extends object = SchemaLike,
@@ -34,13 +25,17 @@ export interface ActionWorker<
 	 * behind.
 	 */
 	register(handlers: ActionWorkerHandlers<A>): Promise<void>;
-	/** Disconnects the worker; registrations are removed with the connection. */
+	/**
+	 * Stops new forwards, waits for in-flight handlers (up to the 10s action
+	 * deadline), then disconnects.
+	 */
 	stop(): Promise<void>;
 }
 
 /**
- * Registers a handler map on a connected client without changing its
- * connection lifecycle. Use this when the application owns the client.
+ * Registers a handler map on a connected client with one `ActionRegister`,
+ * without changing its connection lifecycle. Use this when the application
+ * owns the client.
  */
 export async function registerActionHandlers<
 	S extends object = SchemaLike,
@@ -49,11 +44,9 @@ export async function registerActionHandlers<
 >(
 	client: ZyncBaseClient<S, A, P>,
 	handlers: ActionWorkerHandlers<A>,
+	options?: ActionRegisterOptions,
 ): Promise<void> {
-	for (const [name, handler] of Object.entries(handlers)) {
-		if (!handler) continue;
-		await client.actions.handle(name as ActionName<A>, handler as never);
-	}
+	await client.actions.handleAll(handlers, options);
 }
 
 /**
@@ -73,7 +66,7 @@ export async function createActionWorker<
 		throw error;
 	}
 
-	let stopped = false;
+	let stopping: Promise<void> | undefined;
 	return {
 		client,
 		async register(handlers) {
@@ -84,10 +77,15 @@ export async function createActionWorker<
 				throw error;
 			}
 		},
-		async stop() {
-			if (stopped) return;
-			stopped = true;
-			client.disconnect();
+		stop() {
+			stopping ??= (async () => {
+				try {
+					await client.actions.drain();
+				} finally {
+					client.disconnect();
+				}
+			})();
+			return stopping;
 		},
 	};
 }

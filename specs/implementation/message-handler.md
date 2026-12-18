@@ -45,9 +45,12 @@ Before ordinary request rate limiting or arena acquisition, `MessageHandler` att
 5. Route to the store, auth, presence, or action handler with an exhaustive `switch` over `MessageType` (adding a registry member is a compile-time routing decision). Each handler reads its own positional fields after the prefix; no second map scan occurs.
 6. Send an immediate response when the route completes synchronously.
 7. Return `null` for store writes and for asynchronous read, subscribe, load-more, presence, or scope-resolution paths; the relevant worker later sends the response if the connection state is still current. Action paths settle as follows:
+   - `ActionCall` picks its worker in `ActionsService` (`src/actions/service.zig`) under the service mutex: an exact registration for `(scope, namespace, action)`, round-robin; otherwise the matching pattern registration with the highest `Wyhash(conn_id, namespace)`, ties to the lower `conn_id`; otherwise `NO_ACTION_WORKER` with nothing forwarded. Public guarantees: [Actions API](../../docs/reference/actions.md#dispatchers-pattern-registration).
    - Async `ActionCall` answers immediately with `0x00 OK` once admitted to the forward path; it has no deferred response.
    - Sync `ActionCall` records a pending entry and answers only when the worker's `ActionReply` resolves it, or fails it with `ACTION_TIMEOUT` / `WORKER_DISCONNECTED` / `REQUEST_SUPERSEDED`.
    - `ActionRegister` completes on the owning reactor and answers immediately.
+   - `ActionUnregister` removes the registrations under the service mutex, delivers frames already queued for the worker after releasing it, then answers, so no forward follows the `ok`.
+   - A worker disconnect fails its pending sync calls with `WORKER_DISCONNECTED`, or `ACTION_TIMEOUT` for calls already past their deadline.
    - `ActionReply` resolves a pending caller by `execId`; a reply that does not match a pending `execId` owned by the sending worker is discarded.
 8. Convert route failures through `wire.getWireError` and send a canonical error response.
 
@@ -64,7 +67,8 @@ Before ordinary request rate limiting or arena acquisition, `MessageHandler` att
 | Presence write | `PresenceSet`, `PresenceSetShared`, `PresenceRemove` | Requires ready presence scope and presence authorization. |
 | Presence subscription control | `PresenceSubscribe`, `PresenceUnsubscribe`, `PresenceSubscribeShared`, `PresenceUnsubscribeShared` | Requires ready presence scope except local cleanup paths. |
 | Action call | `ActionCall` | Requires the action's bound scope (store or presence) to be ready and `invoke` authorization. |
-| Action registration | `ActionRegister` | Any client passing the action `register` rule; requires the action's bound scope to be ready. |
+| Action registration | `ActionRegister` | Service session only. Without a pattern, requires the action's bound scope to be ready; with a pattern, requires no scope. |
+| Action unregistration | `ActionUnregister` | Sender's own registrations; no scope required. |
 | Action reply | `ActionReply` | Accepted only from the worker the call was forwarded to; return payload validated; unknown or foreign replies are discarded. |
 
 ## Scoped Session Rules

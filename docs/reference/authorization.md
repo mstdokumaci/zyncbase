@@ -56,15 +56,16 @@ Each named collection must exist in `schema.json`.
 
 ### Action Rules
 
-Each entry in `actions` requires all three properties:
+Each entry in `actions` requires both properties:
 
 | Property | Type | Purpose |
 |---|---|---|
 | `action` | string | Action name, or `"*"` as the fallback rule. |
 | `invoke` | condition | Controls client calls. `$value` contains the action parameters. |
-| `register` | condition | Controls worker registration. |
 
-An exact action rule takes precedence over `"*"`. Define at most one wildcard rule. Each named action must exist in `schema.json`. Grant `register` only to trusted backend identities because a registered worker receives action parameters and replies on the action's behalf.
+An exact action rule takes precedence over `"*"`. Define at most one wildcard rule. Each named action must exist in `schema.json`. Any other key fails startup with `UnknownAuthKey`.
+
+Registering workers needs no rule: only service sessions (`$session.isService`) may register handlers, and the server rejects every other session with `PERMISSION_DENIED`. See [Actions API](./actions.md).
 
 ## Condition Grammar
 
@@ -123,7 +124,6 @@ Binary comparisons use a nested operator object:
 | `store.read` | `$session`, `$namespace`, `$path.table`, `$doc` |
 | `store.write` | `$session`, `$namespace`, `$path.table`, `$value`, `$doc` |
 | `actions.invoke` | `$session`, `$namespace`, `$value` |
-| `actions.register` | `$session`, `$namespace` |
 
 A variable must name something that can resolve:
 
@@ -166,12 +166,8 @@ For store reads, `$doc` adds a filter to the returned rows. An absent value reso
     { "collection": "*", "read": false, "write": false }
   ],
   "actions": [
-    {
-      "action": "checkout",
-      "invoke": { "$session.role": { "eq": "member" } },
-      "register": { "$session.role": { "eq": "worker" } }
-    },
-    { "action": "*", "invoke": false, "register": false }
+    { "action": "checkout", "invoke": { "$session.role": { "eq": "member" } } },
+    { "action": "*", "invoke": false }
   ]
 }
 ```
@@ -180,7 +176,7 @@ Rules fail closed. Use a wildcard rule when unmatched collection or action names
 
 ## Playground Default
 
-When `authorization` is omitted from server configuration, the built-in rules allow store reads, allow writes to records owned by the current user, allow presence reads and writes in the `public` namespace, and allow action calls while denying worker registration.
+When `authorization` is omitted from server configuration, the built-in rules allow store reads, allow writes to records owned by the current user, allow presence reads and writes in the `public` namespace, and allow action calls. Worker registration stays service-only.
 
 ## Claims
 

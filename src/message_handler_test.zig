@@ -1083,6 +1083,15 @@ test "message: concurrent routed requests release response allocations" {
     }
 }
 
+fn expectRouteError(allocator: std.mem.Allocator, app: *AppTestContext, conn: anytype, bytes: []const u8, code: []const u8) !void {
+    const response = try routeWithArena(&app.handler, allocator, conn, bytes);
+    defer allocator.free(response);
+    const parsed = try parseResponse(allocator, response);
+    defer if (parsed.code) |value| allocator.free(value);
+    try testing.expectEqual(MessageType.@"error", parsed.resp_type);
+    try testing.expectEqualStrings(code, parsed.code.?);
+}
+
 test "MessageHandler: action register, call, and reply route through the service" {
     const allocator = std.heap.smp_allocator;
     var app: AppTestContext = undefined;
@@ -1097,20 +1106,26 @@ test "MessageHandler: action register, call, and reply route through the service
     );
     defer app.deinit();
 
-    const worker = try app.setupMockConnection();
+    const worker = try app.setupMockConnectionAs("service:worker");
     defer worker.deinit();
+    const user_worker = try app.setupMockConnection();
+    defer user_worker.deinit();
     const caller = try app.setupMockConnection();
     defer caller.deinit();
 
-    // ActionRegister: [0x33, id, action_ids]
+    // ActionRegister: [0x33, id, action_ids, patternOrNil]
     const ids = try allocator.alloc(msgpack.Payload, 1);
     ids[0] = msgpack.Payload.uintToPayload(0);
     const register_bytes = try encodeTuple(allocator, &.{
         msgpack.Payload.uintToPayload(@backingInt(MessageType.action_register)),
         msgpack.Payload.uintToPayload(5),
         .{ .arr = ids },
+        msgpack.Payload{ .nil = {} },
     });
     defer allocator.free(register_bytes);
+
+    // Only service sessions can register.
+    try expectRouteError(allocator, &app, user_worker.conn, register_bytes, "PERMISSION_DENIED");
 
     const register_response = try routeWithArena(&app.handler, allocator, worker.conn, register_bytes);
     defer allocator.free(register_response);
@@ -1169,6 +1184,83 @@ test "MessageHandler: action register, call, and reply route through the service
     defer if (parsed_forward.code) |code| allocator.free(code);
     try testing.expectEqual(MessageType.@"error", parsed_forward.resp_type);
     try testing.expectEqualStrings("INVALID_MESSAGE_TYPE", parsed_forward.code.?);
+}
+
+test "MessageHandler: ActionUnregister delivers staged forwards before ok" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "mh-action-unregister",
+        \\{"version":"1.0.0","store":{},"actions":{
+        \\  "fire":{"params":{"n":{"type":"integer"}},"required":["n"],"returns":null}
+        \\}}
+    );
+    defer app.deinit();
+
+    const worker = try app.setupMockConnectionAs("service:worker");
+    defer worker.deinit();
+    const caller = try app.setupMockConnection();
+    defer caller.deinit();
+
+    var capture: [512]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&capture);
+    worker.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    worker.conn.ws.test_send_observer_ctx = &recorder;
+
+    const ids = try allocator.alloc(msgpack.Payload, 1);
+    ids[0] = msgpack.Payload.uintToPayload(0);
+    const register_bytes = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_register)),
+        msgpack.Payload.uintToPayload(1),
+        .{ .arr = ids },
+        msgpack.Payload{ .nil = {} },
+    });
+    defer allocator.free(register_bytes);
+    const register_response = try routeWithArena(&app.handler, allocator, worker.conn, register_bytes);
+    allocator.free(register_response);
+
+    // An async call is staged for the worker until the loop flushes.
+    const params = try allocator.alloc(msgpack.Payload, 2);
+    defer allocator.free(params);
+    params[0] = msgpack.Payload.uintToPayload(0);
+    params[1] = msgpack.Payload.uintToPayload(7);
+    const call_bytes = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_call)),
+        msgpack.Payload.uintToPayload(2),
+        msgpack.Payload.uintToPayload(0),
+        msgpack.Payload{ .nil = {} },
+        .{ .arr = params },
+    });
+    defer allocator.free(call_bytes);
+    const call_response = try routeWithArena(&app.handler, allocator, caller.conn, call_bytes);
+    allocator.free(call_response);
+    recorder.reset();
+
+    const unregister_bytes = try encodeTuple(allocator, &.{
+        msgpack.Payload.uintToPayload(@backingInt(MessageType.action_unregister)),
+        msgpack.Payload.uintToPayload(3),
+        msgpack.Payload{ .nil = {} },
+    });
+    defer allocator.free(unregister_bytes);
+    const unregister_response = try routeWithArena(&app.handler, allocator, worker.conn, unregister_bytes);
+    defer allocator.free(unregister_response);
+    const parsed_unregister = try parseResponse(allocator, unregister_response);
+    defer if (parsed_unregister.code) |code| allocator.free(code);
+    try testing.expectEqual(MessageType.ok, parsed_unregister.resp_type);
+
+    // The staged forward reached the worker before the handler returned its `ok`.
+    try testing.expectEqual(@as(u64, 1), recorder.send_count.load(.monotonic));
+    var reader: std.Io.Reader = .fixed(recorder.bytes());
+    const forward = try msgpack_helpers.decode(allocator, &reader);
+    defer forward.free(allocator);
+    try testing.expectEqual(@as(u64, @backingInt(MessageType.action_forward)), forward.arr[0].uint);
+
+    // Nothing routes to the worker any more.
+    try expectRouteError(allocator, &app, caller.conn, call_bytes, "NO_ACTION_WORKER");
+
+    // Non-service and session-less connections cannot unregister.
+    try expectRouteError(allocator, &app, caller.conn, unregister_bytes, "PERMISSION_DENIED");
+    caller.conn.resetSessionLocked();
+    try expectRouteError(allocator, &app, caller.conn, unregister_bytes, "SESSION_NOT_READY");
 }
 
 test "StoreSubscribe: per-connection and server caps answer RESOURCE_EXHAUSTED" {

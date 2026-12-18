@@ -16,6 +16,7 @@ import {
 	ROOM_CODE_ALPHABET,
 	ROOM_CODE_LENGTH,
 	type RoomRow,
+	roomCodeFromNamespace,
 	roomNamespace,
 } from "./shared";
 
@@ -33,6 +34,12 @@ describe("room codes", () => {
 
 	test("normalizes case and whitespace", () => {
 		expect(normalizeRoomCode("  ABC123xy ")).toBe("abc123xy");
+	});
+
+	test("extracts only valid room namespaces", () => {
+		expect(roomCodeFromNamespace("room:abc23xy4")).toBe("abc23xy4");
+		expect(roomCodeFromNamespace("room:abc23xy0")).toBeNull();
+		expect(roomCodeFromNamespace("other:abc23xy4")).toBeNull();
 	});
 
 	test("rejects invalid codes", () => {

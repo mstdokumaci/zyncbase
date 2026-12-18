@@ -133,13 +133,13 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `TOKEN_EXPIRED` | `authentication` | Server | Session token expired. The client is notified and may replace the token in place before the connection is terminated. |
 | `SESSION_CLAIMS_CHANGED` | `authentication` | Server | Refreshed credentials carry different session claims. The server answers `ok`, closes with `4007`, and the client reconnects to re-authorize. |
 | `NAMESPACE_UNAUTHORIZED` | `authorization` | Server | Namespace-level authorization denied access. |
-| `PERMISSION_DENIED` | `authorization` | Server | Store, presence, or action rule denied the operation. |
-| `SESSION_NOT_READY` | `state` | Server | Store/presence operation arrived before the required scoped session was ready. |
+| `PERMISSION_DENIED` | `authorization` | Server | Store, presence, or action rule denied the operation, or a session that is not a service session (including anonymous ones) tried to register or unregister action handlers. |
+| `SESSION_NOT_READY` | `state` | Server | Store/presence operation, action call, or exact action registration arrived before the required scoped session was ready, or a connection with no authenticated identity tried to register or unregister action handlers. |
 | `PRECONDITION_FAILED` | `state` | Server | A conditional write's `if` predicate did not hold, or an atomic increment's result was NULL, out of range, or would overflow. The write was not applied. Re-read state before deciding whether to try again. |
 | `REQUEST_SUPERSEDED` | `state` | Server | A newer scope request superseded in-flight work (scope resolution or a pending action call). |
 | `NAMESPACE_SWITCH_REJECTED` | `state` | Server | Namespace switching is forbidden for the active `users.namespaced` model. |
 | `SUBSCRIPTION_NOT_FOUND` | `state` | Server | Requested subscription id is not known for the connection. |
-| `NO_ACTION_WORKER` | `state` | Server | No connected worker is registered for the action in the bound scope and namespace. |
+| `NO_ACTION_WORKER` | `state` | Server + SDK | No connected worker is registered for the action in the bound scope and namespace, either exactly or through a pattern. Dispatchers also return it for calls they cannot serve ([Backend & Dev API](./backend.md#createactiondispatcheroptions)). The action was not executed, so calling again is safe. |
 | `COLLECTION_NOT_FOUND` | `validation` | Server | Store table/collection is not present in the loaded schema. |
 | `FIELD_NOT_FOUND` | `validation` | Server | Referenced field is not present in the table schema. |
 | `IMMUTABLE_FIELD` | `validation` | Server | Request attempted to write a protected system field. |
@@ -155,10 +155,10 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `MESSAGE_TOO_LARGE` | `client` | Server + SDK | Payload exceeded configured parser or message-size limits, or a filter exceeded 64 conditions or 1024 `in`/`notIn` items. |
 | `RESPONSE_TOO_LARGE` | `client` | Server | Store read response exceeded `security.maxQueryResponseSize`, or a query without `limit` matched more than 10000 rows. Narrow the query or page it with `limit` and a cursor. A failed subscribe is unregistered. |
 | `RATE_LIMITED` | `rate_limit` | Server | A per-connection request or Ping limit rejected the message, or the server's write or read queue was full. A refused write was not applied. |
-| `RESOURCE_EXHAUSTED` | `server` | Server | A subscribe exceeded the per-connection cap (4,096) or `security.maxSubscriptions`. Not retryable. Release subscriptions on this connection: that is required if the connection is at 4,096, and it also frees server-wide capacity. Server-wide capacity also returns when subscriptions on other connections are released or an operator raises `security.maxSubscriptions`. |
+| `RESOURCE_EXHAUSTED` | `server` | Server | A subscribe exceeded the per-connection cap (4,096) or `security.maxSubscriptions`, or an action registration exceeded the per-connection cap of 64 distinct patterns. Not retryable. Release subscriptions or unregister action patterns on this connection to free per-connection capacity; server-wide subscription capacity returns when subscriptions on other connections are released or an operator raises `security.maxSubscriptions`. |
 | `MAX_CONNECTIONS` | `rate_limit` | Server | Server connection cap reached; the connection was not accepted. |
-| `ACTION_TIMEOUT` | `server` | Server | Sync action worker failed to reply before the server deadline. The action may still execute; action calls are never auto-retried. |
-| `WORKER_DISCONNECTED` | `server` | Server | Worker disconnected while processing a sync action. The action may have partially executed; action calls are never auto-retried. |
+| `ACTION_TIMEOUT` | `server` | Server | Sync action worker failed to reply before the server deadline, including a worker that disconnects after the deadline passed. The action may still execute; action calls are never auto-retried. |
+| `WORKER_DISCONNECTED` | `server` | Server | Worker disconnected while processing a sync action, before its deadline. The action may have partially executed; action calls are never auto-retried. |
 | `INTERNAL_ERROR` | `server` | Server | Unclassified internal failure. This is a bug or operational problem. |
 | `ENGINE_UNHEALTHY` | `server` | Server | Storage/write engine is degraded and cannot complete the request now. |
 | `SERVER_SHUTDOWN` | `server` | Server | Server is draining or restarting and closed the connection. |

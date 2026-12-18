@@ -516,6 +516,36 @@ describe("ConnectionWireCodec actions", () => {
 			WireMessageType.ActionRegister,
 			3,
 			[0],
+			null,
+		]);
+		const pattern = codec.encode(
+			{ type: "ActionRegister", action_ids: ["checkout"], pattern: "room:*" },
+			4,
+		);
+		expect(decode(pattern.bytes)).toEqual([
+			WireMessageType.ActionRegister,
+			4,
+			[0],
+			"room:*",
+		]);
+	});
+
+	test("encodes ActionUnregister for listed or all actions", async () => {
+		const codec = await makeCodec();
+		const all = codec.encode({ type: "ActionUnregister" }, 5);
+		expect(decode(all.bytes)).toEqual([
+			WireMessageType.ActionUnregister,
+			5,
+			null,
+		]);
+		const listed = codec.encode(
+			{ type: "ActionUnregister", action_ids: ["checkout"] },
+			6,
+		);
+		expect(decode(listed.bytes)).toEqual([
+			WireMessageType.ActionUnregister,
+			6,
+			[0],
 		]);
 	});
 
@@ -549,6 +579,7 @@ describe("ConnectionWireCodec actions", () => {
 			2,
 			[0, "up"],
 			{ role: "member", tenant_id: 42 },
+			"room:a",
 		]);
 
 		expect(decoded).toEqual({
@@ -558,77 +589,46 @@ describe("ConnectionWireCodec actions", () => {
 			action_id: 2,
 			params: [0, "up"],
 			claims: { role: "member", tenant_id: 42 },
+			namespace: "room:a",
 		});
 	});
 
 	test("rejects malformed ActionForward tuples", async () => {
 		const codec = await makeCodec();
 		expect(codec.decodeMessage([WireMessageType.ActionForward, 5])).toBeNull();
-		// Legacy five-element tuple without the claims map is invalid.
 		const userId = generateUUIDv7();
-		expect(
-			codec.decodeMessage([
-				WireMessageType.ActionForward,
-				5,
-				packDocId(userId, "INVALID_MESSAGE"),
-				2,
-				[0, "up"],
-			]),
-		).toBeNull();
+		const forward = (
+			params: unknown,
+			claims: unknown,
+			...namespace: unknown[]
+		): unknown[] => [
+			WireMessageType.ActionForward,
+			5,
+			packDocId(userId, "INVALID_MESSAGE"),
+			2,
+			params,
+			claims,
+			...namespace,
+		];
+		// The six-element tuple without the namespace is invalid.
+		expect(codec.decodeMessage(forward([0, "up"], {}))).toBeNull();
+		// The namespace must be a string.
+		expect(codec.decodeMessage(forward([0, "up"], {}, 7))).toBeNull();
 		// Params must be an even-length sparse field array.
 		expect(
-			codec.decodeMessage([
-				WireMessageType.ActionForward,
-				5,
-				packDocId(userId, "INVALID_MESSAGE"),
-				2,
-				[0],
-				{ role: "member" },
-			]),
+			codec.decodeMessage(forward([0], { role: "member" }, "room:a")),
 		).toBeNull();
 		// Claims must be a plain map, not an array or null.
-		expect(
-			codec.decodeMessage([
-				WireMessageType.ActionForward,
-				5,
-				packDocId(userId, "INVALID_MESSAGE"),
-				2,
-				[0, "up"],
-				[],
-			]),
-		).toBeNull();
-		expect(
-			codec.decodeMessage([
-				WireMessageType.ActionForward,
-				5,
-				packDocId(userId, "INVALID_MESSAGE"),
-				2,
-				[0, "up"],
-				null,
-			]),
-		).toBeNull();
+		expect(codec.decodeMessage(forward([0, "up"], [], "room:a"))).toBeNull();
+		expect(codec.decodeMessage(forward([0, "up"], null, "room:a"))).toBeNull();
 		// Binary values decode from msgpack `bin` and must not pass as a claims map.
 		expect(
-			codec.decodeMessage([
-				WireMessageType.ActionForward,
-				5,
-				packDocId(userId, "INVALID_MESSAGE"),
-				2,
-				[0, "up"],
-				new Uint8Array([1]),
-			]),
+			codec.decodeMessage(forward([0, "up"], new Uint8Array([1]), "room:a")),
 		).toBeNull();
 		// Class instances (e.g. a msgpack timestamp decoded as `Date`) must not
 		// pass the plain-object guard.
 		expect(
-			codec.decodeMessage([
-				WireMessageType.ActionForward,
-				5,
-				packDocId(userId, "INVALID_MESSAGE"),
-				2,
-				[0, "up"],
-				new Date(0),
-			]),
+			codec.decodeMessage(forward([0, "up"], new Date(0), "room:a")),
 		).toBeNull();
 	});
 

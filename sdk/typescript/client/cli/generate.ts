@@ -802,7 +802,7 @@ function emitZyncBaseSchema(store: Record<string, SchemaCollection>): string {
 	for (const [collectionName, collection] of Object.entries(store)) {
 		const required = new Set(collection.required ?? []);
 		lines.push(
-			`\t${collectionName}: ${emitObject(collection.fields, "\t", required)};`,
+			`\t${collectionName}: ${Object.keys(collection.fields).length === 0 ? "Record<never, never>" : emitObject(collection.fields, "\t", required)};`,
 		);
 	}
 	lines.push("};");

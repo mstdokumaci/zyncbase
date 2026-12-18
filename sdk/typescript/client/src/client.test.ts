@@ -81,6 +81,23 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("storeNamespace null skips the store scope handshake", async () => {
+		installMockWebSocket();
+		const client = createClient({ ...defaultOptions, storeNamespace: null });
+		const p = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(mockWs.sentMessages).toHaveLength(0);
+		triggerSchemaSync(mockWs);
+		await p;
+		expect(client.synced).toBe(true);
+		expect(client.status).toBe("connected");
+		expect(client.presenceNamespace).toBeNull();
+		client.disconnect();
+		restoreWebSocket();
+	});
+
 	test("disconnect() closes the socket", async () => {
 		installMockWebSocket();
 		const client = createClient(defaultOptions);

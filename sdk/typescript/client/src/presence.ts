@@ -133,7 +133,7 @@ export interface PresenceConnection {
 	schemaDictionary: SchemaDictionary;
 	readonly userId: string | null;
 	readonly status: ConnectionStatus;
-	getPresenceNamespace?(): string;
+	getPresenceNamespace?(): string | null;
 }
 
 export class PresenceImpl implements Presence {

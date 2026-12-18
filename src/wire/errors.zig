@@ -88,6 +88,7 @@ const wire_error_map = std.StaticStringMap(WireError).initComptime(.{
     .{ "ActionTimeout", wireError("ACTION_TIMEOUT", "Worker did not reply before the deadline; the action may still execute") },
     .{ "WorkerDisconnected", wireError("WORKER_DISCONNECTED", "Worker disconnected while processing a sync action; it may have partially executed") },
     .{ "UnknownAction", wireError("SCHEMA_VALIDATION_FAILED", "Action is not present in the loaded schema") },
+    .{ "TooManyPatterns", wireError("RESOURCE_EXHAUSTED", "Action pattern registration limit reached") },
 });
 
 pub fn getWireError(err: anyerror) WireError {

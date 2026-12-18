@@ -40,7 +40,8 @@ const SENT_FIELD_NAMES: Record<number, string[]> = {
 	[WireMessageType.PresenceRemove]: [],
 	[WireMessageType.ActionCall]: ["action_id", "timeoutMs", "params"],
 	[WireMessageType.ActionReply]: ["execId", "ok", "payload"],
-	[WireMessageType.ActionRegister]: ["action_ids"],
+	[WireMessageType.ActionRegister]: ["action_ids", "pattern"],
+	[WireMessageType.ActionUnregister]: ["action_ids"],
 };
 
 /** Decodes a sent request tuple into `{type, id, ...named fields}` for assertions. */

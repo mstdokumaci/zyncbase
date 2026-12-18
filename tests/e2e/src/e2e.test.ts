@@ -283,7 +283,7 @@ describe("ZyncBase E2E", () => {
 		});
 	});
 
-	test("actions: sync RPC, async stream, worker errors, and authorization", async () => {
+	test("actions: service workers, dispatchers, draining stop, errors, and authorization", async () => {
 		await runE2ETest("Actions", async (ctx) => {
 			await withServer(
 				ctx,

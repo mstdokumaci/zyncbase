@@ -18,7 +18,7 @@ only the response helpers and the edge's static serving.
 | `http.ts` | `Request`/`Response` helpers for the examples' `Bun.serve` app servers: JSON responses and request bodies, request paths, and TLS options. |
 | `static.ts` | Serves prebuilt browser assets to the node-based local edge (annex) with an optional SPA fallback. |
 
-A typical app boot uses the launcher and backend packages:
+Annex and Verso app servers use the launcher and backend packages:
 
 ```ts
 import { join } from "node:path";
@@ -30,27 +30,26 @@ const runtime = await startZyncBase({
 });
 ```
 
-Each example's `zyncbase-config.json` holds its schema, authorization, claims
-and limits, with `${ZYNCBASE_JWT_SECRET}` and `${ZYNCBASE_SERVICE_SECRET}`
-placeholders that the launcher fills in development. The app starts its own
-HTTP server on `runtime.port`, serves its routes, and returns
+Annex and Verso configs hold their schema, authorization, claims, and limits,
+with `${ZYNCBASE_JWT_SECRET}` and `${ZYNCBASE_SERVICE_SECRET}` placeholders
+that the launcher fills in development. Their app servers listen on
+`runtime.port`, serve their routes, and return
 `runtime.external ? runtime.databaseUrl : databaseUrlFor(req,
 runtime.databasePort)` from the session endpoint. Both secrets stay on the
 backend: user tokens use `mintToken({ secret: runtime.jwtSecret, ... })`, and
 workers and compactors connect with `serviceAuth({ secret:
-runtime.serviceSecret, sub: "service:...", ... })`.
+runtime.serviceSecret, sub: "service:...", ... })`. Quorum enables anonymous
+authentication and uses only the service-secret placeholder.
 
-App servers pass their runtime options through to `startZyncBase`, so a test
-starts one with `startQuorumServer({ port, test: true })` and connects to the
-returned `databaseUrl`. Quorum's `authorization.test.ts` tests the rules
-without the app server.
+App servers pass their runtime options through to `startZyncBase`. Quorum uses
+`createTestRuntime` plus a standalone action dispatcher instead of an app HTTP
+server; its `test-runtime.ts` starts both against the same temporary database.
 
-None of the examples verify who a user is. Each `/session` endpoint hands out
-a token for an identity the browser claims (an email, a random device id, a
-random player). That is fine for a demo and wrong for production, where the
-token comes from your identity provider and ZyncBase verifies it through
-`authentication.jwt.jwksUrl`. Service tokens are the part that carries over
-unchanged.
+Annex and Verso `/session` endpoints hand out a token for an identity the
+browser claims (an email, a random device id, a random player). Quorum uses
+ZyncBase anonymous auth. These are demo identity flows, not production user
+verification; production tokens should come from your identity provider and
+ZyncBase should verify them through `authentication.jwt.jwksUrl`.
 
 See the `zyncbase` launcher README for the shared environment contract
 (`PORT`, `HOST`, `ORIGINS`, `ZYNCBASE_*`).

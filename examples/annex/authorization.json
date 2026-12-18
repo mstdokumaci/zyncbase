@@ -38,18 +38,15 @@
 	"actions": [
 		{
 			"action": "player_join",
-			"invoke": { "$session.role": { "eq": "player" } },
-			"register": { "$session.isService": { "eq": true } }
+			"invoke": { "$session.role": { "eq": "player" } }
 		},
 		{
 			"action": "player_move",
-			"invoke": { "$session.role": { "eq": "player" } },
-			"register": { "$session.isService": { "eq": true } }
+			"invoke": { "$session.role": { "eq": "player" } }
 		},
 		{
 			"action": "*",
-			"invoke": false,
-			"register": false
+			"invoke": false
 		}
 	]
 }

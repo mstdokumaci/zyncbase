@@ -34,8 +34,8 @@ const client = createClient({
 |--------|------|---------|-------------|
 | `url` | string | *(required)* | WebSocket server URL. In a browser it may be relative (`'/ws'`) when a dev server or proxy forwards `/ws` and `/auth/ticket` to ZyncBase |
 | `auth` | `{ token }` \| `{ tokenProvider, token? }` \| `{ anonymous: true }` | `{ anonymous: true }` | External JWT, a [token provider](#token-providers), or an SDK-generated anonymous subject |
-| `storeNamespace` | string | `'public'` | Namespace for store operations. Can also be derived from JWT on the server. |
-| `presenceNamespace` | string | same as `storeNamespace` | Namespace for presence. Usually more specific (e.g., document-scoped). |
+| `storeNamespace` | string \| `null` | `'public'` | Namespace for store operations. Can also be derived from JWT on the server. `null` skips the store scope, for a service connection that only registers pattern handlers and makes no store calls. |
+| `presenceNamespace` | string \| `null` | same as `storeNamespace` | Namespace for presence. Usually more specific (e.g., document-scoped). `null` skips the presence scope. |
 | `reconnect` | boolean | `true` | Auto-reconnect on unexpected disconnect |
 | `reconnectDelay` | number | `1000` | Base delay (ms) between reconnect attempts |
 | `maxReconnectDelay` | number | `30000` | Maximum delay cap (ms) for exponential backoff |

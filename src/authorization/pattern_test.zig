@@ -64,6 +64,15 @@ test "matchNamespace wildcard matches one segment" {
 
     const nested = try authorization_pattern.matchNamespace(allocator, segments, "tenant:acme");
     try testing.expect(nested == null);
+
+    try testing.expect(!authorization_pattern.matchesNamespace(segments, ""));
+    const room_segments = try authorization_pattern.parsePattern(allocator, "room:*");
+    defer {
+        for (room_segments) |seg| seg.deinit(allocator);
+        allocator.free(room_segments);
+    }
+    try testing.expect(!authorization_pattern.matchesNamespace(room_segments, "room:"));
+    try testing.expect(try authorization_pattern.matchNamespace(allocator, room_segments, "room:") == null);
 }
 
 test "namespaceRuleFor finds matching rule with captures" {

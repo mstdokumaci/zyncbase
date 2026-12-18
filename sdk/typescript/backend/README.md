@@ -32,11 +32,7 @@ const client = createClient({
 });
 ```
 
-```json
-{ "register": { "$session.isService": { "eq": true } } }
-```
-
-The subject must start with `service:`. Claims use `$session` names directly;
+Only service sessions may register action handlers. The subject must start with `service:`. Claims use `$session` names directly;
 only names declared in `authentication.session.claims` are projected.
 `mintServiceToken` returns a single token with the same options.
 
@@ -65,7 +61,9 @@ becomes `$session.externalId` through `subjectClaim`. Subjects starting with
 ## Action workers
 
 `createActionWorker` creates and connects a single-namespace worker, then lets
-you register handlers. Reconnect re-registration is handled by the client.
+you register handlers with one `ActionRegister`. Reconnect re-registration is
+handled by the client. `stop()` stops new calls, waits up to 10 seconds for
+running ones, then disconnects.
 
 If the server isn't reachable yet, the worker keeps retrying with the client's
 reconnect backoff and resolves once connected, so you don't need a retry loop
@@ -106,34 +104,56 @@ await registerActionHandlers(worker.client, {
 });
 ```
 
-Use `createActionWorkerPool` when one process serves many namespaces:
+Use `createActionDispatcher` when one process serves namespaces that appear
+on the fly, such as rooms. It registers the actions for a namespace pattern on
+one service connection and starts a namespace's handlers on its first call:
 
 ```ts
-import { createActionWorkerPool } from "@zyncbase/backend";
+import {
+  createActionDispatcher,
+  databaseUrlFromEnv,
+  serviceAuthFromEnv,
+} from "@zyncbase/backend";
 
-const pool = createActionWorkerPool({
+const url = databaseUrlFromEnv(); // ZYNCBASE_URL
+const client = createClient({
+  url,
+  auth: serviceAuthFromEnv("service:rooms"), // ZYNCBASE_SERVICE_SECRET
+  storeNamespace: null,
+});
+await client.connect();
+
+const dispatcher = await createActionDispatcher({
+  client,
+  pattern: "room:*",
+  actions: ["checkout"],
+  maxWorkers: 100,
   start: async (namespace) => {
-    const worker = await createActionWorker({
+    // The caller chose the namespace: validate it first.
+    const room = createClient({
       url,
-      auth: serviceAuth({ secret, sub: `service:${namespace}` }),
+      auth: serviceAuthFromEnv("service:rooms"),
       storeNamespace: namespace,
     });
-    await worker.register(handlers);
-    return worker;
+    await room.connect({ timeoutMs: 5_000 });
+    return { client: room, handlers: roomHandlers(room) };
   },
-  maxWorkers: 100,
-  idleMs: 10 * 60_000,
-  canEvict: async (namespace, worker) => {
+  canEvict: async (namespace, entry) => {
     // Keep active rooms; stop closed or missing ones.
     return true;
   },
 });
 
-await pool.acquire("room:1");
+await dispatcher.stop(); // drains, then stops every room
+client.disconnect();
 ```
 
-The pool opens one connection per namespace, matching the current protocol.
-It exposes `acquire`, `sweep`, `stop`, and `size`.
+A worker registered for the exact namespace wins over the pattern. Several
+dispatchers can serve one pattern; the server keeps each namespace on one of
+them. A failed `start`, a full pool, or a missing handler fails the call with
+`NO_ACTION_WORKER`, which means the action did not run.
+`createActionWorkerPool`, the pool behind the dispatcher, is exported for
+other per-key workers.
 
 ## Yjs compactor
 
@@ -207,8 +227,9 @@ own, and two calls can interleave. These rules keep handlers correct anyway:
   with `UNIQUE_CONSTRAINT_VIOLATED` and the batch rolls back; treat that as
   "already applied". An `if` guard can't do this, because a conditional `set`
   only updates existing rows.
-- **Don't rely on a single worker per namespace.** Nothing on the server
-  enforces it; guarded batches stay correct however many workers run.
+- **Don't rely on a single worker per namespace.** Exact workers share calls
+  round-robin, and namespaces move between dispatchers when one stops; guarded
+  batches stay correct however many workers run.
 
 ```ts
 import { ActionError, isConflict, retryOnConflict } from "@zyncbase/backend";

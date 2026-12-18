@@ -1,7 +1,7 @@
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: action handlers are linear protocol sequences with explicit guards.
 
 import {
-	createActionWorker,
+	type ActionWorkerHandlers,
 	isConflict,
 	isUniqueViolation,
 	retryOnConflict,
@@ -9,7 +9,6 @@ import {
 import {
 	type ActionContext,
 	ActionError,
-	type AuthConfig,
 	type ZyncBaseClient,
 	ZyncBaseError,
 } from "@zyncbase/client";
@@ -41,7 +40,6 @@ import {
 	MIN_VOTE_DURATION_MS,
 	type ResultRow,
 	type RoomRow,
-	roomNamespace,
 } from "./shared";
 
 type WorkerClient = ZyncBaseClient<
@@ -50,8 +48,9 @@ type WorkerClient = ZyncBaseClient<
 	ZyncBasePresence
 >;
 
-export interface WorkerHandle {
-	client: WorkerClient;
+export interface RoomWorker {
+	handlers: ActionWorkerHandlers<ZyncBaseActions>;
+	/** Stops the expiry timer; the caller owns and disconnects the client. */
 	stop: () => Promise<void>;
 }
 
@@ -101,11 +100,7 @@ function requirePhase(room: RoomRow, ...phases: RoomRow["phase"][]): void {
 }
 
 function actorId(ctx: ActionContext): string {
-	const external = ctx.claims.external;
-	if (typeof external !== "string" || external.length === 0) {
-		throw new ActionError("SESSION_INVALID", "Your session has no identity");
-	}
-	return external;
+	return ctx.userId;
 }
 
 function requireHost(room: RoomRow, ctx: ActionContext): void {
@@ -154,28 +149,20 @@ function clampDuration(value: number): number {
 	return Math.min(MAX_VOTE_DURATION_MS, Math.max(MIN_VOTE_DURATION_MS, value));
 }
 
+/**
+ * Builds one room's handlers on `client`, a connected service client whose
+ * store namespace is the room's, and arms the room's expiry timer.
+ */
 export async function startWorker(options: {
 	code: string;
-	url: string;
-	auth: AuthConfig;
+	client: WorkerClient;
 	roomTtlMs?: number;
-}): Promise<WorkerHandle> {
-	const code = options.code;
+}): Promise<RoomWorker> {
+	const { code, client } = options;
 	const roomTtlMs = options.roomTtlMs ?? DEFAULT_ROOM_TTL_MS;
 	if (!Number.isSafeInteger(roomTtlMs) || roomTtlMs <= 0) {
 		throw new Error("roomTtlMs must be a positive integer");
 	}
-	// connect() retries with the client's backoff until the server is reachable.
-	const worker = await createActionWorker<
-		ZyncBaseSchema,
-		ZyncBaseActions,
-		ZyncBasePresence
-	>({
-		url: options.url,
-		auth: options.auth,
-		storeNamespace: roomNamespace(options.code),
-	});
-	const client = worker.client;
 	let stopped = false;
 	let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 	let purging: Promise<void> | null = null;
@@ -200,6 +187,7 @@ export async function startWorker(options: {
 		if (purging) return purging;
 		purging = (async () => {
 			clearExpiryTimer();
+			const room = await roomByCode(targetCode);
 			const rows = await Promise.all(
 				ROOM_COLLECTIONS.map(async (collection) => ({
 					collection,
@@ -211,6 +199,15 @@ export async function startWorker(options: {
 			);
 			const operations: AppBatchOperation[] = [];
 			for (const entry of rows) {
+				// Demo users follow the rows that reference them; the room row goes
+				// last, so a failed batch leaves its demo_user_ids for the next purge.
+				if (entry.collection === ROOM_COLLECTION) {
+					for (const userId of (room?.demo_user_ids ?? []).filter(
+						(value): value is string => typeof value === "string",
+					)) {
+						operations.push({ op: "remove", path: ["users", userId] });
+					}
+				}
 				for (const doc of entry.docs) {
 					operations.push({
 						op: "remove",
@@ -393,6 +390,7 @@ export async function startWorker(options: {
 		laneValues: readonly string[],
 	): {
 		operations: AppBatchOperation[];
+		demoUserIds: string[];
 		members: number;
 		cards: number;
 		votes: number;
@@ -400,9 +398,18 @@ export async function startWorker(options: {
 		const operations: AppBatchOperation[] = [];
 		const members = DEMO_NAMES.length;
 		const cards = DEMO_TEXTS.length;
+		const demoUserIds = DEMO_NAMES.map(() => client.utils.id());
 		const ballots: Array<{ userId: string; cardId: string; count: number }> =
 			[];
 		const cardIds: string[] = [];
+
+		for (let memberIndex = 0; memberIndex < members; memberIndex++) {
+			operations.push({
+				op: "set",
+				path: ["users", demoUserIds[memberIndex]],
+				value: {},
+			});
+		}
 
 		for (let index = 0; index < cards; index++) {
 			const cardId = client.utils.id();
@@ -422,14 +429,13 @@ export async function startWorker(options: {
 
 		for (let memberIndex = 0; memberIndex < members; memberIndex++) {
 			const memberId = client.utils.id();
-			const userId = `demo:${code}:${memberIndex}`;
+			const userId = demoUserIds[memberIndex];
 			operations.push({
 				op: "set",
 				path: [MEMBER_COLLECTION, memberId],
 				value: {
 					room_code: code,
 					user_id: userId,
-					presence_id: userId,
 					name: DEMO_NAMES[memberIndex],
 					color: colorForIndex(memberIndex + 1),
 					role: "member",
@@ -482,14 +488,14 @@ export async function startWorker(options: {
 
 		return {
 			operations,
+			demoUserIds,
 			members,
 			cards,
 			votes: ballots.reduce((sum, ballot) => sum + ballot.count, 0),
 		};
 	}
 
-	// register() disconnects the worker if any handler is rejected.
-	await worker.register({
+	const handlers: ActionWorkerHandlers<ZyncBaseActions> = {
 		create_room: async (ctx, params) => {
 			const existing = await roomByCode(code);
 			if (existing) {
@@ -498,7 +504,6 @@ export async function startWorker(options: {
 			}
 
 			const actor = actorId(ctx);
-			const presence = ctx.userId;
 			const template = isTemplate(params.template) ? params.template : "retro";
 			const title = cleanTitle(params.title);
 			const hostName = cleanName(params.name);
@@ -538,6 +543,7 @@ export async function startWorker(options: {
 						vote_ends_at: 0,
 						vote_closed_at: 0,
 						focus_card_id: "",
+						...(demoData ? { demo_user_ids: demoData.demoUserIds } : {}),
 						demo,
 						expires_at: expiresAt,
 					},
@@ -548,7 +554,6 @@ export async function startWorker(options: {
 					value: {
 						room_code: code,
 						user_id: actor,
-						presence_id: presence,
 						name: cleanName(hostName),
 						color: colorForIndex(0),
 						role: "host",
@@ -585,7 +590,6 @@ export async function startWorker(options: {
 				room_id: roomId,
 				member_id: memberId,
 				user_id: actor,
-				presence_id: presence,
 			};
 		},
 
@@ -593,14 +597,12 @@ export async function startWorker(options: {
 			const room = await ensureLiveRoom(code);
 
 			const actor = actorId(ctx);
-			const presence = ctx.userId;
 			const existing = await memberByUser(code, actor);
 			if (existing) {
 				return {
 					room_id: room.id,
 					member_id: existing.id,
 					user_id: actor,
-					presence_id: presence,
 					read_only: room.phase === "closed",
 				};
 			}
@@ -609,7 +611,6 @@ export async function startWorker(options: {
 					room_id: room.id,
 					member_id: "",
 					user_id: actor,
-					presence_id: presence,
 					read_only: true,
 				};
 			}
@@ -624,7 +625,6 @@ export async function startWorker(options: {
 						value: {
 							room_code: code,
 							user_id: actor,
-							presence_id: presence,
 							name,
 							color: colorForIndex(room.members_count),
 							role: "member",
@@ -657,7 +657,6 @@ export async function startWorker(options: {
 							room_id: room.id,
 							member_id: raced.id,
 							user_id: actor,
-							presence_id: presence,
 							read_only: false,
 						};
 					}
@@ -669,7 +668,6 @@ export async function startWorker(options: {
 							room_id: fresh.id,
 							member_id: "",
 							user_id: actor,
-							presence_id: presence,
 							read_only: true,
 						};
 					}
@@ -695,7 +693,6 @@ export async function startWorker(options: {
 				room_id: room.id,
 				member_id: memberId,
 				user_id: actor,
-				presence_id: presence,
 				read_only: false,
 			};
 		},
@@ -1234,7 +1231,7 @@ export async function startWorker(options: {
 			}
 			return { ok: true };
 		},
-	});
+	};
 	try {
 		const existingOnBoot = await roomByCode(code);
 		if (existingOnBoot) {
@@ -1244,17 +1241,15 @@ export async function startWorker(options: {
 	} catch (error) {
 		stopped = true;
 		clearExpiryTimer();
-		await worker.stop().catch(() => {});
 		throw error;
 	}
 
 	return {
-		client,
+		handlers,
 		stop: async () => {
 			stopped = true;
 			clearExpiryTimer();
 			await purging?.catch(() => {});
-			await worker.stop();
 		},
 	};
 }

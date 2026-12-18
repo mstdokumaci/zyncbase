@@ -85,11 +85,12 @@ function RoomView({
 	const myName = me?.name ?? session.name;
 	const myColor = me?.color ?? COLORS[0];
 	const myRole = me?.role ?? "member";
-	const presence = usePresence(
-		session.presenceId
-			? { name: myName, color: myColor, role: myRole, typing: false }
-			: undefined,
-	);
+	const presence = usePresence({
+		name: myName,
+		color: myColor,
+		role: myRole,
+		typing: false,
+	});
 
 	useEffect(() => {
 		if (!toast) return;
@@ -331,14 +332,13 @@ function PresenceStack({
 }) {
 	const ordered = [...members].sort((a, b) => {
 		const online =
-			Number(onlineIds.has(b.presence_id)) -
-			Number(onlineIds.has(a.presence_id));
+			Number(onlineIds.has(b.user_id)) - Number(onlineIds.has(a.user_id));
 		if (online !== 0) return online;
 		return a.name.localeCompare(b.name);
 	});
 	const visible = ordered.slice(0, 7);
 	const online = members.filter((member) =>
-		onlineIds.has(member.presence_id),
+		onlineIds.has(member.user_id),
 	).length;
 	return (
 		<div
@@ -348,16 +348,14 @@ function PresenceStack({
 			{visible.map((member) => (
 				<span
 					className={
-						onlineIds.has(member.presence_id)
-							? "avatar online"
-							: "avatar offline"
+						onlineIds.has(member.user_id) ? "avatar online" : "avatar offline"
 					}
 					key={member.id}
 					style={{ background: member.color }}
 					title={`${member.name}${member.user_id === hostUserId ? " · facilitator" : ""}`}
 				>
 					{initials(member.name)}
-					{onlineIds.has(member.presence_id) ? <i /> : null}
+					{onlineIds.has(member.user_id) ? <i /> : null}
 				</span>
 			))}
 			{ordered.length > visible.length ? (

@@ -351,3 +351,19 @@ Each record preserves the problem, the chosen direction, the reason for the choi
 **Consequences:** No schema change silently drops or rewrites data without an explicit developer migration. Schema changes and data transformations are applied together at startup. Migration review becomes part of schema changes, and startup can take time proportional to the affected tables.
 
 **Principles:** P-SOT, P-SBD, P-POM, P-PPF, P-SHF, P-TSF.
+
+---
+
+## ADR-025: Pattern-Registered Action Dispatchers
+
+**Context:** Action workers are bound to one namespace. Unless an application server starts a worker first, a namespace with no running worker fails its first call with `NO_ACTION_WORKER`.
+
+**Decision:** Only service sessions may register actions, and the `register` authorization rule is removed. A service session registers actions either for its bound namespace or for a namespace pattern. A call with no worker registered for its namespace goes to a matching pattern registration. That registration is chosen by hashing the namespace, so one namespace keeps reaching the same dispatcher. The forward carries the namespace, and the dispatcher runs the handler with its own client for that namespace. Workers can unregister before disconnecting, so their in-flight calls drain.
+
+**Rationale:** Actions run backend-validated logic. A handler in a user session would be untrusted code whose results callers cannot tell apart from a backend's. Limiting registration to services also makes patterns safe, because a pattern registration receives calls from every matching namespace. The server already routes calls, so a pattern key keeps worker startup in the application and adds no orchestration messages. Per-namespace clients keep each client's store scope bound to one namespace.
+
+**Alternatives considered:** Holding calls on the server while a provider starts a worker needs four demand messages, held-call state, failover routing, and admission limits; its only gain is safe re-routing when a provider crashes during startup. Keeping the `register` rule would let user sessions handle actions, and patterns would have to evaluate it without a namespace. Counting active namespaces and pushing active/idle edges does not start a worker. A lobby action handshake makes every application reinvent the same protocol. Round-robin across dispatchers would split one namespace's calls across processes.
+
+**Consequences:** Applications can serve per-namespace actions without an app server. Handlers cannot run in user sessions; a worker that should not hold the service secret receives short-lived service tokens from a backend. Exact registrations take precedence over patterns, so existing workers keep working. Cold-start time counts against the call deadline. A dispatcher crash fails its in-flight sync calls with `WORKER_DISCONNECTED`, like any worker crash.
+
+**Principles:** P-RTF, P-POM, P-PPF, P-SBD.

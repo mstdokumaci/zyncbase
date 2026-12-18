@@ -6,6 +6,13 @@
 			"presenceRead": true,
 			"presenceWrite": true,
 			"presenceSharedWrite": true
+		},
+		{
+			"pattern": "room:*",
+			"storeFilter": true,
+			"presenceRead": true,
+			"presenceWrite": true,
+			"presenceSharedWrite": true
 		}
 	],
 	"store": [
@@ -18,18 +25,15 @@
 	"actions": [
 		{
 			"action": "checkout",
-			"invoke": true,
-			"register": true
+			"invoke": true
 		},
 		{
 			"action": "player_move",
-			"invoke": true,
-			"register": true
+			"invoke": true
 		},
 		{
 			"action": "locked",
-			"invoke": false,
-			"register": true
+			"invoke": false
 		}
 	]
 }

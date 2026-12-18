@@ -489,11 +489,17 @@ pub const AppTestContext = struct {
 
     /// High-level helper to completely create, open, and manage a mock connection for tests.
     pub fn setupMockConnection(self: *AppTestContext) !ScopedConnection {
+        return self.setupMockConnectionAs(test_external_user_id);
+    }
+
+    /// Like `setupMockConnection`, with the session subject `external_id`
+    /// (for example `service:worker` for an action worker).
+    pub fn setupMockConnectionAs(self: *AppTestContext, external_id: []const u8) !ScopedConnection {
         const gpa = self.memory_strategy.generalAllocator();
         const ws = try gpa.create(WebSocket);
         errdefer gpa.destroy(ws);
 
-        ws.* = createMockWebSocket(gpa);
+        ws.* = createMockWebSocketWithExternalId(gpa, external_id);
         try self.connection_manager.onOpen(ws);
         errdefer self.connection_manager.onClose(ws, 1000, "");
 
@@ -505,7 +511,7 @@ pub const AppTestContext = struct {
         }
 
         const namespace = "public";
-        const scope = try self.resolveStoreScopeForTest(namespace, test_external_user_id);
+        const scope = try self.resolveStoreScopeForTest(namespace, external_id);
         try setStoreScopeForNamespace(conn, namespace, scope.namespace_id, scope.user_doc_id);
 
         return ScopedConnection{

@@ -8,6 +8,7 @@ import type {
 	ActionForward,
 	ActionRegister,
 	ActionReply,
+	ActionUnregister,
 	AuthRefresh,
 	ErrorResponse,
 	InboundMessage,
@@ -80,6 +81,7 @@ export const WireMessageType = {
 	ActionForward: 0x31,
 	ActionReply: 0x32,
 	ActionRegister: 0x33,
+	ActionUnregister: 0x34,
 } as const;
 
 const OUTBOUND_WIRE_TYPES = {
@@ -104,6 +106,7 @@ const OUTBOUND_WIRE_TYPES = {
 	ActionCall: WireMessageType.ActionCall,
 	ActionReply: WireMessageType.ActionReply,
 	ActionRegister: WireMessageType.ActionRegister,
+	ActionUnregister: WireMessageType.ActionUnregister,
 } satisfies Record<OutboundMessage["type"], number>;
 
 const INBOUND_WIRE_TYPES: { [id: number]: InboundMessage["type"] } = {
@@ -207,7 +210,8 @@ export type OutboundRequest =
 	| WithoutId<PresenceRemove>
 	| WithoutId<ActionCall>
 	| WithoutId<ActionReply>
-	| WithoutId<ActionRegister>;
+	| WithoutId<ActionRegister>
+	| WithoutId<ActionUnregister>;
 
 export interface PendingRequestContext {
 	type: OutboundMessage["type"];
@@ -318,13 +322,24 @@ export class ConnectionWireCodec {
 				return [
 					wireType,
 					msg.id,
-					msg.action_ids.map((actionId) =>
-						typeof actionId === "string"
-							? this.schema.getAction(actionId).id
-							: actionId,
-					),
+					this.encodeActionIds(msg.action_ids),
+					msg.pattern ?? null,
+				];
+			case "ActionUnregister":
+				return [
+					wireType,
+					msg.id,
+					msg.action_ids ? this.encodeActionIds(msg.action_ids) : null,
 				];
 		}
+	}
+
+	private encodeActionIds(actionIds: (string | number)[]): number[] {
+		return actionIds.map((actionId) =>
+			typeof actionId === "string"
+				? this.schema.getAction(actionId).id
+				: actionId,
+		);
 	}
 
 	private tupleStoreSet(msg: StoreSet, wireType: number): unknown[] {
@@ -949,14 +964,15 @@ export class ConnectionWireCodec {
 
 	private decodeActionForward(raw: unknown[]): ActionForward | null {
 		if (
-			raw.length !== 6 ||
+			raw.length !== 7 ||
 			raw[0] !== WireMessageType.ActionForward ||
 			!isNonNegativeSafeInteger(raw[1]) ||
 			!(raw[2] instanceof Uint8Array) ||
 			raw[2].length !== 16 ||
 			!isNonNegativeSafeInteger(raw[3]) ||
 			!isSparseFieldArray(raw[4]) ||
-			!isPlainObject(raw[5])
+			!isPlainObject(raw[5]) ||
+			typeof raw[6] !== "string"
 		) {
 			return null;
 		}
@@ -969,6 +985,7 @@ export class ConnectionWireCodec {
 				action_id: raw[3],
 				params: raw[4] as SparseFieldArray,
 				claims: raw[5] as Record<string, JsonValue>,
+				namespace: raw[6],
 			};
 		} catch {
 			return null;

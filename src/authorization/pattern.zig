@@ -31,6 +31,44 @@ pub fn parsePattern(allocator: Allocator, pattern: []const u8) ![]PatternSegment
     return segments.toOwnedSlice(allocator);
 }
 
+const CaptureSink = struct {
+    allocator: Allocator,
+    captures: *std.StringHashMapUnmanaged([]const u8),
+
+    fn put(self: CaptureSink, name: []const u8, part: []const u8) !void {
+        try self.captures.put(self.allocator, name, part);
+    }
+};
+
+/// One segment loop shared by capture-producing and match-only callers.
+/// Literal `"*"` matches any single segment.
+fn matchNamespaceSegments(
+    segments: []const PatternSegment,
+    namespace: []const u8,
+    sink: ?CaptureSink,
+) !bool {
+    var iter = std.mem.splitScalar(u8, namespace, ':');
+    for (segments) |seg| {
+        const part = iter.next() orelse return false;
+        if (part.len == 0) return false;
+
+        switch (seg) {
+            .literal => |lit| if (!std.mem.eql(u8, lit, "*") and !std.mem.eql(u8, lit, part)) {
+                return false;
+            },
+            .capture => |name| {
+                if (sink) |s| try s.put(name, part);
+            },
+        }
+    }
+    return iter.next() == null;
+}
+
+/// True when the namespace matches the pattern segments. No captures are allocated.
+pub fn matchesNamespace(segments: []const PatternSegment, namespace: []const u8) bool {
+    return matchNamespaceSegments(segments, namespace, null) catch @panic("match-only namespace matching cannot allocate");
+}
+
 /// Match concrete namespace against segments (returns null if no match, PatternMatch on success).
 /// E.g., "tenant:acme" vs [literal("tenant"), capture("tenant_id")] -> captures{"tenant_id": "acme"}.
 /// Lifetime: borrows keys from `segments` (AuthConfig-owned) and values from `namespace` (do not use after either is freed).
@@ -40,28 +78,18 @@ pub fn matchNamespace(
     segments: []const PatternSegment,
     namespace: []const u8,
 ) !?types.PatternMatch {
-    var iter = std.mem.splitScalar(u8, namespace, ':');
     var captures = std.StringHashMapUnmanaged([]const u8){};
-    var success = false;
-    defer if (!success) captures.deinit(allocator);
-
-    for (segments) |seg| {
-        const part = iter.next() orelse return null;
-
-        switch (seg) {
-            .literal => |lit| if (!std.mem.eql(u8, lit, "*") and !std.mem.eql(u8, lit, part)) {
-                return null;
-            },
-            .capture => |name| {
-                if (part.len == 0) return null;
-                try captures.put(allocator, name, part);
-            },
-        }
+    const matched = matchNamespaceSegments(segments, namespace, .{
+        .allocator = allocator,
+        .captures = &captures,
+    }) catch |err| {
+        captures.deinit(allocator);
+        return err;
+    };
+    if (!matched) {
+        captures.deinit(allocator);
+        return null;
     }
-
-    if (iter.next() != null) return null;
-
-    success = true;
     return types.PatternMatch{ .captures = captures };
 }
 

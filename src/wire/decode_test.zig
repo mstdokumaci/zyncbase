@@ -354,10 +354,39 @@ test "extractActionRegisterFast and extractActionReplyFast" {
         u(@backingInt(MessageType.action_register)),
         u(14),
         try arrayOf(allocator, &.{u(1)}),
+        Payload{ .nil = {} },
     });
     defer allocator.free(register);
     const register_req = try decode.extractActionRegisterFast(register, allocator);
     try testing.expect(register_req.action_ids == .arr);
+    try testing.expect(register_req.pattern == null);
+
+    const pattern_register = try tuple(allocator, &.{
+        u(@backingInt(MessageType.action_register)),
+        u(16),
+        try arrayOf(allocator, &.{u(1)}),
+        try str(allocator, "room:*"),
+    });
+    defer allocator.free(pattern_register);
+    const pattern_req = try decode.extractActionRegisterFast(pattern_register, allocator);
+    try testing.expectEqualStrings("room:*", pattern_req.pattern.?);
+
+    // The pattern slot is required; a non-string pattern is malformed.
+    const short_register = try tuple(allocator, &.{
+        u(@backingInt(MessageType.action_register)),
+        u(17),
+        try arrayOf(allocator, &.{u(1)}),
+    });
+    defer allocator.free(short_register);
+    try testing.expectError(error.InvalidMessageFormat, decode.extractActionRegisterFast(short_register, allocator));
+    const bad_pattern = try tuple(allocator, &.{
+        u(@backingInt(MessageType.action_register)),
+        u(18),
+        try arrayOf(allocator, &.{u(1)}),
+        u(5),
+    });
+    defer allocator.free(bad_pattern);
+    try testing.expectError(error.InvalidMessageFormat, decode.extractActionRegisterFast(bad_pattern, allocator));
 
     const reply = try tuple(allocator, &.{
         u(@backingInt(MessageType.action_reply)),
@@ -370,4 +399,32 @@ test "extractActionRegisterFast and extractActionReplyFast" {
     const reply_req = try decode.extractActionReplyFast(reply, allocator);
     try testing.expectEqual(@as(u64, 9), reply_req.execId);
     try testing.expect(reply_req.ok);
+}
+
+test "extractActionUnregisterFast reads listed or all actions" {
+    const allocator = std.heap.smp_allocator;
+    const listed = try tuple(allocator, &.{
+        u(@backingInt(MessageType.action_unregister)),
+        u(20),
+        try arrayOf(allocator, &.{ u(0), u(2) }),
+    });
+    defer allocator.free(listed);
+    const listed_req = try decode.extractActionUnregisterFast(listed, allocator);
+    try testing.expectEqual(@as(usize, 2), listed_req.action_ids.?.arr.len);
+
+    const all = try tuple(allocator, &.{
+        u(@backingInt(MessageType.action_unregister)),
+        u(21),
+        Payload{ .nil = {} },
+    });
+    defer allocator.free(all);
+    const all_req = try decode.extractActionUnregisterFast(all, allocator);
+    try testing.expect(all_req.action_ids == null);
+
+    const short = try tuple(allocator, &.{
+        u(@backingInt(MessageType.action_unregister)),
+        u(22),
+    });
+    defer allocator.free(short);
+    try testing.expectError(error.InvalidMessageFormat, decode.extractActionUnregisterFast(short, allocator));
 }

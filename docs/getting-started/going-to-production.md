@@ -18,7 +18,7 @@ Unlike `zyncbase dev`, running the server directly (`zyncbase --config zyncbase-
 
 ## 2. Configure `authorization.json`
 
-Omitting `"authorization"` falls back to permissive playground defaults. Always supply an explicit `"authorization": "./authorization.json"` file with fail-closed wildcard rules (`{ "collection": "*", "read": false, "write": false }`, `{ "action": "*", "invoke": false, "register": false }`) and restrict action `register` rules to `$session.isService`.
+Omitting `"authorization"` falls back to permissive playground defaults. Always supply an explicit `"authorization": "./authorization.json"` file with fail-closed wildcard rules (`{ "collection": "*", "read": false, "write": false }`, `{ "action": "*", "invoke": false }`). Only service sessions can register action workers, so keep `authentication.service.secret` on your backend.
 
 See [Authorization](../reference/authorization.md) and [Authentication & Multi-Tenancy](../guides/auth-and-multitenancy.md).
 

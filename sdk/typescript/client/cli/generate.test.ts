@@ -107,6 +107,15 @@ function generateSample(): string {
 }
 
 describe("generateTypes", () => {
+	test("emits fieldless collections as empty records", () => {
+		const output = generateTypes({
+			version: "1.0.0",
+			store: { users: { fields: {} } },
+		});
+
+		expect(output).toContain("\tusers: Record<never, never>;");
+	});
+
 	test("exports the schema version", () => {
 		expect(generateSample()).toContain('export const schemaVersion = "1.0.0";');
 	});

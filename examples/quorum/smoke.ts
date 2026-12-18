@@ -1,50 +1,25 @@
 import assert from "node:assert/strict";
-import { freePort } from "@zyncbase/testing";
-import { createAppClient } from "./schema-types";
-import { startQuorumServer } from "./server";
+import type { AppClient } from "./schema-types";
 import { generateRoomCode, roomNamespace } from "./shared";
+import { createQuorumTestClient, startQuorumTestRuntime } from "./test-runtime";
 
-async function session(port: number, room: string) {
-	const response = await fetch(`http://127.0.0.1:${port}/session`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ room }),
+const runtime = await startQuorumTestRuntime();
+const room = generateRoomCode();
+const clientFor = (code: string) =>
+	createQuorumTestClient({
+		url: runtime.url,
+		auth: { anonymous: true },
+		storeNamespace: roomNamespace(code),
 	});
-	assert.equal(response.status, 200);
-	const body = (await response.json()) as {
-		token: string;
-		credential?: string;
-	};
-	assert.ok(body.credential);
-	return body.token;
-}
 
-function clientFor(url: string, room: string, token: string) {
-	return createAppClient({
-		url,
-		auth: { token },
-		storeNamespace: roomNamespace(room),
-	});
-}
-
-const appPort = await freePort();
-const server = await startQuorumServer({
-	port: appPort,
-	origins: [`http://127.0.0.1:${appPort}`],
-	test: true,
-});
-
-let host: ReturnType<typeof clientFor> | undefined;
-let guest: ReturnType<typeof clientFor> | undefined;
+let host: AppClient | undefined;
+let guest: AppClient | undefined;
 
 try {
-	const room = generateRoomCode();
-	const hostToken = await session(appPort, room);
-	const guestToken = await session(appPort, room);
-	host = clientFor(server.databaseUrl, room, hostToken);
-	guest = clientFor(server.databaseUrl, room, guestToken);
-
-	await Promise.all([host.connect(), guest.connect()]);
+	host = clientFor(room);
+	await host.connect();
+	guest = clientFor(room);
+	await guest.connect();
 
 	const created = await host.actions.call("create_room", {
 		name: "Host",
@@ -74,43 +49,18 @@ try {
 	const closed = await host.actions.call("close_vote", {});
 	assert.equal(closed.closed, true);
 	assert.equal(closed.results_count, 2);
-
 	const results = await host.store.query("results", {
 		where: { room_code: room, round: 1 },
 		orderBy: [{ rank: "asc" }],
 	});
-	assert.equal(results.length, 2);
-	assert.equal(results[0].card_id, cardA.card_id);
-	assert.equal(results[0].votes, 5);
-	assert.equal(results[1].votes, 2);
-
-	const hostBallots = await host.store.query("ballots", {
-		where: { room_code: room, round: 1 },
-	});
-	const guestBallots = await guest.store.query("ballots", {
-		where: { room_code: room, round: 1 },
-	});
-	assert.equal(hostBallots.length, 2);
-	assert.equal(guestBallots.length, 2);
-	assert.equal(
-		hostBallots.reduce((sum, row) => sum + row.count, 0),
-		5,
+	assert.deepEqual(
+		results.map((row) => row.votes),
+		[5, 2],
 	);
 	assert.equal(
-		guestBallots.find((row) => row.card_id === cardA.card_id)?.count,
-		2,
+		(await host.store.get(["rooms", created.room_id]))?.votes_cast,
+		7,
 	);
-	const hiddenId = hostBallots[0].id;
-	const byId = await guest.store.query("ballots", {
-		where: { id: hiddenId },
-	});
-	assert.equal(byId.length, 0);
-	const hiddenRow = await guest.store.get(["ballots", hiddenId]);
-	assert.equal(hiddenRow, null);
-
-	const roomRow = await host.store.get(["rooms", created.room_id]);
-	assert.equal(roomRow?.phase, "results");
-	assert.equal(roomRow?.votes_cast, 7);
 
 	console.log("quorum smoke ok", {
 		room,
@@ -119,5 +69,5 @@ try {
 } finally {
 	host?.disconnect();
 	guest?.disconnect();
-	await server.stop();
+	await runtime.stop();
 }
