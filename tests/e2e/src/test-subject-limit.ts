@@ -8,13 +8,13 @@ function makeClient(
 	port: number,
 	jwtSecret: string,
 	subject: string,
-	options: { reconnectDelay?: number } = {},
+	options: { reconnect?: boolean } = {},
 ): ZyncBaseClient {
 	return createClient({
 		url: `ws://127.0.0.1:${port}`,
 		auth: { token: createTestJwt(jwtSecret, subject) },
 		storeNamespace: "public",
-		reconnectDelay: options.reconnectDelay,
+		reconnect: options.reconnect,
 		liveness: { enabled: false },
 	});
 }
@@ -22,8 +22,9 @@ function makeClient(
 export async function run(port: number, jwtSecret: string): Promise<void> {
 	const heldA = makeClient(port, jwtSecret, "subject-limit-a");
 	const secondA = makeClient(port, jwtSecret, "subject-limit-a", {
-		// Keep the retry armed but out of the way; disconnect() stops it.
-		reconnectDelay: 60_000,
+		// With reconnect enabled, connect() stays pending across retries
+		// instead of rejecting; disable it so the rejection is observable.
+		reconnect: false,
 	});
 	const subjectB = makeClient(port, jwtSecret, "subject-limit-b");
 	const clients = [heldA, secondA, subjectB];

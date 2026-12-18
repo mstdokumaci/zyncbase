@@ -275,9 +275,17 @@ pub const ConnectionManager = struct {
             errdefer if (admitted_subject) |subject| self.releaseSubjectLocked(subject);
 
             const acquired = try self.memory_strategy.acquireConnection();
-            errdefer if (acquired.release()) {
-                self.memory_strategy.releaseConnection(acquired);
-            };
+            errdefer {
+                // Release the subject before the connection: its slice borrows
+                // sess.external_id, which the pooled connection may free first.
+                if (admitted_subject) |subject| {
+                    self.releaseSubjectLocked(subject);
+                    admitted_subject = null;
+                }
+                if (acquired.release()) {
+                    self.memory_strategy.releaseConnection(acquired);
+                }
+            }
 
             acquired.activate(self.io, conn_id, ws.*);
             acquired.setSession(sess);
