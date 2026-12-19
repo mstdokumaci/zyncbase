@@ -21,6 +21,7 @@ const schema_diff = @import("../schema/diff.zig");
 const schema_parse = @import("../schema/parse.zig");
 const connection = @import("../storage_engine/connection.zig");
 const storage_sql = @import("../storage_engine/sql.zig");
+const db_target = @import("db_target.zig");
 const Config = @import("../config/state.zig").Config;
 const DataLock = @import("../data_lock.zig").DataLock;
 const Diagnostics = @import("../diagnostics.zig").Diagnostics;
@@ -175,13 +176,6 @@ fn dirOf(path: []const u8) []const u8 {
     return std.fs.path.dirname(path) orelse ".";
 }
 
-/// Lexical path comparison: resolves `.`/`..` and relative paths.
-fn sameDatabasePath(arena: Allocator, a: []const u8, b: []const u8) !bool {
-    const resolved_a = try std.fs.path.resolve(arena, &.{a});
-    const resolved_b = try std.fs.path.resolve(arena, &.{b});
-    return std.mem.eql(u8, resolved_a, resolved_b);
-}
-
 fn dataDir(ctx: Context, cmd: Command) []const u8 {
     return cmd.data_dir orelse ctx.config.data_dir;
 }
@@ -299,23 +293,26 @@ fn status(ctx: Context, cmd: Command) !void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const db_path = cmd.db orelse try backup.dbPath(arena, dataDir(ctx, cmd));
+    const target = try db_target.resolve(ctx.io, arena, dataDir(ctx, cmd), cmd.db);
+    const db_path = target.db_path;
+    const journal_db_path = if (target.is_configured) target.configured_db_raw else target.db_path;
     // Checked before the lock: the journal exists whether or not another
     // process holds the data directory, and a pending restore is the real
     // reason planning cannot proceed.
-    try requireNoPendingRestore(ctx, arena, db_path);
-    var lock = DataLock.acquireShared(ctx.io, ctx.allocator, dirOf(db_path)) catch |err| {
+    try requireNoPendingRestore(ctx, arena, journal_db_path);
+    var failed_dir: ?[]const u8 = null;
+    var locks = db_target.LockSet.acquire(ctx.io, ctx.allocator, target, .shared, &failed_dir) catch |err| {
         if (err == error.DataDirLocked) {
             // A restore that started after the check above holds the exclusive lock.
-            try requireNoPendingRestore(ctx, arena, db_path);
-            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{dirOf(db_path)});
+            try requireNoPendingRestore(ctx, arena, journal_db_path);
+            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir.?});
         }
         return err;
     };
-    defer lock.release(ctx.io);
+    defer locks.release(ctx.io);
     // A restore that crashed between the check above and this lock leaves the
     // journal behind, so the state must be re-confirmed under the lock.
-    try requireNoPendingRestore(ctx, arena, db_path);
+    try requireNoPendingRestore(ctx, arena, journal_db_path);
     const exists = try fileExists(ctx.io, db_path);
     var db = if (exists) try openFile(ctx.allocator, db_path, false, false) else try openMemory();
     defer db.deinit();
@@ -328,9 +325,9 @@ fn status(ctx: Context, cmd: Command) !void {
     } else {
         try out.print("Applied:    none\n", .{});
     }
-    const target = &project.target;
+    const project_target = &project.target;
     const schema_source = if (ctx.config.schema_content != null) "inline schema" else ctx.config.schema_file;
-    try out.print("Target:     {s}  {s}  ({s})\n", .{ target.schema.version, &target.identity.hash, schema_source });
+    try out.print("Target:     {s}  {s}  ({s})\n", .{ project_target.schema.version, &project_target.identity.hash, schema_source });
 
     try out.print("Migrations: {s}\n", .{project.migrations_dir});
     const ledger = if (has_schema) try state.readLedger(arena, &db) else &.{};
@@ -371,19 +368,20 @@ fn apply(ctx: Context, cmd: Command) !void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const db_path = cmd.db orelse try backup.dbPath(arena, dataDir(ctx, cmd));
-    const configured_db = try backup.dbPath(arena, dataDir(ctx, cmd));
-    const is_configured = if (cmd.db == null) true else try sameDatabasePath(arena, db_path, configured_db);
-    var lock = DataLock.acquire(ctx.io, ctx.allocator, dirOf(db_path)) catch |err| {
+    const target = try db_target.resolve(ctx.io, arena, dataDir(ctx, cmd), cmd.db);
+    const db_path = target.db_path;
+    const is_configured = target.is_configured;
+    var failed_dir: ?[]const u8 = null;
+    var locks = db_target.LockSet.acquire(ctx.io, ctx.allocator, target, .exclusive, &failed_dir) catch |err| {
         if (err == error.DataDirLocked) {
-            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{dirOf(db_path)});
+            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir.?});
         }
         return err;
     };
-    defer lock.release(ctx.io);
+    defer locks.release(ctx.io);
     if (is_configured) {
-        try backup.recoverInterruptedRestore(ctx.io, ctx.allocator, dataDir(ctx, cmd));
-        if (try backup.recoverInterruptedReset(ctx.io, ctx.allocator, dataDir(ctx, cmd))) |recovered| {
+        try backup.recoverInterruptedRestore(ctx.io, ctx.allocator, target.data_dir);
+        if (try backup.recoverInterruptedReset(ctx.io, ctx.allocator, target.data_dir)) |recovered| {
             var info = recovered;
             info.deinit(ctx.allocator);
         }

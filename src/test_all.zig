@@ -81,6 +81,7 @@ test {
     _ = @import("memory/strategy_test.zig");
     _ = @import("config/loader_test.zig");
     _ = @import("cli_test.zig");
+    _ = @import("cli/db_target_test.zig");
     _ = @import("cli/namespace_test.zig");
     _ = @import("cli/migration_test.zig");
     _ = @import("migration/catalog_test.zig");

@@ -12,8 +12,8 @@ const backup = @import("../backup.zig");
 const catalog = @import("../migration/catalog.zig");
 const sql_buf = @import("../sql/buf.zig");
 const connection = @import("../storage_engine/connection.zig");
+const db_target = @import("db_target.zig");
 const Config = @import("../config/state.zig").Config;
-const DataLock = @import("../data_lock.zig").DataLock;
 
 const Writer = std.Io.Writer;
 const Allocator = std.mem.Allocator;
@@ -89,26 +89,25 @@ pub fn execute(ctx: Context, cmd: Command) !void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const data_dir = cmd.data_dir orelse ctx.config.data_dir;
-    const configured_db = try resolveDatabasePath(ctx.io, arena, try backup.dbPath(arena, data_dir));
-    const db_path = if (cmd.db) |raw| try resolveDatabasePath(ctx.io, arena, raw) else configured_db;
-    const is_configured = if (cmd.db == null) true else std.mem.eql(u8, db_path, configured_db);
+    const target = try db_target.resolve(ctx.io, arena, cmd.data_dir orelse ctx.config.data_dir, cmd.db);
+    const db_path = target.db_path;
 
-    if (!is_configured and !try fileExists(ctx.io, db_path)) {
+    if (!target.is_configured and !try fileExists(ctx.io, db_path)) {
         try out.print("No database at {s}.\n", .{db_path});
         return error.DatabaseNotFound;
     }
-    var lock = DataLock.acquire(ctx.io, ctx.allocator, dirOf(db_path)) catch |err| {
+    var failed_dir: ?[]const u8 = null;
+    var locks = db_target.LockSet.acquire(ctx.io, ctx.allocator, target, .exclusive, &failed_dir) catch |err| {
         if (err == error.DataDirLocked) {
-            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{dirOf(db_path)});
+            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir.?});
         }
         return err;
     };
-    defer lock.release(ctx.io);
+    defer locks.release(ctx.io);
 
-    if (is_configured) {
-        try backup.recoverInterruptedRestore(ctx.io, ctx.allocator, data_dir);
-        if (try backup.recoverInterruptedReset(ctx.io, ctx.allocator, data_dir)) |recovered| {
+    if (target.is_configured) {
+        try backup.recoverInterruptedRestore(ctx.io, ctx.allocator, target.data_dir);
+        if (try backup.recoverInterruptedReset(ctx.io, ctx.allocator, target.data_dir)) |recovered| {
             var info = recovered;
             info.deinit(ctx.allocator);
         }
@@ -342,19 +341,6 @@ fn appendQuotedIdent(buf: *sql_buf.SqlBuf, allocator: Allocator, ident: []const 
         try buf.append(allocator, ch);
     }
     try buf.append(allocator, '"');
-}
-
-fn dirOf(path: []const u8) []const u8 {
-    return std.fs.path.dirname(path) orelse ".";
-}
-
-/// Resolves symlinks and `.`/`..`; missing paths fall back to lexical
-/// resolution so a nonexistent `--db` still reports DatabaseNotFound.
-fn resolveDatabasePath(io: std.Io, arena: Allocator, path: []const u8) ![]const u8 {
-    return std.Io.Dir.cwd().realPathFileAlloc(io, path, arena) catch |err| switch (err) {
-        error.FileNotFound => try std.fs.path.resolve(arena, &.{path}),
-        else => return err,
-    };
 }
 
 fn fileExists(io: std.Io, path: []const u8) !bool {
