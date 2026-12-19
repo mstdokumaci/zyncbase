@@ -1,5 +1,16 @@
 const std = @import("std");
 
+/// True when the final component of `path` exists and is a symlink.
+/// Database files must not be symlinks (see `db_target.open`); symlinked
+/// directories are fine and need no handling.
+pub fn isSymlink(io: std.Io, path: []const u8) !bool {
+    const st = std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => return err,
+    };
+    return st.kind == .sym_link;
+}
+
 /// Same component walk as `std.Io.Dir.createDirPath`, but with a hard
 /// iteration bound. The stdlib version loops forever when an existing
 /// parent's child cannot be created (e.g. `/proc/...` on Linux: mkdir EEXIST

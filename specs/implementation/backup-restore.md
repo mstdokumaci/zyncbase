@@ -11,7 +11,7 @@ This document defines the operator-facing backup, restore, and durability contra
 | File | Responsibility |
 |------|----------------|
 | `src/backup.zig` | Snapshot creation (`VACUUM INTO`), pre-migration snapshots under a held lock, integrity verification, restore and rollback, reset, safety copy. |
-| `src/cli.zig` | `backup`, `restore`, `verify`, `reset`, and `migrate` dispatch; config/data-dir resolution. |
+| `src/cli.zig` | `backup`, `restore`, `verify`, `reset`, `migrate`, and `namespace` dispatch; config/data-dir resolution. |
 | `src/data_lock.zig` | Advisory lock on `<dataDir>/zyncbase.lock`; shared for backups, exclusive for restore and server startup. |
 | `src/fs_utils.zig` | Bounded directory creation shared by locks and storage initialization. |
 | `src/server.zig` | Acquires the data lock for the server's lifetime. |

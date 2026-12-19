@@ -56,6 +56,11 @@ The storage layer persists store data in SQLite with WAL mode. It owns schema-to
 - Index reconciliation runs inside the run transaction. It drops every reserved-prefix managed index on the table, then creates the full target set one statement at a time. A failed unique-index creation reports the table, the dotted field list, and sample duplicates, and the rollback restores the previous index set. Rebuilt and created tables receive their complete index set after their data is loaded.
 - Startup applies schema DDL only through the migration run. Fresh databases are created inside a transaction. A run with no changes writes nothing.
 
+## Namespace Lifecycle
+
+- Namespace names resolve to `_zync_namespaces.id` by exact match when a session binds or a namespace is addressed. The server caches ids in-process; SQLite can reuse an id after offline deletion, so a cached id must not outlive the process that resolved it.
+- Data rows have no foreign key to `_zync_namespaces`. Deleting a namespace is an explicit offline CLI operation (`src/cli/namespace.zig`) that removes matching `namespace_id` rows from every user table and the namespace row in one transaction. `$global` (id 0) and rows owned by other namespaces are untouched.
+
 ## Read Path
 
 1. Store/query API validates table, path, projection, authorization, and query filter.

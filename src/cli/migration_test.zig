@@ -6,7 +6,7 @@ const std = @import("std");
 const sqlite = @import("sqlite");
 
 const backup = @import("../backup.zig");
-const cli = @import("cli.zig");
+const cli = @import("migration.zig");
 const ConfigLoader = @import("../config/loader.zig").ConfigLoader;
 const Config = @import("../config/state.zig").Config;
 const DataLock = @import("../data_lock.zig").DataLock;

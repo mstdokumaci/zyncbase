@@ -10,6 +10,7 @@ const authorization_types = @import("authorization/types.zig");
 const backup = @import("backup.zig");
 const connection_manager = @import("connection/manager.zig");
 const connection_violations = @import("connection/violations.zig");
+const fs_utils = @import("fs_utils.zig");
 const migration_source = @import("migration/source.zig");
 const migration_startup = @import("migration/startup.zig");
 const migration_target = @import("migration/target.zig");
@@ -143,6 +144,7 @@ pub const ZyncBaseServer = struct {
         self.io = io;
         self.environ = environ;
         self.allocator = allocator;
+        self.data_lock = null;
         self.wake_registry = WakeRegistry.init();
         for (&self.event_loops, 0..) |*loop, index| {
             loop.* = .{
@@ -350,11 +352,8 @@ pub const ZyncBaseServer = struct {
     fn initStorageAndMigrations(self: *ZyncBaseServer, config: *const Config) !void {
         std.log.debug("Initializing storage engine with data_dir: {s}", .{config.data_dir});
 
-        self.data_lock = DataLock.acquire(
-            self.io,
-            self.memory_strategy.generalAllocator(),
-            config.data_dir,
-        ) catch |err| {
+        const allocator = self.memory_strategy.generalAllocator();
+        self.data_lock = DataLock.acquire(self.io, allocator, config.data_dir) catch |err| {
             if (err == error.DataDirLocked) {
                 std.log.err(
                     "Data directory {s} is locked by another zyncbase process",
@@ -365,18 +364,17 @@ pub const ZyncBaseServer = struct {
         };
         errdefer self.releaseDataLock();
 
-        try backup.recoverInterruptedRestore(
-            self.io,
-            self.memory_strategy.generalAllocator(),
-            config.data_dir,
-        );
-        if (try backup.recoverInterruptedReset(
-            self.io,
-            self.memory_strategy.generalAllocator(),
-            config.data_dir,
-        )) |recovered| {
+        try backup.recoverInterruptedRestore(self.io, allocator, config.data_dir);
+        if (try backup.recoverInterruptedReset(self.io, allocator, config.data_dir)) |recovered| {
             var info = recovered;
-            info.deinit(self.memory_strategy.generalAllocator());
+            info.deinit(allocator);
+        }
+
+        const configured_db = try backup.dbPath(allocator, config.data_dir);
+        defer allocator.free(configured_db);
+        if (try fs_utils.isSymlink(self.io, configured_db)) {
+            std.log.err("Database file {s} must not be a symlink; symlink its containing directory instead", .{configured_db});
+            return error.DatabaseSymlink;
         }
 
         std.log.info("Storage durability: synchronous={s}", .{@tagName(config.storage.synchronous)});

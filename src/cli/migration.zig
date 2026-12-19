@@ -10,17 +10,18 @@ const std = @import("std");
 const sqlite = @import("sqlite");
 
 const backup = @import("../backup.zig");
+const catalog = @import("../migration/catalog.zig");
+const scaffold = @import("../migration/scaffold.zig");
+const source = @import("../migration/source.zig");
+const startup = @import("../migration/startup.zig");
+const state = @import("../migration/state.zig");
+const migration_target = @import("../migration/target.zig");
 const canonical = @import("../schema/canonical.zig");
 const schema_diff = @import("../schema/diff.zig");
 const schema_parse = @import("../schema/parse.zig");
 const connection = @import("../storage_engine/connection.zig");
 const storage_sql = @import("../storage_engine/sql.zig");
-const catalog = @import("catalog.zig");
-const scaffold = @import("scaffold.zig");
-const source = @import("source.zig");
-const startup = @import("startup.zig");
-const state = @import("state.zig");
-const migration_target = @import("target.zig");
+const db_target = @import("db_target.zig");
 const Config = @import("../config/state.zig").Config;
 const DataLock = @import("../data_lock.zig").DataLock;
 const Diagnostics = @import("../diagnostics.zig").Diagnostics;
@@ -175,13 +176,6 @@ fn dirOf(path: []const u8) []const u8 {
     return std.fs.path.dirname(path) orelse ".";
 }
 
-/// Lexical path comparison: resolves `.`/`..` and relative paths.
-fn sameDatabasePath(arena: Allocator, a: []const u8, b: []const u8) !bool {
-    const resolved_a = try std.fs.path.resolve(arena, &.{a});
-    const resolved_b = try std.fs.path.resolve(arena, &.{b});
-    return std.mem.eql(u8, resolved_a, resolved_b);
-}
-
 fn dataDir(ctx: Context, cmd: Command) []const u8 {
     return cmd.data_dir orelse ctx.config.data_dir;
 }
@@ -299,23 +293,26 @@ fn status(ctx: Context, cmd: Command) !void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const db_path = cmd.db orelse try backup.dbPath(arena, dataDir(ctx, cmd));
+    const data_dir = dataDir(ctx, cmd);
+    const journal_path = cmd.db orelse try backup.dbPath(arena, data_dir);
     // Checked before the lock: the journal exists whether or not another
     // process holds the data directory, and a pending restore is the real
     // reason planning cannot proceed.
-    try requireNoPendingRestore(ctx, arena, db_path);
-    var lock = DataLock.acquireShared(ctx.io, ctx.allocator, dirOf(db_path)) catch |err| {
+    try requireNoPendingRestore(ctx, arena, journal_path);
+    var failed_dir: ?[]const u8 = null;
+    var session = db_target.open(ctx.io, arena, ctx.allocator, data_dir, cmd.db, .{ .mode = .shared }, &failed_dir) catch |err| {
         if (err == error.DataDirLocked) {
             // A restore that started after the check above holds the exclusive lock.
-            try requireNoPendingRestore(ctx, arena, db_path);
-            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{dirOf(db_path)});
+            try requireNoPendingRestore(ctx, arena, journal_path);
+            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir orelse data_dir});
         }
         return err;
     };
-    defer lock.release(ctx.io);
+    defer session.release(ctx.io);
+    const db_path = session.target.db_path;
     // A restore that crashed between the check above and this lock leaves the
     // journal behind, so the state must be re-confirmed under the lock.
-    try requireNoPendingRestore(ctx, arena, db_path);
+    try requireNoPendingRestore(ctx, arena, journal_path);
     const exists = try fileExists(ctx.io, db_path);
     var db = if (exists) try openFile(ctx.allocator, db_path, false, false) else try openMemory();
     defer db.deinit();
@@ -328,9 +325,9 @@ fn status(ctx: Context, cmd: Command) !void {
     } else {
         try out.print("Applied:    none\n", .{});
     }
-    const target = &project.target;
+    const project_target = &project.target;
     const schema_source = if (ctx.config.schema_content != null) "inline schema" else ctx.config.schema_file;
-    try out.print("Target:     {s}  {s}  ({s})\n", .{ target.schema.version, &target.identity.hash, schema_source });
+    try out.print("Target:     {s}  {s}  ({s})\n", .{ project_target.schema.version, &project_target.identity.hash, schema_source });
 
     try out.print("Migrations: {s}\n", .{project.migrations_dir});
     const ledger = if (has_schema) try state.readLedger(arena, &db) else &.{};
@@ -371,23 +368,22 @@ fn apply(ctx: Context, cmd: Command) !void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const db_path = cmd.db orelse try backup.dbPath(arena, dataDir(ctx, cmd));
-    const configured_db = try backup.dbPath(arena, dataDir(ctx, cmd));
-    const is_configured = if (cmd.db == null) true else try sameDatabasePath(arena, db_path, configured_db);
-    var lock = DataLock.acquire(ctx.io, ctx.allocator, dirOf(db_path)) catch |err| {
+    const data_dir = dataDir(ctx, cmd);
+    var failed_dir: ?[]const u8 = null;
+    var session = db_target.open(ctx.io, arena, ctx.allocator, data_dir, cmd.db, .{
+        .mode = .exclusive,
+        .recover = true,
+    }, &failed_dir) catch |err| {
         if (err == error.DataDirLocked) {
-            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{dirOf(db_path)});
+            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir orelse data_dir});
         }
         return err;
     };
-    defer lock.release(ctx.io);
-    if (is_configured) {
-        try backup.recoverInterruptedRestore(ctx.io, ctx.allocator, dataDir(ctx, cmd));
-        if (try backup.recoverInterruptedReset(ctx.io, ctx.allocator, dataDir(ctx, cmd))) |recovered| {
-            var info = recovered;
-            info.deinit(ctx.allocator);
-        }
-    } else {
+    defer session.release(ctx.io);
+    const target = session.target;
+    const db_path = target.db_path;
+    const is_configured = target.is_configured;
+    if (!is_configured) {
         if (!try fileExists(ctx.io, db_path)) {
             try out.print("No database at {s}.\n", .{db_path});
             return error.DatabaseNotFound;

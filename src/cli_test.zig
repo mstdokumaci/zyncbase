@@ -9,6 +9,7 @@ test "isCommand recognizes healthcheck and existing commands" {
     try std.testing.expect(cli.isCommand("verify"));
     try std.testing.expect(cli.isCommand("migrate"));
     try std.testing.expect(cli.isCommand("reset"));
+    try std.testing.expect(cli.isCommand("namespace"));
     try std.testing.expect(!cli.isCommand("--config"));
     try std.testing.expect(!cli.isCommand("unknown"));
 }

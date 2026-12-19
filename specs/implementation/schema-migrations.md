@@ -26,7 +26,7 @@ The implementation owns DDL generation and executes developer SQL during startup
 | `src/diagnostics.zig` | Owned, line-oriented diagnostics for startup and CLI reporting; shared with config, schema, and authorization loading. |
 | `src/migration/startup.zig` | Public entry point used by the server, `migrate apply`, and test helpers. Builds the run (history checks, bridge, migration and final steps, version rules) and executes it. |
 | `src/migration/scaffold.zig` | Generates `migration.sql` scaffolds from a diff. |
-| `src/migration/cli.zig` | `migrate status`, `new`, `check` and `apply`. |
+| `src/cli/migration.zig` | `migrate status`, `new`, `check` and `apply`. |
 | `src/backup.zig` | `snapshotHeld` pre-migration snapshot and `reset`. |
 | `src/sql/ddl.zig` | STRICT table DDL, managed index DDL, `ADD COLUMN` DDL. |
 
