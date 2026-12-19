@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { getOrCreateAnonymousSubject, resetInMemorySubject } from "./anonymous";
 import { createClient, ZyncBaseClient } from "./client";
 import { WireMessageType } from "./connection_wire";
 import { packDocId, unpackDocId } from "./doc_id";
@@ -119,6 +120,63 @@ describe("ZyncBaseClient", () => {
 		client.disconnect();
 		expect(events).toHaveLength(0);
 		expect(client.status).toBe("disconnected");
+	});
+
+	test("signOut() disconnects and the next connect uses a new anonymous subject", async () => {
+		resetInMemorySubject();
+		if (typeof localStorage !== "undefined") localStorage.clear();
+		const subjects: string[] = [];
+		installMockFetchTicket({
+			onRequest: (init) => {
+				subjects.push(
+					(JSON.parse(init.body as string) as { anonymousSubject: string })
+						.anonymousSubject,
+				);
+			},
+		});
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		const disconnected: string[] = [];
+		client.on("disconnected", (detail) => disconnected.push(detail.code));
+
+		const p = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		triggerNamespaceOk(mockWs);
+		triggerSchemaSync(mockWs);
+		await p;
+		expect(subjects).toHaveLength(1);
+
+		client.signOut();
+		expect(disconnected).toContain("CLIENT_DISCONNECT");
+		if (typeof localStorage !== "undefined") {
+			expect(localStorage.getItem("zyncbase_anon_subject")).toBeNull();
+		}
+
+		const p2 = client.connect();
+		await new Promise((r) => setTimeout(r, 0));
+		mockWs.triggerOpen();
+		await handshakeNamespaces(mockWs);
+		triggerSchemaSync(mockWs);
+		await p2;
+		expect(subjects).toHaveLength(2);
+		expect(subjects[1]).not.toBe(subjects[0]);
+
+		client.disconnect();
+		restoreWebSocket();
+	});
+
+	test("signOut() while idle still clears the anonymous subject", () => {
+		resetInMemorySubject();
+		if (typeof localStorage !== "undefined") localStorage.clear();
+		const first = getOrCreateAnonymousSubject();
+		const client = createClient(defaultOptions);
+		client.signOut();
+		expect(client.status).toBe("disconnected");
+		if (typeof localStorage !== "undefined") {
+			expect(localStorage.getItem("zyncbase_anon_subject")).toBeNull();
+		}
+		expect(getOrCreateAnonymousSubject()).not.toBe(first);
 	});
 
 	test("on(event, cb) delegates to ConnectionManager — 'connected' fires", async () => {

@@ -129,7 +129,7 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 
 | Code | Category | Origin | Meaning |
 |------|----------|--------|---------|
-| `AUTH_FAILED` | `authentication` | Server, SDK | Identity verification failed, the connection lacks required external identity, or `auth.tokenProvider` resolved `null`. |
+| `AUTH_FAILED` | `authentication` | Server, SDK | Identity verification failed, the connection lacks required external identity, or `auth.tokenProvider` resolved `null`. In the SDK this is an `AuthRequiredError`: a non-retryable `ZyncBaseError` subclass, so `instanceof AuthRequiredError` means "stop retrying until credentials change". |
 | `TOKEN_EXPIRED` | `authentication` | Server | Session token expired. The client is notified and may replace the token in place before the connection is terminated. |
 | `SESSION_CLAIMS_CHANGED` | `authentication` | Server | Refreshed credentials carry different session claims. The server answers `ok`, closes with `4007`, and the client reconnects to re-authorize. |
 | `NAMESPACE_UNAUTHORIZED` | `authorization` | Server | Namespace-level authorization denied access. |

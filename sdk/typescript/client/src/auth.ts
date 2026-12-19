@@ -1,5 +1,10 @@
 import { getOrCreateAnonymousSubject } from "./anonymous.js";
-import { ErrorCodes, toConnectionError, ZyncBaseError } from "./errors.js";
+import {
+	AuthRequiredError,
+	ErrorCodes,
+	toConnectionError,
+	ZyncBaseError,
+} from "./errors.js";
 import type { AuthConfig, TicketResponse } from "./types.js";
 
 const httpBaseCache = new Map<string, string>();
@@ -19,12 +24,8 @@ export function deriveHttpBase(wsUrl: string): string {
 }
 
 /** A tokenProvider resolved no token: the user is signed out, so never retry. */
-export function noSessionError(): ZyncBaseError {
-	return new ZyncBaseError("tokenProvider returned no token", {
-		code: ErrorCodes.AUTH_FAILED,
-		category: "authentication",
-		retryable: false,
-	});
+export function noSessionError(): AuthRequiredError {
+	return new AuthRequiredError("tokenProvider returned no token");
 }
 
 async function resolveToken(auth: AuthConfig): Promise<string> {
@@ -36,13 +37,8 @@ async function resolveToken(auth: AuthConfig): Promise<string> {
 	if ("token" in auth) {
 		return auth.token;
 	}
-	throw new ZyncBaseError(
+	throw new AuthRequiredError(
 		"Invalid auth configuration: missing token or tokenProvider",
-		{
-			code: ErrorCodes.AUTH_FAILED,
-			category: "authentication",
-			retryable: false,
-		},
 	);
 }
 
@@ -77,18 +73,10 @@ async function parseTicketResponse(
 	try {
 		body = (await response.json()) as TicketResponse;
 	} catch {
-		throw new ZyncBaseError("Failed to parse ticket response as JSON", {
-			code: ErrorCodes.AUTH_FAILED,
-			category: "authentication",
-			retryable: false,
-		});
+		throw new AuthRequiredError("Failed to parse ticket response as JSON");
 	}
 	if (!body || typeof body !== "object" || !body.ticket) {
-		throw new ZyncBaseError("Ticket response missing ticket field", {
-			code: ErrorCodes.AUTH_FAILED,
-			category: "authentication",
-			retryable: false,
-		});
+		throw new AuthRequiredError("Ticket response missing ticket field");
 	}
 	return body;
 }

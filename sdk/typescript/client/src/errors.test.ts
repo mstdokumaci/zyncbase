@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as fc from "fast-check";
 import {
+	AuthRequiredError,
 	ErrorCodes,
 	SchemaError,
 	toConnectionError,
@@ -56,6 +57,30 @@ describe("ZyncBaseError", () => {
 		expect(error.code).toBe("SESSION_CLAIMS_CHANGED");
 		expect(error.category).toBe("authentication");
 		expect(error.retryable).toBe(true);
+	});
+
+	test("AUTH_FAILED is an AuthRequiredError; other codes stay plain", () => {
+		const error = ZyncBaseError.fromServerResponse({
+			code: ErrorCodes.AUTH_FAILED,
+			message: "bad credentials",
+		});
+		expect(error).toBeInstanceOf(AuthRequiredError);
+		expect(error).toMatchObject({
+			name: "AuthRequiredError",
+			code: "AUTH_FAILED",
+			category: "authentication",
+			retryable: false,
+		});
+		const other = ZyncBaseError.fromServerResponse({
+			code: ErrorCodes.PERMISSION_DENIED,
+			message: "denied",
+		});
+		expect(other).not.toBeInstanceOf(AuthRequiredError);
+		expect(new AuthRequiredError("signed out")).toMatchObject({
+			code: "AUTH_FAILED",
+			category: "authentication",
+			retryable: false,
+		});
 	});
 
 	test("PRECONDITION_FAILED derives state category and is non-retryable", () => {

@@ -169,6 +169,14 @@ export class ZyncBaseError extends Error {
 		details?: Record<string, JsonValue>;
 	}): ZyncBaseError {
 		const { category, retryable } = deriveCategory(payload.code);
+		if (payload.code === ErrorCodes.AUTH_FAILED) {
+			return new AuthRequiredError(payload.message, {
+				retryAfter: payload.retryAfter,
+				requestId: payload.requestId,
+				path: payload.path,
+				details: payload.details,
+			});
+		}
 		return new ZyncBaseError(payload.message, {
 			code: payload.code,
 			category,
@@ -178,6 +186,27 @@ export class ZyncBaseError extends Error {
 			path: payload.path,
 			details: payload.details,
 		});
+	}
+}
+
+/**
+ * Authentication is missing or rejected: do not retry until credentials
+ * change. Every SDK-produced `AUTH_FAILED` is an `AuthRequiredError`; throw
+ * one from a `tokenProvider` during ticket acquisition to stop the client
+ * the same way (on refresh, any throw only emits `tokenExpired`).
+ */
+export class AuthRequiredError extends ZyncBaseError {
+	constructor(
+		message: string,
+		options?: Omit<ZyncBaseErrorOptions, "code" | "category" | "retryable">,
+	) {
+		super(message, {
+			...options,
+			code: ErrorCodes.AUTH_FAILED,
+			category: "authentication",
+			retryable: false,
+		});
+		this.name = "AuthRequiredError";
 	}
 }
 

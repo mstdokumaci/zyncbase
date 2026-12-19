@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { getOrCreateAnonymousSubject, resetInMemorySubject } from "./anonymous";
+import {
+	clearAnonymousSubject,
+	getOrCreateAnonymousSubject,
+	resetInMemorySubject,
+} from "./anonymous";
 
 const ANON_PREFIX = "anon:";
 const HEX_PATTERN = /^[0-9a-f]{64}$/;
@@ -54,6 +58,15 @@ describe("Anonymous Subject", () => {
 		}
 		const second = getOrCreateAnonymousSubject();
 		expect(first).not.toBe(second);
+	});
+
+	test("clearAnonymousSubject clears memory and storage; next call is new", () => {
+		const first = getOrCreateAnonymousSubject();
+		clearAnonymousSubject();
+		if (typeof localStorage !== "undefined") {
+			expect(localStorage.getItem("zyncbase_anon_subject")).toBeNull();
+		}
+		expect(getOrCreateAnonymousSubject()).not.toBe(first);
 	});
 
 	test("generated subjects are unique across resets", () => {

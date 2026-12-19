@@ -119,6 +119,14 @@ Gracefully closes the connection. Automatically clears presence in the active na
 client.disconnect()
 ```
 
+### `client.signOut()`
+
+Disconnects exactly like `disconnect()` (emits `disconnected` with code `CLIENT_DISCONNECT`) and forgets the SDK-generated anonymous subject from memory and `localStorage`, so the next `connect()` uses a fresh anonymous identity. Safe to call while idle. App-owned tokens are not cleared: clear a `token` or the session behind a `tokenProvider` yourself.
+
+```typescript
+client.signOut()
+```
+
 ---
 
 ## Connection Lifecycle Model (normative)
@@ -493,8 +501,8 @@ client.on('tokenExpired', async () => {
 | Provider result | Connect or reconnect | Refresh after `tokenExpired` |
 |---|---|---|
 | A token | Used for the ticket | Submitted through `authRefresh()` |
-| `null` | Stops with `AUTH_FAILED`, not retryable | Disconnects at once with `AUTH_FAILED`, not retryable |
-| Throws | `CONNECTION_FAILED`, retried on the normal backoff | `tokenExpired` is emitted; when the window closes, the SDK reconnects and calls the provider again |
+| `null` | Stops with `AuthRequiredError` (`AUTH_FAILED`), not retryable | Disconnects at once with `AuthRequiredError` (`AUTH_FAILED`), not retryable |
+| Throws | Plain errors become `CONNECTION_FAILED`, retried on the normal backoff; a thrown `AuthRequiredError` stops the client | `tokenExpired` is emitted; when the window closes, the SDK reconnects and calls the provider again |
 
 Resolve `null` when the user has no session (for example, the app's backend answered 401). Throw for transient failures. During ticket acquisition, a thrown `ZyncBaseError` is used as-is, so a non-retryable one also stops the client. During an automatic refresh, any thrown error emits `tokenExpired` and does not stop the client; the grace window then applies.
 

@@ -1,6 +1,7 @@
 // ZyncBaseClient and createClient factory
 
 import { ActionsImpl } from "./actions.js";
+import { clearAnonymousSubject } from "./anonymous.js";
 import { ConnectionManager } from "./connection.js";
 import {
 	ErrorCodes,
@@ -327,6 +328,16 @@ export class ZyncBaseClient<
 			this.restoreTimer = null;
 		}
 		this.conn.disconnect();
+	}
+
+	/**
+	 * Disconnect and forget the SDK-generated anonymous subject, so the next
+	 * `connect()` uses a fresh anonymous identity. App-owned tokens (a `token`
+	 * or behind a `tokenProvider`) are not cleared; the app clears those.
+	 */
+	signOut(): void {
+		this.disconnect();
+		clearAnonymousSubject();
 	}
 
 	/**

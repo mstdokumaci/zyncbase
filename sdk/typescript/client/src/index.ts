@@ -6,6 +6,7 @@ export {
 	ActionExecutionError,
 	ActionTimeoutError,
 	ActionValidationError,
+	AuthRequiredError,
 	ErrorCodes,
 	isConflict,
 	isUniqueViolation,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { resetInMemorySubject } from "./anonymous";
 import { acquireTicket, deriveHttpBase } from "./auth";
-import { ZyncBaseError } from "./errors";
+import { AuthRequiredError } from "./errors";
 
 const originalFetch = globalThis.fetch;
 
@@ -136,6 +136,38 @@ describe("acquireTicket", () => {
 		});
 	});
 
+	test("provider resolving null throws AuthRequiredError", async () => {
+		await expect(
+			acquireTicket("ws://localhost:3000", {
+				tokenProvider: async () => null,
+			}),
+		).rejects.toBeInstanceOf(AuthRequiredError);
+	});
+
+	test("provider throwing AuthRequiredError propagates the same instance", async () => {
+		const thrown = new AuthRequiredError("signed out");
+		await expect(
+			acquireTicket("ws://localhost:3000", {
+				tokenProvider: async () => {
+					throw thrown;
+				},
+			}),
+		).rejects.toBe(thrown);
+	});
+
+	test("provider throwing a plain Error stays retryable CONNECTION_FAILED", async () => {
+		await expect(
+			acquireTicket("ws://localhost:3000", {
+				tokenProvider: async () => {
+					throw new Error("session service down");
+				},
+			}),
+		).rejects.toMatchObject({
+			code: "CONNECTION_FAILED",
+			retryable: true,
+		});
+	});
+
 	test("throws AUTH_FAILED when response is missing ticket field", async () => {
 		(globalThis as Record<string, unknown>).fetch = async () =>
 			new Response(JSON.stringify({ expiresAt: 123 }), {
@@ -145,6 +177,6 @@ describe("acquireTicket", () => {
 
 		await expect(
 			acquireTicket("ws://localhost:3000", { anonymous: true }),
-		).rejects.toBeInstanceOf(ZyncBaseError);
+		).rejects.toBeInstanceOf(AuthRequiredError);
 	});
 });
