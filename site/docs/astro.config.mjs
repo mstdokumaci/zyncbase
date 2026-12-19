@@ -101,7 +101,42 @@ export default defineConfig({
 				},
 				{
 					tag: "meta",
+					attrs: { property: "og:image:width", content: "1280" },
+				},
+				{
+					tag: "meta",
+					attrs: { property: "og:image:height", content: "640" },
+				},
+				{
+					tag: "meta",
+					attrs: { property: "og:image:type", content: "image/png" },
+				},
+				{
+					tag: "meta",
+					attrs: {
+						property: "og:image:alt",
+						content:
+							"ZyncBase — Self-hosted realtime database in one ~7 MB Zig binary and SQLite WAL",
+					},
+				},
+				{
+					tag: "meta",
 					attrs: { name: "twitter:card", content: "summary_large_image" },
+				},
+				{
+					tag: "meta",
+					attrs: {
+						name: "twitter:image",
+						content: "https://docs.zyncbase.dev/social-preview.png",
+					},
+				},
+				{
+					tag: "meta",
+					attrs: {
+						name: "twitter:image:alt",
+						content:
+							"ZyncBase — Self-hosted realtime database in one ~7 MB Zig binary and SQLite WAL",
+					},
 				},
 			],
 			social: [

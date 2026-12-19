@@ -110,6 +110,28 @@ All four npm packages release at the exact same version. Install them with `--ex
 | Check single-node capacity, latency & sizing | [Benchmarks & Sizing](./operations/benchmarks.md) |
 | Deploy, configure Litestream backups, and migrate schemas | [Going to Production](./getting-started/going-to-production.md) · [Deployment](./operations/deployment.md) |
 
+## Frequently Asked Questions
+
+### What is ZyncBase?
+
+ZyncBase is a self-hosted realtime database server shipped as a single ~7 MB Zig binary backed by one SQLite WAL file. It provides server-filtered live queries (`Store`), 60fps ephemeral `Presence`, typed backend `Action` workers, and `Yjs` CRDT collaboration over one MessagePack WebSocket, with declarative JSON schemas and fail-closed authorization rules.
+
+### How does ZyncBase differ from hosted realtime platforms like Convex, Liveblocks, or Firebase?
+
+ZyncBase runs as a single self-hosted binary with SQLite WAL, `$0` per-message or MAU billing (only your own infrastructure costs apply), and all four realtime primitives (`Store`, `Presence`, `Actions`, and `Yjs`) over one WebSocket connection instead of separate hosted services.
+
+### Which frameworks, languages, and platforms are supported?
+
+The TypeScript SDK (`@zyncbase/client`) runs in browsers, Bun, and Node 22+, with first-class React 19 (`/react`), Solid 2 (`/solid`), and Yjs (`/yjs`, `/yjs/react`, `/yjs/solid`) bindings. Backend workers (`@zyncbase/backend`) run on Bun or Node 22+. Native server binaries are published for Linux (`x86_64`, `arm64`) and macOS (`arm64`, `x64`), and Windows runs the server via WSL 2 or Docker (see [Deployment](./operations/deployment.md)).
+
+### How does ZyncBase scale and handle backups?
+
+ZyncBase uses a single-node architecture benchmarked at 10k, 50k, and 100k concurrent clients (50,000 clients in ~1.3 GB RAM on ~3 cores; see [Benchmarks & Sizing](./operations/benchmarks.md)). It supports online SQLite WAL snapshots and Litestream replication (see [Backups and Restore](./operations/backups-and-restore.md)), and does not provide automatic multi-node failover.
+
+### What license does ZyncBase use?
+
+The server (`zyncbase` binary and Docker image) is licensed under FSL-1.1-ALv2, and all client, backend, and testing SDKs (`@zyncbase/*`) are licensed under Apache-2.0.
+
 ## Full Documentation Index
 
 ### Getting Started
