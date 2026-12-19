@@ -206,14 +206,7 @@ fn deleteNamespace(
     try db.execDynamic("COMMIT", .{}, .{});
     in_transaction = false;
 
-    reportDeleted(out, name, namespace_id, counts.items) catch |err| {
-        std.log.err("Namespace {s} (id {d}) was deleted, but writing the report failed: {s}", .{
-            name,
-            namespace_id,
-            @errorName(err),
-        });
-        return error.NamespaceDeletedReportFailed;
-    };
+    reportDeleted(out, name, namespace_id, counts.items) catch return error.NamespaceDeletedReportFailed;
 }
 
 fn reportDeleted(out: *Writer, name: []const u8, namespace_id: i64, counts: []const Count) Writer.Error!void {

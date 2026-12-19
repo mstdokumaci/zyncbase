@@ -144,6 +144,7 @@ pub const ZyncBaseServer = struct {
         self.io = io;
         self.environ = environ;
         self.allocator = allocator;
+        self.data_locks = .{};
         self.wake_registry = WakeRegistry.init();
         for (&self.event_loops, 0..) |*loop, index| {
             loop.* = .{

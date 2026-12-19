@@ -8,8 +8,8 @@ const namespace_cli = @import("namespace.zig");
 const ConfigLoader = @import("../config/loader.zig").ConfigLoader;
 const Config = @import("../config/state.zig").Config;
 
-const allocator = std.testing.allocator;
 const Writer = std.Io.Writer;
+const allocator = std.testing.allocator;
 
 const failing_vtable: Writer.VTable = .{ .drain = failDrain };
 
