@@ -9,6 +9,7 @@ const std = @import("std");
 const sqlite = @import("sqlite");
 
 const backup = @import("../backup.zig");
+const catalog = @import("../migration/catalog.zig");
 const sql_buf = @import("../sql/buf.zig");
 const connection = @import("../storage_engine/connection.zig");
 const Config = @import("../config/state.zig").Config;
@@ -87,6 +88,10 @@ pub fn execute(ctx: Context, cmd: Command) !void {
     const db_path = cmd.db orelse configured_db;
     const is_configured = if (cmd.db == null) true else try sameDatabasePath(arena, db_path, configured_db);
 
+    if (!is_configured and !try fileExists(ctx.io, db_path)) {
+        try out.print("No database at {s}.\n", .{db_path});
+        return error.DatabaseNotFound;
+    }
     var lock = DataLock.acquire(ctx.io, ctx.allocator, dirOf(db_path)) catch |err| {
         if (err == error.DataDirLocked) {
             try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{dirOf(db_path)});
@@ -101,15 +106,9 @@ pub fn execute(ctx: Context, cmd: Command) !void {
             var info = recovered;
             info.deinit(ctx.allocator);
         }
-    } else {
-        if (!try fileExists(ctx.io, db_path)) {
-            try out.print("No database at {s}.\n", .{db_path});
-            return error.DatabaseNotFound;
-        }
-        if (try backup.recoveryPending(ctx.io, ctx.allocator, db_path)) {
-            try out.print("Cannot delete from {s}: a restore or reset recovery is pending. Run with the configured data directory, or finish recovery first.\n", .{db_path});
-            return error.RecoveryPending;
-        }
+    } else if (try backup.recoveryPending(ctx.io, ctx.allocator, db_path)) {
+        try out.print("Cannot delete from {s}: a restore or reset recovery is pending. Run with the configured data directory, or finish recovery first.\n", .{db_path});
+        return error.RecoveryPending;
     }
     if (!try fileExists(ctx.io, db_path)) {
         try out.print("No database at {s}.\n", .{db_path});
@@ -118,15 +117,11 @@ pub fn execute(ctx: Context, cmd: Command) !void {
 
     var db = try openFile(ctx.allocator, db_path);
     defer db.deinit();
-    try connection.configureDatabase(&db, true, ctx.config.storage.synchronous);
-    if (!try tableExists(&db, "_zync_namespaces")) {
+    if (!try catalog.tableExists(&db, "_zync_namespaces")) {
         try out.print("Cannot delete namespace from {s}: not a ZyncBase database.\n", .{db_path});
         return error.NotZyncBaseDatabase;
     }
-    if (std.mem.eql(u8, name, "$global")) {
-        try out.print("The $global namespace cannot be deleted.\n", .{});
-        return error.GlobalNamespace;
-    }
+    try connection.configureDatabase(&db, true, ctx.config.storage.synchronous);
     const namespace_id = (try db.oneDynamic(
         i64,
         "SELECT id FROM _zync_namespaces WHERE name = ?",
@@ -136,6 +131,10 @@ pub fn execute(ctx: Context, cmd: Command) !void {
         try out.print("Namespace {s} does not exist.\n", .{name});
         return error.NamespaceNotFound;
     };
+    if (namespace_id == 0) {
+        try out.print("The $global namespace cannot be deleted.\n", .{});
+        return error.GlobalNamespace;
+    }
 
     try deleteNamespace(ctx, &db, arena, name, namespace_id, cmd.yes);
 }
@@ -237,13 +236,7 @@ fn collectRows(comptime T: type, arena: Allocator, stmt: anytype, values: anytyp
 }
 
 fn collectTables(arena: Allocator, db: *sqlite.Db) ![]Table {
-    var stmt = try db.prepareDynamic(
-        "SELECT name FROM sqlite_master WHERE type = 'table' " ++
-            "AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' " ++
-            "AND name NOT LIKE '_zync\\_%' ESCAPE '\\' ORDER BY name",
-    );
-    defer stmt.deinit();
-    const names = try collectRows([]const u8, arena, &stmt, .{});
+    const names = try catalog.listUserTables(arena, db);
     var tables = std.ArrayList(Table).empty;
     for (names) |name| {
         try tables.append(arena, .{
@@ -343,16 +336,6 @@ fn appendQuotedIdent(buf: *sql_buf.SqlBuf, allocator: Allocator, ident: []const 
         try buf.append(allocator, ch);
     }
     try buf.append(allocator, '"');
-}
-
-fn tableExists(db: *sqlite.Db, name: []const u8) !bool {
-    const exists = try db.oneDynamic(
-        i64,
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
-        .{},
-        .{name},
-    );
-    return (exists orelse 0) != 0;
 }
 
 fn dirOf(path: []const u8) []const u8 {

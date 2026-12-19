@@ -147,16 +147,18 @@ const Harness = struct {
             .{},
             .{},
         );
+        // zz_ prefix: deletes run in name order, so the parent users table is
+        // deleted before this child, which is what makes defer_foreign_keys load-bearing.
         try db.exec(
-            \\CREATE TABLE posts (
+            \\CREATE TABLE zz_posts (
             \\  id INTEGER PRIMARY KEY,
             \\  namespace_id INTEGER NOT NULL,
             \\  author INTEGER NOT NULL,
             \\  parent INTEGER,
             \\  editor INTEGER,
             \\  FOREIGN KEY (author) REFERENCES users(id) ON DELETE RESTRICT,
-            \\  FOREIGN KEY (parent) REFERENCES posts(id) ON DELETE CASCADE,
-            \\  FOREIGN KEY (editor) REFERENCES posts(id) ON DELETE SET NULL
+            \\  FOREIGN KEY (parent) REFERENCES zz_posts(id) ON DELETE CASCADE,
+            \\  FOREIGN KEY (editor) REFERENCES zz_posts(id) ON DELETE SET NULL
             \\)
         ,
             .{},
@@ -169,7 +171,7 @@ const Harness = struct {
             .{},
         );
         try db.exec(
-            "INSERT INTO posts (id, namespace_id, author, parent, editor) VALUES " ++
+            "INSERT INTO zz_posts (id, namespace_id, author, parent, editor) VALUES " ++
                 "(10, 1, 1, NULL, NULL), (11, 1, 1, 10, 10), " ++
                 "(20, 2, 2, NULL, NULL), (24, 2, 2, 20, 20), " ++
                 "(100, 0, 100, NULL, NULL)",
@@ -187,24 +189,24 @@ test "namespace cli: preview needs --yes and delete removes only that namespace"
     try std.testing.expectError(error.ConfirmationRequired, h.run(&.{ "delete", "room:a" }));
     try h.expectOutput("room:a");
     try h.expectOutput("id 1");
-    try h.expectOutput("posts: 2 row(s)");
+    try h.expectOutput("zz_posts: 2 row(s)");
     try h.expectOutput("users: 1 row(s)");
     try h.expectOutput("--yes");
     try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM users"));
-    try std.testing.expectEqual(@as(i64, 5), try h.int("SELECT count(*) FROM posts"));
+    try std.testing.expectEqual(@as(i64, 5), try h.int("SELECT count(*) FROM zz_posts"));
     try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM _zync_namespaces"));
 
     try h.runOk(&.{ "delete", "room:a", "--yes" });
     try h.expectOutput("Deleted namespace room:a (id 1)");
-    try h.expectOutput("posts: 2 row(s)");
+    try h.expectOutput("zz_posts: 2 row(s)");
     try h.expectOutput("users: 1 row(s)");
 
-    try std.testing.expectEqual(@as(i64, 0), try h.int("SELECT count(*) FROM posts WHERE namespace_id = 1"));
+    try std.testing.expectEqual(@as(i64, 0), try h.int("SELECT count(*) FROM zz_posts WHERE namespace_id = 1"));
     try std.testing.expectEqual(@as(i64, 0), try h.int("SELECT count(*) FROM users WHERE namespace_id = 1"));
     try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM users WHERE namespace_id = 0"));
-    try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM posts WHERE namespace_id = 0"));
-    try std.testing.expectEqual(@as(i64, 2), try h.int("SELECT count(*) FROM posts WHERE namespace_id = 2"));
-    try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM posts WHERE id = 24 AND parent = 20 AND editor = 20"));
+    try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM zz_posts WHERE namespace_id = 0"));
+    try std.testing.expectEqual(@as(i64, 2), try h.int("SELECT count(*) FROM zz_posts WHERE namespace_id = 2"));
+    try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM zz_posts WHERE id = 24 AND parent = 20 AND editor = 20"));
     try std.testing.expectEqual(@as(i64, 0), try h.int("SELECT count(*) FROM _zync_namespaces WHERE name = 'room:a'"));
     try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM _zync_namespaces WHERE name = '$global'"));
     try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM _zync_namespaces WHERE name = 'room:b'"));
@@ -216,25 +218,25 @@ test "namespace cli: delete aborts on cross-namespace references" {
     try h.seed();
 
     // A room:b row whose parent is a room:a row (cascade edge).
-    try h.exec("INSERT INTO posts (id, namespace_id, author, parent, editor) VALUES (21, 2, 2, 10, NULL)");
+    try h.exec("INSERT INTO zz_posts (id, namespace_id, author, parent, editor) VALUES (21, 2, 2, 10, NULL)");
     try std.testing.expectError(error.CrossNamespaceReference, h.run(&.{ "delete", "room:a", "--yes" }));
     try h.expectOutput("Cannot delete namespace");
-    try h.exec("DELETE FROM posts WHERE id = 21");
+    try h.exec("DELETE FROM zz_posts WHERE id = 21");
 
     // A room:b row whose author is a room:a user (restrict edge).
-    try h.exec("INSERT INTO posts (id, namespace_id, author, parent, editor) VALUES (22, 2, 1, NULL, NULL)");
+    try h.exec("INSERT INTO zz_posts (id, namespace_id, author, parent, editor) VALUES (22, 2, 1, NULL, NULL)");
     try std.testing.expectError(error.CrossNamespaceReference, h.run(&.{ "delete", "room:a", "--yes" }));
-    try h.exec("DELETE FROM posts WHERE id = 22");
+    try h.exec("DELETE FROM zz_posts WHERE id = 22");
 
     // A room:b row whose editor is a room:a post (set-null edge).
-    try h.exec("INSERT INTO posts (id, namespace_id, author, parent, editor) VALUES (23, 2, 2, NULL, 10)");
+    try h.exec("INSERT INTO zz_posts (id, namespace_id, author, parent, editor) VALUES (23, 2, 2, NULL, 10)");
     try std.testing.expectError(error.CrossNamespaceReference, h.run(&.{ "delete", "room:a", "--yes" }));
 
     try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM users"));
-    try std.testing.expectEqual(@as(i64, 2), try h.int("SELECT count(*) FROM posts WHERE namespace_id = 1"));
-    try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM posts WHERE namespace_id = 0"));
-    try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM posts WHERE namespace_id = 2"));
-    try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM posts WHERE id = 23 AND editor = 10"));
+    try std.testing.expectEqual(@as(i64, 2), try h.int("SELECT count(*) FROM zz_posts WHERE namespace_id = 1"));
+    try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM zz_posts WHERE namespace_id = 0"));
+    try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM zz_posts WHERE namespace_id = 2"));
+    try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM zz_posts WHERE id = 23 AND editor = 10"));
     try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM users WHERE namespace_id = 1"));
     try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM _zync_namespaces"));
 }
@@ -248,6 +250,9 @@ test "namespace cli: missing and global namespaces are refused" {
     try h.expectOutput("does not exist");
     try std.testing.expectError(error.GlobalNamespace, h.run(&.{ "delete", "$global", "--yes" }));
     try h.expectOutput("$global");
+
+    try h.exec("UPDATE _zync_namespaces SET name = 'renamed-global' WHERE id = 0");
+    try std.testing.expectError(error.GlobalNamespace, h.run(&.{ "delete", "renamed-global", "--yes" }));
 
     try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM _zync_namespaces"));
     try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM users"));

@@ -58,7 +58,7 @@ The storage layer persists store data in SQLite with WAL mode. It owns schema-to
 
 ## Namespace Lifecycle
 
-- Namespace names resolve to `_zync_namespaces.id` by exact match when a session binds or a namespace is addressed. SQLite can reuse an id after deletion, so never cache namespace ids.
+- Namespace names resolve to `_zync_namespaces.id` by exact match when a session binds or a namespace is addressed. The server caches ids in-process; SQLite can reuse an id after offline deletion, so a cached id must not outlive the process that resolved it.
 - Data rows have no foreign key to `_zync_namespaces`. Deleting a namespace is an explicit offline CLI operation (`src/cli/namespace.zig`) that removes matching `namespace_id` rows from every user table and the namespace row in one transaction. `$global` (id 0) and rows owned by other namespaces are untouched.
 
 ## Read Path
