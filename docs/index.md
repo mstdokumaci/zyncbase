@@ -14,6 +14,18 @@ ZyncBase brings server-filtered live queries, 60fps presence, typed backend acti
 | **`~7 MB`** | **`50,000` clients** | **`~1.3 GB` RAM · ~3 cores** | **`$0`** |
 | Single Zig binary + SQLite WAL | Single-node run across five namespaces | Reference run on a 12-logical-CPU host | Self-hosted; infrastructure costs apply |
 
+Measured on 10k, 50k, and 100k concurrent clients — see [Benchmarks & Sizing](./operations/benchmarks.md) for latency, memory, and reproduction steps.
+
+## What You Can Build
+
+ZyncBase powers full realtime applications — not just live lists. All three live demos below run on one VM alongside static CDN assets:
+
+| Example | Live Demo | What It Proves | Primitives Used | Walkthrough |
+|---|---|---|---|---|
+| **Verso** | [verso.zyncbase.dev](https://verso.zyncbase.dev) | Notion-style collaborative workspace with nested pages, LWW titles + Yjs CRDT bodies on one row, live carets, cascade deletes, and replayable history | `Store` · `Yjs CRDT` · `Awareness` · `Compactor` · `Solid 2` | [Architecture](./examples/verso.md) |
+| **Quorum** | [quorum.zyncbase.dev](https://quorum.zyncbase.dev) | Live decision room with **no app HTTP server**, on-demand `room:*` action dispatchers, private vote budgets, and a transactional reveal | `Store` · `Presence` · `Action Dispatcher` · `React 19` | [Architecture](./examples/quorum.md) |
+| **Annex** | [annex.zyncbase.dev](https://annex.zyncbase.dev) | Authoritative 20 Hz multiplayer territory game with packed binary `bytes` chunks, viewport subscriptions, and fire-and-forget async input | `Store (bytes)` · `Sync & Async Actions` · `Presence Liveness` | [Architecture](./examples/annex.md) |
+
 ## Four Primitives, One Connection
 
 | Primitive | Replaces | Key Guarantee | Guide & Reference |
@@ -76,6 +88,8 @@ All four npm packages release at the exact same version. Install them with `--ex
 | Build conflict-safe backend action workers | [Action Workers](./guides/action-workers.md) |
 | Add collaborative Yjs editing & ProseMirror carets | [Yjs Collaboration](./guides/yjs-collaboration.md) |
 | Write fast integration tests against a real server | [Testing Applications](./guides/testing.md) |
+| Explore real-world architectures & live demos | [Verso](./examples/verso.md) · [Quorum](./examples/quorum.md) · [Annex](./examples/annex.md) |
+| Check single-node capacity, latency & sizing | [Benchmarks & Sizing](./operations/benchmarks.md) |
 | Deploy, configure Litestream backups, and migrate schemas | [Going to Production](./getting-started/going-to-production.md) · [Deployment](./operations/deployment.md) |
 
 ## Full Documentation Index
@@ -85,6 +99,12 @@ All four npm packages release at the exact same version. Install them with `--ex
 - [Quickstart](./getting-started/quickstart.md): Install ZyncBase, declare a schema, subscribe to live data, track presence, and wire React 19 hooks.
 - [Local Development](./getting-started/local-development.md): Daily workflow with `zyncbase dev --watch --run`, automatic dev secrets, `zyncbase-generate --watch`, and `zyncbase/dev`.
 - [Going to Production](./getting-started/going-to-production.md): Production readiness checklist: secrets, origins, authorization, CI checks, and edge rate limiting.
+
+### Examples
+
+- [Verso: Collaborative Workspace](./examples/verso.md): LWW metadata + Yjs CRDT bodies, ProseMirror awareness carets, cascade deletes, and replayable history in Solid 2 ([live](https://verso.zyncbase.dev)).
+- [Quorum: Live Decision Room](./examples/quorum.md): Zero-HTTP-server React 19 app with `room:*` action dispatchers, private ballots, and a transactional reveal ([live](https://quorum.zyncbase.dev)).
+- [Annex: Multiplayer Territory Game](./examples/annex.md): Authoritative 20 Hz simulation with binary `bytes` chunks, viewport subscriptions, and async input actions ([live](https://annex.zyncbase.dev)).
 
 ### Guides
 
@@ -99,6 +119,7 @@ All four npm packages release at the exact same version. Install them with `--ex
 - [Deployment](./operations/deployment.md): Native binaries, distroless Docker, Compose with Litestream, TLS, and security notes.
 - [Backups and Restore](./operations/backups-and-restore.md): `storage.synchronous`, online snapshots, cron/systemd scheduling, Litestream, and restore drills.
 - [Monitoring and Upgrades](./operations/monitoring-and-upgrades.md): `/health`, `/stats`, `/metrics`, Prometheus alerts, and schema migration release/rollback runbooks.
+- [Benchmarks & Sizing](./operations/benchmarks.md): Single-node 10k, 50k, and 100k-client fanout, latency, memory footprint, and sizing guidance.
 
 ### Reference
 

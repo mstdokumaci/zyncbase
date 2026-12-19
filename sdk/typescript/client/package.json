@@ -1,7 +1,8 @@
 {
 	"name": "@zyncbase/client",
 	"version": "0.5.1",
-	"description": "Realtime TypeScript client for ZyncBase: schema-validated store, subscriptions, presence, and actions over WebSocket.",
+	"description": "TypeScript realtime client for ZyncBase: typed live queries, optimistic store, 60fps presence, actions, React 19, Solid 2, and Yjs CRDT.",
+	"homepage": "https://docs.zyncbase.dev/reference/store/",
 	"license": "Apache-2.0",
 	"type": "module",
 	"files": [
@@ -38,6 +39,8 @@
 		"zyncbase-generate": "./dist/cli/generate.js"
 	},
 	"keywords": [
+		"zyncbase",
+		"typescript",
 		"realtime",
 		"websocket",
 		"database",
@@ -45,7 +48,11 @@
 		"sync",
 		"collaboration",
 		"yjs",
-		"crdt"
+		"crdt",
+		"react",
+		"solid",
+		"live-queries",
+		"sqlite"
 	],
 	"repository": {
 		"type": "git",

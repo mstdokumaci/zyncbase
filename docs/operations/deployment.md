@@ -85,6 +85,21 @@ dbs:
 
 Provide S3 credentials to the `litestream` container via secret-backed environment variables (such as `LITESTREAM_ACCESS_KEY_ID` and `LITESTREAM_SECRET_ACCESS_KEY` or standard `AWS_*` variables from an untracked env file or Docker secret), a read-only credentials file mounted into the container and readable by UID `65532`, or an instance/task IAM role reachable from inside the container.
 
+## Typical Production Topology (Static CDN + ZyncBase + Workers)
+
+Most ZyncBase apps keep static assets off the database node entirely:
+
+```text
+Browser
+  ├── Static SPA / assets ──► CDN (e.g. Cloudflare Workers Static Assets)
+  └── /auth/ticket & /ws  ──► Reverse Proxy (TLS + per-IP rate limit) ──► ZyncBase
+                                                                            ▲
+Backend Workers (optional: actions, Yjs compactor, simulation) ─────────────┘
+  (outbound serviceAuth WebSocket — no public HTTP port required)
+```
+
+For apps using anonymous auth or an external JWKS provider, you often do not need a custom HTTP API server at all — see [Quorum: Live Decision Room](../examples/quorum.md) for a complete zero-HTTP-server deployment. For sizing memory, CPU, and fanout on a single node, see [Benchmarks & Sizing](./benchmarks.md).
+
 ## TLS & Reverse Proxying
 
 - **Direct TLS**: Set `server.tls.certFile` and `server.tls.keyFile` in [Server Configuration](../reference/configuration.md#server). The same listener serves `wss://` WebSockets and HTTPS `POST /auth/ticket` exchanges. Certificate loading errors stop startup rather than falling back to plaintext; restart the server after rotating certificates.

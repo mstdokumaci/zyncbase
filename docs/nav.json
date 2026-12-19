@@ -10,6 +10,14 @@
 			]
 		},
 		{
+			"title": "Examples",
+			"items": [
+				"examples/verso.md",
+				"examples/quorum.md",
+				"examples/annex.md"
+			]
+		},
+		{
 			"title": "Guides",
 			"items": [
 				"guides/type-generation.md",
@@ -24,7 +32,8 @@
 			"items": [
 				"operations/deployment.md",
 				"operations/backups-and-restore.md",
-				"operations/monitoring-and-upgrades.md"
+				"operations/monitoring-and-upgrades.md",
+				"operations/benchmarks.md"
 			]
 		},
 		{

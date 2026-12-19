@@ -185,3 +185,5 @@ The factory provides typed versions of the same provider and bindings.
 ## Available bindings
 
 The Solid entry point provides the provider and bindings listed above, plus the Yjs document binding from `@zyncbase/client/yjs/solid`.
+
+See [Verso: Collaborative Workspace](../examples/verso.md) ([live demo](https://verso.zyncbase.dev)) for a complete Solid 2 app built with generated typed bindings and `createYjsDocument`.

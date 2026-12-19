@@ -170,3 +170,5 @@ The factory provides typed versions of the same provider and hooks.
 ## Available bindings
 
 The React entry point provides the provider and hooks listed above, plus the Yjs document hook from `@zyncbase/client/yjs/react`.
+
+See [Quorum: Live Decision Room](../examples/quorum.md) ([live demo](https://quorum.zyncbase.dev)) for a complete React 19 app built with generated typed hooks.

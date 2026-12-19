@@ -168,7 +168,7 @@ A single modern VPS handles tens of thousands of active connections vertically w
 | **50k clients, 5 namespaces** | ~3.0–3.1 cores | ~1.24–1.33 GB | ~5.4–5.9M msg/s | 0.84–0.86 s |
 | **100k clients, 10 namespaces** | ~3.35–3.44 cores | ~2.23–2.45 GB | ~4.3–4.5M msg/s | 1.99–2.12 s |
 
-The reference runs measure synchronized bursts. The 100k-client run uses ten namespaces of 10k clients. CPU, memory, and store throughput were measured without latency probes; create latency was measured separately with `BENCH_LATENCY=1`. Methodology and isolation checks: [benchmark/README.md](benchmark/README.md).
+The reference runs measure synchronized bursts. The 100k-client run uses ten namespaces of 10k clients. CPU, memory, and store throughput were measured without latency probes; create latency was measured separately with `BENCH_LATENCY=1`. Methodology, sizing guidance, and isolation checks: [Benchmarks & Sizing](https://docs.zyncbase.dev/operations/benchmarks/) (harness in [benchmark/](benchmark/)).
 
 ## Packages & production
 
@@ -215,7 +215,7 @@ Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default confi
 |---|---|
 | Build from source and run demos | [BUILD.md](BUILD.md) |
 | Understand engine internals & ADRs | [specs/README.md](specs/README.md) |
-| Inspect benchmark methodology | [benchmark/README.md](benchmark/README.md) |
+| Inspect benchmark methodology & sizing | [Benchmarks & Sizing](https://docs.zyncbase.dev/operations/benchmarks/) (harness in [benchmark/](benchmark/)) |
 | Contribute, cut a release, or use brand assets | [CONTRIBUTING.md](CONTRIBUTING.md) · [RELEASING.md](RELEASING.md) · [assets/brand/README.md](assets/brand/README.md) |
 
 ## License

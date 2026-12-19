@@ -1,7 +1,8 @@
 {
 	"name": "@zyncbase/backend",
 	"version": "0.5.1",
-	"description": "Server-side ZyncBase helpers: JWT minting and action workers.",
+	"description": "Server-side ZyncBase SDK for Bun and Node: JWT/service auth, action workers, namespace dispatchers, conflict retry, and Yjs compaction.",
+	"homepage": "https://docs.zyncbase.dev/reference/backend/",
 	"license": "Apache-2.0",
 	"type": "module",
 	"files": [
@@ -24,7 +25,12 @@
 		"worker",
 		"actions",
 		"jwt",
-		"yjs"
+		"yjs",
+		"realtime",
+		"websocket",
+		"rpc",
+		"crdt",
+		"auth"
 	],
 	"repository": {
 		"type": "git",
