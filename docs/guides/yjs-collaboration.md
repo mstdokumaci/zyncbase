@@ -273,3 +273,4 @@ await compactor.stop();
 - Commits each snapshot and advances the watermark via `compaction_version` compare-and-swap, so running multiple compactor instances is safe.
 - Always initialize `compaction_version` to `0` when creating new document header rows.
 - See [Backend & Dev API → `@zyncbase/backend/yjs`](../reference/backend.md#zyncbasebackendyjs) for every compactor option.
+- See [Verso: Collaborative Workspace](../examples/verso.md) ([live demo](https://verso.zyncbase.dev)) for a complete Solid 2 + Tiptap app using renamed collections, cascade deletes, awareness carets, compaction, and change-log history replay.

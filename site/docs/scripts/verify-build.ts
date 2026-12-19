@@ -18,9 +18,16 @@ interface PageEntry {
 	dom: PageDom;
 }
 
+interface ContentAnchor {
+	href: string;
+	target: string | null;
+	rel: string | null;
+}
+
 interface PageDom {
 	ids: Set<string>;
 	anchorHrefs: string[];
+	contentAnchors: ContentAnchor[];
 	imgSrcs: string[];
 }
 
@@ -70,15 +77,19 @@ function resolveDistFile(distDir: string, urlPath: string): string | null {
 
 function walkElements(
 	node: DefaultTreeAdapterTypes.ParentNode,
-	onElement: (el: DefaultTreeAdapterTypes.Element) => void,
+	onElement: (el: DefaultTreeAdapterTypes.Element, inContent: boolean) => void,
+	inContent = false,
 ): void {
 	for (const child of node.childNodes) {
 		if ("tagName" in child) {
-			onElement(child);
+			const cls = attrValue(child, "class") ?? "";
+			const nextInContent =
+				inContent || cls.split(/\s+/).includes("sl-markdown-content");
+			onElement(child, nextInContent);
 			if (child.tagName === "template" && "content" in child) {
-				walkElements(child.content, onElement);
+				walkElements(child.content, onElement, nextInContent);
 			}
-			walkElements(child, onElement);
+			walkElements(child, onElement, nextInContent);
 		}
 	}
 }
@@ -91,26 +102,47 @@ function attrValue(
 	return attr ? attr.value : null;
 }
 
+function recordElement(
+	el: DefaultTreeAdapterTypes.Element,
+	inContent: boolean,
+	dom: PageDom,
+): void {
+	const id = attrValue(el, "id");
+	if (id) dom.ids.add(id);
+
+	if (el.tagName === "a") {
+		const href = attrValue(el, "href");
+		if (href === null) return;
+		dom.anchorHrefs.push(href);
+		if (inContent) {
+			dom.contentAnchors.push({
+				href,
+				target: attrValue(el, "target"),
+				rel: attrValue(el, "rel"),
+			});
+		}
+		return;
+	}
+	if (el.tagName === "img") {
+		const src = attrValue(el, "src");
+		if (src !== null) dom.imgSrcs.push(src);
+	}
+}
+
 function extractPageDom(html: string): PageDom {
-	const ids = new Set<string>();
-	const anchorHrefs: string[] = [];
-	const imgSrcs: string[] = [];
+	const dom: PageDom = {
+		ids: new Set<string>(),
+		anchorHrefs: [],
+		contentAnchors: [],
+		imgSrcs: [],
+	};
 	const doc = parseHtml(html);
 
-	walkElements(doc, (el) => {
-		const id = attrValue(el, "id");
-		if (id) ids.add(id);
-
-		if (el.tagName === "a") {
-			const href = attrValue(el, "href");
-			if (href !== null) anchorHrefs.push(href);
-		} else if (el.tagName === "img") {
-			const src = attrValue(el, "src");
-			if (src !== null) imgSrcs.push(src);
-		}
+	walkElements(doc, (el, inContent) => {
+		recordElement(el, inContent, dom);
 	});
 
-	return { ids, anchorHrefs, imgSrcs };
+	return dom;
 }
 
 function checkRootOutputs(distDir: string, errors: string[]): void {
@@ -332,6 +364,98 @@ function checkArchitectureDiagram(
 	}
 }
 
+const REQUIRED_EXTERNAL_DEMO_ORIGINS = [
+	"https://verso.zyncbase.dev",
+	"https://quorum.zyncbase.dev",
+	"https://annex.zyncbase.dev",
+];
+
+function hasExternalRel(rel: string | null): boolean {
+	const relTokens = new Set(
+		(rel ?? "").toLowerCase().split(/\s+/).filter(Boolean),
+	);
+	return relTokens.has("noopener") && relTokens.has("noreferrer");
+}
+
+function checkContentAnchor(
+	anchor: ContentAnchor,
+	relHtml: string,
+	seenDemoOrigins: Set<string>,
+	errors: string[],
+): number {
+	const { href, target, rel } = anchor;
+	if (!href) return 0;
+
+	if (!/^https?:\/\//i.test(href)) {
+		if ((href.startsWith("/") || href.startsWith("#")) && target === "_blank") {
+			errors.push(
+				`${relHtml}: internal link must not use target="_blank" (${href})`,
+			);
+		}
+		return 0;
+	}
+
+	let parsed: URL;
+	try {
+		parsed = new URL(href);
+	} catch {
+		return 0;
+	}
+
+	if (parsed.origin === DOCS_ORIGIN) {
+		if (target === "_blank") {
+			errors.push(
+				`${relHtml}: internal docs.zyncbase.dev link must not use target="_blank" (${href})`,
+			);
+		}
+		return 0;
+	}
+
+	if (target !== "_blank") {
+		errors.push(`${relHtml}: external link missing target="_blank" (${href})`);
+	}
+	if (!hasExternalRel(rel)) {
+		errors.push(
+			`${relHtml}: external link missing rel="noopener noreferrer" (${href})`,
+		);
+	}
+	if (REQUIRED_EXTERNAL_DEMO_ORIGINS.includes(parsed.origin)) {
+		seenDemoOrigins.add(parsed.origin);
+	}
+	return 1;
+}
+
+function checkExternalLinkTargets(
+	pageHtml: Map<string, PageEntry>,
+	distDir: string,
+	errors: string[],
+): number {
+	let externalCount = 0;
+	const seenDemoOrigins = new Set<string>();
+
+	for (const [htmlAbs, entry] of pageHtml) {
+		const relHtml = path.relative(distDir, htmlAbs);
+		for (const anchor of entry.dom.contentAnchors) {
+			externalCount += checkContentAnchor(
+				anchor,
+				relHtml,
+				seenDemoOrigins,
+				errors,
+			);
+		}
+	}
+
+	for (const demoOrigin of REQUIRED_EXTERNAL_DEMO_ORIGINS) {
+		if (!seenDemoOrigins.has(demoOrigin)) {
+			errors.push(
+				`Expected at least one verified external demo link for ${demoOrigin} with target="_blank"`,
+			);
+		}
+	}
+
+	return externalCount;
+}
+
 function main(): void {
 	const siteDir = path.resolve(
 		path.dirname(fileURLToPath(import.meta.url)),
@@ -363,6 +487,7 @@ function main(): void {
 	}
 
 	checkArchitectureDiagram(pageHtml, distDir, errors);
+	const externalLinks = checkExternalLinkTargets(pageHtml, distDir, errors);
 
 	if (errors.length > 0) {
 		console.error(errors.join("\n"));
@@ -371,7 +496,7 @@ function main(): void {
 	}
 
 	console.log(
-		`Verified ${docItems.length} doc pages, ${totalAsides} asides, llms.txt, raw .md mirrors, internal anchors, and architecture SVGs.`,
+		`Verified ${docItems.length} doc pages, ${totalAsides} asides, ${externalLinks} external target="_blank" links, llms.txt, raw .md mirrors, internal anchors, and architecture SVGs.`,
 	);
 }
 

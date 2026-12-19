@@ -477,3 +477,4 @@ All methods accept both dot-notation strings and Arrays of strings. **The Array 
 - [Configuration & Schema](./configuration.md) - For schema definitions
 - [Connection Management](./connection.md) - Client lifecycle and events
 - [Error Handling](./errors.md) - Error types and write failure reporting
+- Examples: [Quorum](../examples/quorum.md) (atomic guarded batches) and [Annex](../examples/annex.md) (binary `bytes` viewport chunks)

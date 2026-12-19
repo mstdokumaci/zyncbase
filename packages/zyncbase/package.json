@@ -1,7 +1,8 @@
 {
 	"name": "zyncbase",
 	"version": "0.5.1",
-	"description": "ZyncBase server launcher: downloads the matching native binary on first run.",
+	"description": "Self-hosted realtime database server in Zig + SQLite (live queries, presence, actions, Yjs) — CLI launcher and dev runtime.",
+	"homepage": "https://docs.zyncbase.dev/",
 	"license": "SEE LICENSE IN LICENSE",
 	"type": "module",
 	"bin": {
@@ -31,7 +32,14 @@
 		"websocket",
 		"database",
 		"server",
-		"sqlite"
+		"sqlite",
+		"zig",
+		"presence",
+		"yjs",
+		"crdt",
+		"live-queries",
+		"self-hosted",
+		"sync"
 	],
 	"repository": {
 		"type": "git",

@@ -1,28 +1,29 @@
 <h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-backend-card.svg" alt="ZyncBase - @zyncbase/backend" height="72"></h1>
 
-Server-side helpers for ZyncBase application backends. This package is
-Node/Bun-only; browser code imports `@zyncbase/client` instead.
+Server-side SDK for [ZyncBase](https://github.com/mstdokumaci/zyncbase) — the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node, `$0` per-message fees; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Build trusted action workers, on-demand multi-namespace dispatchers, JWT/service authentication, Yjs document compaction, and HTTP origin helpers in Bun or Node 22+. Browser code imports `@zyncbase/client` instead.
 
-Full documentation: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Backend & Dev API](https://docs.zyncbase.dev/reference/backend/) · [Auth & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [Action Workers](https://docs.zyncbase.dev/guides/action-workers/) · [Yjs Collaboration](https://docs.zyncbase.dev/guides/yjs-collaboration/)).
+**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Backend & Dev API](https://docs.zyncbase.dev/reference/backend/) · [Auth & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [Action Workers](https://docs.zyncbase.dev/guides/action-workers/) · [Yjs Compactor](https://docs.zyncbase.dev/guides/yjs-collaboration/#6-server-side-compaction-zyncbasebackendyjs))
 
-```bash
+**Live examples:** [Quorum](https://quorum.zyncbase.dev) (`createActionDispatcher` + zero HTTP server · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Verso](https://verso.zyncbase.dev) (`startYjsCompactor` · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Annex](https://annex.zyncbase.dev) (authoritative 20 Hz simulation · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
+
+## Install
+
+```sh
 bun add --exact @zyncbase/backend @zyncbase/client
 ```
 
-## Service tokens
+Keep all four ZyncBase packages on the exact same version.
 
-Your own backend processes (action workers, compactors, simulations) connect
-with service tokens. They work next to any identity provider: ZyncBase routes
-them to `authentication.service.secret` by a reserved header `kid`, and their
-sessions get `$session.isService`, which no user token can claim.
+## Service Tokens (`serviceAuth`)
+
+Backend processes (action workers, Yjs compactors, game simulations) connect alongside any user IdP using service tokens signed with `authentication.service.secret`. They receive `$session.isService: true`, which no user token can claim, and are the only sessions allowed to register action handlers.
 
 ```ts
 import { serviceAuth } from "@zyncbase/backend";
 import { createClient } from "@zyncbase/client";
 
 const client = createClient({
-  url,
-  // A fresh token for every connection and refresh.
+  url: process.env.ZYNCBASE_URL!,
   auth: serviceAuth({
     secret: process.env.ZYNCBASE_SERVICE_SECRET!,
     sub: "service:room-1",
@@ -32,16 +33,11 @@ const client = createClient({
 });
 ```
 
-Only service sessions may register action handlers. The subject must start with `service:`. Claims use `$session` names directly;
-only names declared in `authentication.session.claims` are projected.
-`mintServiceToken` returns a single token with the same options.
+Subjects must start with `service:`. Claims use `$session` names directly and are projected through `authentication.session.claims`. See [Auth & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/), [Server Config → Authentication](https://docs.zyncbase.dev/reference/configuration/#authentication), and [Backend API → Token Helpers](https://docs.zyncbase.dev/reference/backend/#token-helpers).
 
-## User tokens
+## User Tokens (`mintToken`)
 
-User identity comes from your identity provider; ZyncBase verifies its tokens
-through `authentication.jwt`. If your app is its own provider, `mintToken`
-signs HS256 user tokens with `authentication.jwt.secret`. Call it only after
-your login has verified the user.
+ZyncBase verifies external IdP tokens via `authentication.jwt.jwksUrl`. When your own backend issues user sessions, call `mintToken` after verifying the user's login:
 
 ```ts
 import { mintToken } from "@zyncbase/backend";
@@ -54,24 +50,14 @@ const token = mintToken({
 });
 ```
 
-Claims are projected through `authentication.session.claims`; the `sub` claim
-becomes `$session.externalId` through `subjectClaim`. Subjects starting with
-`service:` or `anon:` are reserved and rejected.
+Subjects starting with `service:` or `anon:` are reserved and rejected for user JWTs. See [Auth & Multi-Tenancy → Choosing a User Auth Strategy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#choosing-a-user-auth-strategy).
 
-## Action workers
+## Action Workers & Dispatchers
 
-`createActionWorker` creates and connects a single-namespace worker, then lets
-you register handlers with one `ActionRegister`. Reconnect re-registration is
-handled by the client. `stop()` stops new calls, waits up to 10 seconds for
-running ones, then disconnects.
-
-If the server isn't reachable yet, the worker keeps retrying with the client's
-reconnect backoff and resolves once connected, so you don't need a retry loop
-around it. To give up after a while, pass `maxReconnectAttempts`; note that it
-also limits reconnects after the worker is running.
+`createActionWorker` connects a single-namespace worker, retries until the server is reachable, re-registers handlers automatically on reconnect, and drains gracefully on `stop()`. Use `registerActionHandlers` when your process already owns a connected client.
 
 ```ts
-import { createActionWorker } from "@zyncbase/backend";
+import { createActionWorker, serviceAuth } from "@zyncbase/backend";
 
 const worker = await createActionWorker({
   url: "ws://localhost:3000",
@@ -93,20 +79,7 @@ await worker.register({
 await worker.stop();
 ```
 
-Use `registerActionHandlers` when the application already owns a connected
-client and only needs the handler map:
-
-```ts
-import { registerActionHandlers } from "@zyncbase/backend";
-
-await registerActionHandlers(worker.client, {
-  checkout: async (ctx, params) => { ... },
-});
-```
-
-Use `createActionDispatcher` when one process serves namespaces that appear
-on the fly, such as rooms. It registers the actions for a namespace pattern on
-one service connection and starts a namespace's handlers on its first call:
+Use `createActionDispatcher` when one process serves dynamic namespaces (such as `room:*` or `tenant:*`) on demand — no HTTP server required. Multiple dispatcher processes share a pattern safely via consistent hashing:
 
 ```ts
 import {
@@ -114,6 +87,7 @@ import {
   databaseUrlFromEnv,
   serviceAuthFromEnv,
 } from "@zyncbase/backend";
+import { createClient } from "@zyncbase/client";
 
 const url = databaseUrlFromEnv(); // ZYNCBASE_URL
 const client = createClient({
@@ -129,7 +103,6 @@ const dispatcher = await createActionDispatcher({
   actions: ["checkout"],
   maxWorkers: 100,
   start: async (namespace) => {
-    // The caller chose the namespace: validate it first.
     const room = createClient({
       url,
       auth: serviceAuthFromEnv("service:rooms"),
@@ -138,104 +111,24 @@ const dispatcher = await createActionDispatcher({
     await room.connect({ timeoutMs: 5_000 });
     return { client: room, handlers: roomHandlers(room) };
   },
-  canEvict: async (namespace, entry) => {
-    // Keep active rooms; stop closed or missing ones.
-    return true;
-  },
+  canEvict: async () => true,
 });
 
-await dispatcher.stop(); // drains, then stops every room
+await dispatcher.stop();
 client.disconnect();
 ```
 
-A worker registered for the exact namespace wins over the pattern. Several
-dispatchers can serve one pattern; the server keeps each namespace on one of
-them. A failed `start`, a full pool, or a missing handler fails the call with
-`NO_ACTION_WORKER`, which means the action did not run.
-`createActionWorkerPool`, the pool behind the dispatcher, is exported for
-other per-key workers.
+See [Action Workers Guide](https://docs.zyncbase.dev/guides/action-workers/), [Actions API](https://docs.zyncbase.dev/reference/actions/), [Backend API → Action Workers](https://docs.zyncbase.dev/reference/backend/#action-workers), [`createActionDispatcher` Options](https://docs.zyncbase.dev/reference/backend/#createactiondispatcheroptions), and the real-world [Quorum walkthrough](https://docs.zyncbase.dev/examples/quorum/).
 
-## Yjs compactor
+## Conflict-Safe Handlers (`retryOnConflict`)
 
-`@zyncbase/backend/yjs` folds the update log of `@zyncbase/client/yjs`
-documents into snapshots. It is editor-agnostic: ProseMirror, Tiptap, and any
-other Yjs editor just supply the `Y.Doc` content. It needs `yjs` installed; the
-package root does not, so `mintToken` and workers work without it.
-
-Create a dedicated service client, connect it, and start the compactor in the
-app server or a background Bun worker:
-
-```ts
-import { serviceAuth } from "@zyncbase/backend";
-import { startYjsCompactor } from "@zyncbase/backend/yjs";
-import { createClient } from "@zyncbase/client";
-
-const compactorClient = createClient<ZyncBaseSchema>({
-  url: "ws://localhost:3000",
-  auth: serviceAuth({ secret, sub: "service:compactor" }),
-});
-await compactorClient.connect();
-
-const compactor = startYjsCompactor(compactorClient, {
-  // Omit to use the client's current store namespace.
-  namespaces: () => activeNamespaces(),
-  intervalMs: 30_000,
-  updateRetentionMs: 24 * 60 * 60_000,
-  snapshotRetentionMs: 60 * 60_000,
-});
-
-// shutdown
-await compactor.stop();
-```
-
-- Discovers work by scanning `yjs_updates.created_at` with a cursor, then reads
-  the updates above each document's watermark.
-- Writes a chunked snapshot, then commits the header pointer and watermark with
-  a `compaction_version` compare-and-swap.
-- Incomplete update groups are retried and hold the watermark back. A group
-  whose commit row explicitly says `committed = true` is retained even if a part
-  is missing; abandoned uncommitted groups are reclaimed after retention.
-- Deletes covered updates and old snapshot generations after the configured
-  retention.
-- Use a dedicated client when `namespaces` is set; the compactor switches the
-  client's store namespace.
-- Run one compactor per database, or more; the version guard keeps instances
-  safe.
-- `compaction_version` is required on every `yjs_documents` header. Start it at
-  `0`.
-
-## Writing safe handlers
-
-An action is not a transaction: each store call in a handler commits on its
-own, and two calls can interleave. These rules keep handlers correct anyway:
-
-- **Only workers write.** Give app collections a write rule such as
-  `{ "$session.isService": { "eq": true } }`, so clients can't change data
-  behind a handler's back.
-- **Read, decide, then write once.** Finish with one `store.batch` whose
-  operations carry `if` guards on what you read, such as a phase or a version
-  field. A batch is all-or-nothing, so a crash can't leave half the writes
-  behind, and a concurrent change fails the batch instead of being overwritten.
-- **Retry on conflict.** A failed guard throws `PRECONDITION_FAILED`.
-  `retryOnConflict` reruns the whole read-decide-write step; `isConflict`
-  recognises the error once the attempts run out.
-- **Make timed-out calls safe to repeat.** A timed-out call may already have
-  run. Have the caller generate a request ID with `client.utils.id()`. Use it
-  as the ID of documents the handler creates, so a retry rewrites the same row.
-  For increments and other effects, add a ledger row whose `request_id` field
-  has a unique constraint, in the same batch as the effect. A retry then fails
-  with `UNIQUE_CONSTRAINT_VIOLATED` and the batch rolls back; treat that as
-  "already applied". An `if` guard can't do this, because a conditional `set`
-  only updates existing rows.
-- **Don't rely on a single worker per namespace.** Exact workers share calls
-  round-robin, and namespaces move between dispatchers when one stops; guarded
-  batches stay correct however many workers run.
+Each store call inside a handler commits independently. Lock durable writes to `$session.isService: true`, finish with one `if`-guarded `store.batch`, retry `PRECONDITION_FAILED` with `retryOnConflict`, and use `request_id` unique constraints (`isUniqueViolation`) for idempotency:
 
 ```ts
 import { ActionError, isConflict, retryOnConflict } from "@zyncbase/backend";
 
 await worker.register({
-  extend_vote: async (ctx, params) => {
+  extend_vote: async (_ctx, params) => {
     try {
       return await retryOnConflict(async () => {
         const room = await worker.client.store.get(["rooms", params.room_id]);
@@ -259,37 +152,62 @@ await worker.register({
 });
 ```
 
-`retryOnConflict` runs the step up to 4 times by default; pass
-`{ attempts }` to change that, or `{ retryIf }` to retry a different optimistic
-failure. `isUniqueViolation` recognises `UNIQUE_CONSTRAINT_VIOLATED` for the
-idempotency pattern above; both predicates are re-exported from
-`@zyncbase/client`.
+See [Five Rules for Conflict-Safe Handlers](https://docs.zyncbase.dev/guides/action-workers/#4-five-rules-for-conflict-safe-handlers), [Store Batch Operations](https://docs.zyncbase.dev/reference/store/#batch-operations), [Conflict & Idempotency Helpers](https://docs.zyncbase.dev/reference/backend/#conflict--idempotency-helpers), and [Error Handling](https://docs.zyncbase.dev/reference/errors/).
 
-## App server helpers
+## Yjs Compactor (`@zyncbase/backend/yjs`)
 
-`appUrl`, `databaseUrlFor`, and `isAllowedOrigin` cover the deployment-side
-plumbing of an app server in front of ZyncBase. They take plain runtime values
-or a Fetch API `Request`, so they fit Fetch-style handlers such as `Bun.serve`.
-A native `node:http` handler receives an `IncomingMessage` and must convert it
-to a `Request` before calling them:
+Fold incremental `@zyncbase/client/yjs` update logs into snapshots safely using `compaction_version` compare-and-swap (requires `yjs` as an optional peer dependency):
+
+```ts
+import { serviceAuth } from "@zyncbase/backend";
+import { startYjsCompactor } from "@zyncbase/backend/yjs";
+import { createClient } from "@zyncbase/client";
+
+const compactorClient = createClient<ZyncBaseSchema>({
+  url: "ws://localhost:3000",
+  auth: serviceAuth({ secret, sub: "service:compactor" }),
+});
+await compactorClient.connect();
+
+const compactor = startYjsCompactor(compactorClient, {
+  namespaces: () => activeNamespaces(),
+  intervalMs: 30_000,
+  updateRetentionMs: 24 * 60 * 60_000,
+  snapshotRetentionMs: 60 * 60_000,
+});
+
+await compactor.stop();
+```
+
+Full options and retention semantics: [Yjs Collaboration → Compaction](https://docs.zyncbase.dev/guides/yjs-collaboration/#6-server-side-compaction-zyncbasebackendyjs), [Backend API → `@zyncbase/backend/yjs`](https://docs.zyncbase.dev/reference/backend/#zyncbasebackendyjs), and the [Verso walkthrough](https://docs.zyncbase.dev/examples/verso/).
+
+## App Server URL & Origin Helpers
+
+For Fetch-style handlers (such as `Bun.serve`) running in front of ZyncBase:
 
 ```ts
 import { appUrl, databaseUrlFor, isAllowedOrigin } from "@zyncbase/backend";
 
 const url = appUrl(host, port, tls !== undefined, origins);
-
-// In a request handler:
 if (!isAllowedOrigin(req, origins)) return new Response(null, { status: 403 });
 const databaseUrl = databaseUrlFor(req, databasePort);
 ```
 
-`appUrl` normalizes wildcard and loopback binds to `localhost` and prefers a
-configured origin with the same scheme and port. `databaseUrlFor` derives the
-browser-facing `ws(s)://.../ws` URL from the request's `Host` or forwarded
-headers. `isAllowedOrigin` allows requests without an `Origin` (non-browser
-clients) and compares the rest case-insensitively.
+See [Backend API → App Server URL & Origin Helpers](https://docs.zyncbase.dev/reference/backend/#app-server-url--origin-helpers) and [Deployment](https://docs.zyncbase.dev/operations/deployment/).
 
-## Runtime support
+## ZyncBase Packages
 
-The package uses the client connection and therefore needs a global
-`WebSocket` (Bun or a Node version that provides one). It has no browser entry.
+| Package | Role | License | Docs |
+| --- | --- | --- | --- |
+| [`zyncbase`](https://www.npmjs.com/package/zyncbase) | Server CLI (`zyncbase`, `zyncbase dev`) and `zyncbase/dev` runtime | FSL-1.1-ALv2 | [CLI Reference](https://docs.zyncbase.dev/reference/cli/) |
+| [`@zyncbase/client`](https://www.npmjs.com/package/@zyncbase/client) | Browser-safe client, `zyncbase-generate`, React 19, Solid 2, Yjs provider | Apache-2.0 | [Store API](https://docs.zyncbase.dev/reference/store/) |
+| **`@zyncbase/backend`** | `mintToken`, `serviceAuth`, action workers/dispatchers, Yjs compactor | Apache-2.0 | [Backend API](https://docs.zyncbase.dev/reference/backend/) |
+| [`@zyncbase/testing`](https://www.npmjs.com/package/@zyncbase/testing) | Ephemeral test server, auth helpers, waiters, socket fault injection | Apache-2.0 | [Testing Guide](https://docs.zyncbase.dev/guides/testing/) |
+
+## Runtime Support
+
+Bun 1.3.13+ or Node 22+ (requires a global `WebSocket`). No browser entry point.
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).

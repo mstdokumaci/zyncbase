@@ -10,8 +10,17 @@
 			]
 		},
 		{
+			"title": "Examples",
+			"items": [
+				"examples/verso.md",
+				"examples/quorum.md",
+				"examples/annex.md"
+			]
+		},
+		{
 			"title": "Guides",
 			"items": [
+				"guides/ai-assisted-development.md",
 				"guides/type-generation.md",
 				"guides/auth-and-multitenancy.md",
 				"guides/action-workers.md",
@@ -24,7 +33,8 @@
 			"items": [
 				"operations/deployment.md",
 				"operations/backups-and-restore.md",
-				"operations/monitoring-and-upgrades.md"
+				"operations/monitoring-and-upgrades.md",
+				"operations/benchmarks.md"
 			]
 		},
 		{

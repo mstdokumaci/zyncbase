@@ -150,7 +150,7 @@ process.once("SIGTERM", () => void dispatcher.stop().then(() => client.disconnec
 - Idle entries are stopped after `idleMs` (10 minutes by default) unless `canEvict` says no. A namespace with a call in flight is never stopped.
 - Anyone allowed to invoke can name a new namespace and make you start an entry for it. Keep `maxWorkers` bounded, evict entries for namespaces that do not exist, and rate-limit new sessions at your proxy.
 
-See [Backend & Dev API](../reference/backend.md#createactiondispatcheroptions) for every option. The Quorum example (`examples/quorum/worker-main.ts`) runs a complete dispatcher.
+See [Backend & Dev API](../reference/backend.md#createactiondispatcheroptions) for every option. See [Quorum: Live Decision Room](../examples/quorum.md) for a complete zero-HTTP-server `room:*` dispatcher with private ballots and transactional reveal, or [Annex: Multiplayer Territory Game](../examples/annex.md) for a 20 Hz simulation using async input actions.
 
 ## 4. Five Rules for Conflict-Safe Handlers
 

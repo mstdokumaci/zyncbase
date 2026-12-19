@@ -8,6 +8,7 @@ import starlightGithubAlerts from "starlight-github-alerts";
 import starlightImageZoom from "starlight-image-zoom";
 import { syncDocs } from "./scripts/prepare-docs.ts";
 import { remarkArchitectureDiagram } from "./src/plugins/remark-architecture-diagram.ts";
+import { remarkExternalLinks } from "./src/plugins/remark-external-links.ts";
 import { remarkRelativeMdLinks } from "./src/plugins/remark-relative-md-links.ts";
 import { remarkStripLeadingH1 } from "./src/plugins/remark-strip-leading-h1.ts";
 
@@ -70,6 +71,7 @@ export default defineConfig({
 				remarkStripLeadingH1,
 				[remarkArchitectureDiagram, contentDocsDir],
 				[remarkRelativeMdLinks, contentDocsDir],
+				remarkExternalLinks,
 			],
 		}),
 	},

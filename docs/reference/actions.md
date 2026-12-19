@@ -277,7 +277,7 @@ An unhandled handler exception surfaces to the caller as `INTERNAL_ERROR` with a
 ---
 
 React action hooks are documented in [React API](./react.md).
-Solid action hooks are documented in [Solid API](./solid.md). For worker pools, conflict-safe batch handlers, and idempotency patterns, see [Action Workers Guide](../guides/action-workers.md) and [Backend & Dev API](./backend.md).
+Solid action hooks are documented in [Solid API](./solid.md). For worker pools, conflict-safe batch handlers, and idempotency patterns, see [Action Workers Guide](../guides/action-workers.md) and [Backend & Dev API](./backend.md). For real-world apps, see [Quorum](../examples/quorum.md) (on-demand room dispatcher) and [Annex](../examples/annex.md) (sync admission + async `returns: null` movement input).
 
 ## Limits
 

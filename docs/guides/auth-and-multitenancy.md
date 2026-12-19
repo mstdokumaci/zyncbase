@@ -137,3 +137,5 @@ Combine namespace pattern captures (`tenant:{tenant_id}`) with `$session` checks
 
 > [!IMPORTANT]
 > Authorization rules fail closed. Always end `store` and `actions` with explicit wildcard deny rules (`"collection": "*"` / `"action": "*"`) unless you intend unmatched items to be rejected by omission.
+
+For complete rule sets tested against a real server, see [Quorum: Live Decision Room](../examples/quorum.md) (service-only writes and private ballot/budget reads) and [Verso: Collaborative Workspace](../examples/verso.md) (multi-pattern workspace and per-page presence namespaces).
