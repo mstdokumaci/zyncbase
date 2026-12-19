@@ -99,7 +99,7 @@ pub fn execute(ctx: Context, cmd: Command) !void {
     var failed_dir: ?[]const u8 = null;
     var locks = db_target.LockSet.acquire(ctx.io, ctx.allocator, target, .exclusive, &failed_dir) catch |err| {
         if (err == error.DataDirLocked) {
-            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir.?});
+            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir orelse target.data_dir});
         }
         return err;
     };
