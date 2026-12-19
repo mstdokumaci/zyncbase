@@ -23,7 +23,7 @@ const connection = @import("../storage_engine/connection.zig");
 const storage_sql = @import("../storage_engine/sql.zig");
 const db_target = @import("db_target.zig");
 const Config = @import("../config/state.zig").Config;
-const LockSet = @import("../data_lock.zig").LockSet;
+const DataLock = @import("../data_lock.zig").DataLock;
 const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 const Schema = @import("../schema/types.zig").Schema;
 const Version = @import("../schema/version.zig").Version;
@@ -246,11 +246,8 @@ fn newestKnownId(folder: ?[]const u8, ledger: ?[]const u8) ?[]const u8 {
 
 fn readDbState(ctx: Context, arena: Allocator, db_path: []const u8) !DbState {
     if (!try fileExists(ctx.io, db_path)) return .{};
-    const data_dir = dirOf(db_path);
-    var locks = LockSet{};
-    defer locks.release(ctx.io);
-    try locks.acquireDataDir(ctx.io, ctx.allocator, data_dir, .shared, null);
-    try locks.acquireTargetDir(ctx.io, ctx.allocator, arena, data_dir, db_path, .shared, null);
+    var lock = try DataLock.acquireShared(ctx.io, ctx.allocator, dirOf(db_path));
+    defer lock.release(ctx.io);
     var db = try openFile(ctx.allocator, db_path, false, false);
     defer db.deinit();
     if (!try state.hasSchemaTable(&db)) return .{ .exists = true };
@@ -297,28 +294,25 @@ fn status(ctx: Context, cmd: Command) !void {
     const arena = arena_state.allocator();
 
     const data_dir = dataDir(ctx, cmd);
-    const before = try db_target.resolve(ctx.io, arena, data_dir, cmd.db);
-    const before_journal = if (before.is_configured) before.configured_db_raw else before.db_path;
+    const journal_path = cmd.db orelse try backup.dbPath(arena, data_dir);
     // Checked before the lock: the journal exists whether or not another
     // process holds the data directory, and a pending restore is the real
     // reason planning cannot proceed.
-    try requireNoPendingRestore(ctx, arena, before_journal);
+    try requireNoPendingRestore(ctx, arena, journal_path);
     var failed_dir: ?[]const u8 = null;
     var session = db_target.open(ctx.io, arena, ctx.allocator, data_dir, cmd.db, .{ .mode = .shared }, &failed_dir) catch |err| {
         if (err == error.DataDirLocked) {
             // A restore that started after the check above holds the exclusive lock.
-            try requireNoPendingRestore(ctx, arena, before_journal);
+            try requireNoPendingRestore(ctx, arena, journal_path);
             try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir orelse data_dir});
         }
         return err;
     };
     defer session.release(ctx.io);
-    const target = session.target;
-    const db_path = target.db_path;
-    const journal_db_path = if (target.is_configured) target.configured_db_raw else target.db_path;
+    const db_path = session.target.db_path;
     // A restore that crashed between the check above and this lock leaves the
     // journal behind, so the state must be re-confirmed under the lock.
-    try requireNoPendingRestore(ctx, arena, journal_db_path);
+    try requireNoPendingRestore(ctx, arena, journal_path);
     const exists = try fileExists(ctx.io, db_path);
     var db = if (exists) try openFile(ctx.allocator, db_path, false, false) else try openMemory();
     defer db.deinit();
@@ -413,16 +407,12 @@ fn apply(ctx: Context, cmd: Command) !void {
     try connection.configureDatabase(&db, true, ctx.config.storage.synchronous);
     try storage_sql.ensureNamespaceTable(&db);
 
-    const snapshot_db_path = if (is_configured)
-        target.configured_db_raw
-    else
-        cmd.db orelse db_path;
     var diag = Diagnostics.init(ctx.allocator);
     defer diag.deinit();
     var report = startup.run(ctx.io, ctx.allocator, &db, project.startupTarget(), .{
         .migrations = project.migrations.items,
         .dry_run = cmd.dry_run,
-        .snapshot_of = if (ctx.config.migrations.snapshot) snapshot_db_path else null,
+        .snapshot_of = if (ctx.config.migrations.snapshot) db_path else null,
     }, &diag) catch |err| {
         try out.print("Cannot migrate {s} ({s}):\n", .{ db_path, @errorName(err) });
         try printLines(out, &diag, "  ");

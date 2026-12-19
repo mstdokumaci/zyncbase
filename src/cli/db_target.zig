@@ -1,74 +1,54 @@
-//! Resolves which database a CLI command targets and the directories whose
-//! locks protect it.
+//! Resolves which database a CLI command targets and locks its directory.
+//!
+//! The database file must not be a symlink: openers lock the directory
+//! containing the path they were given, so a symlinked file could be opened
+//! under two different locks. Symlinked directories need no handling.
 
 const std = @import("std");
 
 const backup = @import("../backup.zig");
-const data_lock = @import("../data_lock.zig");
 const fs_utils = @import("../fs_utils.zig");
+const DataLock = @import("../data_lock.zig").DataLock;
 
 const Allocator = std.mem.Allocator;
-const LockMode = data_lock.LockMode;
-const LockSet = data_lock.LockSet;
-pub const resolvePath = fs_utils.resolvePath;
 
 pub const Target = struct {
     data_dir: []const u8,
-    configured_db_raw: []const u8,
-    configured_db: ?[]const u8,
     db_path: []const u8,
-    target_dir: []const u8,
     is_configured: bool,
 };
 
-pub fn resolve(io: std.Io, arena: Allocator, data_dir: []const u8, db_arg: ?[]const u8) !Target {
-    const configured_db_raw = try backup.dbPath(arena, data_dir);
-    if (db_arg) |raw| {
-        const db_path = try fs_utils.resolvePath(io, arena, raw);
-        // The configured side is only needed for alias detection with an
-        // explicit target. Any non-OOM failure means "not proven alias".
-        const configured_db = fs_utils.resolvePath(io, arena, configured_db_raw) catch |err| switch (err) {
-            error.OutOfMemory => return err,
-            else => null,
-        };
-        return .{
-            .data_dir = data_dir,
-            .configured_db_raw = configured_db_raw,
-            .configured_db = configured_db,
-            .db_path = db_path,
-            .target_dir = try fs_utils.resolvePath(io, arena, dirOf(db_path)),
-            .is_configured = if (configured_db) |path| std.mem.eql(u8, db_path, path) else false,
-        };
-    }
-
-    const configured_db = try fs_utils.resolvePath(io, arena, configured_db_raw);
-    return .{
-        .data_dir = data_dir,
-        .configured_db_raw = configured_db_raw,
-        .configured_db = configured_db,
-        .db_path = configured_db,
-        .target_dir = try fs_utils.resolvePath(io, arena, dirOf(configured_db)),
-        .is_configured = true,
+/// The target path is lexical (`--db` as given, or the configured file in
+/// `data_dir`); `is_configured` compares absolute lexical spellings.
+pub fn resolve(arena: Allocator, data_dir: []const u8, db_arg: ?[]const u8) !Target {
+    const configured_db = try backup.dbPath(arena, data_dir);
+    const db_path = db_arg orelse configured_db;
+    const is_configured = if (db_arg == null) true else blk: {
+        const a = try std.fs.path.resolve(arena, &.{db_path});
+        const b = try std.fs.path.resolve(arena, &.{configured_db});
+        break :blk std.mem.eql(u8, a, b);
     };
+    return .{ .data_dir = data_dir, .db_path = db_path, .is_configured = is_configured };
 }
 
+pub const Mode = enum { shared, exclusive };
+
 pub const Options = struct {
-    mode: LockMode,
+    mode: Mode,
     recover: bool = false,
 };
 
 pub const Session = struct {
     target: Target,
-    locks: LockSet,
+    lock: DataLock,
 
     pub fn release(self: *Session, io: std.Io) void {
-        self.locks.release(io);
+        self.lock.release(io);
     }
 };
 
-/// Lock the configured data directory before recovery, re-resolve once while
-/// it is held, then lock the resolved database directory through the shared
-/// helper. External targets lock only their own directory.
+/// Lock the target's directory and, for the configured database, complete
+/// any interrupted recovery first. Refuses a symlinked database file.
 pub fn open(
     io: std.Io,
     arena: Allocator,
@@ -78,24 +58,26 @@ pub fn open(
     options: Options,
     failed_dir: *?[]const u8,
 ) !Session {
-    var target = try resolve(io, arena, data_dir, db_arg);
-    var locks = LockSet{};
-    errdefer locks.release(io);
+    const target = try resolve(arena, data_dir, db_arg);
+    const lock_dir = if (target.is_configured) data_dir else dirOf(target.db_path);
+    var lock = switch (options.mode) {
+        .shared => DataLock.acquireShared(io, allocator, lock_dir),
+        .exclusive => DataLock.acquire(io, allocator, lock_dir),
+    } catch |err| {
+        if (err == error.DataDirLocked) failed_dir.* = lock_dir;
+        return err;
+    };
+    errdefer lock.release(io);
 
-    if (target.is_configured) {
-        try locks.acquireDataDir(io, allocator, target.data_dir, options.mode, failed_dir);
-        if (options.recover) {
-            try backup.recoverInterruptedRestore(io, allocator, target.data_dir);
-            if (try backup.recoverInterruptedReset(io, allocator, target.data_dir)) |recovered| {
-                var info = recovered;
-                info.deinit(allocator);
-            }
+    if (target.is_configured and options.recover) {
+        try backup.recoverInterruptedRestore(io, allocator, target.data_dir);
+        if (try backup.recoverInterruptedReset(io, allocator, target.data_dir)) |recovered| {
+            var info = recovered;
+            info.deinit(allocator);
         }
-        target = try resolve(io, arena, data_dir, db_arg);
     }
-
-    try locks.acquireTargetDir(io, allocator, arena, target.data_dir, target.db_path, options.mode, failed_dir);
-    return .{ .target = target, .locks = locks };
+    if (try fs_utils.isSymlink(io, target.db_path)) return error.DatabaseSymlink;
+    return .{ .target = target, .lock = lock };
 }
 
 fn dirOf(path: []const u8) []const u8 {

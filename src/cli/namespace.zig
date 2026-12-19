@@ -91,7 +91,7 @@ pub fn execute(ctx: Context, cmd: Command) !void {
     const arena = arena_state.allocator();
 
     const data_dir = cmd.data_dir orelse ctx.config.data_dir;
-    const before = try db_target.resolve(ctx.io, arena, data_dir, cmd.db);
+    const before = try db_target.resolve(arena, data_dir, cmd.db);
     if (!before.is_configured and !try fileExists(ctx.io, before.db_path)) {
         try out.print("No database at {s}.\n", .{before.db_path});
         return error.DatabaseNotFound;
