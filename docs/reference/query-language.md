@@ -63,15 +63,15 @@ A bare value is shorthand for `eq`:
 | `startsWith` | Text | Starts with prefix (ASCII case-insensitive) | `{ name: { startsWith: 'J' } }` |
 | `endsWith` | Text | Ends with suffix (ASCII case-insensitive) | `{ name: { endsWith: 'son' } }` |
 | `contains` | Array field | Array contains the element | `{ tags: { contains: 'urgent' } }` |
-| `in` | Any | Value is in the operand array | `{ role: { in: ['admin', 'editor'] } }` |
-| `notIn` | Any | Value is not in the operand array | `{ role: { notIn: ['guest'] } }` |
+| `in` | Scalar fields | Value is in the operand array | `{ role: { in: ['admin', 'editor'] } }` |
+| `notIn` | Scalar fields | Value is not in the operand array | `{ role: { notIn: ['guest'] } }` |
 | `isNull` | Any | Field is null or missing | `{ deleted_at: { isNull: true } }` |
 | `isNotNull` | Any | Field has a value | `{ verified_at: { isNotNull: true } }` |
 
 Notes:
 
 - `contains`, `startsWith`, and `endsWith` ignore ASCII letter case (`john` matches `John`); `eq` and `ne` do not. For non-ASCII text, normalize the stored data and the query text the same way if you need case-insensitive matching.
-- `in` / `notIn` treat the operand as a set: order and duplicates do not matter, so `['admin', 'editor']` and `['editor', 'admin', 'admin']` are the same query.
+- `in` / `notIn` treat the operand as a set: order and duplicates do not matter, so `['admin', 'editor']` and `['editor', 'admin', 'admin']` are the same query. They are rejected on `array` and `bytes` fields; to match any of several whole values on those fields, use `or` of `eq` comparisons instead.
 - On fields declared `type: "array"`, `contains` tests element membership, while `eq` / `ne` compare the whole array as canonical sorted unique values — element order and duplicate count are not differences.
 - On `bytes` fields, only `eq`, `ne`, `isNull`, and `isNotNull` are allowed. Comparison, membership, and string operators are rejected, and `bytes` fields cannot be sorted.
 
@@ -98,7 +98,7 @@ Root fields are ANDed together. Use `in` when one field should match any of seve
 
 Reach for `or` only when no single operator expresses the condition:
 
-- **Same field, several candidate values → `in`.** An `or` group with one `eq` per value is the same query written longer:
+- **Same field, several candidate values → `in`** (on scalar fields; `in` is rejected on `array` and `bytes` fields, where `or` of `eq` is the way to list whole values). An `or` group with one `eq` per value is otherwise the same query written longer:
 
   ```typescript
   // Equivalent queries; prefer the first

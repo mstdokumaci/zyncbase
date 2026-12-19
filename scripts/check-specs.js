@@ -163,7 +163,10 @@ function findDuplicateKeys(code) {
 		);
 		const visit = (node) => {
 			if (ts.isObjectLiteralExpression(node)) {
-				const seen = new Set();
+				// Track member kinds per name: one getter plus one setter is a
+				// valid pair, but any other repeat (data/data, get/get,
+				// set/set, or data mixed with an accessor) overwrites.
+				const seen = new Map();
 				for (const property of node.properties) {
 					const name = property.name;
 					if (
@@ -174,7 +177,16 @@ function findDuplicateKeys(code) {
 					) {
 						continue;
 					}
-					if (seen.has(name.text)) {
+					const kind = ts.isGetAccessorDeclaration(property)
+						? "get"
+						: ts.isSetAccessorDeclaration(property)
+							? "set"
+							: "data";
+					const kinds = seen.get(name.text);
+					if (
+						kinds &&
+						(kind === "data" || kinds.has("data") || kinds.has(kind))
+					) {
 						const line =
 							sourceFile.getLineAndCharacterOfPosition(
 								property.getStart(sourceFile),
@@ -183,8 +195,10 @@ function findDuplicateKeys(code) {
 							key: name.text,
 							line,
 						});
+					} else if (kinds) {
+						kinds.add(kind);
 					} else {
-						seen.add(name.text);
+						seen.set(name.text, new Set([kind]));
 					}
 				}
 			}
