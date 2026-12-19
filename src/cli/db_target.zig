@@ -29,7 +29,7 @@ pub fn resolve(io: std.Io, arena: Allocator, data_dir: []const u8, db_arg: ?[]co
         .configured_db = configured_db,
         .configured_dir = configured_dir,
         .db_path = db_path,
-        .target_dir = dirOf(db_path),
+        .target_dir = try resolvePath(io, arena, dirOf(db_path)),
         .is_configured = db_arg == null or std.mem.eql(u8, db_path, configured_db),
     };
 }

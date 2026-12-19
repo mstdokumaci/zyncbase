@@ -127,6 +127,14 @@ test "db target: resolves configured and explicit databases" {
     try std.testing.expectEqualStrings(canonical_data, linked.configured_dir);
     try std.testing.expectEqualStrings(canonical_data, linked.target_dir);
 
+    const fresh_dir = try h.p(&.{"fresh"});
+    defer allocator.free(fresh_dir);
+    try makeDir(fresh_dir);
+    const fresh = try db_target.resolve(std.testing.io, arena, fresh_dir, null);
+    try std.testing.expect(fresh.is_configured);
+    try std.testing.expect(fresh.configured_dir.len > 0);
+    try std.testing.expectEqualStrings(fresh.configured_dir, fresh.target_dir);
+
     try std.Io.Dir.cwd().deleteFile(std.testing.io, configured_raw);
     try symlinkAbsolute(real_path, configured_raw);
     const symlinked = try db_target.resolve(std.testing.io, arena, data_dir, null);
