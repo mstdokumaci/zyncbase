@@ -112,9 +112,9 @@ test "db target: resolves configured and explicit databases" {
     try std.testing.expect(configured.is_configured);
     try std.testing.expectEqualStrings(data_dir, configured.data_dir);
     try std.testing.expectEqualStrings(configured_raw, configured.configured_db_raw);
-    try std.testing.expectEqualStrings(canonical_configured, configured.configured_db);
+    try std.testing.expectEqualStrings(canonical_configured, configured.configured_db.?);
     try std.testing.expectEqualStrings(canonical_configured, configured.db_path);
-    try std.testing.expectEqualStrings(canonical_data, configured.configured_dir);
+    try std.testing.expectEqualStrings(canonical_data, configured.configured_dir.?);
     try std.testing.expectEqualStrings(canonical_data, configured.target_dir);
 
     const direct = try db_target.resolve(std.testing.io, arena, data_dir, canonical_configured);
@@ -145,7 +145,7 @@ test "db target: resolves configured and explicit databases" {
     try symlinkAbsolute(data_dir, linked_dir);
     const linked = try db_target.resolve(std.testing.io, arena, linked_dir, null);
     try std.testing.expect(linked.is_configured);
-    try std.testing.expectEqualStrings(canonical_data, linked.configured_dir);
+    try std.testing.expectEqualStrings(canonical_data, linked.configured_dir.?);
     try std.testing.expectEqualStrings(canonical_data, linked.target_dir);
 
     const fresh_dir = try h.p(&.{"fresh"});
@@ -153,8 +153,8 @@ test "db target: resolves configured and explicit databases" {
     try makeDir(fresh_dir);
     const fresh = try db_target.resolve(std.testing.io, arena, fresh_dir, null);
     try std.testing.expect(fresh.is_configured);
-    try std.testing.expect(fresh.configured_dir.len > 0);
-    try std.testing.expectEqualStrings(fresh.configured_dir, fresh.target_dir);
+    try std.testing.expect(fresh.configured_dir.?.len > 0);
+    try std.testing.expectEqualStrings(fresh.configured_dir.?, fresh.target_dir);
 
     const fresh_real = try h.p(&.{"fresh-real"});
     defer allocator.free(fresh_real);
@@ -168,9 +168,9 @@ test "db target: resolves configured and explicit databases" {
     defer allocator.free(fresh_db);
     const fresh_via_link = try db_target.resolve(std.testing.io, arena, fresh_link, null);
     try std.testing.expect(fresh_via_link.is_configured);
-    try std.testing.expectEqualStrings(canonical_fresh, fresh_via_link.configured_dir);
+    try std.testing.expectEqualStrings(canonical_fresh, fresh_via_link.configured_dir.?);
     try std.testing.expectEqualStrings(canonical_fresh, fresh_via_link.target_dir);
-    try std.testing.expectEqualStrings(fresh_db, fresh_via_link.configured_db);
+    try std.testing.expectEqualStrings(fresh_db, fresh_via_link.configured_db.?);
     try std.testing.expectEqualStrings(fresh_db, fresh_via_link.db_path);
     const fresh_explicit = try db_target.resolve(std.testing.io, arena, fresh_link, fresh_db);
     try std.testing.expect(fresh_explicit.is_configured);
@@ -192,8 +192,8 @@ test "db target: resolves configured and explicit databases" {
     const symlinked = try db_target.resolve(std.testing.io, arena, data_dir, null);
     try std.testing.expect(symlinked.is_configured);
     try std.testing.expectEqualStrings(configured_raw, symlinked.configured_db_raw);
-    try std.testing.expectEqualStrings(canonical_real, symlinked.configured_db);
-    try std.testing.expectEqualStrings(canonical_data, symlinked.configured_dir);
+    try std.testing.expectEqualStrings(canonical_real, symlinked.configured_db.?);
+    try std.testing.expectEqualStrings(canonical_data, symlinked.configured_dir.?);
     try std.testing.expectEqualStrings(canonical_external, symlinked.target_dir);
 }
 
@@ -248,7 +248,7 @@ test "db target: locks configured data directory and resolved target directory" 
     }
     {
         var session = try openOk(arena, linked_dir, null, .{ .mode = .exclusive });
-        try std.testing.expectEqualStrings(canonical_data, session.target.configured_dir);
+        try std.testing.expectEqualStrings(canonical_data, session.target.configured_dir.?);
         try std.testing.expectEqualStrings(canonical_data, session.target.target_dir);
         session.release(std.testing.io);
     }
@@ -274,7 +274,7 @@ test "db target: locks configured data directory and resolved target directory" 
     try symlinkAbsolute(real_path, configured_raw);
     const symlinked = try db_target.resolve(std.testing.io, arena, data_dir, null);
     try std.testing.expect(symlinked.is_configured);
-    try std.testing.expect(!std.mem.eql(u8, symlinked.configured_dir, symlinked.target_dir));
+    try std.testing.expect(!std.mem.eql(u8, symlinked.configured_dir.?, symlinked.target_dir));
     {
         var held = try DataLock.acquire(std.testing.io, allocator, data_dir);
         defer held.release(std.testing.io);
@@ -352,7 +352,7 @@ test "db target: recovery locks the restored symlink target" {
     try writeFile(journal_path, "zyncbase-restore-v1\n12345\n");
 
     var session = try openOk(arena, data_dir, null, .{ .mode = .exclusive, .recover = true });
-    try std.testing.expectEqualStrings(canonical_real, session.target.configured_db);
+    try std.testing.expectEqualStrings(canonical_real, session.target.configured_db.?);
     try std.testing.expectEqualStrings(canonical_real, session.target.db_path);
     try std.testing.expectEqualStrings(canonical_external, session.target.target_dir);
     try std.testing.expectError(error.DataDirLocked, DataLock.acquire(std.testing.io, allocator, canonical_data));
@@ -398,7 +398,7 @@ test "db target: recovery re-resolves a symlink replaced by a data-dir file" {
     const arena = arena_state.allocator();
 
     var session = try openOk(arena, data_dir, null, .{ .mode = .exclusive, .recover = true });
-    try std.testing.expectEqualStrings(canonical_configured, session.target.configured_db);
+    try std.testing.expectEqualStrings(canonical_configured, session.target.configured_db.?);
     try std.testing.expectEqualStrings(canonical_configured, session.target.db_path);
     try std.testing.expectEqualStrings(canonical_data, session.target.target_dir);
     try std.testing.expectError(error.DataDirLocked, DataLock.acquire(std.testing.io, allocator, canonical_data));
@@ -407,4 +407,34 @@ test "db target: recovery re-resolves a symlink replaced by a data-dir file" {
     session.release(std.testing.io);
     var after_data = try DataLock.acquire(std.testing.io, allocator, canonical_data);
     after_data.release(std.testing.io);
+}
+
+test "db target: explicit target resolves when configured path cannot" {
+    var h = try Harness.init();
+    defer h.deinit();
+    const data_dir = try h.p(&.{"data"});
+    defer allocator.free(data_dir);
+    const configured_raw = try h.p(&.{ "data", "zyncbase.db" });
+    defer allocator.free(configured_raw);
+    const copy_path = try h.p(&.{"copy.db"});
+    defer allocator.free(copy_path);
+    try makeDir(data_dir);
+    try writeFile(copy_path, "copy");
+    try std.Io.Dir.cwd().symLink(std.testing.io, "zyncbase.db", configured_raw, .{});
+
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    try std.testing.expectError(error.SymLinkLoop, db_target.resolve(std.testing.io, arena, data_dir, null));
+    const canonical_copy = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, copy_path, arena);
+    const target = try db_target.resolve(std.testing.io, arena, data_dir, copy_path);
+    try std.testing.expect(!target.is_configured);
+    try std.testing.expect(target.configured_db == null);
+    try std.testing.expectEqualStrings(canonical_copy, target.db_path);
+
+    var held = try DataLock.acquire(std.testing.io, allocator, data_dir);
+    defer held.release(std.testing.io);
+    var session = try openOk(arena, data_dir, copy_path, .{ .mode = .exclusive });
+    session.release(std.testing.io);
 }

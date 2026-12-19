@@ -23,7 +23,7 @@ const connection = @import("../storage_engine/connection.zig");
 const storage_sql = @import("../storage_engine/sql.zig");
 const db_target = @import("db_target.zig");
 const Config = @import("../config/state.zig").Config;
-const DataLock = @import("../data_lock.zig").DataLock;
+const LockSet = @import("../data_lock.zig").LockSet;
 const Diagnostics = @import("../diagnostics.zig").Diagnostics;
 const Schema = @import("../schema/types.zig").Schema;
 const Version = @import("../schema/version.zig").Version;
@@ -246,8 +246,11 @@ fn newestKnownId(folder: ?[]const u8, ledger: ?[]const u8) ?[]const u8 {
 
 fn readDbState(ctx: Context, arena: Allocator, db_path: []const u8) !DbState {
     if (!try fileExists(ctx.io, db_path)) return .{};
-    var lock = try DataLock.acquireShared(ctx.io, ctx.allocator, dirOf(db_path));
-    defer lock.release(ctx.io);
+    const data_dir = dirOf(db_path);
+    var locks = LockSet{};
+    defer locks.release(ctx.io);
+    try locks.acquireDataDir(ctx.io, ctx.allocator, data_dir, .shared, null);
+    try locks.acquireTargetDir(ctx.io, ctx.allocator, arena, data_dir, db_path, .shared, null);
     var db = try openFile(ctx.allocator, db_path, false, false);
     defer db.deinit();
     if (!try state.hasSchemaTable(&db)) return .{ .exists = true };

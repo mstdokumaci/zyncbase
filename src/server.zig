@@ -10,6 +10,7 @@ const authorization_types = @import("authorization/types.zig");
 const backup = @import("backup.zig");
 const connection_manager = @import("connection/manager.zig");
 const connection_violations = @import("connection/violations.zig");
+const data_lock = @import("data_lock.zig");
 const migration_source = @import("migration/source.zig");
 const migration_startup = @import("migration/startup.zig");
 const migration_target = @import("migration/target.zig");
@@ -28,7 +29,6 @@ const ConfigLoader = @import("config/loader.zig").ConfigLoader;
 const Config = @import("config/state.zig").Config;
 const SendQueueType = @import("connection/send_queue.zig").SendQueue;
 const WakeRegistry = @import("connection/wake_registry.zig").WakeRegistry;
-const DataLock = @import("data_lock.zig").DataLock;
 const Diagnostics = @import("diagnostics.zig").Diagnostics;
 const MemoryStrategy = @import("memory/strategy.zig").MemoryStrategy;
 const MessageHandler = @import("message_handler.zig").MessageHandler;
@@ -53,6 +53,7 @@ const TicketExchange = ticket_exchange.TicketExchange;
 const SessionResolver = session_resolver.SessionResolver;
 const ConnectionManager = connection_manager.ConnectionManager;
 const ViolationTracker = connection_violations.ConnectionViolationTracker;
+const LockSet = data_lock.LockSet;
 const Schema = schema_types.Schema;
 
 // Atomic global server reference for signal handlers (written once before registration,
@@ -89,7 +90,7 @@ pub const ZyncBaseServer = struct {
     config: Config,
     /// Browser origins allowed to upgrade and request tickets; borrows `config`.
     origin_policy: OriginPolicy,
-    data_lock: ?DataLock = null,
+    data_locks: LockSet = .{},
     memory_strategy: MemoryStrategy,
     thread_budget: ThreadBudget,
     violation_tracker: ViolationTracker,
@@ -208,7 +209,7 @@ pub const ZyncBaseServer = struct {
         errdefer self.deinitLoopWrapper(0);
 
         try self.initStorageAndMigrations(config);
-        errdefer self.releaseDataLock();
+        errdefer self.releaseDataLocks();
         errdefer self.storage_engine.deinit();
 
         try self.initCheckpoint();
@@ -350,10 +351,13 @@ pub const ZyncBaseServer = struct {
     fn initStorageAndMigrations(self: *ZyncBaseServer, config: *const Config) !void {
         std.log.debug("Initializing storage engine with data_dir: {s}", .{config.data_dir});
 
-        self.data_lock = DataLock.acquire(
+        const allocator = self.memory_strategy.generalAllocator();
+        self.data_locks.acquireDataDir(
             self.io,
-            self.memory_strategy.generalAllocator(),
+            allocator,
             config.data_dir,
+            .exclusive,
+            null,
         ) catch |err| {
             if (err == error.DataDirLocked) {
                 std.log.err(
@@ -363,21 +367,27 @@ pub const ZyncBaseServer = struct {
             }
             return err;
         };
-        errdefer self.releaseDataLock();
+        errdefer self.releaseDataLocks();
 
-        try backup.recoverInterruptedRestore(
-            self.io,
-            self.memory_strategy.generalAllocator(),
-            config.data_dir,
-        );
-        if (try backup.recoverInterruptedReset(
-            self.io,
-            self.memory_strategy.generalAllocator(),
-            config.data_dir,
-        )) |recovered| {
+        try backup.recoverInterruptedRestore(self.io, allocator, config.data_dir);
+        if (try backup.recoverInterruptedReset(self.io, allocator, config.data_dir)) |recovered| {
             var info = recovered;
-            info.deinit(self.memory_strategy.generalAllocator());
+            info.deinit(allocator);
         }
+
+        var arena_state = std.heap.ArenaAllocator.init(allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const configured_db = try backup.dbPath(arena, config.data_dir);
+        try self.data_locks.acquireTargetDir(
+            self.io,
+            allocator,
+            arena,
+            config.data_dir,
+            configured_db,
+            .exclusive,
+            null,
+        );
 
         std.log.info("Storage durability: synchronous={s}", .{@tagName(config.storage.synchronous)});
         try self.storage_engine.init(
@@ -398,14 +408,11 @@ pub const ZyncBaseServer = struct {
         errdefer self.storage_engine.deinit();
         try self.runMigrationsAndStartEngine();
 
-        if (self.data_lock) |*lock| try lock.downgradeToShared(self.io);
+        try self.data_locks.downgradeToShared(self.io);
     }
 
-    fn releaseDataLock(self: *ZyncBaseServer) void {
-        if (self.data_lock) |*lock| {
-            lock.release(self.io);
-            self.data_lock = null;
-        }
+    fn releaseDataLocks(self: *ZyncBaseServer) void {
+        self.data_locks.release(self.io);
     }
 
     fn initCheckpoint(self: *ZyncBaseServer) !void {
@@ -937,7 +944,7 @@ pub const ZyncBaseServer = struct {
         std.log.debug("Deinitializing storage_engine", .{});
         self.storage_engine.deinit();
 
-        self.releaseDataLock();
+        self.releaseDataLocks();
 
         std.log.debug("Deinitializing subscription_engine", .{});
         self.subscription_engine.deinit();

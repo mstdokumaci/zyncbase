@@ -128,8 +128,16 @@ fn runNamespaceCommand(
         .config = &config,
         .out = &stdout.interface,
     }, cmd);
-    try stdout.interface.flush();
-    return result;
+    if (result) |_| {
+        stdout.interface.flush() catch |err| {
+            std.log.err("Namespace deletion committed, but flushing the report failed: {s}", .{@errorName(err)});
+            return error.NamespaceDeletedReportFailed;
+        };
+        return;
+    } else |err| {
+        stdout.interface.flush() catch {};
+        return err;
+    }
 }
 
 fn runMigrationCommand(

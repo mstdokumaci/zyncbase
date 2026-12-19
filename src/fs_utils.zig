@@ -1,5 +1,26 @@
 const std = @import("std");
 
+/// Resolves symlinks and `.`/`..`; missing paths resolve their nearest
+/// existing ancestor and append the missing components.
+pub fn resolvePath(io: std.Io, arena: std.mem.Allocator, path: []const u8) std.Io.Dir.RealPathFileAllocError![]const u8 {
+    return std.Io.Dir.cwd().realPathFileAlloc(io, path, arena) catch |err| switch (err) {
+        error.FileNotFound => try resolveMissing(io, arena, path),
+        else => return err,
+    };
+}
+
+fn resolveMissing(io: std.Io, arena: std.mem.Allocator, path: []const u8) std.Io.Dir.RealPathFileAllocError![]const u8 {
+    const dir = std.fs.path.dirname(path) orelse ".";
+    const base = std.fs.path.basename(path);
+    if (std.mem.eql(u8, dir, path) or base.len == 0 or
+        std.mem.eql(u8, base, ".") or std.mem.eql(u8, base, ".."))
+    {
+        return std.fs.path.resolve(arena, &.{path});
+    }
+    const resolved_dir = try resolvePath(io, arena, dir);
+    return std.fs.path.join(arena, &.{ resolved_dir, base });
+}
+
 /// Same component walk as `std.Io.Dir.createDirPath`, but with a hard
 /// iteration bound. The stdlib version loops forever when an existing
 /// parent's child cannot be created (e.g. `/proc/...` on Linux: mkdir EEXIST

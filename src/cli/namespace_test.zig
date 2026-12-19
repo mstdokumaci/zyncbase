@@ -9,6 +9,13 @@ const ConfigLoader = @import("../config/loader.zig").ConfigLoader;
 const Config = @import("../config/state.zig").Config;
 
 const allocator = std.testing.allocator;
+const Writer = std.Io.Writer;
+
+const failing_vtable: Writer.VTable = .{ .drain = failDrain };
+
+fn failDrain(_: *Writer, _: []const []const u8, _: usize) Writer.Error!usize {
+    return error.WriteFailed;
+}
 
 test "namespace cli: arguments are parsed" {
     const cmd = try namespace_cli.parse(&.{
@@ -305,4 +312,28 @@ test "namespace cli: a plain database is refused" {
     }
     try std.testing.expectError(error.NotZyncBaseDatabase, h.run(&.{ "delete", "room:a", "--yes" }));
     try h.expectOutput("not a ZyncBase database");
+}
+
+test "namespace cli: report failure after commit identifies committed deletion" {
+    var h = try Harness.init();
+    defer h.deinit();
+    try h.seed();
+
+    var empty: [0]u8 = .{};
+    var buffer: [1024]u8 = undefined;
+    const buffers = [_][]u8{ &empty, &buffer };
+    const names = [_][]const u8{ "room:a", "room:b" };
+    for (buffers, names, 0..) |out_buffer, name, i| {
+        var out: Writer = .{ .buffer = out_buffer, .vtable = &failing_vtable };
+        const cmd = try namespace_cli.parse(&.{ "delete", name, "--yes" });
+        try std.testing.expectError(error.NamespaceDeletedReportFailed, namespace_cli.execute(.{
+            .io = std.testing.io,
+            .allocator = allocator,
+            .config = &h.config,
+            .out = &out,
+        }, cmd));
+        const expected: i64 = if (i == 0) 2 else 1;
+        try std.testing.expectEqual(expected, try h.int("SELECT count(*) FROM _zync_namespaces"));
+        try std.testing.expectEqual(@as(i64, 0), try h.int("SELECT count(*) FROM users WHERE namespace_id = 1"));
+    }
 }

@@ -3,6 +3,7 @@ const std = @import("std");
 const sqlite = @import("sqlite");
 
 const DataLock = @import("data_lock.zig").DataLock;
+const LockSet = @import("data_lock.zig").LockSet;
 
 pub const db_file_name = "zyncbase.db";
 
@@ -55,8 +56,20 @@ pub fn create(
     if (try fileExists(io, out_path)) return error.OutputExists;
 
     const data_dir = std.fs.path.dirname(db_path) orelse ".";
-    var lock = try DataLock.acquireShared(io, allocator, data_dir);
-    defer lock.release(io);
+    var locks = LockSet{};
+    defer locks.release(io);
+    try locks.acquireDataDir(io, allocator, data_dir, .shared, null);
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    try locks.acquireTargetDir(
+        io,
+        allocator,
+        arena_state.allocator(),
+        data_dir,
+        db_path,
+        .shared,
+        null,
+    );
 
     if (try restoreJournalExists(io, allocator, db_path)) return error.RestoreInProgress;
 

@@ -206,10 +206,22 @@ fn deleteNamespace(
     try db.execDynamic("COMMIT", .{}, .{});
     in_transaction = false;
 
+    reportDeleted(out, name, namespace_id, counts.items) catch |err| {
+        std.log.err("Namespace {s} (id {d}) was deleted, but writing the report failed: {s}", .{
+            name,
+            namespace_id,
+            @errorName(err),
+        });
+        return error.NamespaceDeletedReportFailed;
+    };
+}
+
+fn reportDeleted(out: *Writer, name: []const u8, namespace_id: i64, counts: []const Count) Writer.Error!void {
     try out.print("Deleted namespace {s} (id {d}):\n", .{ name, namespace_id });
-    for (counts.items) |row| {
+    for (counts) |row| {
         try out.print("  {s}: {d} row(s)\n", .{ row.table, row.count });
     }
+    try out.flush();
 }
 
 const Table = struct {
