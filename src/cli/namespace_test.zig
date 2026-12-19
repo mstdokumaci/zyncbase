@@ -301,9 +301,11 @@ test "namespace cli: a symlink to the configured database locks the configured d
     defer h.deinit();
     try h.seed();
 
+    const target = try std.fs.path.resolve(allocator, &.{h.db_path});
+    defer allocator.free(target);
     const link_path = try std.fs.path.join(allocator, &.{ h.root, "alias.db" });
     defer allocator.free(link_path);
-    try std.Io.Dir.cwd().symLink(std.testing.io, h.db_path, link_path, .{});
+    try std.Io.Dir.cwd().symLink(std.testing.io, target, link_path, .{});
 
     var lock = try DataLock.acquire(std.testing.io, allocator, h.data_dir);
     defer lock.release(std.testing.io);
