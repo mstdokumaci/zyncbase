@@ -135,7 +135,9 @@ fn runNamespaceCommand(
         };
         return;
     } else |err| {
-        stdout.interface.flush() catch {};
+        stdout.interface.flush() catch |flush_err| {
+            std.log.warn("Namespace command failed and flushing output also failed: {s}", .{@errorName(flush_err)});
+        };
         return err;
     }
 }
