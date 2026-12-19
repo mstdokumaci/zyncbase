@@ -181,7 +181,7 @@ Contract: [ADR-018](../architecture/adrs.md#adr-018-mutation-outcomes-and-optimi
 - SDK-local `CONNECTION_FAILED`, `TIMEOUT`, and `INVALID_PATH` are created client-side.
 - Retry behavior is driven by error category plus `retryAfter` when supplied by the server. A `RATE_LIMITED` read waits `retryAfter` and is resent; a write is never resent.
 - Auth refresh/token failure must not silently retry an unauthorized operation under stale identity.
-- Every SDK-produced `AUTH_FAILED` is an `AuthRequiredError` (`process` via `ZyncBaseError.fromServerResponse` and `auth.ts`); construct auth failures through that class, never a bare `ZyncBaseError`. `signOut()` disconnects and clears only the anonymous subject.
+- Every SDK-produced `AUTH_FAILED` is an `AuthRequiredError` (via `ZyncBaseError.fromServerResponse` and `auth.ts`); construct auth failures through that class, never a bare `ZyncBaseError`. `signOut()` contract: [Connection Management → client.signOut()](../../docs/reference/connection.md#clientsignout).
 
 ## Maintenance Rules
 

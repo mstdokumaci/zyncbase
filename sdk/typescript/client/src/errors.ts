@@ -192,7 +192,8 @@ export class ZyncBaseError extends Error {
 /**
  * Authentication is missing or rejected: do not retry until credentials
  * change. Every SDK-produced `AUTH_FAILED` is an `AuthRequiredError`; throw
- * one from a `tokenProvider` to stop the client the same way.
+ * one from a `tokenProvider` during ticket acquisition to stop the client
+ * the same way (on refresh, any throw only emits `tokenExpired`).
  */
 export class AuthRequiredError extends ZyncBaseError {
 	constructor(
