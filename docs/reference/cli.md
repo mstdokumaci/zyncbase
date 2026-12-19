@@ -40,9 +40,9 @@ See [Schema Migrations](./migrations.md) and [Backups and Restore](../operations
 
 `zyncbase namespace delete <name>` removes the namespace's rows from every table with a `namespace_id` column, including `users`, then deletes its `_zync_namespaces` row. Global rows in namespace 0 are untouched. It acquires the exclusive data-directory lock, so stop the server first. Without `--yes` it prints the namespace id and per-table row counts and fails with a confirmation error; run it again with `--yes` to delete.
 
-`$global` cannot be deleted. The command refuses if a row in another namespace references a row being deleted, because `CASCADE` or `SET NULL` would otherwise modify another tenant. It also refuses when a restore or reset recovery is pending.
+`$global` cannot be deleted. The command refuses if a row in another namespace references a row being deleted, because `CASCADE` or `SET NULL` would otherwise modify another tenant. For the configured database, it completes any interrupted restore or reset recovery before continuing, including in preview mode without `--yes`. For a different `--db` file, it refuses while a restore or reset recovery is pending. Use `--` before a namespace name that starts with `-`.
 
-`--db <file>` targets a separate database file; the lock applies to that file's directory. Only point it at a copy made with `zyncbase backup`, not a `cp` of a live WAL database. Deletion does not vacuum: SQLite reuses freed space, and `zyncbase backup` followed by restore (or a manual `VACUUM`) shrinks the file.
+`--db <file>` targets a separate database file; symlinks are resolved, so a link to the configured database is treated as the configured database. The lock applies to that file's directory. Only point it at a copy made with `zyncbase backup`, not a `cp` of a live WAL database. Deletion does not vacuum: SQLite reuses freed space, and `zyncbase backup` followed by restore (or a manual `VACUUM`) shrinks the file.
 
 ## Project Scaffolding (`zyncbase init`)
 

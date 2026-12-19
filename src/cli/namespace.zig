@@ -32,9 +32,15 @@ pub fn parse(args: []const []const u8) !Command {
     if (!std.mem.eql(u8, args[0], "delete")) return error.UnknownCommand;
     var cmd = Command{};
     var index: usize = 1;
+    var end_of_options = false;
     while (index < args.len) : (index += 1) {
         const arg = args[index];
-        if (std.mem.eql(u8, arg, "--config")) {
+        if (end_of_options) {
+            if (cmd.name != null) return error.UnexpectedArgument;
+            cmd.name = arg;
+        } else if (std.mem.eql(u8, arg, "--")) {
+            end_of_options = true;
+        } else if (std.mem.eql(u8, arg, "--config")) {
             cmd.config_path = try flagValue(args, &index);
         } else if (std.mem.eql(u8, arg, "--data-dir")) {
             cmd.data_dir = try flagValue(args, &index);
@@ -84,9 +90,9 @@ pub fn execute(ctx: Context, cmd: Command) !void {
     const arena = arena_state.allocator();
 
     const data_dir = cmd.data_dir orelse ctx.config.data_dir;
-    const configured_db = try backup.dbPath(arena, data_dir);
-    const db_path = cmd.db orelse configured_db;
-    const is_configured = if (cmd.db == null) true else try sameDatabasePath(arena, db_path, configured_db);
+    const configured_db = try resolveDatabasePath(ctx.io, arena, try backup.dbPath(arena, data_dir));
+    const db_path = if (cmd.db) |raw| try resolveDatabasePath(ctx.io, arena, raw) else configured_db;
+    const is_configured = if (cmd.db == null) true else std.mem.eql(u8, db_path, configured_db);
 
     if (!is_configured and !try fileExists(ctx.io, db_path)) {
         try out.print("No database at {s}.\n", .{db_path});
@@ -342,11 +348,13 @@ fn dirOf(path: []const u8) []const u8 {
     return std.fs.path.dirname(path) orelse ".";
 }
 
-/// Lexical path comparison: resolves `.`/`..` and relative paths.
-fn sameDatabasePath(arena: Allocator, a: []const u8, b: []const u8) !bool {
-    const resolved_a = try std.fs.path.resolve(arena, &.{a});
-    const resolved_b = try std.fs.path.resolve(arena, &.{b});
-    return std.mem.eql(u8, resolved_a, resolved_b);
+/// Resolves symlinks and `.`/`..`; missing paths fall back to lexical
+/// resolution so a nonexistent `--db` still reports DatabaseNotFound.
+fn resolveDatabasePath(io: std.Io, arena: Allocator, path: []const u8) ![]const u8 {
+    return std.Io.Dir.cwd().realPathFileAlloc(io, path, arena) catch |err| switch (err) {
+        error.FileNotFound => try std.fs.path.resolve(arena, &.{path}),
+        else => return err,
+    };
 }
 
 fn fileExists(io: std.Io, path: []const u8) !bool {

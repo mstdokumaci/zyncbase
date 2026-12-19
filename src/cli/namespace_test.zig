@@ -7,6 +7,7 @@ const sqlite = @import("sqlite");
 const namespace_cli = @import("namespace.zig");
 const ConfigLoader = @import("../config/loader.zig").ConfigLoader;
 const Config = @import("../config/state.zig").Config;
+const DataLock = @import("../data_lock.zig").DataLock;
 
 const allocator = std.testing.allocator;
 
@@ -30,6 +31,11 @@ test "namespace cli: arguments are parsed" {
 
     const relative = try namespace_cli.parse(&.{ "delete", "room:a", "--db", "./--yes" });
     try std.testing.expectEqualStrings("./--yes", relative.db orelse return error.TestExpectedValue);
+
+    const dashed = try namespace_cli.parse(&.{ "delete", "--", "-room:a" });
+    try std.testing.expectEqualStrings("-room:a", dashed.name orelse return error.TestExpectedValue);
+    try std.testing.expectError(error.UnexpectedArgument, namespace_cli.parse(&.{ "delete", "room:a", "--", "extra" }));
+    try std.testing.expectError(error.MissingNamespaceName, namespace_cli.parse(&.{ "delete", "--" }));
 
     try std.testing.expectError(error.MissingCommand, namespace_cli.parse(&.{}));
     try std.testing.expectError(error.UnknownCommand, namespace_cli.parse(&.{"other"}));
@@ -288,6 +294,20 @@ test "namespace cli: explicit --db checks existence and pending recovery" {
     try h.runOk(&.{ "delete", "room:a", "--yes", "--db", copy });
     try h.expectOutput("Deleted namespace room:a (id 1)");
     try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM _zync_namespaces WHERE name = 'room:a'"));
+}
+
+test "namespace cli: a symlink to the configured database locks the configured data directory" {
+    var h = try Harness.init();
+    defer h.deinit();
+    try h.seed();
+
+    const link_path = try std.fs.path.join(allocator, &.{ h.root, "alias.db" });
+    defer allocator.free(link_path);
+    try std.Io.Dir.cwd().symLink(std.testing.io, h.db_path, link_path, .{});
+
+    var lock = try DataLock.acquire(std.testing.io, allocator, h.data_dir);
+    defer lock.release(std.testing.io);
+    try std.testing.expectError(error.DataDirLocked, h.run(&.{ "delete", "room:a", "--yes", "--db", link_path }));
 }
 
 test "namespace cli: a plain database is refused" {
