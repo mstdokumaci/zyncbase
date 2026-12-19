@@ -1,7 +1,8 @@
 const std = @import("std");
 
 /// Resolves symlinks and `.`/`..`; missing paths resolve their nearest
-/// existing ancestor and append the missing components.
+/// existing ancestor and append the missing components. A dangling terminal
+/// symlink resolves to its target.
 pub fn resolvePath(io: std.Io, arena: std.mem.Allocator, path: []const u8) std.Io.Dir.RealPathFileAllocError![]const u8 {
     return std.Io.Dir.cwd().realPathFileAlloc(io, path, arena) catch |err| switch (err) {
         error.FileNotFound => try resolveMissing(io, arena, path),
@@ -17,6 +18,19 @@ fn resolveMissing(io: std.Io, arena: std.mem.Allocator, path: []const u8) std.Io
     {
         return std.fs.path.resolve(arena, &.{path});
     }
+    if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })) |st| {
+        if (st.kind == .sym_link) {
+            var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            if (std.Io.Dir.cwd().readLink(io, path, &buf)) |len| {
+                const target = buf[0..len];
+                const joined = if (std.fs.path.isAbsolute(target))
+                    target
+                else
+                    try std.fs.path.join(arena, &.{ dir, target });
+                return resolvePath(io, arena, joined);
+            } else |_| {}
+        }
+    } else |_| {}
     const resolved_dir = try resolvePath(io, arena, dir);
     return std.fs.path.join(arena, &.{ resolved_dir, base });
 }

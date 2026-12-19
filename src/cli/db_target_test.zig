@@ -190,6 +190,20 @@ test "db target: resolves configured and explicit databases" {
     try std.testing.expectEqualStrings(configured_raw, symlinked.configured_db_raw);
     try std.testing.expectEqualStrings(canonical_real, symlinked.configured_db.?);
     try std.testing.expectEqualStrings(canonical_external, symlinked.target_dir);
+
+    // Dangling terminal symlink: target file absent, target directory present.
+    const dangling_target = try std.fs.path.join(allocator, &.{ canonical_external, "new.db" });
+    defer allocator.free(dangling_target);
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, configured_raw);
+    try std.Io.Dir.cwd().symLink(std.testing.io, dangling_target, configured_raw, .{});
+    const dangling = try db_target.resolve(std.testing.io, arena, data_dir, null);
+    try std.testing.expect(dangling.is_configured);
+    try std.testing.expectEqualStrings(dangling_target, dangling.configured_db.?);
+    try std.testing.expectEqualStrings(dangling_target, dangling.db_path);
+    try std.testing.expectEqualStrings(canonical_external, dangling.target_dir);
+
+    const dangling_direct = try db_target.resolve(std.testing.io, arena, data_dir, dangling_target);
+    try std.testing.expect(dangling_direct.is_configured);
 }
 
 test "db target: locks configured data directory and resolved target directory" {
