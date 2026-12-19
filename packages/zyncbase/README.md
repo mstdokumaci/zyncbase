@@ -6,7 +6,7 @@
 
 The `zyncbase` npm package is the CLI launcher (`zyncbase`, `zyncbase dev`) and programmatic dev runtime (`zyncbase/dev`). On first run it downloads the native binary matching this package's version, verifies its checksum, caches it, and runs it — no `postinstall` script and no build step. It also bundles version-locked docs under `node_modules/zyncbase/docs/`.
 
-**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) · [CLI Reference](https://docs.zyncbase.dev/reference/cli/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/))
+**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [AI-Assisted Dev](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) · [CLI Reference](https://docs.zyncbase.dev/reference/cli/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/))
 
 **Live examples:** [Verso](https://verso.zyncbase.dev) (collaborative workspace · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Quorum](https://quorum.zyncbase.dev) (zero-HTTP-server decision room · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Annex](https://annex.zyncbase.dev) (20 Hz territory game · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
 
@@ -19,14 +19,14 @@ bun add --exact @zyncbase/client @zyncbase/backend
 bun add -D --exact zyncbase @zyncbase/testing
 ```
 
-Scaffold a new project with `zyncbase-config.json`, bare `schema.json` and `authorization.json`, lockstep dependencies, `.env.example`, `.gitignore`, and a version-locked `AGENTS.md`:
+Scaffold a new project with `zyncbase-config.json`, bare `schema.json` and `authorization.json`, lockstep dependencies, `.env.example`, `.gitignore`, and a **version-locked `AGENTS.md`** pointing AI coding agents (Claude Code, Cursor, Codex, Copilot, Antigravity) straight to `node_modules/zyncbase/docs/`:
 
 ```sh
 bunx zyncbase init my-app
 bunx zyncbase init my-app --react   # or --solid
 ```
 
-See [Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/), [CLI → `zyncbase init`](https://docs.zyncbase.dev/reference/cli/#project-scaffolding-zyncbase-init), and [Type Generation](https://docs.zyncbase.dev/guides/type-generation/).
+See [Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/), [AI-Assisted Development](https://docs.zyncbase.dev/guides/ai-assisted-development/) ([llms.txt](https://docs.zyncbase.dev/llms.txt)), [CLI → `zyncbase init`](https://docs.zyncbase.dev/reference/cli/#project-scaffolding-zyncbase-init), and [Type Generation](https://docs.zyncbase.dev/guides/type-generation/).
 
 ## Local Development (`zyncbase dev`)
 

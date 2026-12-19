@@ -121,6 +121,7 @@ root.render(
 
 | Goal | Read |
 |---|---|
+| Build with an AI coding agent (`AGENTS.md` + version-locked docs) | [AI-Assisted Development Guide](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [llms.txt](https://docs.zyncbase.dev/llms.txt) |
 | Generate strict TypeScript types & typed React hooks (`zyncbase-generate`) | [Type Generation Guide](https://docs.zyncbase.dev/guides/type-generation/) |
 | Lock down reads/writes with `authorization.json` & JWTs/JWKS | [Authentication & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) |
 | Run conflict-safe backend Action Workers (`@zyncbase/backend`) | [Action Workers Guide](https://docs.zyncbase.dev/guides/action-workers/) |
@@ -135,6 +136,12 @@ Complete applications demonstrating ZyncBase end-to-end (build from source via [
 | **[Annex](examples/annex/README.md)** | Multiplayer territory game with a Bun simulation loop and independently sized chunk-table subscriptions | `Store` · `Actions` · `Service Workers` |
 | **[Quorum](examples/quorum/README.md)** | Live decision room with private vote budgets and an atomic reveal | `Store` · `Presence` · `Actions` · `React 19` |
 | **[Verso](examples/verso/README.md)** | Notion-style collaborative workspace with page history and live editor carets | `Store` · `Yjs` · `Awareness` · `Compactor` · `Solid 2` |
+
+## Built for AI-assisted development
+
+`bunx zyncbase init my-app --react` (or `--solid`) scaffolds strict JSON config files, lockstep packages, and an **`AGENTS.md`** pointing coding agents (Claude Code, Cursor, Codex, Copilot, Antigravity) straight to the version-locked docs bundled in `node_modules/zyncbase/docs/`. Combined with [llms.txt](https://docs.zyncbase.dev/llms.txt) + raw `.md` mirrors, strict `zyncbase-generate --check` types, and mock-free real-server tests in `@zyncbase/testing`, agents build and verify realtime apps without fighting multi-service glue or stale API guesses.
+
+See the [AI-Assisted Development Guide](https://docs.zyncbase.dev/guides/ai-assisted-development/).
 
 ## Deployment model
 
@@ -204,6 +211,7 @@ Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default confi
 | I want to… | Read |
 |---|---|
 | Browse the full developer documentation | [docs.zyncbase.dev](https://docs.zyncbase.dev/) · [llms.txt](https://docs.zyncbase.dev/llms.txt) |
+| Set up AI coding agents (`AGENTS.md`, local docs, verification loop) | [AI-Assisted Development](https://docs.zyncbase.dev/guides/ai-assisted-development/) |
 | Follow the 5-minute quickstart & local dev guide | [Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) |
 | Configure server, schema, authorization, or migrations | [Config](https://docs.zyncbase.dev/reference/configuration/) · [Schema](https://docs.zyncbase.dev/reference/schema/) · [Authz](https://docs.zyncbase.dev/reference/authorization/) · [Migrations](https://docs.zyncbase.dev/reference/migrations/) |
 | Look up SDK, CLI, or error references | [Store](https://docs.zyncbase.dev/reference/store/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [CLI](https://docs.zyncbase.dev/reference/cli/) · [Errors](https://docs.zyncbase.dev/reference/errors/) |

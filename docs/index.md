@@ -26,6 +26,23 @@ ZyncBase powers full realtime applications — not just live lists. All three li
 | **Quorum** | [quorum.zyncbase.dev](https://quorum.zyncbase.dev) | Live decision room with **no app HTTP server**, on-demand `room:*` action dispatchers, private vote budgets, and a transactional reveal | `Store` · `Presence` · `Action Dispatcher` · `React 19` | [Architecture](./examples/quorum.md) |
 | **Annex** | [annex.zyncbase.dev](https://annex.zyncbase.dev) | Authoritative 20 Hz multiplayer territory game with packed binary `bytes` chunks, viewport subscriptions, and fire-and-forget async input | `Store (bytes)` · `Sync & Async Actions` · `Presence Liveness` | [Architecture](./examples/annex.md) |
 
+## Built for AI-Assisted Development
+
+ZyncBase is designed so coding agents (Claude Code, Cursor, Codex, Copilot, Antigravity) stay accurate on the first pass instead of hallucinating APIs or fighting multi-service glue:
+
+```sh
+bunx zyncbase init my-app --react   # or --solid
+```
+
+| Advantage | How it works |
+|---|---|
+| **Version-locked `AGENTS.md` & local docs** | `zyncbase init` generates `AGENTS.md` pointing straight to `node_modules/zyncbase/docs/`, bundled with the exact installed version. |
+| **LLM-native web docs** | `https://docs.zyncbase.dev/llms.txt` indexes every page, and every docs URL exposes a verbatim `.md` mirror. |
+| **Strict contracts & compile-time checks** | Three strict JSON files (`zyncbase-config.json`, `schema.json`, `authorization.json`), fail-closed rules, `zyncbase-generate --check`, and `zyncbase migrate check`. |
+| **Mock-free real-server tests** | `@zyncbase/testing` boots a real ephemeral binary inside `bun test` so agents verify permissions, actions, and reconnects without Docker or mocks. |
+
+See the [AI-Assisted Development Guide](./guides/ai-assisted-development.md) for existing-repo `AGENTS.md` / `CLAUDE.md` snippets, the verification loop, and reference architecture prompts.
+
 ## Four Primitives, One Connection
 
 | Primitive | Replaces | Key Guarantee | Guide & Reference |
@@ -82,6 +99,7 @@ All four npm packages release at the exact same version. Install them with `--ex
 | I want to… | Start here |
 |---|---|
 | Run my first live query & React app in 5 minutes | [Quickstart](./getting-started/quickstart.md) |
+| Build with an AI coding agent (Claude Code, Cursor, Codex…) | [AI-Assisted Development](./guides/ai-assisted-development.md) |
 | Supervise server, workers, and codegen in local dev | [Local Development](./getting-started/local-development.md) |
 | Generate strict TypeScript types & React and Solid bindings | [Type Generation](./guides/type-generation.md) |
 | Set up JWTs, JWKS, `serviceAuth`, and multi-tenant rules | [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md) |
@@ -108,6 +126,7 @@ All four npm packages release at the exact same version. Install them with `--ex
 
 ### Guides
 
+- [AI-Assisted Development](./guides/ai-assisted-development.md): Version-locked `AGENTS.md`, `node_modules/zyncbase/docs/`, `llms.txt`, strict typegen, and real-server agent verification loops.
 - [Type Generation](./guides/type-generation.md): `zyncbase-generate`, `createAppClient`, row aliases, UI `enums`/`limits`, and `schemaVersion` checks.
 - [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md): External JWKS/JWT vs. `mintToken`, `tokenProvider`, `serviceAuth`, and `$namespace` isolation.
 - [Action Workers](./guides/action-workers.md): `createActionWorker`, pools, guarded `store.batch`, `retryOnConflict`, and idempotency ledgers.

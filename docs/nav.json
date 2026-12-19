@@ -20,6 +20,7 @@
 		{
 			"title": "Guides",
 			"items": [
+				"guides/ai-assisted-development.md",
 				"guides/type-generation.md",
 				"guides/auth-and-multitenancy.md",
 				"guides/action-workers.md",
