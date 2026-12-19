@@ -293,23 +293,26 @@ fn status(ctx: Context, cmd: Command) !void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const target = try db_target.resolve(ctx.io, arena, dataDir(ctx, cmd), cmd.db);
-    const db_path = target.db_path;
-    const journal_db_path = if (target.is_configured) target.configured_db_raw else target.db_path;
+    const data_dir = dataDir(ctx, cmd);
+    const before = try db_target.resolve(ctx.io, arena, data_dir, cmd.db);
+    const before_journal = if (before.is_configured) before.configured_db_raw else before.db_path;
     // Checked before the lock: the journal exists whether or not another
     // process holds the data directory, and a pending restore is the real
     // reason planning cannot proceed.
-    try requireNoPendingRestore(ctx, arena, journal_db_path);
+    try requireNoPendingRestore(ctx, arena, before_journal);
     var failed_dir: ?[]const u8 = null;
-    var locks = db_target.LockSet.acquire(ctx.io, ctx.allocator, target, .shared, &failed_dir) catch |err| {
+    var session = db_target.open(ctx.io, arena, ctx.allocator, data_dir, cmd.db, .{ .mode = .shared }, &failed_dir) catch |err| {
         if (err == error.DataDirLocked) {
             // A restore that started after the check above holds the exclusive lock.
-            try requireNoPendingRestore(ctx, arena, journal_db_path);
-            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir orelse target.data_dir});
+            try requireNoPendingRestore(ctx, arena, before_journal);
+            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir orelse data_dir});
         }
         return err;
     };
-    defer locks.release(ctx.io);
+    defer session.release(ctx.io);
+    const target = session.target;
+    const db_path = target.db_path;
+    const journal_db_path = if (target.is_configured) target.configured_db_raw else target.db_path;
     // A restore that crashed between the check above and this lock leaves the
     // journal behind, so the state must be re-confirmed under the lock.
     try requireNoPendingRestore(ctx, arena, journal_db_path);
@@ -368,24 +371,22 @@ fn apply(ctx: Context, cmd: Command) !void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const target = try db_target.resolve(ctx.io, arena, dataDir(ctx, cmd), cmd.db);
-    const db_path = target.db_path;
-    const is_configured = target.is_configured;
+    const data_dir = dataDir(ctx, cmd);
     var failed_dir: ?[]const u8 = null;
-    var locks = db_target.LockSet.acquire(ctx.io, ctx.allocator, target, .exclusive, &failed_dir) catch |err| {
+    var session = db_target.open(ctx.io, arena, ctx.allocator, data_dir, cmd.db, .{
+        .mode = .exclusive,
+        .recover = true,
+    }, &failed_dir) catch |err| {
         if (err == error.DataDirLocked) {
-            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir orelse target.data_dir});
+            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir orelse data_dir});
         }
         return err;
     };
-    defer locks.release(ctx.io);
-    if (is_configured) {
-        try backup.recoverInterruptedRestore(ctx.io, ctx.allocator, target.data_dir);
-        if (try backup.recoverInterruptedReset(ctx.io, ctx.allocator, target.data_dir)) |recovered| {
-            var info = recovered;
-            info.deinit(ctx.allocator);
-        }
-    } else {
+    defer session.release(ctx.io);
+    const target = session.target;
+    const db_path = target.db_path;
+    const is_configured = target.is_configured;
+    if (!is_configured) {
         if (!try fileExists(ctx.io, db_path)) {
             try out.print("No database at {s}.\n", .{db_path});
             return error.DatabaseNotFound;
@@ -409,12 +410,16 @@ fn apply(ctx: Context, cmd: Command) !void {
     try connection.configureDatabase(&db, true, ctx.config.storage.synchronous);
     try storage_sql.ensureNamespaceTable(&db);
 
+    const snapshot_db_path = if (is_configured)
+        target.configured_db_raw
+    else
+        cmd.db orelse db_path;
     var diag = Diagnostics.init(ctx.allocator);
     defer diag.deinit();
     var report = startup.run(ctx.io, ctx.allocator, &db, project.startupTarget(), .{
         .migrations = project.migrations.items,
         .dry_run = cmd.dry_run,
-        .snapshot_of = if (ctx.config.migrations.snapshot) db_path else null,
+        .snapshot_of = if (ctx.config.migrations.snapshot) snapshot_db_path else null,
     }, &diag) catch |err| {
         try out.print("Cannot migrate {s} ({s}):\n", .{ db_path, @errorName(err) });
         try printLines(out, &diag, "  ");

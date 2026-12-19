@@ -89,29 +89,27 @@ pub fn execute(ctx: Context, cmd: Command) !void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const target = try db_target.resolve(ctx.io, arena, cmd.data_dir orelse ctx.config.data_dir, cmd.db);
-    const db_path = target.db_path;
-
-    if (!target.is_configured and !try fileExists(ctx.io, db_path)) {
-        try out.print("No database at {s}.\n", .{db_path});
+    const data_dir = cmd.data_dir orelse ctx.config.data_dir;
+    const before = try db_target.resolve(ctx.io, arena, data_dir, cmd.db);
+    if (!before.is_configured and !try fileExists(ctx.io, before.db_path)) {
+        try out.print("No database at {s}.\n", .{before.db_path});
         return error.DatabaseNotFound;
     }
     var failed_dir: ?[]const u8 = null;
-    var locks = db_target.LockSet.acquire(ctx.io, ctx.allocator, target, .exclusive, &failed_dir) catch |err| {
+    var session = db_target.open(ctx.io, arena, ctx.allocator, data_dir, cmd.db, .{
+        .mode = .exclusive,
+        .recover = true,
+    }, &failed_dir) catch |err| {
         if (err == error.DataDirLocked) {
-            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir orelse target.data_dir});
+            try out.print("{s} is in use by another zyncbase process. Stop the server first.\n", .{failed_dir orelse data_dir});
         }
         return err;
     };
-    defer locks.release(ctx.io);
+    defer session.release(ctx.io);
+    const target = session.target;
+    const db_path = target.db_path;
 
-    if (target.is_configured) {
-        try backup.recoverInterruptedRestore(ctx.io, ctx.allocator, target.data_dir);
-        if (try backup.recoverInterruptedReset(ctx.io, ctx.allocator, target.data_dir)) |recovered| {
-            var info = recovered;
-            info.deinit(ctx.allocator);
-        }
-    } else if (try backup.recoveryPending(ctx.io, ctx.allocator, db_path)) {
+    if (!target.is_configured and try backup.recoveryPending(ctx.io, ctx.allocator, db_path)) {
         try out.print("Cannot delete from {s}: a restore or reset recovery is pending. Run with the configured data directory, or finish recovery first.\n", .{db_path});
         return error.RecoveryPending;
     }

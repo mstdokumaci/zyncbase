@@ -623,6 +623,35 @@ test "migrate cli: apply rejects pending recovery for another explicit database"
     try std.testing.expectError(error.RecoveryPending, h.run(&.{ "apply", "--db", other_path }));
 }
 
+test "migrate cli: configured database symlink keeps snapshots beside the configured path" {
+    var h = try Harness.init(v1);
+    defer h.deinit();
+    try h.runOk(&.{"apply"});
+    try h.seedTasks();
+
+    const external_dir = try std.fs.path.join(allocator, &.{ h.root, "external" });
+    defer allocator.free(external_dir);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, external_dir);
+    const real_db = try std.fs.path.join(allocator, &.{ external_dir, "real.db" });
+    defer allocator.free(real_db);
+    const cwd = std.Io.Dir.cwd();
+    try cwd.rename(h.db_path, cwd, real_db, std.testing.io);
+    const real_abs = try cwd.realPathFileAlloc(std.testing.io, real_db, allocator);
+    defer allocator.free(real_abs);
+    try cwd.symLink(std.testing.io, real_abs, h.db_path, .{});
+
+    try h.setSchema(v2);
+    try h.runOk(&.{ "new", "priority_to_string" });
+    const folder = try h.onlyMigration();
+    defer allocator.free(folder);
+    try h.writeMigrationFile(folder, "migration.sql", v1_to_v2_sql);
+    try h.runOk(&.{"apply"});
+    try h.expectOutput("Pre-migration snapshot: ");
+    const snapshot = try h.latestSnapshot(std.fs.path.basename(folder));
+    defer allocator.free(snapshot);
+    try cwd.access(std.testing.io, snapshot, .{});
+}
+
 test "migrate cli: status refuses a pending restore journal" {
     var h = try Harness.init(v1);
     defer h.deinit();

@@ -36,31 +36,64 @@ pub fn resolve(io: std.Io, arena: Allocator, data_dir: []const u8, db_arg: ?[]co
 
 pub const LockMode = enum { shared, exclusive };
 
-pub const LockSet = struct {
+pub const Options = struct {
+    mode: LockMode,
+    recover: bool = false,
+};
+
+pub const Session = struct {
+    target: Target,
+    locks: LockSet,
+
+    pub fn release(self: *Session, io: std.Io) void {
+        self.locks.release(io);
+    }
+};
+
+/// Acquires the locks protecting the target. Configured targets lock their
+/// data directory before recovery and re-resolve the configured database while
+/// that lock is held, then lock the resolved target directory if it differs.
+pub fn open(
+    io: std.Io,
+    arena: Allocator,
+    allocator: Allocator,
+    data_dir: []const u8,
+    db_arg: ?[]const u8,
+    options: Options,
+    failed_dir: *?[]const u8,
+) !Session {
+    var target = try resolve(io, arena, data_dir, db_arg);
+    var locks = LockSet{};
+    errdefer locks.release(io);
+
+    if (target.is_configured) {
+        locks.configured_lock = try acquireOne(io, allocator, target.data_dir, options.mode, failed_dir);
+        if (options.recover) {
+            try backup.recoverInterruptedRestore(io, allocator, target.data_dir);
+            if (try backup.recoverInterruptedReset(io, allocator, target.data_dir)) |recovered| {
+                var info = recovered;
+                info.deinit(allocator);
+            }
+        }
+        // Recovery or a restore that finished before the lock may have
+        // replaced a symlinked database.
+        target.configured_db = try resolvePath(io, arena, target.configured_db_raw);
+        target.db_path = if (db_arg) |raw| try resolvePath(io, arena, raw) else target.configured_db;
+        target.target_dir = try resolvePath(io, arena, dirOf(target.db_path));
+        target.is_configured = db_arg == null or std.mem.eql(u8, target.db_path, target.configured_db);
+    }
+
+    if (!target.is_configured or !std.mem.eql(u8, target.configured_dir, target.target_dir)) {
+        locks.target_lock = try acquireOne(io, allocator, target.target_dir, options.mode, failed_dir);
+    }
+    return .{ .target = target, .locks = locks };
+}
+
+const LockSet = struct {
     configured_lock: ?DataLock = null,
     target_lock: ?DataLock = null,
 
-    pub fn acquire(
-        io: std.Io,
-        allocator: Allocator,
-        target: Target,
-        mode: LockMode,
-        failed_dir: *?[]const u8,
-    ) !LockSet {
-        var locks = LockSet{};
-        errdefer locks.release(io);
-        if (target.is_configured) {
-            locks.configured_lock = try acquireOne(io, allocator, target.data_dir, mode, failed_dir);
-            if (!std.mem.eql(u8, target.configured_dir, target.target_dir)) {
-                locks.target_lock = try acquireOne(io, allocator, target.target_dir, mode, failed_dir);
-            }
-        } else {
-            locks.target_lock = try acquireOne(io, allocator, target.target_dir, mode, failed_dir);
-        }
-        return locks;
-    }
-
-    pub fn release(self: *LockSet, io: std.Io) void {
+    fn release(self: *LockSet, io: std.Io) void {
         if (self.target_lock) |*lock| lock.release(io);
         self.target_lock = null;
         if (self.configured_lock) |*lock| lock.release(io);
@@ -85,13 +118,25 @@ fn acquireOne(
     };
 }
 
-/// Resolves symlinks and `.`/`..`; missing paths fall back to lexical
-/// resolution so nonexistent paths still report not-found errors.
-pub fn resolvePath(io: std.Io, arena: Allocator, path: []const u8) ![]const u8 {
+/// Resolves symlinks and `.`/`..`; missing paths resolve their nearest
+/// existing ancestor and append the missing components.
+pub fn resolvePath(io: std.Io, arena: Allocator, path: []const u8) std.Io.Dir.RealPathFileAllocError![]const u8 {
     return std.Io.Dir.cwd().realPathFileAlloc(io, path, arena) catch |err| switch (err) {
-        error.FileNotFound => try std.fs.path.resolve(arena, &.{path}),
+        error.FileNotFound => try resolveMissing(io, arena, path),
         else => return err,
     };
+}
+
+fn resolveMissing(io: std.Io, arena: Allocator, path: []const u8) std.Io.Dir.RealPathFileAllocError![]const u8 {
+    const dir = dirOf(path);
+    const base = std.fs.path.basename(path);
+    if (std.mem.eql(u8, dir, path) or base.len == 0 or
+        std.mem.eql(u8, base, ".") or std.mem.eql(u8, base, ".."))
+    {
+        return std.fs.path.resolve(arena, &.{path});
+    }
+    const resolved_dir = try resolvePath(io, arena, dir);
+    return std.fs.path.join(arena, &.{ resolved_dir, base });
 }
 
 fn dirOf(path: []const u8) []const u8 {
