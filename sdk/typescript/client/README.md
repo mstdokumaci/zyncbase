@@ -72,7 +72,7 @@ bunx -p @zyncbase/client zyncbase-generate --schema schema.json --out src/zyncba
 ```
 
 ```ts
-import { type AppRowOf, createAppClient, enums, limits } from "./zyncbase-schema";
+import { createAppClient } from "./zyncbase-schema";
 
 const client = createAppClient({ url: "ws://localhost:3000" });
 await client.store.set("users.alice.age", 30); // path & value checked
@@ -80,10 +80,9 @@ const rows = await client.store.query("countries", {
   where: { count: { gte: 10 } },
   orderBy: [{ count: "desc" }],
 });
-const maxName = limits.store.members.name.maxLength;
 ```
 
-Generated modules also export `schemaVersion` (compare with `client.schemaVersion` and the `schemaChange` event to detect major server schema upgrades — see [Connection → `client.schemaVersion`](https://docs.zyncbase.dev/reference/connection/#clientschemaversion)), `AppClient`, `<Collection>Row` aliases, `enums`, and `limits`. Full guide: [Type Generation](https://docs.zyncbase.dev/guides/type-generation/) · [Schema Reference](https://docs.zyncbase.dev/reference/schema/).
+Generated modules always export `AppClient`, `AppRowOf<C>`, `<Collection>Row` aliases, and `schemaVersion` (compare with `client.schemaVersion` and the `schemaChange` event to detect major server schema upgrades — see [Connection → `client.schemaVersion`](https://docs.zyncbase.dev/reference/connection/#clientschemaversion)). In addition, `enums` is exported only when `schema.json` declares `enum` fields, and `limits` only when it declares validation constraints (for example, `limits.store.members.name.maxLength`). Full guide: [Type Generation](https://docs.zyncbase.dev/guides/type-generation/) · [Schema Reference](https://docs.zyncbase.dev/reference/schema/).
 
 ## React 19 & Solid 2
 

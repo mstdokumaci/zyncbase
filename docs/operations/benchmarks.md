@@ -87,7 +87,7 @@ Run these commands from a checkout of the [ZyncBase repository](https://github.c
 
 ```sh
 bun install
-bun run --filter @zyncbase/client build
+bun run build:sdk
 zig build -Doptimize=ReleaseFast
 
 bun run bench:capture    # generate the workload corpus (first run only)

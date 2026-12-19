@@ -45,7 +45,7 @@ If you added ZyncBase to an existing repo without `zyncbase init`, drop this blo
 - `zyncbase-config.json`, `schema.json`, and `authorization.json` are strict JSON
   and fail closed; anonymous access is disabled by default.
 - After editing `schema.json`, regenerate types and verify against a real server:
-  `bun run types && bun run typecheck && bun run migrate:check && bun test`.
+  `bunx zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts && bunx tsc --noEmit && bunx zyncbase migrate check --config zyncbase-config.json && bun test`.
 ```
 
 ## The Agent Verification Loop
@@ -58,6 +58,8 @@ bun run typecheck      # catch bad paths, operators, action params, enums
 bun run migrate:check  # validate migration chain & SQL allowlist
 bun test               # real-server integration & authz matrix tests (@zyncbase/testing)
 ```
+
+In existing repos without `zyncbase init`'s scripts, run the equivalent direct commands (or add them to `package.json`): `bunx zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts`, `bunx tsc --noEmit`, `bunx zyncbase migrate check --config zyncbase-config.json`, and `bun test`.
 
 - **Typecheck catches hallucinated APIs:** `createAppClient` rejects undeclared collection names, invalid dot/tuple paths, mismatched field types, bad `where` operators, wrong action params, and invalid presence enums.
 - **Real-server tests catch rule bugs:** `createTestRuntime` from `@zyncbase/testing` boots the real binary on a free port with an ephemeral data directory, so `expect(member.store.create(...)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })` tests actual server enforcement. See [Testing Applications](./testing.md).
