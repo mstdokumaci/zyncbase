@@ -271,8 +271,10 @@ export type LifecycleEvent = keyof ClientEvents;
 /**
  * `tokenProvider` supplies the token for every ticket and in-place refresh.
  * Resolving `null` means the user has no session: the client stops with a
- * non-retryable `AUTH_FAILED`. A throw is transient and retried on backoff.
- * A `token` next to a provider covers the first ticket only.
+ * non-retryable `AuthRequiredError` (`AUTH_FAILED`); throwing one stops it the
+ * same way, while any other throw is transient and retried on backoff. Call
+ * `client.signOut()` to disconnect and forget the anonymous subject. A
+ * `token` next to a provider covers the first ticket only.
  */
 export type AuthConfig =
 	| { token: string }

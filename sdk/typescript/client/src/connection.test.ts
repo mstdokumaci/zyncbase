@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { ConnectionManager } from "./connection";
 import { WireMessageType } from "./connection_wire";
 import { packDocId } from "./doc_id";
+import { AuthRequiredError } from "./errors";
 import {
 	connectManager,
 	decodeSent,
@@ -1505,6 +1506,7 @@ describe("ConnectionManager", () => {
 			mockWs.triggerClose(4001, "Invalid credentials");
 
 			expect(reconnecting).toBe(false);
+			expect(errors[0]).toBeInstanceOf(AuthRequiredError);
 			expect(errors[0]).toMatchObject({
 				code: "AUTH_FAILED",
 				retryable: false,
@@ -1628,6 +1630,28 @@ describe("ConnectionManager", () => {
 				code: "AUTH_FAILED",
 				retryable: false,
 			});
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(reconnecting).toBe(false);
+			expect(calls).toBe(1);
+		});
+
+		test("a tokenProvider throwing AuthRequiredError stops without retrying", async () => {
+			const thrown = new AuthRequiredError("signed out");
+			let calls = 0;
+			const { manager } = makeManager({
+				auth: {
+					tokenProvider: async () => {
+						calls++;
+						throw thrown;
+					},
+				},
+				reconnect: true,
+				reconnectDelay: 1,
+			});
+			let reconnecting = false;
+			manager.on("reconnecting", () => (reconnecting = true));
+
+			await expect(manager.connect()).rejects.toBe(thrown);
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(reconnecting).toBe(false);
 			expect(calls).toBe(1);
@@ -1840,6 +1864,7 @@ describe("ConnectionManager", () => {
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			mockWs.triggerClose(1006, "");
 
+			expect(errors[0]).toBeInstanceOf(AuthRequiredError);
 			expect(errors[0]).toMatchObject({
 				code: "AUTH_FAILED",
 				message: "Refresh was rejected",
