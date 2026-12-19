@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 
 const root = process.cwd();
 const specsDir = path.join(root, "specs");
@@ -140,6 +141,95 @@ function checkMarkdownIndent(file, errors) {
 				`${relative}:${lineNumber}: tab-indented code in a fenced block; use 2 spaces`,
 			);
 		}
+	});
+}
+
+// Duplicate keys in one object literal silently overwrite earlier values in
+// JS/TS, so a doc snippet showing them teaches code that does not do what the
+// prose says. Parse each typescript/ts fence and flag repeats per literal.
+function findDuplicateKeys(code) {
+	const variants = [code];
+	if (code.trimStart().startsWith("{")) {
+		variants.push(`const __doc_example = (${code});`);
+	}
+	const found = new Map();
+	for (const variant of variants) {
+		const sourceFile = ts.createSourceFile(
+			"example.ts",
+			variant,
+			ts.ScriptTarget.Latest,
+			true,
+			ts.ScriptKind.TS,
+		);
+		const visit = (node) => {
+			if (ts.isObjectLiteralExpression(node)) {
+				// Track member kinds per name: one getter plus one setter is a
+				// valid pair, but any other repeat (data/data, get/get,
+				// set/set, or data mixed with an accessor) overwrites.
+				const seen = new Map();
+				for (const property of node.properties) {
+					const name = property.name;
+					if (
+						!name ||
+						!(ts.isIdentifier(name) ||
+							ts.isStringLiteral(name) ||
+							ts.isNumericLiteral(name))
+					) {
+						continue;
+					}
+					const kind = ts.isGetAccessorDeclaration(property)
+						? "get"
+						: ts.isSetAccessorDeclaration(property)
+							? "set"
+							: "data";
+					const kinds = seen.get(name.text);
+					if (
+						kinds &&
+						(kind === "data" || kinds.has("data") || kinds.has(kind))
+					) {
+						const line =
+							sourceFile.getLineAndCharacterOfPosition(
+								property.getStart(sourceFile),
+							).line + 1;
+						found.set(`${name.text}@${line}`, {
+							key: name.text,
+							line,
+						});
+					} else if (kinds) {
+						kinds.add(kind);
+					} else {
+						seen.set(name.text, new Set([kind]));
+					}
+				}
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sourceFile);
+	}
+	return [...found.values()];
+}
+
+function checkDuplicateKeys(file, errors) {
+	const relative = path.relative(root, file);
+	const lines = readFileSync(file, "utf8").split(/\r?\n/);
+	let block = null;
+	lines.forEach((line, index) => {
+		if (block === null) {
+			if (/^```(?:typescript|ts)\s*$/.test(line)) {
+				block = { start: index + 2, text: [] };
+			}
+			return;
+		}
+		if (/^```+\s*$/.test(line)) {
+			for (const hit of findDuplicateKeys(block.text.join("\n"))) {
+				errors.push(
+					`${relative}:${block.start + hit.line - 1}: duplicate key "${hit.key}" in one object literal in a typescript block; the later value silently overwrites the earlier one`,
+				);
+			}
+			block = null;
+			return;
+		}
+		block.text.push(line);
 	});
 }
 
@@ -443,6 +533,25 @@ function selfCheck() {
 			throw new Error(`Non-heading was counted as anchor: ${anchor}`);
 		}
 	}
+	const dupKeys = (code) => findDuplicateKeys(code).map(({ key }) => key);
+	if (
+		dupKeys("{ where: { status: { eq: 'a' }, status: { ne: 'b' } } }")
+			.join(",") !== "status"
+	) {
+		throw new Error("Duplicate-key self-check failed: fragment not flagged");
+	}
+	if (
+		dupKeys("const a = { status: 1 };\nconst b = { status: 2 };").length !== 0
+	) {
+		throw new Error("Duplicate-key self-check failed: sibling objects flagged");
+	}
+	if (
+		dupKeys("{ where: { status: { eq: 'a' } } }").length !== 0 ||
+		dupKeys("query({ where: { a: { eq: 1 } } });\nquery({ where: { a: { eq: 2 } } });")
+			.length !== 0
+	) {
+		throw new Error("Duplicate-key self-check failed: nested/separate objects flagged");
+	}
 }
 
 selfCheck();
@@ -469,6 +578,9 @@ for (const file of [
 	...PUBLIC_READMES.map((relative) => path.join(root, relative)),
 ]) {
 	checkMarkdownIndent(file, errors);
+}
+for (const file of docFiles) {
+	checkDuplicateKeys(file, errors);
 }
 if (navItems) {
 	checkPublicDocsUrls(navItems, anchorCache, errors);
