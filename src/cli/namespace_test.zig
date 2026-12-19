@@ -11,6 +11,9 @@ const Config = @import("../config/state.zig").Config;
 const Writer = std.Io.Writer;
 const allocator = std.testing.allocator;
 
+const applied_schema_sql = "CREATE TABLE _zync_schema (id INTEGER PRIMARY KEY, layout INTEGER NOT NULL, version TEXT NOT NULL, hash TEXT NOT NULL, schema TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT";
+const applied_row_sql = "INSERT INTO _zync_schema (id, layout, version, hash, schema, applied_at) VALUES (1, 1, '0', 'h', '{}', 0)";
+
 const failing_vtable: Writer.VTable = .{ .drain = failDrain };
 
 fn failDrain(_: *Writer, _: []const []const u8, _: usize) Writer.Error!usize {
@@ -154,6 +157,8 @@ const Harness = struct {
             .{},
             .{},
         );
+        try db.exec(applied_schema_sql, .{}, .{});
+        try db.exec(applied_row_sql, .{}, .{});
         try db.exec(
             "CREATE TABLE users (id INTEGER PRIMARY KEY, namespace_id INTEGER NOT NULL, external_id TEXT NOT NULL)",
             .{},
@@ -290,6 +295,8 @@ test "namespace cli: explicit --db checks existence and pending recovery" {
         defer other.deinit();
         try other.exec("CREATE TABLE _zync_namespaces (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE) STRICT", .{}, .{});
         try other.exec("INSERT INTO _zync_namespaces (id, name) VALUES (0, '$global'), (1, 'room:a')", .{}, .{});
+        try other.exec(applied_schema_sql, .{}, .{});
+        try other.exec(applied_row_sql, .{}, .{});
     }
     const journal_path = try std.fmt.allocPrint(allocator, "{s}.reset-journal", .{copy});
     defer allocator.free(journal_path);
@@ -312,6 +319,33 @@ test "namespace cli: a plain database is refused" {
     }
     try std.testing.expectError(error.NotZyncBaseDatabase, h.run(&.{ "delete", "room:a", "--yes" }));
     try h.expectOutput("not a ZyncBase database");
+}
+
+test "namespace cli: database without an applied schema is refused" {
+    var h = try Harness.init();
+    defer h.deinit();
+    try h.seed();
+    try h.exec("DROP TABLE _zync_schema");
+
+    try std.testing.expectError(error.NotZyncBaseDatabase, h.run(&.{ "delete", "room:a", "--yes" }));
+    try h.expectOutput("not a ZyncBase database");
+    try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM _zync_namespaces"));
+    try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM users"));
+}
+
+test "namespace cli: implicit foreign key target is refused" {
+    var h = try Harness.init();
+    defer h.deinit();
+    try h.seed();
+    try h.exec("CREATE TABLE implicit_parent (id INTEGER NOT NULL, x INTEGER NOT NULL, namespace_id INTEGER NOT NULL, PRIMARY KEY (id, x))");
+    try h.exec("CREATE TABLE implicit_child (id INTEGER PRIMARY KEY, namespace_id INTEGER NOT NULL, a INTEGER NOT NULL, b INTEGER NOT NULL, FOREIGN KEY (a, b) REFERENCES implicit_parent)");
+    try h.exec("INSERT INTO implicit_parent (id, x, namespace_id) VALUES (1, 2, 1)");
+    try h.exec("INSERT INTO implicit_child (id, namespace_id, a, b) VALUES (1, 2, 1, 2)");
+
+    try std.testing.expectError(error.UnsupportedForeignKeyShape, h.run(&.{ "delete", "room:a", "--yes" }));
+    try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM _zync_namespaces"));
+    try std.testing.expectEqual(@as(i64, 3), try h.int("SELECT count(*) FROM users"));
+    try std.testing.expectEqual(@as(i64, 1), try h.int("SELECT count(*) FROM implicit_child"));
 }
 
 test "namespace cli: report failure after commit identifies committed deletion" {

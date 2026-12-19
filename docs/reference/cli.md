@@ -31,7 +31,7 @@ Starts the ZyncBase server. When `--config` is omitted, the server loads `./zync
 | `zyncbase migrate check [--config <path>]` | Validate migration folders, schema versions, chain continuity, and SQL allowlist without a database. |
 | `zyncbase migrate apply [--dry-run] [--config <path>] [--data-dir <dir>] [--db <file>]` | Apply pending migrations without starting the server. `--dry-run` rolls back changes and skips the pre-migration snapshot. |
 | `zyncbase reset --yes [--config <path>] [--data-dir <dir>] [--no-safety-copy]` | Move the database and WAL sidecars aside (or delete with `--no-safety-copy`) before starting fresh. Dry-runs without `--yes`. |
-| `zyncbase namespace delete <name> [--yes] [--config <path>] [--data-dir <dir>] [--db <file>]` | Offline delete of one namespace and every row owned by it. Previews row counts without `--yes`. Refuses `$global` and cross-namespace references. |
+| `zyncbase namespace delete <name> [--yes] [--config <path>] [--data-dir <dir>] [--db <file>]` | Offline delete of one namespace and every row owned by it. Previews row counts without `--yes`. Refuses `$global` and cross-namespace foreign-key references. |
 | `zyncbase help` / `zyncbase --help` | Print CLI usage. |
 
 See [Schema Migrations](./migrations.md) and [Backups and Restore](../operations/backups-and-restore.md) for workflows and locking rules.
@@ -40,7 +40,7 @@ See [Schema Migrations](./migrations.md) and [Backups and Restore](../operations
 
 `zyncbase namespace delete <name>` removes the namespace's rows from every table with a `namespace_id` column, including `users`, then deletes its `_zync_namespaces` row. Global rows in namespace 0 are untouched. It acquires the exclusive data-directory lock (plus the resolved database directory when the configured database resolves outside it), so stop the server first. Without `--yes` it prints the namespace id and per-table row counts and fails with a confirmation error; run it again with `--yes` to delete.
 
-`$global` cannot be deleted. The command refuses if a row in another namespace references a row being deleted, because `CASCADE` or `SET NULL` would otherwise modify another tenant. For the configured database, it completes any interrupted restore or reset recovery before continuing, including in preview mode without `--yes`. For a different `--db` file, it refuses while a restore or reset recovery is pending. Use `--` before a namespace name that starts with `-`.
+`$global` cannot be deleted. The command refuses if a row in another namespace has a foreign key to a row being deleted, because `CASCADE` or `SET NULL` would otherwise modify another tenant. For the configured database, it completes any interrupted restore or reset recovery before continuing, including in preview mode without `--yes`. For a different `--db` file, it refuses while a restore or reset recovery is pending. Use `--` before a namespace name that starts with `-`.
 
 `--db <file>` targets a separate database file; symlinks are resolved, so a link to the configured database is treated as the configured database. For a separate file, the lock applies to the resolved file's directory. Only point it at a copy made with `zyncbase backup`, not a `cp` of a live WAL database. Deletion does not vacuum: SQLite reuses freed space, and `zyncbase backup` followed by restore (or a manual `VACUUM`) shrinks the file.
 

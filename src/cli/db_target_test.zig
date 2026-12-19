@@ -114,7 +114,6 @@ test "db target: resolves configured and explicit databases" {
     try std.testing.expectEqualStrings(configured_raw, configured.configured_db_raw);
     try std.testing.expectEqualStrings(canonical_configured, configured.configured_db.?);
     try std.testing.expectEqualStrings(canonical_configured, configured.db_path);
-    try std.testing.expectEqualStrings(canonical_data, configured.configured_dir.?);
     try std.testing.expectEqualStrings(canonical_data, configured.target_dir);
 
     const direct = try db_target.resolve(std.testing.io, arena, data_dir, canonical_configured);
@@ -145,7 +144,6 @@ test "db target: resolves configured and explicit databases" {
     try symlinkAbsolute(data_dir, linked_dir);
     const linked = try db_target.resolve(std.testing.io, arena, linked_dir, null);
     try std.testing.expect(linked.is_configured);
-    try std.testing.expectEqualStrings(canonical_data, linked.configured_dir.?);
     try std.testing.expectEqualStrings(canonical_data, linked.target_dir);
 
     const fresh_dir = try h.p(&.{"fresh"});
@@ -153,8 +151,7 @@ test "db target: resolves configured and explicit databases" {
     try makeDir(fresh_dir);
     const fresh = try db_target.resolve(std.testing.io, arena, fresh_dir, null);
     try std.testing.expect(fresh.is_configured);
-    try std.testing.expect(fresh.configured_dir.?.len > 0);
-    try std.testing.expectEqualStrings(fresh.configured_dir.?, fresh.target_dir);
+    try std.testing.expect(fresh.target_dir.len > 0);
 
     const fresh_real = try h.p(&.{"fresh-real"});
     defer allocator.free(fresh_real);
@@ -168,7 +165,6 @@ test "db target: resolves configured and explicit databases" {
     defer allocator.free(fresh_db);
     const fresh_via_link = try db_target.resolve(std.testing.io, arena, fresh_link, null);
     try std.testing.expect(fresh_via_link.is_configured);
-    try std.testing.expectEqualStrings(canonical_fresh, fresh_via_link.configured_dir.?);
     try std.testing.expectEqualStrings(canonical_fresh, fresh_via_link.target_dir);
     try std.testing.expectEqualStrings(fresh_db, fresh_via_link.configured_db.?);
     try std.testing.expectEqualStrings(fresh_db, fresh_via_link.db_path);
@@ -193,7 +189,6 @@ test "db target: resolves configured and explicit databases" {
     try std.testing.expect(symlinked.is_configured);
     try std.testing.expectEqualStrings(configured_raw, symlinked.configured_db_raw);
     try std.testing.expectEqualStrings(canonical_real, symlinked.configured_db.?);
-    try std.testing.expectEqualStrings(canonical_data, symlinked.configured_dir.?);
     try std.testing.expectEqualStrings(canonical_external, symlinked.target_dir);
 }
 
@@ -248,7 +243,6 @@ test "db target: locks configured data directory and resolved target directory" 
     }
     {
         var session = try openOk(arena, linked_dir, null, .{ .mode = .exclusive });
-        try std.testing.expectEqualStrings(canonical_data, session.target.configured_dir.?);
         try std.testing.expectEqualStrings(canonical_data, session.target.target_dir);
         session.release(std.testing.io);
     }
@@ -274,7 +268,7 @@ test "db target: locks configured data directory and resolved target directory" 
     try symlinkAbsolute(real_path, configured_raw);
     const symlinked = try db_target.resolve(std.testing.io, arena, data_dir, null);
     try std.testing.expect(symlinked.is_configured);
-    try std.testing.expect(!std.mem.eql(u8, symlinked.configured_dir.?, symlinked.target_dir));
+    try std.testing.expectEqualStrings(canonical_external, symlinked.target_dir);
     {
         var held = try DataLock.acquire(std.testing.io, allocator, data_dir);
         defer held.release(std.testing.io);

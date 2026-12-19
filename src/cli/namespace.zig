@@ -10,6 +10,7 @@ const sqlite = @import("sqlite");
 
 const backup = @import("../backup.zig");
 const catalog = @import("../migration/catalog.zig");
+const state = @import("../migration/state.zig");
 const sql_buf = @import("../sql/buf.zig");
 const connection = @import("../storage_engine/connection.zig");
 const db_target = @import("db_target.zig");
@@ -120,9 +121,18 @@ pub fn execute(ctx: Context, cmd: Command) !void {
 
     var db = try openFile(ctx.allocator, db_path);
     defer db.deinit();
-    if (!try catalog.tableExists(&db, "_zync_namespaces")) {
+    const applied = blk: {
+        if (!try catalog.tableExists(&db, "_zync_namespaces")) break :blk null;
+        if (!try state.hasSchemaTable(&db)) break :blk null;
+        break :blk try state.readApplied(arena, &db);
+    };
+    const applied_row = applied orelse {
         try out.print("Cannot delete namespace from {s}: not a ZyncBase database.\n", .{db_path});
         return error.NotZyncBaseDatabase;
+    };
+    if (applied_row.layout != state.layout_version) {
+        try out.print("The database uses storage layout {d}; this build supports layout {d}.\n", .{ applied_row.layout, state.layout_version });
+        return error.UnsupportedLayout;
     }
     try connection.configureDatabase(&db, true, ctx.config.storage.synchronous);
     const namespace_id = (try db.oneDynamic(
@@ -307,7 +317,8 @@ fn checkCrossNamespaceReferences(
             for (rows[start..end]) |row| {
                 try conditions.maybeSep(arena);
                 try query.appendSlice(arena, "p.");
-                try appendQuotedIdent(&query, arena, row.to orelse "id");
+                // Product DDL always emits REFERENCES t("id"); an implicit target fails closed.
+                try appendQuotedIdent(&query, arena, row.to orelse return error.UnsupportedForeignKeyShape);
                 try query.appendSlice(arena, " = c.");
                 try appendQuotedIdent(&query, arena, row.from);
             }

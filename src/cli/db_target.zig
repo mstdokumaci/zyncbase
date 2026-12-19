@@ -16,7 +16,6 @@ pub const Target = struct {
     data_dir: []const u8,
     configured_db_raw: []const u8,
     configured_db: ?[]const u8,
-    configured_dir: ?[]const u8,
     db_path: []const u8,
     target_dir: []const u8,
     is_configured: bool,
@@ -28,10 +27,6 @@ pub fn resolve(io: std.Io, arena: Allocator, data_dir: []const u8, db_arg: ?[]co
         const db_path = try fs_utils.resolvePath(io, arena, raw);
         // The configured side is only needed for alias detection with an
         // explicit target. Any non-OOM failure means "not proven alias".
-        const configured_dir = fs_utils.resolvePath(io, arena, data_dir) catch |err| switch (err) {
-            error.OutOfMemory => return err,
-            else => null,
-        };
         const configured_db = fs_utils.resolvePath(io, arena, configured_db_raw) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => null,
@@ -40,7 +35,6 @@ pub fn resolve(io: std.Io, arena: Allocator, data_dir: []const u8, db_arg: ?[]co
             .data_dir = data_dir,
             .configured_db_raw = configured_db_raw,
             .configured_db = configured_db,
-            .configured_dir = configured_dir,
             .db_path = db_path,
             .target_dir = try fs_utils.resolvePath(io, arena, dirOf(db_path)),
             .is_configured = if (configured_db) |path| std.mem.eql(u8, db_path, path) else false,
@@ -52,7 +46,6 @@ pub fn resolve(io: std.Io, arena: Allocator, data_dir: []const u8, db_arg: ?[]co
         .data_dir = data_dir,
         .configured_db_raw = configured_db_raw,
         .configured_db = configured_db,
-        .configured_dir = try fs_utils.resolvePath(io, arena, data_dir),
         .db_path = configured_db,
         .target_dir = try fs_utils.resolvePath(io, arena, dirOf(configured_db)),
         .is_configured = true,
