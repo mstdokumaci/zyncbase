@@ -1,0 +1,57 @@
+name: Web
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'site/web/**'
+      - 'assets/brand/**'
+      - 'packages/zyncbase/package.json'
+      - '.github/workflows/web.yml'
+  pull_request:
+    branches: [ main, develop ]
+    paths:
+      - 'site/web/**'
+      - 'assets/brand/**'
+      - 'packages/zyncbase/package.json'
+      - '.github/workflows/web.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & Verify Web
+    runs-on: ubuntu-latest
+    concurrency:
+      group: web-build-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install web dependencies
+        working-directory: site/web
+        run: bun install --frozen-lockfile
+
+      - name: Build and verify web site
+        working-directory: site/web
+        run: bun run build
+
+      - name: Type-check web scripts
+        working-directory: site/web
+        run: bunx tsc --noEmit
+
+      - name: Validate Cloudflare config and asset rules
+        working-directory: site/web
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: bunx wrangler deploy --dry-run
