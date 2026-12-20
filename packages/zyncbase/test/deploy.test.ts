@@ -656,18 +656,25 @@ setInterval(() => {}, 1000);
 		});
 		const port = await freePort();
 		const fakes = setupFakeProcesses(target);
-		const sigtermSentFile = join(target, "sigterm-sent");
 		const slowHealthZync = join(target, "slow-health-zyncbase");
 		writeExecutable(
 			slowHealthZync,
 			`#!/usr/bin/env bun
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 const port = Number(process.env.ZYNCBASE_PORT);
 const events = process.env.EVENTS_FILE!;
-const marker = process.env.SIGTERM_SENT_FILE!;
 let server: ReturnType<typeof Bun.serve> | undefined;
-process.on("SIGTERM", () => {
+let sigtermReceived = false;
+let healthResponded = false;
+process.on("SIGTERM", async () => {
+  sigtermReceived = true;
   appendFileSync(events, "stop:zyncbase\\n");
+  while (!healthResponded) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  // Keep alive briefly so start.ts receives the 200 OK before zyncbase exits;
+  // without the shuttingDown guards it would spawn litestream/worker/nginx here.
+  await new Promise((r) => setTimeout(r, 100));
   server?.stop(true);
   process.exit(0);
 });
@@ -677,10 +684,11 @@ server = Bun.serve({
   async fetch(req) {
     if (new URL(req.url).pathname === "/health") {
       appendFileSync(events, "health-request\\n");
-      while (!existsSync(marker)) {
-        await new Promise((r) => setTimeout(r, 20));
+      while (!sigtermReceived) {
+        await new Promise((r) => setTimeout(r, 10));
       }
-      await new Promise((r) => setTimeout(r, 20));
+      appendFileSync(events, "health-responding\\n");
+      healthResponded = true;
       return new Response("ok", { status: 200 });
     }
     return new Response("nope", { status: 404 });
@@ -699,7 +707,6 @@ setInterval(() => {}, 1000);
 				env: {
 					...process.env,
 					EVENTS_FILE: fakes.eventsFile,
-					SIGTERM_SENT_FILE: sigtermSentFile,
 					ZYNCBASE_BIN: slowHealthZync,
 					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
 					ZYNCBASE_PORT: String(port),
@@ -721,13 +728,14 @@ setInterval(() => {}, 1000);
 
 		await waitForFileLines(fakes.eventsFile, "health-request");
 		child.kill("SIGTERM");
-		writeFileSync(sigtermSentFile, "1\n", "utf8");
 		expect(await exitPromise).toBe(0);
 
 		const events = readFileSync(fakes.eventsFile, "utf8")
 			.split("\n")
 			.filter(Boolean);
+		expect(events).toContain("health-request");
 		expect(events).toContain("stop:zyncbase");
+		expect(events).toContain("health-responding");
 		expect(events).not.toContain("start:litestream");
 		expect(events.some((e) => e.startsWith("start:worker"))).toBe(false);
 		expect(events).not.toContain("start:nginx");

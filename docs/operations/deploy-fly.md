@@ -103,8 +103,8 @@ Every step works non-interactively with `flyctl`:
 # 1. Create the Fly.io app
 fly apps create my-app
 
-# 2. Create a single persistent volume (SQLite single-writer; size >= 2x expected DB)
-fly volumes create zyncbase_data --app my-app --region iad --size 3 --count 1 --snapshot-retention 7 -y
+# 2. Create a single persistent volume in fly.toml's primary_region (size >= 2x expected DB; default iad, or fra if passed via --region fra)
+fly volumes create zyncbase_data --app my-app --region fra --size 3 --count 1 --snapshot-retention 7 -y
 
 # 3. Set production secrets (add ZYNCBASE_TICKET_SECRET if configured)
 fly secrets set --app my-app \
@@ -156,11 +156,22 @@ fly volumes snapshots list <vol_id>
 fly volumes snapshots create <vol_id>
 ```
 
-To recover from a snapshot, create a new volume from it and deploy against the new volume (keep the old volume until verified). Pass `--size 3` (or the source volume's current size if it has been expanded):
+Creating a volume from a snapshot produces a new **unattached** volume — it does not attach to the existing Machine. To recover while keeping the old volume until verified:
 
-```sh
-fly volumes create zyncbase_data --app my-app --region iad --size 3 --snapshot-retention 7 --snapshot-id <snapshot_id> -y
-```
+1. Create a new volume in `fly.toml`'s `primary_region` (`fra` in this example; pass `--size 3`, or the source volume's current size if it has been expanded) and note the returned `<restored_vol_id>`:
+   ```sh
+   fly volumes create zyncbase_data --app my-app --region fra --size 3 --snapshot-retention 7 --snapshot-id <snapshot_id> -y
+   ```
+2. Stop the existing Machine so it releases the live database lock:
+   ```sh
+   fly machine list --app my-app
+   fly machine stop <old_machine_id> --app my-app
+   ```
+3. Attach the restored volume to a replacement Machine:
+   ```sh
+   fly machine clone <old_machine_id> --app my-app --attach-volume <restored_vol_id>:/app/data
+   ```
+4. Verify `/health` and the restored data, then destroy the old stopped Machine (`fly machine destroy <old_machine_id> --app my-app`) and old volume once confirmed.
 
 ### 2. Online `zyncbase backup` Snapshots
 
@@ -196,10 +207,9 @@ To restore from Litestream offline on Fly.io without hitting the live database l
    fly machine list --app my-app
    fly machine stop <machine_id> --app my-app
    ```
-2. Temporarily override the machine command so it boots with `/app/data` mounted without launching `deploy/start.ts`:
+2. Temporarily override the machine command so it boots with `/app/data` mounted without launching `deploy/start.ts` (`fly machine update` starts the Machine automatically, and `--skip-health-checks` prevents it from waiting for `/health` while running `sleep infinity`):
    ```sh
-   fly machine update <machine_id> --app my-app --command "sleep infinity" --yes
-   fly machine start <machine_id> --app my-app
+   fly machine update <machine_id> --app my-app --command "sleep infinity" --skip-health-checks --yes
    ```
 3. Shell into the machine, restore from Litestream into a temporary file, install it via `zyncbase restore`, ensure `/app/data` ownership for the `bun` user, and remove the temporary file:
    ```sh
