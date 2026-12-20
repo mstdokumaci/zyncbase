@@ -121,6 +121,8 @@ describe("zyncbase deploy init --fly", () => {
 		expect(flyToml).toContain('kill_timeout = "35s"');
 		expect(flyToml).toContain("cpus = 2");
 		expect(flyToml).toContain('strategy = "immediate"');
+		expect(flyToml).toContain("[[restart]]");
+		expect(flyToml).toContain('policy = "always"');
 		expect(flyToml).toContain('auto_stop_machines = "off"');
 		expect(flyToml).toContain("auto_start_machines = false");
 		expect(flyToml).toContain("min_machines_running = 1");
