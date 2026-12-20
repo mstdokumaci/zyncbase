@@ -7,11 +7,11 @@ description: Build ZyncBase apps with AI coding agents using version-locked AGEN
 
 Most AI coding-agent failures in realtime apps come from stale API knowledge, too many moving services to wire together, and slow feedback loops built on mocked databases. ZyncBase removes those failure modes directly:
 
-- **One binary, three strict JSON files.** Instead of wiring Postgres, Redis, a WebSocket relay, and a CRDT server, your agent edits `zyncbase-config.json`, `schema.json`, and `authorization.json` — and unknown keys fail immediately at startup.
-- **Version-locked offline docs (`node_modules/zyncbase/docs/`).** Every release of the `zyncbase` npm package ships the exact Markdown docs matching that binary and SDK version.
-- **LLM-native web docs.** `https://docs.zyncbase.dev/llms.txt` indexes every page, and every URL on the docs site serves a verbatim `.md` mirror advertised via `<link rel="alternate" type="text/markdown">`.
-- **Hard compile-time & startup guardrails.** `authorization.json` fails closed, `zyncbase-generate --check` turns `schema.json` into strict TypeScript paths/enums/limits/hooks, and `zyncbase migrate check` validates migrations before anything runs.
-- **Fast real-server tests (`@zyncbase/testing`).** Agents verify queries, permissions, actions, and reconnects against a real ephemeral ZyncBase binary inside `bun test` — no mocks, no Docker Compose.
+- **One binary, three strict JSON files:** Instead of wiring Postgres, Redis, a WebSocket relay, and a CRDT server, your agent edits `zyncbase-config.json`, `schema.json`, and `authorization.json`, and unknown keys fail immediately at startup.
+- **Version-locked offline docs (`node_modules/zyncbase/docs/`):** Every release of the `zyncbase` npm package ships the exact Markdown docs matching that binary and SDK version.
+- **LLM-native web docs:** `https://docs.zyncbase.dev/llms.txt` indexes every page, and every URL on the docs site serves a verbatim `.md` mirror advertised via `<link rel="alternate" type="text/markdown">`.
+- **Hard compile-time & startup guardrails:** `authorization.json` fails closed, `zyncbase-generate --check` turns `schema.json` into strict TypeScript paths/enums/limits/hooks, and `zyncbase migrate check` validates migrations before anything runs.
+- **Fast real-server tests (`@zyncbase/testing`):** Agents verify queries, permissions, actions, and reconnects against a real ephemeral ZyncBase binary inside `bun test`, without mocks or Docker Compose.
 
 ## New Projects (`zyncbase init`)
 

@@ -46,7 +46,7 @@ See [Testing API → `createTestRuntime(options)`](https://docs.zyncbase.dev/ref
 
 ### Authorization Matrix Tests
 
-Test real `authorization.json` rules using `rt.userAuth`, `rt.serviceAuth`, and isolated namespaces (`rt.uniqueNamespace`) — see [Testing Guide → Authorization Matrix](https://docs.zyncbase.dev/guides/testing/#authorization-matrix) and [Quorum](https://docs.zyncbase.dev/examples/quorum/):
+Test real `authorization.json` rules using `rt.userAuth`, `rt.serviceAuth`, and isolated namespaces (`rt.uniqueNamespace`). See [Testing Guide → Authorization Matrix](https://docs.zyncbase.dev/guides/testing/#authorization-matrix) and [Quorum](https://docs.zyncbase.dev/examples/quorum/):
 
 ```ts
 const ns = rt.uniqueNamespace("room");
@@ -67,7 +67,7 @@ await worker.store.create("cards", card);
 
 ### Presence & Action Workers
 
-Await presence updates with `nextPresence` and register inline action handlers on a tracked service client — see [Presence Recipe](https://docs.zyncbase.dev/guides/testing/#presence), [Action Workers Recipe](https://docs.zyncbase.dev/guides/testing/#action-workers), and [Waiters & Assertions](https://docs.zyncbase.dev/reference/testing/#waiters--assertions):
+Await presence updates with `nextPresence` and register inline action handlers on a tracked service client. See [Presence Recipe](https://docs.zyncbase.dev/guides/testing/#presence), [Action Workers Recipe](https://docs.zyncbase.dev/guides/testing/#action-workers), and [Waiters & Assertions](https://docs.zyncbase.dev/reference/testing/#waiters--assertions):
 
 ```ts
 import { nextPresence } from "@zyncbase/testing";
@@ -83,7 +83,7 @@ const users = await nextPresence(bob, (current) =>
 
 ### Reconnect & WebSocket Fault Injection
 
-Record live sockets, drop them mid-test, and await clean reconnection — see [Reconnect Recipe](https://docs.zyncbase.dev/guides/testing/#reconnect--socket-fault-injection) and [Network, Environment & Diagnostics](https://docs.zyncbase.dev/reference/testing/#network-environment--diagnostics):
+Record live sockets, drop them mid-test, and await clean reconnection. See [Reconnect Recipe](https://docs.zyncbase.dev/guides/testing/#reconnect--socket-fault-injection) and [Network, Environment & Diagnostics](https://docs.zyncbase.dev/reference/testing/#network-environment--diagnostics):
 
 ```ts
 import { dropSockets, once, recordWebSockets } from "@zyncbase/testing";
@@ -103,8 +103,8 @@ try {
 
 ### React, Solid, Yjs & CI
 
-- Test React hooks, Solid bindings, and Yjs document convergence directly against tracked `rt.connect(...)` clients — see [Testing Guide → React Hooks](https://docs.zyncbase.dev/guides/testing/#react-hooks) and [Yjs Convergence](https://docs.zyncbase.dev/guides/testing/#yjs-convergence).
-- In CI or offline environments, set `ZYNCBASE_SERVER_BIN` to point at a preinstalled binary — see [Testing Guide → CI & Offline Environments](https://docs.zyncbase.dev/guides/testing/#ci--offline-environments).
+- Test React hooks, Solid bindings, and Yjs document convergence directly against tracked `rt.connect(...)` clients. See [Testing Guide → React Hooks](https://docs.zyncbase.dev/guides/testing/#react-hooks) and [Yjs Convergence](https://docs.zyncbase.dev/guides/testing/#yjs-convergence).
+- In CI or offline environments, set `ZYNCBASE_SERVER_BIN` to point at a preinstalled binary. See [Testing Guide → CI & Offline Environments](https://docs.zyncbase.dev/guides/testing/#ci--offline-environments).
 
 ## ZyncBase Packages
 

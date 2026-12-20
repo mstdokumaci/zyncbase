@@ -14,9 +14,9 @@ Verso is a Notion-style collaborative workspace where pages nest arbitrarily dee
 Most collaborative editors force a split between a relational database (for page trees, titles, permissions, and profiles) and a separate CRDT server (for rich-text bodies). Verso keeps **both halves on the same row**:
 
 - **The title is last-write-wins; the body is a CRDT.** Renaming a page is a plain store write (`store.set(["pages", id, "title"], ...)`). Prose goes through Yjs so concurrent edits and offline changes merge automatically on reconnect.
-- **One-write cascade deletes.** `pages.parent_id` self-references `pages` with `onDelete: "cascade"`, and both Yjs chunk tables reference `pages` the same way. Deleting a folder removes the entire subtree, every update, and every snapshot in one `remove`.
-- **Zero-extra-table history.** Because `page_changes` is already an append-only update log, time-travel replay assembles those rows into a fresh read-only `Y.Doc` with no separate audit table.
-- **Live user attribution.** Every row stamps `owner_id` on creation. Verso joins `pages.owner_id` (creator) and the newest `page_changes.owner_id` (last body editor) against a global `users` collection so renaming a profile updates attribution everywhere without a reload.
+- **One-write cascade deletes:** `pages.parent_id` self-references `pages` with `onDelete: "cascade"`, and both Yjs chunk tables reference `pages` the same way. Deleting a folder removes the entire subtree, every update, and every snapshot in one `remove`.
+- **Zero-extra-table history:** Because `page_changes` is already an append-only update log, time-travel replay assembles those rows into a fresh read-only `Y.Doc` with no separate audit table.
+- **Live user attribution:** Every row stamps `owner_id` on creation. Verso joins `pages.owner_id` (creator) and the newest `page_changes.owner_id` (last body editor) against a global `users` collection so renaming a profile updates attribution everywhere without a reload.
 
 ## Domain-Named Yjs Collections
 

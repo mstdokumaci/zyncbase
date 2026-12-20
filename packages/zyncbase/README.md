@@ -2,9 +2,9 @@
 
 **One ~7 MB Zig server. One SQLite database. Realtime apps you can self-host.**
 
-[ZyncBase](https://github.com/mstdokumaci/zyncbase) packs server-filtered live queries, 60fps presence, typed backend action workers, and Yjs CRDT collaboration into a single native binary over one MessagePack WebSocket — with no per-message billing. On a single 12-logical-CPU host, it sustains **50,000 concurrent clients** in ~1.3 GB RAM ([Benchmarks & Sizing](https://docs.zyncbase.dev/operations/benchmarks/)).
+[ZyncBase](https://github.com/mstdokumaci/zyncbase) packs server-filtered live queries, 60fps presence, typed backend action workers, and Yjs CRDT collaboration into a single native binary over one MessagePack WebSocket, with no per-message billing. On a single 12-logical-CPU host, it sustains **50,000 concurrent clients** in ~1.3 GB RAM ([Benchmarks & Sizing](https://docs.zyncbase.dev/operations/benchmarks/)).
 
-The `zyncbase` npm package is the CLI launcher (`zyncbase`, `zyncbase dev`) and programmatic dev runtime (`zyncbase/dev`). On first run it downloads the native binary matching this package's version, verifies its checksum, caches it, and runs it — no `postinstall` script and no build step. It also bundles version-locked docs under `node_modules/zyncbase/docs/`.
+The `zyncbase` npm package is the CLI launcher (`zyncbase`, `zyncbase dev`) and programmatic dev runtime (`zyncbase/dev`). On first run it downloads the native binary matching this package's version, verifies its checksum, caches it, and runs it without a `postinstall` script or build step. It also bundles version-locked docs under `node_modules/zyncbase/docs/`.
 
 **Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [AI-Assisted Dev](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) · [CLI Reference](https://docs.zyncbase.dev/reference/cli/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/))
 

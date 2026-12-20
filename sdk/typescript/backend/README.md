@@ -79,7 +79,7 @@ await worker.register({
 await worker.stop();
 ```
 
-Use `createActionDispatcher` when one process serves dynamic namespaces (such as `room:*` or `tenant:*`) on demand — no HTTP server required. Multiple dispatcher processes share a pattern safely via consistent hashing:
+Use `createActionDispatcher` when one process serves dynamic namespaces (such as `room:*` or `tenant:*`) on demand without an HTTP server. Multiple dispatcher processes share a pattern safely via consistent hashing:
 
 ```ts
 import {

@@ -20,7 +20,7 @@ client.store.query('tasks', { where, orderBy, limit, after })
 `where` combines conditions in exactly two ways:
 
 - **Root conditions are ANDed.** Every field at the root of `where` must match.
-- **One optional `or` group.** The result is `root AND (branch1 OR branch2 OR ...)`, where each branch is **exactly one comparison**: one field with one operator. A branch with zero or several comparisons is rejected, and `or` cannot be nested inside a branch.
+- **One optional `or` group:** The result is `root AND (branch1 OR branch2 OR ...)`, where each branch is **exactly one comparison**: one field with one operator. A branch with zero or several comparisons is rejected, and `or` cannot be nested inside a branch.
 
 A field appears once at the root. To combine several operators on the same field, put them in one object — each operator is a separate condition, all ANDed:
 
@@ -107,7 +107,7 @@ Reach for `or` only when no single operator expresses the condition:
   { where: { or: [{ status: { eq: 'active' } }, { status: { eq: 'pending' } }] } }
   ```
 
-- **Different fields, disjoint ranges, or different operators → `or`.** These cannot merge into one operator object, because operators on one field are ANDed:
+- **Different fields, disjoint ranges, or different operators → `or`:** These cannot merge into one operator object, because operators on one field are ANDed:
 
 ```typescript
 // Open tasks that are high priority OR due before now

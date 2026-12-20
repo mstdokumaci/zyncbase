@@ -18,7 +18,7 @@ Measured on 10k, 50k, and 100k concurrent clients — see [Benchmarks & Sizing](
 
 ## What You Can Build
 
-ZyncBase powers full realtime applications — not just live lists. All three live demos below run on one VM alongside static CDN assets:
+ZyncBase powers full realtime applications. All three live demos below run on one VM alongside static CDN assets:
 
 | Example | Live Demo | What It Proves | Primitives Used | Walkthrough |
 |---|---|---|---|---|

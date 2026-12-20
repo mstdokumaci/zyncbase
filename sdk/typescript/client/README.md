@@ -82,11 +82,11 @@ const rows = await client.store.query("countries", {
 });
 ```
 
-Generated modules always export `AppClient`, `AppRowOf<C>`, `<Collection>Row` aliases, and `schemaVersion` (compare with `client.schemaVersion` and the `schemaChange` event to detect major server schema upgrades — see [Connection → `client.schemaVersion`](https://docs.zyncbase.dev/reference/connection/#clientschemaversion)). In addition, `enums` is exported only when `schema.json` declares `enum` fields, and `limits` only when it declares validation constraints (for example, `limits.store.members.name.maxLength`). Full guide: [Type Generation](https://docs.zyncbase.dev/guides/type-generation/) · [Schema Reference](https://docs.zyncbase.dev/reference/schema/).
+Generated modules always export `AppClient`, `AppRowOf<C>`, `<Collection>Row` aliases, and `schemaVersion` (compare with `client.schemaVersion` and the `schemaChange` event to detect major server schema upgrades; see [Connection → `client.schemaVersion`](https://docs.zyncbase.dev/reference/connection/#clientschemaversion)). In addition, `enums` is exported only when `schema.json` declares `enum` fields, and `limits` only when it declares validation constraints (for example, `limits.store.members.name.maxLength`). Full guide: [Type Generation](https://docs.zyncbase.dev/guides/type-generation/) · [Schema Reference](https://docs.zyncbase.dev/reference/schema/).
 
 ## React 19 & Solid 2
 
-Both bindings are optional peer dependencies — apps that do not install them pay zero cost. `<ZyncBaseProvider>` shares an already-connected client (it never calls `client.connect()` itself).
+Both bindings are optional peer dependencies, so apps that do not install them pay zero cost. `<ZyncBaseProvider>` shares an already-connected client (it never calls `client.connect()` itself).
 
 ```tsx
 import { ZyncBaseProvider, useListen, usePresence, useQuery } from "@zyncbase/client/react";
