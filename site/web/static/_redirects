@@ -1,0 +1,2 @@
+# Redirect root /llms.txt to canonical docs index
+/llms.txt https://docs.zyncbase.dev/llms.txt 301

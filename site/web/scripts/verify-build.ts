@@ -12,6 +12,7 @@ const REQUIRED_ROOT_OUTPUTS = [
 	"robots.txt",
 	"sitemap.xml",
 	"_headers",
+	"_redirects",
 	"favicon.svg",
 	"favicon.ico",
 	"social-preview.png",
@@ -122,6 +123,15 @@ function checkRobotsAndSitemap(distDir: string, errors: string[]): void {
 		const xml = readFileSync(sitemapPath, "utf8");
 		if (!xml.includes(`<loc>${SITE_ORIGIN}/</loc>`)) {
 			errors.push(`dist/sitemap.xml: missing <loc>${SITE_ORIGIN}/</loc>`);
+		}
+	}
+
+	const redirectsPath = path.join(distDir, "_redirects");
+	if (isNonEmptyFile(redirectsPath)) {
+		const text = readFileSync(redirectsPath, "utf8");
+		const expectedRule = `/llms.txt ${DOCS_ORIGIN}/llms.txt 301`;
+		if (!text.includes(expectedRule)) {
+			errors.push(`dist/_redirects: missing "${expectedRule}"`);
 		}
 	}
 }

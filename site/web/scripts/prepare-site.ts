@@ -95,7 +95,7 @@ export function syncSite(): void {
 		copyChecked(path.join(brandDir, file), path.join(publicDir, file));
 	}
 
-	for (const file of ["_headers", "robots.txt"]) {
+	for (const file of ["_headers", "_redirects", "robots.txt"]) {
 		copyChecked(path.join(staticDir, file), path.join(publicDir, file));
 	}
 
