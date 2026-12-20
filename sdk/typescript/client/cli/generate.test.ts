@@ -1243,7 +1243,6 @@ void userId;
 						moduleResolution: "bundler",
 						skipLibCheck: true,
 						allowImportingTsExtensions: true,
-						baseUrl: ".",
 						paths: {
 							"@zyncbase/client": [sdkTypes],
 							"@zyncbase/client/react": [sdkReactTypes],

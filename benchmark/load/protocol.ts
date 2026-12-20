@@ -21,7 +21,7 @@ export function loadComboCorpus(file: string): ComboCorpus {
 	return JSON.parse(fs.readFileSync(file, "utf8")) as ComboCorpus;
 }
 
-export function fromBase64(value: string): Uint8Array {
+export function fromBase64(value: string): Uint8Array<ArrayBuffer> {
 	return new Uint8Array(Buffer.from(value, "base64"));
 }
 
@@ -353,7 +353,7 @@ export class RawConnection {
 		});
 	}
 
-	send(bytes: Uint8Array): void {
+	send(bytes: Uint8Array<ArrayBuffer>): void {
 		this.ws.send(bytes);
 	}
 

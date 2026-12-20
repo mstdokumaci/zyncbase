@@ -93,7 +93,7 @@
 		"react": "^19",
 		"react-dom": "^19",
 		"solid-js": "^2.0.5",
-		"typescript": "^5.9.0",
+		"typescript": "^7.1.2",
 		"vite": "^8.4.4",
 		"y-protocols": "^1.0.7",
 		"yjs": "^13.6.0"

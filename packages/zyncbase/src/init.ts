@@ -174,7 +174,7 @@ function buildPackageJson(
 			"@zyncbase/testing": version,
 			"@types/bun": "^1.3.11",
 			"@types/node": "^22.0.0",
-			typescript: "^5.9.0",
+			typescript: "^7.1.2",
 		},
 	});
 }
