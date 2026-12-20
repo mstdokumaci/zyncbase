@@ -127,6 +127,11 @@ function validateRegion(region: string): string {
 }
 
 function validateWorkerPath(worker: string): string {
+	if (/[\r\n\0]/.test(worker)) {
+		throw new Error(
+			`invalid --worker: path must not contain line breaks or NUL bytes`,
+		);
+	}
 	const trimmed = worker.trim();
 	if (!trimmed) {
 		throw new Error("--worker must be a non-empty relative path");
@@ -147,6 +152,16 @@ function validateWorkerPath(worker: string): string {
 		);
 	}
 	return normalized;
+}
+
+function formatDockerEnvValue(value: string): string {
+	if (/^[A-Za-z0-9_./:-]+$/.test(value)) return value;
+	return `"${value.replace(/([\\"$])/g, "\\$1")}"`;
+}
+
+function shellQuote(arg: string): string {
+	if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg)) return arg;
+	return `'${arg.replace(/'/g, "'\\''")}'`;
 }
 
 function readOptionValue(
@@ -255,7 +270,7 @@ function buildDockerfile(
 		? ["ENV LITESTREAM_CONFIG=/app/deploy/litestream.yml"]
 		: [];
 	const workerEnv = worker
-		? `ENV ZYNCBASE_WORKER=${worker}`
+		? `ENV ZYNCBASE_WORKER=${formatDockerEnvValue(worker)}`
 		: "# ENV ZYNCBASE_WORKER=src/worker.ts";
 
 	return [
@@ -585,6 +600,7 @@ function buildStartScript(): string {
 		"\t\t}",
 		"\t\ttry {",
 		"\t\t\tconst response = await fetch(url);",
+		"\t\t\tif (shuttingDown) return;",
 		"\t\t\tif (response.ok) return;",
 		"\t\t} catch {",
 		"\t\t\t// Server is still running startup migrations or binding its port.",
@@ -613,6 +629,7 @@ function buildStartScript(): string {
 		"\t);",
 		"",
 		"\tawait waitForHealth(zyncbaseProc);",
+		"\tif (shuttingDown) return;",
 		"\tlog(`zyncbase healthy on 127.0.0.1:${zyncbasePort}`);",
 		"",
 		"\tif (litestreamReplicaUrl) {",
@@ -667,6 +684,9 @@ function buildFlyToml(appName: string, region: string): string {
 	return [
 		`app = "${appName}"`,
 		`primary_region = "${region}"`,
+		'kill_signal = "SIGTERM"',
+		"# Covers sequential shutdown timeouts (nginx 5s + worker 5s + zyncbase 10s + litestream 10s) + margin.",
+		'kill_timeout = "35s"',
 		"",
 		"[build]",
 		'  dockerfile = "Dockerfile"',
@@ -717,6 +737,41 @@ function buildLitestreamConfig(): string {
 	].join("\n");
 }
 
+function validateAncestorDirs(targetDir: string, relPath: string): void {
+	const segments = relPath.split("/");
+	for (let i = 1; i < segments.length; i++) {
+		const relAncestor = segments.slice(0, i).join("/");
+		const ancestor = path.join(targetDir, relAncestor);
+		if (existsSync(ancestor) && !statSync(ancestor).isDirectory()) {
+			throw new Error(
+				`cannot create directory "${relAncestor}": a non-directory exists at that path`,
+			);
+		}
+	}
+}
+
+function preflightOutputs(
+	targetDir: string,
+	outputs: Array<[string, string]>,
+	force: boolean,
+): void {
+	const conflicts: string[] = [];
+	for (const [relPath] of outputs) {
+		validateAncestorDirs(targetDir, relPath);
+		const dest = path.join(targetDir, relPath);
+		if (!existsSync(dest)) continue;
+		if (statSync(dest).isDirectory()) {
+			throw new Error(`cannot write "${relPath}": destination is a directory`);
+		}
+		if (!force) conflicts.push(relPath);
+	}
+	if (conflicts.length > 0) {
+		throw new Error(
+			`refusing to overwrite existing file(s): ${conflicts.join(", ")} (pass --force to replace)`,
+		);
+	}
+}
+
 /** Scaffolds single-container deployment files for the given platform target. */
 export function deployInit(options: DeployInitOptions): DeployInitResult {
 	const dirArg = options.dir ?? ".";
@@ -750,17 +805,9 @@ export function deployInit(options: DeployInitOptions): DeployInitResult {
 		outputs.push(["deploy/litestream.yml", buildLitestreamConfig()]);
 	}
 
-	// Preflight all target paths before writing so we never leave partial files.
-	if (!force) {
-		const conflicts = outputs
-			.map(([relPath]) => relPath)
-			.filter((relPath) => existsSync(path.join(targetDir, relPath)));
-		if (conflicts.length > 0) {
-			throw new Error(
-				`refusing to overwrite existing file(s): ${conflicts.join(", ")} (pass --force to replace)`,
-			);
-		}
-	}
+	// Preflight every ancestor directory and destination path before writing so
+	// invalid paths or missing --force never leave partial files.
+	preflightOutputs(targetDir, outputs, force);
 
 	for (const [relPath, content] of outputs) {
 		const dest = path.join(targetDir, relPath);
@@ -829,7 +876,7 @@ export async function runDeployCli(
 	console.log("Next steps (Fly.io):");
 	console.log(`  fly apps create ${result.appName}`);
 	console.log(
-		`  fly volumes create zyncbase_data --app ${result.appName} --region ${result.region} --size 3 --count 1 -y`,
+		`  fly volumes create zyncbase_data --app ${result.appName} --region ${result.region} --size 3 --count 1 --snapshot-retention 7 -y`,
 	);
 	const secretFlags = [
 		'ZYNCBASE_JWT_SECRET="$(openssl rand -hex 32)"',
@@ -845,5 +892,8 @@ export async function runDeployCli(
 	console.log(
 		`  fly secrets set --app ${result.appName} ${secretFlags.join(" ")}`,
 	);
+	if (result.targetDir !== path.resolve(cwd)) {
+		console.log(`  cd ${shellQuote(parsed.dir)}`);
+	}
 	console.log("  fly deploy --ha=false");
 }

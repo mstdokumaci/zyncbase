@@ -80,7 +80,7 @@ bunx zyncbase deploy init --fly [dir] [--app <name>] [--region <code>] [--worker
 
 | Argument / Flag | Purpose |
 |---|---|
-| `--fly` | Required deployment target. Generates `fly.toml` pinned for single-writer SQLite (`cpus = 2`, `strategy = "immediate"`, `auto_stop_machines = "off"`, `min_machines_running = 1`, `/app/data` mount with `snapshot_retention = 7`). |
+| `--fly` | Required deployment target. Generates `fly.toml` pinned for single-writer SQLite (`kill_signal = "SIGTERM"`, `kill_timeout = "35s"`, `cpus = 2`, `strategy = "immediate"`, `auto_stop_machines = "off"`, `min_machines_running = 1`, `/app/data` mount with `snapshot_retention = 7`). |
 | `[dir]` | Existing project directory (defaults to `.`). Fails if missing or not a directory. |
 | `--app <name>` | Target app name (`1-63` lowercase letters, digits, or hyphens). Defaults to the sanitized `package.json` `name` or directory name. |
 | `--region <code>` | Primary 3-letter lowercase Fly.io region code (defaults to `iad`). |

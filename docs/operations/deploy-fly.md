@@ -62,7 +62,7 @@ bunx zyncbase deploy init --fly \
 | `.dockerignore` | Excludes `.git`, `.env*`, `node_modules`, `data`, `dist`, tests, and local SQLite files. |
 | `deploy/nginx.conf` | Hardened non-root `nginx-light` config proxying `/auth/ticket*`, `/ws*`, and `/health` to `127.0.0.1:3000`, blocking public `/stats` and `/metrics`, serving `/app/dist`, and providing a commented template for optional HTTP routes. |
 | `deploy/start.ts` | Zero-dependency supervisor: starts ZyncBase, waits for `/health` `200` (covering startup migrations), starts optional Litestream / Bun worker / Nginx, fails fast if any child exits unexpectedly, and shuts down in order (`nginx` → `worker` → `zyncbase` → `litestream`). |
-| `fly.toml` | Pre-hardened Fly.io config with `cpus = 2`, `strategy = "immediate"`, `auto_stop_machines = "off"`, `min_machines_running = 1`, `/app/data` mount (`snapshot_retention = 7`), and `/health` check. |
+| `fly.toml` | Pre-hardened Fly.io config with `kill_signal = "SIGTERM"`, `kill_timeout = "35s"`, `cpus = 2`, `strategy = "immediate"`, `auto_stop_machines = "off"`, `min_machines_running = 1`, `/app/data` mount (`snapshot_retention = 7`), and `/health` check. |
 | `deploy/litestream.yml` | Created only with `--litestream`; replicates `/app/data/zyncbase.db` to `${LITESTREAM_REPLICA_URL}`. |
 
 ## Prepare `zyncbase-config.json`
@@ -104,7 +104,7 @@ Every step works non-interactively with `flyctl`:
 fly apps create my-app
 
 # 2. Create a single persistent volume (SQLite single-writer; size >= 2x expected DB)
-fly volumes create zyncbase_data --app my-app --region iad --size 3 --count 1 -y
+fly volumes create zyncbase_data --app my-app --region iad --size 3 --count 1 --snapshot-retention 7 -y
 
 # 3. Set production secrets (add ZYNCBASE_TICKET_SECRET if configured)
 fly secrets set --app my-app \
@@ -141,7 +141,11 @@ Use at least two layers: Fly volume snapshots for quick host recovery, plus eith
 
 ### 1. Fly Volume Snapshots (Automatic Daily)
 
-The generated `fly.toml` enables `snapshot_retention = 7` under `[mounts]`, so Fly.io takes daily volume snapshots automatically (configurable from 1 to 60 days):
+The generated `fly.toml` sets `snapshot_retention = 7` under `[mounts]`, which applies to volumes created by `fly deploy` (configurable from 1 to 60 days). Manually created volumes use `--snapshot-retention 7` on `fly volumes create` as shown above. For an existing volume, update retention directly:
+
+```sh
+fly volumes update <vol_id> --snapshot-retention 7
+```
 
 ```sh
 # List existing snapshots
@@ -152,10 +156,10 @@ fly volumes snapshots list <vol_id>
 fly volumes snapshots create <vol_id>
 ```
 
-To recover from a snapshot, create a new volume from it and deploy against the new volume (keep the old volume until verified):
+To recover from a snapshot, create a new volume from it and deploy against the new volume (keep the old volume until verified). Pass `--size 3` (or the source volume's current size if it has been expanded):
 
 ```sh
-fly volumes create zyncbase_data --app my-app --region iad --snapshot-id <snapshot_id> -y
+fly volumes create zyncbase_data --app my-app --region iad --size 3 --snapshot-retention 7 --snapshot-id <snapshot_id> -y
 ```
 
 ### 2. Online `zyncbase backup` Snapshots
@@ -185,7 +189,34 @@ fly secrets set --app my-app \
 
 `deploy/start.ts` shuts down Litestream **last** (after Nginx, the Bun worker, and ZyncBase have exited) so final WAL frames flush to object storage on every deploy.
 
-To restore from Litestream, stop traffic, restore to a temporary file first, and install it via `zyncbase restore` (see [Backups and Restore](./backups-and-restore.md#continuous-replication-with-litestream) for the full script).
+To restore from Litestream offline on Fly.io without hitting the live database lock:
+
+1. Stop the app machine to release `/app/data/zyncbase.lock`:
+   ```sh
+   fly machine list --app my-app
+   fly machine stop <machine_id> --app my-app
+   ```
+2. Temporarily override the machine command so it boots with `/app/data` mounted without launching `deploy/start.ts`:
+   ```sh
+   fly machine update <machine_id> --app my-app --command "sleep infinity" --yes
+   fly machine start <machine_id> --app my-app
+   ```
+3. Shell into the machine, restore from Litestream into a temporary file, install it via `zyncbase restore`, ensure `/app/data` ownership for the `bun` user, and remove the temporary file:
+   ```sh
+   fly ssh console --app my-app
+   litestream restore -config /app/deploy/litestream.yml -o /tmp/restore.db /app/data/zyncbase.db
+   /usr/local/bin/zyncbase restore /tmp/restore.db --config /app/zyncbase-config.json
+   chown -R bun:bun /app/data
+   rm -f /tmp/restore.db
+   exit
+   ```
+4. Redeploy to restore the default `Dockerfile` command (`deploy/start.ts`), then verify `/health` and application data:
+   ```sh
+   fly deploy --ha=false
+   curl -i https://my-app.fly.dev/health
+   ```
+
+See [Backups and Restore](./backups-and-restore.md#continuous-replication-with-litestream) for `zyncbase restore` semantics (safety copies, `--no-safety-copy`, and `RestoreCommitIndeterminate` recovery).
 
 ## Move Static Assets to a CDN (Strongly Recommended)
 
