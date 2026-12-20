@@ -95,10 +95,11 @@ belong to `zyncbase/dev` and the application.
 
 Public contract: [React API](../../docs/reference/react.md).
 
-- `useQuery` and `useListen` key their effect on `stableStringify` (`src/stable_stringify.ts`) and create the synchronous store handle inside it, returning `unsubscribe`/`unlisten` as cleanup; delivery state is tagged by client and key so stale results are not rendered after a key or provider change.
-- `useAction` keeps callback identity stable with refs for the latest options. `usePresence` subscribes in an effect with a disposed guard and registers one layer per client, updating it through `layer.set`; layer writes, reapply, and failure handling live in `PresenceImpl`.
+- `ZyncBaseProvider` renders `<ClientContext>` directly and routes `onError` through `useEffectEvent`, keeping the client error listener scoped to `[client, hasOnError]`. `useClient` reads context via `use()`; `useOptionalClient(override?)` returns `override` when provided and reads `SharedClientContext` via `use()` otherwise.
+- `useQuery` and `useListen` key their effect on `stableStringify` (`src/stable_stringify.ts`) and create the synchronous store handle inside it with a `disposed` guard. Delivery state is tagged by client and key and reset during render when either changes, keeping effect cleanup limited to `unsubscribe`/`unlisten` across unmounts and `<Activity>` transitions.
+- `useAction` calls `client.actions.call(...)` inside `useCallback([client, name])` and syncs `options` in `useEffect([options])`. `usePresence` subscribes in an effect with a `disposed` guard, stores `mine` alongside `peers` in the subscription snapshot, clears `mine` on `disconnected`, registers one layer per client via `useEffectEvent`, and calls `layer.set` when `stateKey` changes; layer writes, reapply, and failure handling live in `PresenceImpl`.
 - `useSyncStatus` is `useSyncExternalStore` over the `syncStatus` event and the `client.syncStatus` getter.
-- `hooks.test.ts` covers provider usage and adapter wiring only; store, presence, and layer behavior is tested with the core.
+- `hooks.test.ts` covers provider usage, `<Activity>` visibility transitions, and adapter wiring; store, presence, and layer behavior live in core tests.
 
 ## Solid Bindings
 

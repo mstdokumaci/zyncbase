@@ -6,7 +6,7 @@ if (!GlobalRegistrator.isRegistered) {
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
-import { createElement, StrictMode } from "react";
+import { Activity, createElement, StrictMode } from "react";
 import type { ZyncBaseClient } from "../client.js";
 import { ZyncBaseError } from "../errors.js";
 import {
@@ -99,6 +99,7 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 		options?: unknown;
 	}> = [];
 	const eventListeners = new Map<string, Set<(...args: unknown[]) => void>>();
+	const listenerAttachCounts = new Map<string, number>();
 
 	let presenceUnsubscribes = 0;
 	let actionImpl: (name: string, params?: unknown) => Promise<unknown> =
@@ -165,6 +166,10 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 				eventListeners.set(event, set);
 			}
 			set.add(callback);
+			listenerAttachCounts.set(
+				event,
+				(listenerAttachCounts.get(event) ?? 0) + 1,
+			);
 		},
 		off: (event: string, callback: (...args: unknown[]) => void) => {
 			eventListeners.get(event)?.delete(callback);
@@ -188,6 +193,9 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 		presenceState,
 		layers,
 		actionCalls,
+		getListenerAttachCount: (event: string) =>
+			listenerAttachCounts.get(event) ?? 0,
+		getListenerCount: (event: string) => eventListeners.get(event)?.size ?? 0,
 		getPresenceUnsubscribes: () => presenceUnsubscribes,
 		setActionImpl: (impl: typeof actionImpl) => {
 			actionImpl = impl;
@@ -280,6 +288,36 @@ describe("provider", () => {
 		);
 		act(() => emitter.emit("error", new Error("detached")));
 		expect(errors).toEqual([error]);
+
+		unmount();
+	});
+
+	test("updating onError routes errors to the latest callback without re-attaching", () => {
+		const { client, getListenerAttachCount } = makeClient();
+		const seen: string[] = [];
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		const { rerender, unmount } = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client, onError: (error) => seen.push(`first:${error.message}`) },
+				createElement("div"),
+			),
+		);
+		expect(getListenerAttachCount("error")).toBe(1);
+
+		rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client, onError: (error) => seen.push(`second:${error.message}`) },
+				createElement("div"),
+			),
+		);
+		expect(getListenerAttachCount("error")).toBe(1);
+
+		act(() => emitter.emit("error", new Error("boom")));
+		expect(seen).toEqual(["second:boom"]);
 
 		unmount();
 	});
@@ -460,6 +498,52 @@ describe("useQuery", () => {
 		await waitFor(() => expect(a.querySubs[0].unsubscribed).toBe(1));
 		await waitFor(() => expect(b.querySubs.length).toBe(1));
 	});
+
+	test("Activity hidden unsubscribes and visible re-subscribes", async () => {
+		const { client, querySubs } = makeClient();
+		const seen: Array<{ data: unknown[]; isLoading: boolean }> = [];
+
+		function Probe() {
+			const query = useQuery("tasks", {});
+			seen.push({ data: query.data, isLoading: query.isLoading });
+			return null;
+		}
+
+		const tree = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(Activity, { mode: "visible" }, createElement(Probe)),
+			),
+		);
+		await waitFor(() => expect(querySubs.length).toBe(1));
+		act(() => {
+			querySubs[0].push([{ id: "a" }]);
+		});
+		expect(seen.at(-1)).toEqual({ data: [{ id: "a" }], isLoading: false });
+
+		tree.rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(Activity, { mode: "hidden" }, createElement(Probe)),
+			),
+		);
+		await waitFor(() => expect(querySubs[0].unsubscribed).toBe(1));
+
+		tree.rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(Activity, { mode: "visible" }, createElement(Probe)),
+			),
+		);
+		await waitFor(() => expect(querySubs.length).toBe(2));
+		act(() => {
+			querySubs[1].push([{ id: "b" }]);
+		});
+		expect(seen.at(-1)).toEqual({ data: [{ id: "b" }], isLoading: false });
+	});
 });
 
 // ─── useListen ──────────────────────────────────────────────────────────────
@@ -604,6 +688,52 @@ describe("useListen", () => {
 		await waitFor(() => expect(a.listenSubs[0].listener.unlistened).toBe(1));
 		await waitFor(() => expect(b.listenSubs.length).toBe(1));
 	});
+
+	test("Activity hidden unlistens and visible re-listens", async () => {
+		const { client, listenSubs } = makeClient();
+		const seen: Array<{ value: unknown; isLoading: boolean }> = [];
+
+		function Probe() {
+			const listen = useListen("tasks.t1.title");
+			seen.push({ value: listen.value, isLoading: listen.isLoading });
+			return null;
+		}
+
+		const tree = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(Activity, { mode: "visible" }, createElement(Probe)),
+			),
+		);
+		await waitFor(() => expect(listenSubs.length).toBe(1));
+		act(() => {
+			listenSubs[0].listener.push("first");
+		});
+		expect(seen.at(-1)).toEqual({ value: "first", isLoading: false });
+
+		tree.rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(Activity, { mode: "hidden" }, createElement(Probe)),
+			),
+		);
+		await waitFor(() => expect(listenSubs[0].listener.unlistened).toBe(1));
+
+		tree.rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client },
+				createElement(Activity, { mode: "visible" }, createElement(Probe)),
+			),
+		);
+		await waitFor(() => expect(listenSubs.length).toBe(2));
+		act(() => {
+			listenSubs[1].listener.push("second");
+		});
+		expect(seen.at(-1)).toEqual({ value: "second", isLoading: false });
+	});
 });
 
 // ─── useAction ──────────────────────────────────────────────────────────────
@@ -668,6 +798,24 @@ describe("useAction", () => {
 			await expect(result.current({})).resolves.toBe("receiver");
 		});
 	});
+
+	test("keeps callback identity stable and uses latest hook-level options", async () => {
+		const { client, actionCalls } = makeClient();
+		const { result, rerender } = renderHook(
+			({ timeoutMs }: { timeoutMs: number }) =>
+				useAction("player_join", { timeoutMs }),
+			{ initialProps: { timeoutMs: 100 }, wrapper: wrapperFor(client) },
+		);
+
+		const first = result.current;
+		rerender({ timeoutMs: 250 });
+		expect(result.current).toBe(first);
+
+		await act(async () => {
+			await result.current({ name: "Alice" });
+		});
+		expect(actionCalls[0].options).toEqual({ timeoutMs: 250 });
+	});
 });
 
 // ─── usePresence ────────────────────────────────────────────────────────────
@@ -720,9 +868,10 @@ describe("usePresence", () => {
 		await waitFor(() => expect(getPresenceUnsubscribes()).toBe(subscribeCalls));
 	});
 
-	test("a client swap resets peers", async () => {
+	test("a client swap resets peers and mine", async () => {
 		const a = makeClient();
 		const b = makeClient();
+		a.presenceState.set("me", { userId: "me", data: { status: "active" } });
 		let active = a.client;
 		const { result, rerender } = renderHook(() => usePresence(), {
 			wrapper: ({ children }: { children?: ReactNode }) =>
@@ -733,13 +882,15 @@ describe("usePresence", () => {
 			a.presenceListeners[0]([{ userId: "other", data: {}, joinedAt: 0 }]);
 		});
 		expect(result.current.peers).toHaveLength(1);
+		expect(result.current.mine?.data).toEqual({ status: "active" });
 
 		active = b.client;
 		rerender();
 		expect(result.current.peers).toEqual([]);
+		expect(result.current.mine).toBeUndefined();
 	});
 
-	test("each mount owns one layer: set on change, disposed on unmount", async () => {
+	test("each mount owns one layer: no redundant initial set, set on change, disposed on unmount", async () => {
 		const { client, layers } = makeClient();
 		const { rerender, unmount } = renderHook(
 			({ value }: { value: Parameters<typeof usePresence>[0] }) =>
@@ -748,14 +899,46 @@ describe("usePresence", () => {
 		);
 		expect(layers).toHaveLength(1);
 		expect(layers[0].initial).toEqual({ mode: "a" });
+		expect(layers[0].sets).toEqual([]);
 
 		rerender({ value: { mode: "b" } });
 		rerender({ value: undefined });
 		expect(layers).toHaveLength(1);
-		expect(layers[0].sets.slice(-2)).toEqual([{ mode: "b" }, undefined]);
+		expect(layers[0].sets).toEqual([{ mode: "b" }, undefined]);
 
 		unmount();
 		expect(layers[0].disposed).toBe(true);
+	});
+
+	test("disconnect clears mine while preserving peers and unmounts listener", async () => {
+		const { client, presenceListeners, presenceState, getListenerCount } =
+			makeClient();
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		const { result, unmount } = renderHook(() => usePresence(), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(presenceListeners.length).toBe(1));
+		expect(getListenerCount("disconnected")).toBe(1);
+
+		presenceState.set("me", { userId: "me", data: { status: "active" } });
+		act(() => {
+			presenceListeners[0]([
+				{ userId: "other", data: { status: "typing" }, joinedAt: 0 },
+			]);
+		});
+		expect(result.current.mine?.data).toEqual({ status: "active" });
+		expect(result.current.peers.map((peer) => peer.userId)).toEqual(["other"]);
+
+		act(() => {
+			emitter.emit("disconnected", { code: "CONNECTION_FAILED" });
+		});
+		expect(result.current.mine).toBeUndefined();
+		expect(result.current.peers.map((peer) => peer.userId)).toEqual(["other"]);
+
+		unmount();
+		expect(getListenerCount("disconnected")).toBe(0);
 	});
 });
 

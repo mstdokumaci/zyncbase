@@ -8,9 +8,10 @@ import {
 	type Context,
 	createContext,
 	createElement,
+	use,
 	useCallback,
-	useContext,
 	useEffect,
+	useEffectEvent,
 	useRef,
 	useState,
 	useSyncExternalStore,
@@ -95,8 +96,13 @@ type AnyClient = ZyncBaseClient<SchemaLike, unknown, unknown>;
 const SharedClientContext = createContext<AnyClient | null>(null);
 
 /** Nearest ZyncBase client, or `null` outside `<ZyncBaseProvider>`. */
-export function useOptionalClient(): AnyClient | null {
-	return useContext(SharedClientContext);
+export function useOptionalClient<
+	S extends object = SchemaLike,
+	A = unknown,
+	P = unknown,
+>(override?: ZyncBaseClient<S, A, P> | null): ZyncBaseClient<S, A, P> | null {
+	if (override !== undefined) return override;
+	return use(SharedClientContext) as unknown as ZyncBaseClient<S, A, P> | null;
 }
 
 // ─── Factory ────────────────────────────────────────────────────────────────
@@ -120,14 +126,15 @@ export function createZyncBaseReact<
 		onError?: (error: ZyncBaseError) => void;
 		children?: ReactNode;
 	}) {
-		const onErrorRef = useRef(props.onError);
-		onErrorRef.current = props.onError;
+		const onClientError = useEffectEvent((error: ZyncBaseError) => {
+			props.onError?.(error);
+		});
 		const hasOnError = props.onError !== undefined;
 
 		useEffect(() => {
 			if (!hasOnError) return;
 			const listener: ClientEvents["error"] = (error) => {
-				onErrorRef.current?.(error);
+				onClientError(error);
 			};
 			props.client.on("error", listener);
 			return () => {
@@ -136,14 +143,14 @@ export function createZyncBaseReact<
 		}, [props.client, hasOnError]);
 
 		return createElement(
-			ClientContext.Provider,
+			ClientContext,
 			{ value: props.client },
 			props.children,
 		);
 	}
 
 	function useClient(): Client {
-		const client = useContext(ClientContext);
+		const client = use(ClientContext);
 		if (client === null) {
 			throw new Error(
 				"ZyncBase React hooks must be used inside <ZyncBaseProvider client={...}> " +
@@ -168,30 +175,38 @@ export function createZyncBaseReact<
 			error: ZyncBaseError | null;
 		} | null>(null);
 
+		if (state !== null && (state.client !== client || state.key !== key)) {
+			setState(null);
+		}
+
 		// biome-ignore lint/correctness/useExhaustiveDependencies: canonical key fully describes the subscription; object identity must not re-subscribe.
 		useEffect(() => {
 			if (key === null) return;
+			let disposed = false;
 			const handle = client.store.subscribe(
 				collection,
 				options as SubscribeOptions<S, C>,
-				(data, { pending }) =>
-					setState({ client, key, data, pending, error: null }),
+				(data, { pending }) => {
+					if (!disposed) setState({ client, key, data, pending, error: null });
+				},
 				{
 					// Registration failure or a replay drop: stale rows must go.
-					onError: (error) =>
-						setState({
-							client,
-							key,
-							data: EMPTY_ROWS,
-							pending: NO_PENDING,
-							error,
-						}),
+					onError: (error) => {
+						if (!disposed) {
+							setState({
+								client,
+								key,
+								data: EMPTY_ROWS,
+								pending: NO_PENDING,
+								error,
+							});
+						}
+					},
 				},
 			);
 			return () => {
+				disposed = true;
 				handle.unsubscribe();
-				// Results belong to this registration; a later one for the key starts loading.
-				setState(null);
 			};
 		}, [client, key]);
 
@@ -221,27 +236,38 @@ export function createZyncBaseReact<
 			error: ZyncBaseError | null;
 		} | null>(null);
 
+		if (state !== null && (state.client !== client || state.key !== key)) {
+			setState(null);
+		}
+
 		// biome-ignore lint/correctness/useExhaustiveDependencies: serialized path fully describes the registration.
 		useEffect(() => {
+			let disposed = false;
 			const handle = client.store.listen(
 				path,
-				(value, { pending }) =>
-					setState({ client, key, value, isPending: pending, error: null }),
+				(value, { pending }) => {
+					if (!disposed) {
+						setState({ client, key, value, isPending: pending, error: null });
+					}
+				},
 				{
 					// Registration failure or a replay drop: the stale value must go.
-					onError: (error) =>
-						setState({
-							client,
-							key,
-							value: undefined,
-							isPending: false,
-							error,
-						}),
+					onError: (error) => {
+						if (!disposed) {
+							setState({
+								client,
+								key,
+								value: undefined,
+								isPending: false,
+								error,
+							});
+						}
+					},
 				},
 			);
 			return () => {
+				disposed = true;
 				handle.unlisten();
-				setState(null);
 			};
 		}, [client, key]);
 
@@ -260,20 +286,18 @@ export function createZyncBaseReact<
 		const optionsRef = useRef(options);
 		useEffect(() => {
 			optionsRef.current = options;
-		});
-		const call = client.actions.call.bind(client.actions) as unknown as (
-			action: string,
-			params?: Record<string, unknown>,
-			callOptions?: ActionCallOptions,
-		) => Promise<unknown>;
-		// biome-ignore lint/correctness/useExhaustiveDependencies: callback identity must stay stable; `call` is rebound each render.
+		}, [options]);
 		return useCallback(
-			((params?: Record<string, unknown>, callOptions?: ActionCallOptions) =>
-				call(
-					name,
-					params,
-					callOptions ?? optionsRef.current,
-				)) as unknown as BoundAction<A, K>,
+			((params?: Record<string, unknown>, callOptions?: ActionCallOptions) => {
+				const actions = client.actions as unknown as {
+					call: (
+						action: string,
+						params?: Record<string, unknown>,
+						callOptions?: ActionCallOptions,
+					) => Promise<unknown>;
+				};
+				return actions.call(name, params, callOptions ?? optionsRef.current);
+			}) as unknown as BoundAction<A, K>,
 			[client, name],
 		);
 	}
@@ -283,22 +307,44 @@ export function createZyncBaseReact<
 		peers: PresenceEntry<P>[];
 	} {
 		const client = useClient();
-		// Client-tagged, so a provider swap never shows the previous client's peers.
+		// Client-tagged, so a provider swap never shows the previous client's state.
 		const [snapshot, setSnapshot] = useState<{
 			client: Client;
+			mine: PresenceEntry<P> | undefined;
 			peers: PresenceEntry<P>[];
 		} | null>(null);
-		const stateRef = useRef(state);
-		stateRef.current = state;
+		if (snapshot !== null && snapshot.client !== client) {
+			setSnapshot(null);
+		}
+		const readState = useEffectEvent(() => state);
 		const stateKey = state === undefined ? null : stableStringify(state);
-		const layerRef = useRef<PresenceLayer<P> | null>(null);
+		const layerRef = useRef<{
+			layer: PresenceLayer<P>;
+			key: string | null;
+		} | null>(null);
 
 		useEffect(() => {
 			let disposed = false;
 			let unsubscribe: (() => Promise<void>) | null = null;
+			const readMine = () => {
+				const localUserId = client.presence.localUserId;
+				return localUserId === null
+					? undefined
+					: client.presence.get(localUserId);
+			};
+			const onDisconnected: ClientEvents["disconnected"] = () => {
+				if (!disposed) {
+					setSnapshot((prev) =>
+						prev === null || prev.client !== client || prev.mine === undefined
+							? prev
+							: { client, mine: undefined, peers: prev.peers },
+					);
+				}
+			};
+			client.on("disconnected", onDisconnected);
 			client.presence
 				.subscribe((peers) => {
-					if (!disposed) setSnapshot({ client, peers });
+					if (!disposed) setSnapshot({ client, mine: readMine(), peers });
 				})
 				.then(
 					(stop) => {
@@ -310,28 +356,37 @@ export function createZyncBaseReact<
 				);
 			return () => {
 				disposed = true;
+				client.off("disconnected", onDisconnected);
 				void unsubscribe?.().catch(() => {});
 			};
 		}, [client]);
 
 		// Register once per client: value updates must not reorder layers.
 		useEffect(() => {
-			const layer = client.presence.layer(stateRef.current);
-			layerRef.current = layer;
-			return () => layer.dispose();
+			const initial = readState();
+			const layer = client.presence.layer(initial);
+			layerRef.current = {
+				layer,
+				key: initial === undefined ? null : stableStringify(initial),
+			};
+			return () => {
+				layer.dispose();
+				layerRef.current = null;
+			};
 		}, [client]);
 
 		// Value updates keep the layer's original precedence.
 		useEffect(() => {
-			layerRef.current?.set(stateKey === null ? undefined : stateRef.current);
+			const current = layerRef.current;
+			if (current === null || current.key === stateKey) return;
+			current.key = stateKey;
+			current.layer.set(stateKey === null ? undefined : readState());
 		}, [stateKey]);
 
-		const localUserId = client.presence.localUserId;
-		const mine =
-			localUserId === null ? undefined : client.presence.get(localUserId);
-		const peers = snapshot?.client === client ? snapshot.peers : EMPTY_ROWS;
-
-		return { mine, peers };
+		if (snapshot?.client === client) {
+			return { mine: snapshot.mine, peers: snapshot.peers };
+		}
+		return { mine: undefined, peers: EMPTY_ROWS };
 	}
 
 	function useSyncStatus(): SyncStatus {
