@@ -332,6 +332,16 @@ export function createZyncBaseReact<
 					? undefined
 					: client.presence.get(localUserId);
 			};
+			const onDisconnected: ClientEvents["disconnected"] = () => {
+				if (!disposed) {
+					setSnapshot((prev) =>
+						prev === null || prev.client !== client || prev.mine === undefined
+							? prev
+							: { client, mine: undefined, peers: prev.peers },
+					);
+				}
+			};
+			client.on("disconnected", onDisconnected);
 			client.presence
 				.subscribe((peers) => {
 					if (!disposed) setSnapshot({ client, mine: readMine(), peers });
@@ -346,6 +356,7 @@ export function createZyncBaseReact<
 				);
 			return () => {
 				disposed = true;
+				client.off("disconnected", onDisconnected);
 				void unsubscribe?.().catch(() => {});
 			};
 		}, [client]);

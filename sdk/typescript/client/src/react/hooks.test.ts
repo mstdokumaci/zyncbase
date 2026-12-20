@@ -195,6 +195,7 @@ function makeClient(initial: { status?: string; synced?: boolean } = {}) {
 		actionCalls,
 		getListenerAttachCount: (event: string) =>
 			listenerAttachCounts.get(event) ?? 0,
+		getListenerCount: (event: string) => eventListeners.get(event)?.size ?? 0,
 		getPresenceUnsubscribes: () => presenceUnsubscribes,
 		setActionImpl: (impl: typeof actionImpl) => {
 			actionImpl = impl;
@@ -907,6 +908,37 @@ describe("usePresence", () => {
 
 		unmount();
 		expect(layers[0].disposed).toBe(true);
+	});
+
+	test("disconnect clears mine while preserving peers and unmounts listener", async () => {
+		const { client, presenceListeners, presenceState, getListenerCount } =
+			makeClient();
+		const emitter = client as unknown as {
+			emit: (event: string, ...args: unknown[]) => void;
+		};
+		const { result, unmount } = renderHook(() => usePresence(), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(presenceListeners.length).toBe(1));
+		expect(getListenerCount("disconnected")).toBe(1);
+
+		presenceState.set("me", { userId: "me", data: { status: "active" } });
+		act(() => {
+			presenceListeners[0]([
+				{ userId: "other", data: { status: "typing" }, joinedAt: 0 },
+			]);
+		});
+		expect(result.current.mine?.data).toEqual({ status: "active" });
+		expect(result.current.peers.map((peer) => peer.userId)).toEqual(["other"]);
+
+		act(() => {
+			emitter.emit("disconnected", { code: "CONNECTION_FAILED" });
+		});
+		expect(result.current.mine).toBeUndefined();
+		expect(result.current.peers.map((peer) => peer.userId)).toEqual(["other"]);
+
+		unmount();
+		expect(getListenerCount("disconnected")).toBe(0);
 	});
 });
 
