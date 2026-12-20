@@ -1,0 +1,459 @@
+---
+import { Code } from "astro:components";
+
+interface PrimitiveItem {
+	id: string;
+	label: string;
+	replaces: string;
+	headline: string;
+	summary: string;
+	guarantees: string[];
+	filename: string;
+	code: string;
+	links: Array<{ label: string; href: string }>;
+}
+
+const primitives: PrimitiveItem[] = [
+	{
+		id: "store",
+		label: "Store",
+		replaces: "Database + pub/sub fanout",
+		headline: "Server-filtered live queries & atomic batches",
+		summary:
+			"Subscribe directly to filtered collections with optimistic UI. Multi-row writes commit all-or-nothing with conditional `if` guards and atomic increments.",
+		guarantees: [
+			"SQLite WAL persistence with 1 writer + N readers",
+			"Up to 500 guarded ops per `store.batch` transaction",
+			"Foreign keys (`cascade`, `restrict`, `set_null`) and unique indexes",
+		],
+		filename: "tasks.ts",
+		code: `import { createClient } from "@zyncbase/client";
+
+const client = createClient({
+  url: "ws://localhost:3000",
+  auth: { anonymous: true },
+});
+await client.connect();
+
+// Filtered live query — updates optimistically, then settles on commit
+await client.store.subscribe(
+  "tasks",
+  {
+    where: { status: { eq: "active" } },
+    orderBy: [{ created_at: "desc" }],
+    limit: 50,
+  },
+  (tasks, { pending }) => renderTaskList(tasks, pending),
+).ready;
+
+// Atomic conditional batch commit (all-or-nothing)
+await client.store.batch([
+  { op: "increment", path: ["tasks", "t1", "votes"], by: 1 },
+  {
+    op: "set",
+    path: ["tasks", "t1", "status"],
+    value: "active",
+    if: { status: { eq: "queued" } },
+  },
+]);`,
+		links: [
+			{
+				label: "Store API ->",
+				href: "https://docs.zyncbase.dev/reference/store/",
+			},
+			{
+				label: "Query Language ->",
+				href: "https://docs.zyncbase.dev/reference/query-language/",
+			},
+		],
+	},
+	{
+		id: "presence",
+		label: "Presence",
+		replaces: "Dedicated presence service",
+		headline: "60fps ephemeral user & shared room state",
+		summary:
+			"Track live cursors, typing indicators, and active viewers in memory over the same WebSocket — zero SQLite writes and automatic cleanup when a socket drops.",
+		guarantees: [
+			"Schema-validated user and shared namespace fields",
+			"Client-side ~60fps throttling with server coalescing",
+			"First-class React 19 `usePresence` & Solid `createPresence` bindings",
+		],
+		filename: "presence.tsx",
+		code: `import { usePresence } from "@zyncbase/client/react";
+
+// Vanilla SDK: publish & subscribe over the same connection
+await client.presence.set({ status: "editing", cursor: { x: 412, y: 188 } });
+await client.presence.subscribe((users) => {
+  for (const user of users) {
+    renderAvatar(user.userId, user.data);
+  }
+});
+
+// React 19 hook: auto-publishes & cleans up on unmount or disconnect
+export function ActiveEditors() {
+  const { peers, update } = usePresence({ status: "viewing" });
+
+  return (
+    <button onClick={() => update({ status: "editing" })}>
+      {peers.length} collaborator{peers.length === 1 ? "" : "s"} online
+    </button>
+  );
+}`,
+		links: [
+			{
+				label: "Presence API ->",
+				href: "https://docs.zyncbase.dev/reference/presence/",
+			},
+			{
+				label: "React Hooks ->",
+				href: "https://docs.zyncbase.dev/reference/react/",
+			},
+		],
+	},
+	{
+		id: "actions",
+		label: "Actions",
+		replaces: "Custom REST API / worker queue",
+		headline: "Schema-typed RPCs to your backend workers",
+		summary:
+			"Keep privileged logic and cross-row invariants in headless workers connected with `serviceAuth`. Clients invoke typed sync RPCs or fire-and-forget async actions.",
+		guarantees: [
+			"Round-robin routing and `createActionDispatcher` for `room:*` patterns",
+			"Built-in `retryOnConflict` for optimistic `store.batch` contention",
+			"Async `returns: null` tier for 20 Hz game or telemetry input",
+		],
+		filename: "worker.ts",
+		code: `import {
+  ActionError,
+  createActionWorker,
+  retryOnConflict,
+  serviceAuth,
+} from "@zyncbase/backend";
+
+const worker = await createActionWorker({
+  url: process.env.ZYNCBASE_URL ?? "ws://localhost:3000",
+  auth: serviceAuth({
+    secret: process.env.ZYNCBASE_SERVICE_SECRET!,
+    sub: "service:room-1",
+  }),
+  storeNamespace: "room:1",
+});
+
+await worker.register({
+  extend_vote: async (_ctx, params) =>
+    retryOnConflict(async () => {
+      const room = await worker.client.store.get(["rooms", params.room_id]);
+      if (!room) throw new ActionError("ROOM_NOT_FOUND", "No such room");
+
+      const endsAt =
+        Math.max(Number(room.vote_ends_at), Date.now()) + params.duration_ms;
+
+      await worker.client.store.batch([
+        {
+          op: "set",
+          path: ["rooms", params.room_id, "vote_ends_at"],
+          value: endsAt,
+          if: { phase: { eq: "vote" }, vote_ends_at: { eq: room.vote_ends_at } },
+        },
+      ]);
+      return { vote_ends_at: endsAt };
+    }),
+});`,
+		links: [
+			{
+				label: "Action Workers Guide ->",
+				href: "https://docs.zyncbase.dev/guides/action-workers/",
+			},
+			{
+				label: "Actions API ->",
+				href: "https://docs.zyncbase.dev/reference/actions/",
+			},
+		],
+	},
+	{
+		id: "yjs",
+		label: "Yjs CRDT",
+		replaces: "Hosted CRDT server",
+		headline: "Persisted rich-text docs & live editor carets",
+		summary:
+			"Store Yjs snapshots and incremental updates right next to relational metadata in SQLite. Mirror ProseMirror/Tiptap cursors over Presence and compact in the background.",
+		guarantees: [
+			"Domain-named chunk tables via `metadata.zyncbase.yjs`",
+			"`editorDocOf(phase, doc)` keeps editors mounted through reconnects",
+			"`startYjsCompactor` folds updates with compare-and-swap safety",
+		],
+		filename: "editor.ts",
+		code: `import { editorDocOf, watchYjsDocument } from "@zyncbase/client/yjs";
+import { startYjsCompactor } from "@zyncbase/backend/yjs";
+
+// Owns Y.Doc, chunked sync provider, and cursor awareness
+const watch = watchYjsDocument(client, pageId, {
+  awareness: {
+    namespace: \`page:\${pageId}\`,
+    preset: "prosemirror",
+  },
+});
+
+watch.subscribe(({ phase, doc }) => {
+  // Stays mounted through transient reconnects
+  renderEditor(editorDocOf(phase, doc));
+});
+
+// Background worker: compact chunks into snapshots
+const compactor = startYjsCompactor({
+  client: serviceClient,
+  updateRetentionMs: 7 * 24 * 60 * 60 * 1000,
+});`,
+		links: [
+			{
+				label: "Yjs Collaboration Guide ->",
+				href: "https://docs.zyncbase.dev/guides/yjs-collaboration/",
+			},
+			{
+				label: "Solid Bindings ->",
+				href: "https://docs.zyncbase.dev/reference/solid/",
+			},
+		],
+	},
+];
+---
+
+<section class="section" id="primitives">
+	<div class="container">
+		<div class="section-header">
+			<div class="eyebrow">
+				<span class="spark-dot" aria-hidden="true"></span>
+				<span>One SDK · Four primitives</span>
+			</div>
+			<h2 class="section-title">Four primitives, one connection.</h2>
+			<p class="section-desc">
+				Every primitive shares the same WebSocket, JWT/service session, schema
+				contract, and fail-closed authorization rules.
+			</p>
+		</div>
+
+		<div class="prim-tabs" role="tablist" aria-label="ZyncBase primitives" data-tab-group="primitives">
+			{primitives.map((item, index) => (
+				<button
+					type="button"
+					role="tab"
+					id={`prim-tab-${item.id}`}
+					aria-controls={`prim-panel-${item.id}`}
+					aria-selected={index === 0 ? "true" : "false"}
+					tabindex={index === 0 ? 0 : -1}
+					class="prim-tab"
+					data-tab-target={item.id}
+				>
+					<span class="prim-tab-label">{item.label}</span>
+					<span class="prim-tab-sub">{item.replaces}</span>
+				</button>
+			))}
+		</div>
+
+		<div class="prim-panels">
+			{primitives.map((item, index) => (
+				<div
+					id={`prim-panel-${item.id}`}
+					role="tabpanel"
+					aria-labelledby={`prim-tab-${item.id}`}
+					class="prim-panel"
+					data-tab-panel={item.id}
+					hidden={index !== 0}
+				>
+					<div class="prim-meta">
+						<div class="replaces-pill mono">Replaces: {item.replaces}</div>
+						<h3 class="prim-headline">{item.headline}</h3>
+						<p class="prim-summary">{item.summary}</p>
+						<ul class="prim-list">
+							{item.guarantees.map((g) => (
+								<li>{g}</li>
+							))}
+						</ul>
+						<div class="prim-links">
+							{item.links.map((link) => (
+								<a class="text-link" href={link.href}>
+									{link.label}
+								</a>
+							))}
+						</div>
+					</div>
+
+					<div class="code-shell">
+						<div class="code-shell-head">
+							<span class="code-shell-title">
+								<span class="spark-dot" aria-hidden="true"></span>
+								<span>{item.filename}</span>
+							</span>
+							<button
+								type="button"
+								class="copy-btn"
+								data-copy-text={item.code}
+								aria-label={`Copy ${item.filename} snippet`}
+							>
+								Copy
+							</button>
+						</div>
+						<Code
+							code={item.code}
+							lang={item.filename.endsWith(".tsx") ? "tsx" : "ts"}
+							themes={{
+								dark: "github-dark-default",
+								light: "github-light-default",
+							}}
+							defaultColor={false}
+						/>
+					</div>
+				</div>
+			))}
+		</div>
+	</div>
+</section>
+
+<style>
+	.prim-tabs {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 0.65rem;
+		margin-bottom: 1.5rem;
+	}
+
+	.prim-tab {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.2rem;
+		padding: 0.85rem 1rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--bg-subtle);
+		text-align: left;
+		cursor: pointer;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease;
+	}
+
+	.prim-tab:hover {
+		background: var(--bg-card);
+		border-color: var(--border-strong);
+	}
+
+	.prim-tab[aria-selected="true"] {
+		background: var(--bg-card);
+		border-color: var(--border-accent);
+		box-shadow: inset 0 -2px 0 var(--text);
+	}
+
+	.prim-tab-label {
+		font-size: 0.95rem;
+		font-weight: 650;
+		color: var(--text);
+	}
+
+	.prim-tab-sub {
+		font-size: 0.76rem;
+		color: var(--text-faint);
+	}
+
+	.prim-panel {
+		display: grid;
+		grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+		gap: 2rem;
+		align-items: start;
+		padding: 1.75rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--bg-subtle);
+	}
+
+	.prim-panel > * {
+		min-width: 0;
+	}
+
+	.prim-panel[hidden] {
+		display: none;
+	}
+
+	.replaces-pill {
+		display: inline-block;
+		margin-bottom: 0.85rem;
+		padding: 0.22rem 0.55rem;
+		border: 1px solid var(--border-strong);
+		border-radius: 5px;
+		background: var(--bg-card);
+		color: var(--text-muted);
+		font-size: 0.71rem;
+	}
+
+	.prim-headline {
+		margin: 0 0 0.7rem;
+		font-size: 1.35rem;
+		font-weight: 700;
+		letter-spacing: -0.02em;
+		line-height: 1.25;
+		color: var(--text);
+	}
+
+	.prim-summary {
+		margin: 0 0 1.25rem;
+		font-size: 0.94rem;
+		line-height: 1.65;
+		color: var(--text-muted);
+	}
+
+	.prim-list {
+		margin: 0 0 1.4rem;
+		padding: 0;
+		list-style: none;
+		display: flex;
+		flex-direction: column;
+		gap: 0.55rem;
+	}
+
+	.prim-list li {
+		position: relative;
+		padding-left: 1rem;
+		font-size: 0.87rem;
+		color: var(--text-secondary);
+		line-height: 1.5;
+	}
+
+	.prim-list li::before {
+		content: "";
+		position: absolute;
+		left: 0;
+		top: 0.58em;
+		width: 4px;
+		height: 4px;
+		border-radius: 999px;
+		background: var(--border-accent);
+	}
+
+	.prim-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1.15rem;
+	}
+
+	@media (max-width: 960px) {
+		.prim-tabs {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+
+		.prim-panel {
+			grid-template-columns: minmax(0, 1fr);
+			padding: 1.25rem;
+		}
+	}
+
+	@media (max-width: 520px) {
+		.prim-tabs {
+			grid-template-columns: 1fr 1fr;
+		}
+
+		.prim-tab-sub {
+			display: none;
+		}
+	}
+</style>

@@ -26,3 +26,8 @@ site/docs/.wrangler/
 site/docs/src/content/docs/
 site/docs/src/assets/
 site/docs/public/
+site/web/.astro/
+site/web/dist/
+site/web/.wrangler/
+site/web/src/assets/
+site/web/public/

@@ -1,0 +1,62 @@
+---
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout
+	title="404 — Not Found | ZyncBase"
+	description="The requested page could not be found."
+	is404={true}
+>
+	<Header />
+	<main id="main" class="not-found">
+		<div class="container nf-inner">
+			<span class="eyebrow mono">404</span>
+			<h1 class="nf-title">Page not found.</h1>
+			<p class="nf-desc">
+				That URL does not exist on zyncbase.dev. Head back to the homepage or
+				browse the documentation.
+			</p>
+			<div class="nf-actions">
+				<a class="btn btn-primary" href="/">Back to Home</a>
+				<a class="btn btn-secondary" href="https://docs.zyncbase.dev/">
+					Browse Docs
+				</a>
+			</div>
+		</div>
+	</main>
+	<Footer />
+</Layout>
+
+<style>
+	.not-found {
+		padding: 7rem 0 8rem;
+	}
+
+	.nf-inner {
+		max-width: 36rem;
+		text-align: center;
+	}
+
+	.nf-title {
+		margin: 0 0 0.75rem;
+		font-size: clamp(2rem, 4vw, 2.85rem);
+		font-weight: 750;
+		letter-spacing: -0.03em;
+		color: var(--text);
+	}
+
+	.nf-desc {
+		margin: 0 0 1.75rem;
+		font-size: 1rem;
+		color: var(--text-muted);
+	}
+
+	.nf-actions {
+		display: inline-flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.75rem;
+	}
+</style>

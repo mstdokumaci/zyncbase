@@ -1,0 +1,461 @@
+---
+import { Code } from "astro/components";
+import siteMeta from "../assets/site-meta.json";
+
+const version = siteMeta.softwareVersion;
+
+const cliCode = `# Scaffold a new project with AGENTS.md and lockstep packages
+bunx zyncbase init my-app --react   # or --solid
+cd my-app && bun install
+
+# Or add ZyncBase to an existing repo at the exact same version
+bun add --exact @zyncbase/client @zyncbase/backend
+bun add -D --exact zyncbase @zyncbase/testing
+
+# Start the local dev supervisor (auto-downloads & verifies binary)
+bunx zyncbase dev --config zyncbase-config.json --ephemeral`;
+
+const dockerCode = `docker run -d --name zyncbase \\
+  --cpus 2 \\
+  -p 3000:3000 \\
+  -v zyncbase-data:/data \\
+  -v ./zyncbase-config.json:/etc/zyncbase/zyncbase-config.json:ro \\
+  -v ./schema.json:/etc/zyncbase/schema.json:ro \\
+  -v ./authorization.json:/etc/zyncbase/authorization.json:ro \\
+  ghcr.io/mstdokumaci/zyncbase:latest`;
+
+const packages = [
+	{
+		name: "zyncbase",
+		runtime: "Bun 1.3.13+ / Node 22+",
+		license: "FSL-1.1-ALv2",
+		role: "Server CLI launcher (zyncbase, zyncbase dev) and programmatic zyncbase/dev runtime",
+		href: "https://www.npmjs.com/package/zyncbase",
+	},
+	{
+		name: "@zyncbase/client",
+		runtime: "Browser, Bun, Node",
+		license: "Apache-2.0",
+		role: "TypeScript client, zyncbase-generate CLI, /react, /solid, and /yjs providers",
+		href: "https://www.npmjs.com/package/@zyncbase/client",
+	},
+	{
+		name: "@zyncbase/backend",
+		runtime: "Bun / Node 22+",
+		license: "Apache-2.0",
+		role: "mintToken, serviceAuth, action workers/dispatchers, retryOnConflict, /yjs compactor",
+		href: "https://www.npmjs.com/package/@zyncbase/backend",
+	},
+	{
+		name: "@zyncbase/testing",
+		runtime: "Bun / Node 22+ (dev)",
+		license: "Apache-2.0",
+		role: "Ephemeral createTestRuntime, auth helpers, waiters, and WebSocket fault injection",
+		href: "https://www.npmjs.com/package/@zyncbase/testing",
+	},
+];
+---
+
+<section class="section" id="deploy">
+	<div class="container">
+		<div class="section-header">
+			<div class="eyebrow">
+				<span class="spark-dot" aria-hidden="true"></span>
+				<span>Deployment &amp; licensing</span>
+			</div>
+			<h2 class="section-title">Self-host anywhere. No lock-in.</h2>
+			<p class="section-desc">
+				Native binaries for Linux (x64/arm64) and macOS (x64/arm64), distroless
+				Docker images, and four lockstep npm packages at{" "}
+				<span class="mono">v{version}</span>.
+			</p>
+		</div>
+
+		<div class="deploy-tabs" role="tablist" aria-label="Install method" data-tab-group="deploy">
+			<button
+				type="button"
+				role="tab"
+				id="deploy-tab-cli"
+				aria-controls="deploy-panel-cli"
+				aria-selected="true"
+				tabindex="0"
+				class="deploy-tab"
+				data-tab-target="cli"
+			>
+				CLI
+			</button>
+			<button
+				type="button"
+				role="tab"
+				id="deploy-tab-docker"
+				aria-controls="deploy-panel-docker"
+				aria-selected="false"
+				tabindex="-1"
+				class="deploy-tab"
+				data-tab-target="docker"
+			>
+				Docker
+			</button>
+			<button
+				type="button"
+				role="tab"
+				id="deploy-tab-packages"
+				aria-controls="deploy-panel-packages"
+				aria-selected="false"
+				tabindex="-1"
+				class="deploy-tab"
+				data-tab-target="packages"
+			>
+				Packages (v{version})
+			</button>
+		</div>
+
+		<div
+			id="deploy-panel-cli"
+			role="tabpanel"
+			aria-labelledby="deploy-tab-cli"
+			data-tab-panel="cli"
+		>
+			<div class="code-shell">
+				<div class="code-shell-head">
+					<span class="code-shell-title">Quickstart CLI</span>
+					<button
+						type="button"
+						class="copy-btn"
+						data-copy-text={cliCode}
+						aria-label="Copy CLI commands"
+					>
+						Copy
+					</button>
+				</div>
+				<Code
+					code={cliCode}
+					lang="sh"
+					themes={{
+						dark: "github-dark-default",
+						light: "github-light-default",
+					}}
+					defaultColor={false}
+				/>
+			</div>
+		</div>
+
+		<div
+			id="deploy-panel-docker"
+			role="tabpanel"
+			aria-labelledby="deploy-tab-docker"
+			data-tab-panel="docker"
+			hidden
+		>
+			<div class="code-shell">
+				<div class="code-shell-head">
+					<span class="code-shell-title">ghcr.io/mstdokumaci/zyncbase:latest</span>
+					<button
+						type="button"
+						class="copy-btn"
+						data-copy-text={dockerCode}
+						aria-label="Copy Docker command"
+					>
+						Copy
+					</button>
+				</div>
+				<Code
+					code={dockerCode}
+					lang="sh"
+					themes={{
+						dark: "github-dark-default",
+						light: "github-light-default",
+					}}
+					defaultColor={false}
+				/>
+			</div>
+		</div>
+
+		<div
+			id="deploy-panel-packages"
+			role="tabpanel"
+			aria-labelledby="deploy-tab-packages"
+			data-tab-panel="packages"
+			hidden
+		>
+			<div class="pkg-table-wrap">
+				<table class="pkg-table">
+					<thead>
+						<tr>
+							<th>Package</th>
+							<th>Runtime</th>
+							<th>License</th>
+							<th>Role</th>
+						</tr>
+					</thead>
+					<tbody>
+						{packages.map((pkg) => (
+							<tr>
+								<td class="mono">
+									<a
+										class="text-link"
+										href={pkg.href}
+										target="_blank"
+										rel="noopener noreferrer"
+									>
+										{pkg.name}
+									</a>
+								</td>
+								<td class="pkg-muted">{pkg.runtime}</td>
+								<td>
+									<span class="lic-pill mono">{pkg.license}</span>
+								</td>
+								<td class="pkg-muted">{pkg.role}</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+		</div>
+
+		<div class="license-strip">
+			<div class="lic-card">
+				<div class="lic-head">
+					<span class="lic-name">Server &amp; CLI</span>
+					<span class="lic-pill mono">FSL-1.1-ALv2</span>
+				</div>
+				<p>
+					Use, modify, and self-host for any purpose except a competing hosted
+					service. Every release automatically converts to{" "}
+					<strong>Apache 2.0</strong> two years after publication.
+				</p>
+			</div>
+			<div class="lic-card">
+				<div class="lic-head">
+					<span class="lic-name">TypeScript SDKs</span>
+					<span class="lic-pill mono">Apache-2.0</span>
+				</div>
+				<p>
+					<code>@zyncbase/client</code>, <code>@zyncbase/backend</code>, and{" "}
+					<code>@zyncbase/testing</code> are permissively licensed under Apache
+					2.0.{" "}
+					<a
+						class="inline-link"
+						href="https://github.com/mstdokumaci/zyncbase/blob/main/LICENSE"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						LICENSE
+					</a>{" "}
+					·{" "}
+					<a
+						class="inline-link"
+						href="https://fsl.software/"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						fsl.software
+					</a>
+				</p>
+			</div>
+		</div>
+
+		<div class="final-cta">
+			<div>
+				<h3 class="final-title">Ready to run it locally?</h3>
+				<p class="final-sub">
+					Go from zero to a live filtered query, presence, and React 19 hooks in
+					five minutes.
+				</p>
+			</div>
+			<div class="final-actions">
+				<a
+					class="btn btn-primary"
+					href="https://docs.zyncbase.dev/getting-started/quickstart/"
+				>
+					Start Quickstart -&gt;
+				</a>
+				<a
+					class="btn btn-secondary"
+					href="https://docs.zyncbase.dev/"
+				>
+					Browse Docs
+				</a>
+			</div>
+		</div>
+	</div>
+</section>
+
+<style>
+	.deploy-tabs {
+		display: inline-flex;
+		gap: 0.25rem;
+		margin-bottom: 1rem;
+		padding: 3px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--bg-subtle);
+	}
+
+	.deploy-tab {
+		padding: 0.45rem 0.95rem;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--text-muted);
+		font-size: 0.84rem;
+		font-weight: 600;
+		cursor: pointer;
+		transition:
+			background-color 0.15s ease,
+			color 0.15s ease;
+	}
+
+	.deploy-tab:hover {
+		color: var(--text);
+	}
+
+	.deploy-tab[aria-selected="true"] {
+		background: var(--bg-card);
+		color: var(--text);
+		box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+	}
+
+	.pkg-table-wrap {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--bg-card);
+		overflow-x: auto;
+	}
+
+	.pkg-table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.86rem;
+		min-width: 640px;
+	}
+
+	.pkg-table th,
+	.pkg-table td {
+		padding: 0.85rem 1rem;
+		text-align: left;
+		border-bottom: 1px solid var(--border);
+	}
+
+	.pkg-table tr:last-child td {
+		border-bottom: 0;
+	}
+
+	.pkg-table th {
+		font-size: 0.72rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		color: var(--text-faint);
+		background: var(--bg-subtle);
+	}
+
+	.pkg-muted {
+		color: var(--text-muted);
+	}
+
+	.lic-pill {
+		display: inline-block;
+		padding: 0.16rem 0.45rem;
+		border: 1px solid var(--border-strong);
+		border-radius: 4px;
+		background: var(--bg-subtle);
+		color: var(--text-secondary);
+		font-size: 0.71rem;
+		white-space: nowrap;
+	}
+
+	.license-strip {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 1rem;
+		margin-top: 1.5rem;
+	}
+
+	.lic-card {
+		padding: 1.25rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--bg-subtle);
+	}
+
+	.lic-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		margin-bottom: 0.5rem;
+	}
+
+	.lic-name {
+		font-size: 0.94rem;
+		font-weight: 650;
+		color: var(--text);
+	}
+
+	.lic-card p {
+		margin: 0;
+		font-size: 0.86rem;
+		line-height: 1.58;
+		color: var(--text-muted);
+	}
+
+	.lic-card code {
+		font-size: 0.82em;
+		color: var(--text-secondary);
+	}
+
+	.inline-link {
+		color: var(--text-secondary);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+
+	.inline-link:hover {
+		color: var(--text);
+	}
+
+	.final-cta {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 1.5rem;
+		margin-top: 3.5rem;
+		padding: 2rem;
+		border: 1px solid var(--border-strong);
+		border-radius: var(--radius-lg);
+		background: var(--bg-card);
+		box-shadow: var(--shadow-card);
+	}
+
+	.final-title {
+		margin: 0 0 0.35rem;
+		font-size: 1.45rem;
+		font-weight: 700;
+		letter-spacing: -0.02em;
+		color: var(--text);
+	}
+
+	.final-sub {
+		margin: 0;
+		font-size: 0.94rem;
+		color: var(--text-muted);
+	}
+
+	.final-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+	}
+
+	@media (max-width: 760px) {
+		.license-strip {
+			grid-template-columns: 1fr;
+		}
+
+		.final-cta {
+			padding: 1.4rem;
+		}
+	}
+</style>

@@ -1,0 +1,196 @@
+---
+const advantages = [
+	{
+		title: "Version-locked AGENTS.md & offline docs",
+		body: "zyncbase init generates AGENTS.md pointing straight to node_modules/zyncbase/docs/ — bundled with the exact binary and SDK version you installed.",
+	},
+	{
+		title: "LLM-native web docs & .md mirrors",
+		body: "docs.zyncbase.dev/llms.txt indexes every guide and reference page, and every URL serves a verbatim Markdown mirror for agents without local files.",
+	},
+	{
+		title: "Three strict JSON contracts",
+		body: "zyncbase-config.json, schema.json, and authorization.json fail closed on unknown keys. zyncbase-generate --check catches drift at build time.",
+	},
+	{
+		title: "Mock-free real-server tests",
+		body: "@zyncbase/testing boots a real ephemeral binary inside bun test so agents verify permissions, actions, and reconnects without Docker or mocks.",
+	},
+];
+---
+
+<section class="section section-subtle" id="ai">
+	<div class="container">
+		<div class="ai-grid">
+			<div>
+				<div class="eyebrow">
+					<span class="spark-dot" aria-hidden="true"></span>
+					<span>Agent-ready DX</span>
+				</div>
+				<h2 class="section-title">Built for AI-assisted development.</h2>
+				<p class="section-desc">
+					Coding agents (Claude Code, Cursor, Codex, Copilot, Antigravity) stay
+					accurate on the first pass instead of hallucinating APIs or fighting
+					multi-service glue.
+				</p>
+
+				<div class="adv-list">
+					{advantages.map((item, idx) => (
+						<div class="adv-item">
+							<span class="adv-num mono">0{idx + 1}</span>
+							<div>
+								<h3 class="adv-title">{item.title}</h3>
+								<p class="adv-body">{item.body}</p>
+							</div>
+						</div>
+					))}
+				</div>
+
+				<div class="ai-links">
+					<a
+						class="btn btn-secondary btn-sm"
+						href="https://docs.zyncbase.dev/guides/ai-assisted-development/"
+					>
+						AI-Assisted Development Guide -&gt;
+					</a>
+					<a
+						class="text-link mono"
+						href="https://docs.zyncbase.dev/llms.txt"
+					>
+						llms.txt -&gt;
+					</a>
+				</div>
+			</div>
+
+			<div class="terminal-wrap">
+				<div class="code-shell">
+					<div class="code-shell-head">
+						<span class="code-shell-title">
+							<span class="spark-dot" aria-hidden="true"></span>
+							<span>verification-loop.sh</span>
+						</span>
+						<span class="term-tag mono">no mocks · no docker</span>
+					</div>
+					<pre class="term-body mono"><code><span class="t-comment"># 1. Regenerate strict TS types, enums, and hooks</span>
+<span class="t-prompt">$</span> bun run types
+<span class="t-ok">ok</span>  wrote src/zyncbase-schema.ts &amp; bindings.ts
+
+<span class="t-comment"># 2. Reject bad paths, operators, and action params</span>
+<span class="t-prompt">$</span> bun run typecheck
+<span class="t-ok">ok</span>  tsc --noEmit (0 errors)
+
+<span class="t-comment"># 3. Validate migration chain &amp; SQL allowlist</span>
+<span class="t-prompt">$</span> bun run migrate:check
+<span class="t-ok">ok</span>  schema v0.1.0 valid · 0 drift
+
+<span class="t-comment"># 4. Boot real ephemeral binary &amp; test authz matrix</span>
+<span class="t-prompt">$</span> bun test
+<span class="t-ok">pass</span>  anonymous write denied (PERMISSION_DENIED)
+<span class="t-ok">pass</span>  atomic store.batch CAS prevents double-spend
+<span class="t-ok">pass</span>  presence cleans up on socket disconnect
+<span class="t-dim">3 pass · 0 fail · real ZyncBase server (418ms)</span></code></pre>
+				</div>
+			</div>
+		</div>
+	</div>
+</section>
+
+<style>
+	.ai-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+		gap: 2.5rem;
+		align-items: center;
+	}
+
+	.ai-grid > *,
+	.terminal-wrap {
+		min-width: 0;
+	}
+
+	.adv-list {
+		display: flex;
+		flex-direction: column;
+		gap: 1.05rem;
+		margin: 1.75rem 0 1.65rem;
+	}
+
+	.adv-item {
+		display: grid;
+		grid-template-columns: 28px 1fr;
+		gap: 0.7rem;
+		align-items: start;
+	}
+
+	.adv-num {
+		padding-top: 0.14rem;
+		font-size: 0.72rem;
+		font-weight: 600;
+		color: var(--text-faint);
+	}
+
+	.adv-title {
+		margin: 0 0 0.2rem;
+		font-size: 0.96rem;
+		font-weight: 650;
+		color: var(--text);
+	}
+
+	.adv-body {
+		margin: 0;
+		font-size: 0.87rem;
+		line-height: 1.55;
+		color: var(--text-muted);
+	}
+
+	.ai-links {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 1.1rem;
+	}
+
+	.term-tag {
+		font-size: 0.68rem;
+		color: var(--text-faint);
+	}
+
+	.adv-item > div {
+		min-width: 0;
+	}
+
+	.term-body {
+		margin: 0;
+		max-width: 100%;
+		padding: 1.15rem 1.25rem;
+		font-size: 0.79rem;
+		line-height: 1.62;
+		color: var(--text-secondary);
+		overflow-x: auto;
+	}
+
+	.t-comment {
+		color: var(--text-faint);
+	}
+
+	.t-prompt {
+		color: var(--text-muted);
+		user-select: none;
+	}
+
+	.t-ok {
+		color: var(--ok);
+		font-weight: 600;
+	}
+
+	.t-dim {
+		color: var(--text-faint);
+	}
+
+	@media (max-width: 960px) {
+		.ai-grid {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 2rem;
+		}
+	}
+</style>

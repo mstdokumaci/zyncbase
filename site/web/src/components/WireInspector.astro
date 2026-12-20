@@ -1,0 +1,408 @@
+---
+interface FrameSpec {
+	id: string;
+	label: string;
+	op: string;
+	bytes: string;
+	call: string;
+	hex: string;
+	payload: string;
+	targetLane: "store" | "presence" | "actions" | "yjs";
+	routeText: string;
+	outcome: string;
+}
+
+const frames: FrameSpec[] = [
+	{
+		id: "store",
+		label: "Store",
+		op: "STORE_SET",
+		bytes: "46 B",
+		call: 'await client.store.set("tasks.t1.status", "active");',
+		hex: "83 a2 6f 70 01 a4 70 61 74 68 a8 74 61 73 6b 73 2e 74 31 a3 76 61 6c a6 61 63 74 69 76 65",
+		payload: '{ path: "tasks.t1.status", value: "active" }',
+		targetLane: "store",
+		routeText: "uWS Reactor -> Store (1 Writer) -> SQLite WAL",
+		outcome: "WAL commit -> filtered fanout -> optimistic settle",
+	},
+	{
+		id: "presence",
+		label: "Presence",
+		op: "PRESENCE_SET",
+		bytes: "31 B",
+		call: "await client.presence.set({ cursor: { x: 412, y: 188 } });",
+		hex: "82 a2 6f 70 04 a4 64 61 74 61 81 a6 63 75 72 73 6f 72 82 a1 78 cd 01 9c a1 79 cc bc",
+		payload: "{ cursor: { x: 412, y: 188 } }",
+		targetLane: "presence",
+		routeText: "uWS Reactor -> Presence Worker (RAM only)",
+		outcome: "~60fps coalesced broadcast · 0 disk writes · auto-cleanup",
+	},
+	{
+		id: "actions",
+		label: "Actions",
+		op: "ACTION_CALL",
+		bytes: "54 B",
+		call: 'await client.actions.call("extend_vote", { room_id: "q4", duration_ms: 30000 });',
+		hex: "83 a2 6f 70 07 a4 6e 61 6d 65 ab 65 78 74 65 6e 64 5f 76 6f 74 65 a6 70 61 72 61 6d 73",
+		payload:
+			'{ name: "extend_vote", params: { room_id: "q4", duration_ms: 30000 } }',
+		targetLane: "actions",
+		routeText: "uWS Reactor -> Actions Router (RAM) -> Worker",
+		outcome: "Schema-validated RPC -> worker runs guarded store.batch",
+	},
+	{
+		id: "yjs",
+		label: "Yjs CRDT",
+		op: "STORE_SET + AWARENESS",
+		bytes: "88 B",
+		call: 'watchYjsDocument(client, pageId, { awareness: { preset: "prosemirror" } });',
+		hex: "84 a2 6f 70 01 a4 74 61 62 6c 65 ac 70 61 67 65 5f 63 68 61 6e 67 65 73 a4 64 61 74 61 c4",
+		payload: '{ table: "page_changes", data: Uint8Array(64) } + caret',
+		targetLane: "yjs",
+		routeText: "uWS Reactor -> Store (SQLite chunks) + Presence (carets)",
+		outcome: "Persisted CRDT delta + live ProseMirror awareness cursor",
+	},
+];
+---
+
+<div
+	class="inspector"
+	data-wire-inspector
+	aria-label="Interactive single WebSocket MessagePack frame inspector"
+>
+	<div class="inspector-top">
+		<div class="inspector-conn">
+			<span class="spark-dot spark-dot-pulse" aria-hidden="true"></span>
+			<span class="mono">wss://app.zyncbase.dev/ws</span>
+		</div>
+		<span class="inspector-badge mono">MessagePack · 1 conn</span>
+	</div>
+
+	<div class="inspector-tabs" role="tablist" aria-label="Wire primitive">
+		{frames.map((frame, index) => (
+			<button
+				type="button"
+				role="tab"
+				id={`wire-tab-${frame.id}`}
+				aria-controls={`wire-panel-${frame.id}`}
+				aria-selected={index === 0 ? "true" : "false"}
+				tabindex={index === 0 ? 0 : -1}
+				class="inspector-tab"
+				data-wire-tab={frame.id}
+			>
+				{frame.label}
+			</button>
+		))}
+	</div>
+
+	{frames.map((frame, index) => (
+		<div
+			id={`wire-panel-${frame.id}`}
+			role="tabpanel"
+			aria-labelledby={`wire-tab-${frame.id}`}
+			class="inspector-panel"
+			data-wire-panel={frame.id}
+			hidden={index !== 0}
+		>
+			<div class="inspector-block">
+				<span class="inspector-kicker mono">CLIENT CALL</span>
+				<code class="inspector-code">{frame.call}</code>
+			</div>
+
+			<div class="inspector-block">
+				<div class="inspector-row">
+					<span class="inspector-kicker mono">BINARY FRAME · {frame.op}</span>
+					<span class="bytes-pill mono tabular">{frame.bytes}</span>
+				</div>
+				<div class="hex-strip mono" aria-label="MessagePack hex preview">
+					<span class="hex-dot" aria-hidden="true"></span>
+					<span class="hex-text">{frame.hex}</span>
+				</div>
+				<div class="decoded-line mono">{frame.payload}</div>
+			</div>
+
+			<div class="lane-box">
+				<div class="lane-grid">
+					<div
+						class="lane-pill"
+						data-active={frame.targetLane === "store" || frame.targetLane === "yjs" ? "true" : "false"}
+					>
+						<span class="lane-name">Store</span>
+						<span class="lane-sub mono">SQLite WAL</span>
+					</div>
+					<div
+						class="lane-pill"
+						data-active={frame.targetLane === "presence" || frame.targetLane === "yjs" ? "true" : "false"}
+					>
+						<span class="lane-name">Presence</span>
+						<span class="lane-sub mono">100% RAM</span>
+					</div>
+					<div
+						class="lane-pill"
+						data-active={frame.targetLane === "actions" ? "true" : "false"}
+					>
+						<span class="lane-name">Actions</span>
+						<span class="lane-sub mono">100% RAM</span>
+					</div>
+				</div>
+				<div class="lane-route mono">{frame.routeText}</div>
+				<div class="lane-outcome">{frame.outcome}</div>
+			</div>
+		</div>
+	))}
+</div>
+
+<style>
+	.inspector {
+		width: 100%;
+		min-width: 0;
+		border: 1px solid var(--border-strong);
+		border-radius: var(--radius-lg);
+		background: var(--bg-card);
+		box-shadow: var(--shadow-card);
+		overflow: hidden;
+	}
+
+	.inspector-top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding: 0.7rem 1rem;
+		border-bottom: 1px solid var(--border);
+		background: var(--bg-subtle);
+		font-size: 0.76rem;
+	}
+
+	.inspector-conn {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		color: var(--text);
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.inspector-badge {
+		padding: 0.18rem 0.5rem;
+		border: 1px solid var(--border);
+		border-radius: 5px;
+		color: var(--text-muted);
+		font-size: 0.7rem;
+		flex-shrink: 0;
+	}
+
+	.inspector-tabs {
+		display: grid;
+		grid-template-columns: repeat(4, 1fr);
+		border-bottom: 1px solid var(--border);
+		background: var(--bg-code);
+	}
+
+	.inspector-tab {
+		position: relative;
+		padding: 0.65rem 0.45rem;
+		border: 0;
+		border-right: 1px solid var(--border);
+		background: transparent;
+		color: var(--text-muted);
+		font-size: 0.79rem;
+		font-weight: 600;
+		cursor: pointer;
+		transition:
+			background-color 0.15s ease,
+			color 0.15s ease;
+	}
+
+	.inspector-tab:last-child {
+		border-right: 0;
+	}
+
+	.inspector-tab:hover {
+		color: var(--text);
+		background: var(--bg-subtle);
+	}
+
+	.inspector-tab[aria-selected="true"] {
+		background: var(--bg-card);
+		color: var(--text);
+	}
+
+	.inspector-tab[aria-selected="true"]::after {
+		content: "";
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: -1px;
+		height: 2px;
+		background: var(--text);
+	}
+
+	.inspector-panel {
+		padding: 1.05rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.9rem;
+		min-width: 0;
+	}
+
+	.inspector-panel[hidden] {
+		display: none;
+	}
+
+	.inspector-block {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+		min-width: 0;
+	}
+
+	.inspector-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+
+	.inspector-kicker {
+		font-size: 0.68rem;
+		font-weight: 600;
+		letter-spacing: 0.06em;
+		color: var(--text-faint);
+	}
+
+	.bytes-pill {
+		padding: 0.12rem 0.45rem;
+		border: 1px solid var(--border-strong);
+		border-radius: 4px;
+		background: var(--bg-subtle);
+		color: var(--text-secondary);
+		font-size: 0.68rem;
+	}
+
+	.inspector-code {
+		display: block;
+		width: 100%;
+		max-width: 100%;
+		padding: 0.65rem 0.8rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--bg-code);
+		color: var(--text);
+		font-size: 0.76rem;
+		line-height: 1.5;
+		overflow-x: auto;
+		white-space: nowrap;
+	}
+
+	.hex-strip {
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+		max-width: 100%;
+		min-width: 0;
+		padding: 0.55rem 0.75rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--bg-code);
+		color: var(--text-muted);
+		font-size: 0.7rem;
+		overflow: hidden;
+	}
+
+	.hex-dot {
+		width: 4px;
+		height: 4px;
+		border-radius: 999px;
+		background: var(--spark);
+		flex-shrink: 0;
+	}
+
+	.hex-text {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.decoded-line {
+		min-width: 0;
+		font-size: 0.71rem;
+		color: var(--text-secondary);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.lane-box {
+		padding: 0.8rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--bg-subtle);
+		display: flex;
+		flex-direction: column;
+		gap: 0.55rem;
+		min-width: 0;
+	}
+
+	.lane-grid {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 0.45rem;
+	}
+
+	.lane-pill {
+		padding: 0.5rem 0.55rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: var(--bg-code);
+		display: flex;
+		flex-direction: column;
+		gap: 0.1rem;
+		opacity: 0.52;
+		transition:
+			opacity 0.2s ease,
+			border-color 0.2s ease,
+			background-color 0.2s ease;
+	}
+
+	.lane-pill[data-active="true"] {
+		opacity: 1;
+		border-color: var(--border-accent);
+		background: var(--bg-card);
+	}
+
+	.lane-name {
+		font-size: 0.76rem;
+		font-weight: 600;
+		color: var(--text);
+	}
+
+	.lane-sub {
+		font-size: 0.65rem;
+		color: var(--text-muted);
+	}
+
+	.lane-route {
+		font-size: 0.72rem;
+		color: var(--text-secondary);
+	}
+
+	.lane-outcome {
+		font-size: 0.78rem;
+		color: var(--text-muted);
+	}
+
+	@media (max-width: 480px) {
+		.inspector-badge {
+			display: none;
+		}
+
+		.inspector-tab {
+			font-size: 0.73rem;
+			padding: 0.6rem 0.25rem;
+		}
+	}
+</style>

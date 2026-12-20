@@ -1,0 +1,93 @@
+/* ZyncBase brand tokens (Ink, Night, Steel, Zinc, Frost; Spark stays in crystal core & tiny live dots). */
+
+:root {
+	color-scheme: dark;
+
+	--font-sans:
+		"Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+		sans-serif;
+	--font-mono:
+		"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular,
+		Menlo, Monaco, Consolas, monospace;
+
+	--bg: #0e1422;
+	--bg-subtle: #131b2b;
+	--bg-card: #1b2436;
+	--bg-card-hover: #202b40;
+	--bg-code: #0b101b;
+	--bg-header: rgba(14, 20, 34, 0.82);
+
+	--border: #243047;
+	--border-strong: #31415e;
+	--border-accent: #52668a;
+
+	--text: #e6edf7;
+	--text-secondary: #b7c7df;
+	--text-muted: #8ea3c2;
+	--text-faint: #6c82a3;
+
+	--steel: #52668a;
+	--zinc: #9db0cc;
+	--frost: #e6edf7;
+	--night: #1b2436;
+	--ink: #0e1422;
+	--spark: #ff5c39;
+
+	--btn-primary-bg: #e6edf7;
+	--btn-primary-bg-hover: #ffffff;
+	--btn-primary-fg: #0e1422;
+	--btn-secondary-bg: rgba(27, 36, 54, 0.72);
+	--btn-secondary-bg-hover: #243047;
+	--btn-secondary-fg: #e6edf7;
+
+	--grid-line: rgba(157, 176, 204, 0.055);
+	--focus-ring: #6c88b5;
+	--ok: #5ec29f;
+	--info: #78a6e8;
+	--warn: #d8a657;
+
+	--radius-sm: 6px;
+	--radius-md: 10px;
+	--radius-lg: 14px;
+	--container: 1160px;
+	--header-h: 60px;
+
+	--shadow-card:
+		0 1px 0 rgba(230, 237, 247, 0.04) inset, 0 16px 40px rgba(4, 8, 16, 0.28);
+}
+
+:root[data-theme="light"] {
+	color-scheme: light;
+
+	--bg: #ffffff;
+	--bg-subtle: #f8fafd;
+	--bg-card: #f4f7fb;
+	--bg-card-hover: #ecf1f8;
+	--bg-code: #f4f7fb;
+	--bg-header: rgba(255, 255, 255, 0.86);
+
+	--border: #dbe3ef;
+	--border-strong: #c2cfe2;
+	--border-accent: #52668a;
+
+	--text: #0e1422;
+	--text-secondary: #364561;
+	--text-muted: #52668a;
+	--text-faint: #6c82a3;
+
+	--btn-primary-bg: #1b2436;
+	--btn-primary-bg-hover: #0e1422;
+	--btn-primary-fg: #e6edf7;
+	--btn-secondary-bg: #ffffff;
+	--btn-secondary-bg-hover: #f4f7fb;
+	--btn-secondary-fg: #1b2436;
+
+	--grid-line: rgba(27, 36, 54, 0.05);
+	--focus-ring: #3d547a;
+	--ok: #1d7a5c;
+	--info: #2d62ab;
+	--warn: #9a6918;
+
+	--shadow-card:
+		0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 12px 30px rgba(14, 20, 34, 0.06);
+}
