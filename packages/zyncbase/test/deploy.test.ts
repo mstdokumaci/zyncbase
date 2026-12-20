@@ -65,22 +65,25 @@ function writeExecutable(filePath: string, body: string): void {
 
 async function waitForFileLines(
 	filePath: string,
-	expectedLine: string,
+	expectedLines: string | string[],
 	timeoutMs = 10_000,
 ): Promise<string[]> {
+	const required = Array.isArray(expectedLines)
+		? expectedLines
+		: [expectedLines];
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		if (existsSync(filePath)) {
 			const lines = readFileSync(filePath, "utf8")
 				.split("\n")
 				.filter((line) => line.length > 0);
-			if (lines.includes(expectedLine)) return lines;
+			if (required.every((line) => lines.includes(line))) return lines;
 		}
 		await new Promise((r) => setTimeout(r, 50));
 	}
 	const actual = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
 	throw new Error(
-		`timed out waiting for "${expectedLine}" in ${filePath}; got:\n${actual}`,
+		`timed out waiting for ${JSON.stringify(required)} in ${filePath}; got:\n${actual}`,
 	);
 }
 
@@ -406,9 +409,14 @@ describe("generated deploy/start.ts supervisor", () => {
 import { appendFileSync } from "node:fs";
 const port = Number(process.env.ZYNCBASE_PORT);
 const events = process.env.EVENTS_FILE!;
-appendFileSync(events, "start:zyncbase\\n");
+let server: ReturnType<typeof Bun.serve> | undefined;
+process.on("SIGTERM", () => {
+  appendFileSync(events, "stop:zyncbase\\n");
+  server?.stop(true);
+  process.exit(0);
+});
 let healthy = false;
-const server = Bun.serve({
+server = Bun.serve({
   hostname: "127.0.0.1",
   port,
   fetch(req) {
@@ -418,15 +426,11 @@ const server = Bun.serve({
     return new Response("migrating", { status: 503 });
   },
 });
+appendFileSync(events, "start:zyncbase\\n");
 setTimeout(() => {
   healthy = true;
   appendFileSync(events, "healthy:zyncbase\\n");
 }, 120);
-process.on("SIGTERM", () => {
-  appendFileSync(events, "stop:zyncbase\\n");
-  server.stop(true);
-  process.exit(0);
-});
 setInterval(() => {}, 1000);
 `,
 		);
@@ -436,11 +440,11 @@ setInterval(() => {}, 1000);
 			`#!/usr/bin/env bun
 import { appendFileSync } from "node:fs";
 const events = process.env.EVENTS_FILE!;
-appendFileSync(events, "start:nginx\\n");
 process.on("SIGTERM", () => {
   appendFileSync(events, "stop:nginx\\n");
   process.exit(0);
 });
+appendFileSync(events, "start:nginx\\n");
 setInterval(() => {}, 1000);
 `,
 		);
@@ -450,27 +454,33 @@ setInterval(() => {}, 1000);
 			`#!/usr/bin/env bun
 import { appendFileSync } from "node:fs";
 const events = process.env.EVENTS_FILE!;
-appendFileSync(events, "start:litestream\\n");
 process.on("SIGTERM", () => {
   appendFileSync(events, "stop:litestream\\n");
   process.exit(0);
 });
+appendFileSync(events, "start:litestream\\n");
 setInterval(() => {}, 1000);
 `,
 		);
 
 		writeFileSync(
 			fakeWorker,
-			`import { appendFileSync } from "node:fs";
+			`import { appendFileSync, existsSync } from "node:fs";
 const events = process.env.EVENTS_FILE!;
-appendFileSync(events, "start:worker:" + (process.env.ZYNCBASE_URL ?? "") + "\\n");
-if (process.env.FAIL_WORKER === "1") {
-  setTimeout(() => process.exit(2), 80);
-}
 process.on("SIGTERM", () => {
   appendFileSync(events, "stop:worker\\n");
   process.exit(0);
 });
+appendFileSync(events, "start:worker:" + (process.env.ZYNCBASE_URL ?? "") + "\\n");
+const crashFile = process.env.CRASH_WORKER_FILE;
+if (crashFile) {
+  const timer = setInterval(() => {
+    if (existsSync(crashFile)) {
+      clearInterval(timer);
+      process.exit(2);
+    }
+  }, 20);
+}
 setInterval(() => {}, 1000);
 `,
 			"utf8",
@@ -518,7 +528,12 @@ setInterval(() => {}, 1000);
 			child.once("exit", (code) => resolveExit(code));
 		});
 
-		await waitForFileLines(fakes.eventsFile, "start:nginx");
+		const workerStart = `start:worker:ws://127.0.0.1:${port}/ws`;
+		await waitForFileLines(fakes.eventsFile, [
+			"start:litestream",
+			workerStart,
+			"start:nginx",
+		]);
 		child.kill("SIGTERM");
 		const exitCode = await exitPromise;
 		expect(exitCode).toBe(0);
@@ -526,12 +541,11 @@ setInterval(() => {}, 1000);
 		const events = readFileSync(fakes.eventsFile, "utf8")
 			.split("\n")
 			.filter(Boolean);
-		expect(events).toEqual([
-			"start:zyncbase",
-			"healthy:zyncbase",
-			"start:litestream",
-			`start:worker:ws://127.0.0.1:${port}/ws`,
-			"start:nginx",
+		expect(events.slice(0, 2)).toEqual(["start:zyncbase", "healthy:zyncbase"]);
+		expect(new Set(events.slice(2, 5))).toEqual(
+			new Set(["start:litestream", workerStart, "start:nginx"]),
+		);
+		expect(events.slice(5)).toEqual([
 			"stop:nginx",
 			"stop:worker",
 			"stop:zyncbase",
@@ -591,6 +605,7 @@ setInterval(() => {}, 1000);
 		deployInit({ target: "fly", dir: target, cwd: tempRoot });
 		const port = await freePort();
 		const fakes = setupFakeProcesses(target);
+		const crashFile = join(target, "crash-worker");
 
 		const child = spawn(
 			process.execPath,
@@ -603,8 +618,9 @@ setInterval(() => {}, 1000);
 					ZYNCBASE_BIN: fakes.fakeZync,
 					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
 					ZYNCBASE_PORT: String(port),
+					ZYNCBASE_URL: `ws://127.0.0.1:${port}/ws`,
 					ZYNCBASE_WORKER: fakes.fakeWorker,
-					FAIL_WORKER: "1",
+					CRASH_WORKER_FILE: crashFile,
 					NGINX_BIN: fakes.fakeNginx,
 					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
 					HEALTH_POLL_MS: "40",
@@ -613,10 +629,15 @@ setInterval(() => {}, 1000);
 			},
 		);
 
-		const exitCode = await new Promise<number | null>((resolveExit) => {
+		const exitPromise = new Promise<number | null>((resolveExit) => {
 			child.once("exit", (code) => resolveExit(code));
 		});
-		expect(exitCode).toBe(2);
+		await waitForFileLines(fakes.eventsFile, [
+			"start:nginx",
+			`start:worker:ws://127.0.0.1:${port}/ws`,
+		]);
+		writeFileSync(crashFile, "1\n", "utf8");
+		expect(await exitPromise).toBe(2);
 
 		const events = readFileSync(fakes.eventsFile, "utf8")
 			.split("\n")
@@ -644,8 +665,13 @@ import { appendFileSync, existsSync } from "node:fs";
 const port = Number(process.env.ZYNCBASE_PORT);
 const events = process.env.EVENTS_FILE!;
 const marker = process.env.SIGTERM_SENT_FILE!;
-appendFileSync(events, "start:zyncbase\\n");
-const server = Bun.serve({
+let server: ReturnType<typeof Bun.serve> | undefined;
+process.on("SIGTERM", () => {
+  appendFileSync(events, "stop:zyncbase\\n");
+  server?.stop(true);
+  process.exit(0);
+});
+server = Bun.serve({
   hostname: "127.0.0.1",
   port,
   async fetch(req) {
@@ -660,11 +686,7 @@ const server = Bun.serve({
     return new Response("nope", { status: 404 });
   },
 });
-process.on("SIGTERM", () => {
-  appendFileSync(events, "stop:zyncbase\\n");
-  server.stop(true);
-  process.exit(0);
-});
+appendFileSync(events, "start:zyncbase\\n");
 setInterval(() => {}, 1000);
 `,
 		);
