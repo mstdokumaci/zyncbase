@@ -86,7 +86,7 @@ describe("zyncbase init", () => {
 			"@zyncbase/testing": pkgVersion,
 			"@types/bun": "^1.3.11",
 			"@types/node": "^22.0.0",
-			typescript: "^5.9.0",
+			typescript: "^7.1.2",
 		});
 		expect(pkg.scripts).toEqual({
 			dev: "zyncbase dev --config zyncbase-config.json --watch",

@@ -35,10 +35,10 @@ if (captureDir) {
 			});
 		}
 
-		send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
+		send(data: string | Blob | BufferSource): void {
 			if (data instanceof Uint8Array) record("c2s", data);
 			else if (data instanceof ArrayBuffer) record("c2s", new Uint8Array(data));
-			super.send(data as string | ArrayBufferLike | Blob | ArrayBufferView);
+			super.send(data);
 		}
 	}
 
