@@ -1,0 +1,109 @@
+---
+const pillars = [
+	{
+		title: "One binary to ship",
+		body: "Self-contained native binaries for Linux (x64/arm64) and macOS (x64/arm64), or a multi-arch distroless Docker image with built-in HEALTHCHECK.",
+		tag: "Zig 0.17.1 · ~7 MB",
+	},
+	{
+		title: "One WebSocket per client",
+		body: "Store queries, Presence updates, Action RPCs, and Yjs CRDT frames multiplex over a single binary MessagePack connection with JWT or service auth.",
+		tag: "uWebSockets · Reactors",
+	},
+	{
+		title: "One SQLite file to back up",
+		body: "Durable state and Yjs chunks live in one WAL database with online backup/verify/restore and first-class Litestream replication. Presence stays in RAM.",
+		tag: "zyncbase.db · WAL",
+	},
+];
+---
+
+<section class="section section-subtle" id="architecture-overview">
+	<div class="container">
+		<div class="section-header">
+			<div class="eyebrow">
+				<span class="spark-dot" aria-hidden="true"></span>
+				<span>Architecture collapse</span>
+			</div>
+			<h2 class="section-title">Four realtime services, collapsed into one.</h2>
+			<p class="section-desc">
+				Stop stitching together Postgres, a Redis pub/sub relay, a hosted
+				presence vendor, and a separate CRDT server. ZyncBase puts every
+				primitive behind one config, one WebSocket, and one database file.
+			</p>
+		</div>
+
+		<div class="diagram-frame">
+			<img
+				class="zb-img-dark"
+				src="/stack-collapse-on-dark.svg"
+				alt="ZyncBase collapses database, WebSocket relay, presence service, and CRDT server into one ~7 MB Zig binary and one SQLite WAL file"
+				width="920"
+				height="320"
+				loading="lazy"
+			/>
+			<img
+				class="zb-img-light"
+				src="/stack-collapse-on-light.svg"
+				alt="ZyncBase collapses database, WebSocket relay, presence service, and CRDT server into one ~7 MB Zig binary and one SQLite WAL file"
+				width="920"
+				height="320"
+				loading="lazy"
+			/>
+		</div>
+
+		<div class="pillars-grid">
+			{pillars.map((pillar) => (
+				<article class="pillar-card">
+					<div class="pillar-tag mono">{pillar.tag}</div>
+					<h3 class="pillar-title">{pillar.title}</h3>
+					<p class="pillar-body">{pillar.body}</p>
+				</article>
+			))}
+		</div>
+	</div>
+</section>
+
+<style>
+	.pillars-grid {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 1rem;
+		margin-top: 1.5rem;
+	}
+
+	.pillar-card {
+		padding: 1.35rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--bg-card);
+	}
+
+	.pillar-tag {
+		display: inline-block;
+		margin-bottom: 0.7rem;
+		font-size: 0.72rem;
+		font-weight: 500;
+		color: var(--text-faint);
+	}
+
+	.pillar-title {
+		margin: 0 0 0.45rem;
+		font-size: 1.02rem;
+		font-weight: 650;
+		color: var(--text);
+	}
+
+	.pillar-body {
+		margin: 0;
+		font-size: 0.9rem;
+		line-height: 1.6;
+		color: var(--text-muted);
+	}
+
+	@media (max-width: 860px) {
+		.pillars-grid {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>

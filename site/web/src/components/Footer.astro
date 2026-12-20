@@ -1,0 +1,173 @@
+---
+import siteMeta from "../assets/site-meta.json";
+
+const version = siteMeta.softwareVersion;
+---
+
+<footer class="site-footer">
+	<div class="container footer-inner">
+		<div class="footer-brand">
+			<a href="/" aria-label="ZyncBase home">
+				<img
+					class="footer-logo zb-img-dark"
+					src="/lockup-on-dark.svg"
+					alt="ZyncBase"
+					width="142"
+					height="24"
+				/>
+				<img
+					class="footer-logo zb-img-light"
+					src="/lockup-on-light.svg"
+					alt="ZyncBase"
+					width="142"
+					height="24"
+				/>
+			</a>
+			<p class="footer-tag">Realtime in one file.</p>
+			<p class="footer-ver mono">v{version} · Zig + SQLite WAL</p>
+		</div>
+
+		<div class="footer-cols">
+			<div class="footer-col">
+				<h4 class="footer-heading">Documentation</h4>
+				<a href="https://docs.zyncbase.dev/getting-started/quickstart/">Quickstart</a>
+				<a href="https://docs.zyncbase.dev/guides/ai-assisted-development/">AI Agents</a>
+				<a href="https://docs.zyncbase.dev/operations/benchmarks/">Benchmarks</a>
+				<a href="https://docs.zyncbase.dev/operations/deployment/">Deployment</a>
+				<a href="https://docs.zyncbase.dev/llms.txt">llms.txt</a>
+			</div>
+
+			<div class="footer-col">
+				<h4 class="footer-heading">Live Demos</h4>
+				<a href="https://verso.zyncbase.dev" target="_blank" rel="noopener noreferrer">
+					Verso
+				</a>
+				<a href="https://quorum.zyncbase.dev" target="_blank" rel="noopener noreferrer">
+					Quorum
+				</a>
+				<a href="https://annex.zyncbase.dev" target="_blank" rel="noopener noreferrer">
+					Annex
+				</a>
+			</div>
+
+			<div class="footer-col">
+				<h4 class="footer-heading">Project</h4>
+				<a
+					href="https://github.com/mstdokumaci/zyncbase"
+					target="_blank"
+					rel="noopener noreferrer"
+				>
+					GitHub
+				</a>
+				<a
+					href="https://www.npmjs.com/package/zyncbase"
+					target="_blank"
+					rel="noopener noreferrer"
+				>
+					npm
+				</a>
+				<a
+					href="https://github.com/mstdokumaci/zyncbase/blob/main/LICENSE"
+					target="_blank"
+					rel="noopener noreferrer"
+				>
+					License
+				</a>
+				<a
+					href="https://github.com/mstdokumaci/zyncbase/blob/main/assets/brand/README.md"
+					target="_blank"
+					rel="noopener noreferrer"
+				>
+					Brand Guidelines
+				</a>
+			</div>
+		</div>
+	</div>
+
+	<div class="container footer-bottom">
+		<span>
+			ZyncBase name and logo are trademarks of Mustafa Dokumacı. Server
+			FSL-1.1-ALv2 · SDKs Apache-2.0.
+		</span>
+	</div>
+</footer>
+
+<style>
+	.site-footer {
+		border-top: 1px solid var(--border);
+		background: var(--bg-subtle);
+		padding: 3.25rem 0 2rem;
+	}
+
+	.footer-inner {
+		display: grid;
+		grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr);
+		gap: 2.5rem;
+	}
+
+	.footer-logo {
+		height: 24px;
+		width: auto;
+	}
+
+	.footer-tag {
+		margin: 0.7rem 0 0.25rem;
+		font-size: 0.9rem;
+		color: var(--text-secondary);
+	}
+
+	.footer-ver {
+		margin: 0;
+		font-size: 0.74rem;
+		color: var(--text-faint);
+	}
+
+	.footer-cols {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 1.5rem;
+	}
+
+	.footer-col {
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+
+	.footer-heading {
+		margin: 0 0 0.3rem;
+		font-size: 0.76rem;
+		font-weight: 650;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		color: var(--text-faint);
+	}
+
+	.footer-col a {
+		font-size: 0.86rem;
+		color: var(--text-muted);
+		transition: color 0.15s ease;
+	}
+
+	.footer-col a:hover {
+		color: var(--text);
+	}
+
+	.footer-bottom {
+		margin-top: 2.5rem;
+		padding-top: 1.25rem;
+		border-top: 1px solid var(--border);
+		font-size: 0.78rem;
+		color: var(--text-faint);
+	}
+
+	@media (max-width: 760px) {
+		.footer-inner {
+			grid-template-columns: 1fr;
+		}
+
+		.footer-cols {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+</style>

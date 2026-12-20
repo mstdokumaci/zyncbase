@@ -1,0 +1,400 @@
+---
+interface BenchTier {
+	id: string;
+	label: string;
+	badge: string;
+	namespaces: string;
+	cpu: string;
+	rss: string;
+	rssPer1k: string;
+	storeRate: string;
+	presenceRate: string;
+	createP99: string;
+	updateP99: string;
+	cpuPct: number;
+	rssPct: number;
+	storePct: number;
+	presencePct: number;
+}
+
+const tiers: BenchTier[] = [
+	{
+		id: "10k",
+		label: "10k clients",
+		badge: "1 namespace",
+		namespaces: "1",
+		cpu: "~2.25–2.34 cores",
+		rss: "~0.16–0.24 GB",
+		rssPer1k: "~15–23 MB / 1k",
+		storeRate: "~5.1–5.9 M/s",
+		presenceRate: "~0.26–0.36 M/s",
+		createP99: "0.17 s",
+		updateP99: "0.15–0.17 s",
+		cpuPct: 20,
+		rssPct: 10,
+		storePct: 92,
+		presencePct: 6,
+	},
+	{
+		id: "50k",
+		label: "50k clients",
+		badge: "Reference",
+		namespaces: "5",
+		cpu: "~3.0–3.1 cores",
+		rss: "~1.24–1.33 GB",
+		rssPer1k: "~24–26 MB / 1k",
+		storeRate: "~5.4–5.9 M/s",
+		presenceRate: "~4.2–5.7 M/s",
+		createP99: "0.84–0.86 s",
+		updateP99: "0.85–1.04 s",
+		cpuPct: 26,
+		rssPct: 54,
+		storePct: 98,
+		presencePct: 47,
+	},
+	{
+		id: "100k",
+		label: "100k clients",
+		badge: "Stress run",
+		namespaces: "10",
+		cpu: "~3.35–3.44 cores",
+		rss: "~2.23–2.45 GB",
+		rssPer1k: "~22–24 MB / 1k",
+		storeRate: "~4.3–4.5 M/s",
+		presenceRate: "~10.0–12.1 M/s",
+		createP99: "1.99–2.12 s",
+		updateP99: "2.06–2.65 s",
+		cpuPct: 29,
+		rssPct: 100,
+		storePct: 75,
+		presencePct: 100,
+	},
+];
+---
+
+<section class="section" id="benchmarks">
+	<div class="container">
+		<div class="section-header">
+			<div class="eyebrow">
+				<span class="spark-dot" aria-hidden="true"></span>
+				<span>3-lane architecture · Single-node scale</span>
+			</div>
+			<h2 class="section-title">Architecture &amp; measured scale.</h2>
+			<p class="section-desc">
+				Store writes flow through SQLite WAL. Presence and Actions stay 100% in
+				RAM so ephemeral traffic never stalls durable commits.
+			</p>
+		</div>
+
+		<div class="diagram-frame">
+			<img
+				class="zb-img-dark"
+				src="/architecture-on-dark.svg"
+				alt="ZyncBase 3-lane architecture: Clients and Workers over MessagePack WebSocket through uWebSockets Reactors into Store (SQLite WAL), Presence (RAM), and Actions (RAM)"
+				width="920"
+				height="420"
+				loading="lazy"
+			/>
+			<img
+				class="zb-img-light"
+				src="/architecture-on-light.svg"
+				alt="ZyncBase 3-lane architecture: Clients and Workers over MessagePack WebSocket through uWebSockets Reactors into Store (SQLite WAL), Presence (RAM), and Actions (RAM)"
+				width="920"
+				height="420"
+				loading="lazy"
+			/>
+		</div>
+
+		<div class="bench-box">
+			<div class="bench-head">
+				<div>
+					<h3 class="bench-title">Synchronized burst benchmarks</h3>
+					<p class="bench-sub mono">
+						2026-12-16 · commit fea42e0 · 12-logical-CPU host · 4 uWS reactors
+					</p>
+				</div>
+
+				<div class="bench-switch" role="tablist" aria-label="Benchmark client count" data-tab-group="bench">
+					{tiers.map((tier) => (
+						<button
+							type="button"
+							role="tab"
+							id={`bench-tab-${tier.id}`}
+							aria-controls={`bench-panel-${tier.id}`}
+							aria-selected={tier.id === "50k" ? "true" : "false"}
+							tabindex={tier.id === "50k" ? 0 : -1}
+							class="bench-tab"
+							data-tab-target={tier.id}
+						>
+							<span class="mono">{tier.id}</span>
+							<span class="bench-tab-badge">{tier.badge}</span>
+						</button>
+					))}
+				</div>
+			</div>
+
+			{tiers.map((tier) => (
+				<div
+					id={`bench-panel-${tier.id}`}
+					role="tabpanel"
+					aria-labelledby={`bench-tab-${tier.id}`}
+					class="bench-panel"
+					data-tab-panel={tier.id}
+					hidden={tier.id !== "50k"}
+				>
+					<div class="bench-kpis">
+						<div class="bkpi">
+							<span class="bkpi-label">Server CPU (avg / 12 cores)</span>
+							<span class="bkpi-val mono tabular">{tier.cpu}</span>
+							<div class="bkpi-bar">
+								<span style={`width: ${tier.cpuPct}%`}></span>
+							</div>
+						</div>
+						<div class="bkpi">
+							<span class="bkpi-label">Peak RSS ({tier.rssPer1k})</span>
+							<span class="bkpi-val mono tabular">{tier.rss}</span>
+							<div class="bkpi-bar">
+								<span style={`width: ${tier.rssPct}%`}></span>
+							</div>
+						</div>
+						<div class="bkpi">
+							<span class="bkpi-label">Store fanout rate</span>
+							<span class="bkpi-val mono tabular">{tier.storeRate}</span>
+							<div class="bkpi-bar">
+								<span style={`width: ${tier.storePct}%`}></span>
+							</div>
+						</div>
+						<div class="bkpi">
+							<span class="bkpi-label">Presence fanout rate</span>
+							<span class="bkpi-val mono tabular">{tier.presenceRate}</span>
+							<div class="bkpi-bar">
+								<span style={`width: ${tier.presencePct}%`}></span>
+							</div>
+						</div>
+					</div>
+
+					<div class="bench-meta-row mono tabular">
+						<span>
+							Namespaces: <strong>{tier.namespaces}</strong>
+						</span>
+						<span>
+							Store create p99: <strong>{tier.createP99}</strong>
+						</span>
+						<span>
+							Store update p99: <strong>{tier.updateP99}</strong>
+						</span>
+					</div>
+				</div>
+			))}
+
+			<div class="bench-note">
+				<p>
+					<strong>Single-node tradeoff:</strong> ZyncBase is pre-release and runs
+					vertically on one node with no automatic multi-node failover. Back it
+					with online SQLite WAL snapshots and Litestream replication. Burst
+					latency above is loopback-measured during synchronized fanout storms
+					(1,875 msgs/create, 3,375 msgs/update).
+				</p>
+				<div class="bench-note-links">
+					<a
+						class="text-link"
+						href="https://docs.zyncbase.dev/operations/benchmarks/"
+					>
+						Benchmarks &amp; Sizing -&gt;
+					</a>
+					<a
+						class="text-link"
+						href="https://docs.zyncbase.dev/operations/backups-and-restore/"
+					>
+						Backups &amp; Restore -&gt;
+					</a>
+				</div>
+			</div>
+		</div>
+	</div>
+</section>
+
+<style>
+	.bench-box {
+		margin-top: 1.5rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--bg-subtle);
+		overflow: hidden;
+	}
+
+	.bench-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 1rem;
+		padding: 1.25rem 1.5rem;
+		border-bottom: 1px solid var(--border);
+		background: var(--bg-card);
+	}
+
+	.bench-title {
+		margin: 0 0 0.2rem;
+		font-size: 1.05rem;
+		font-weight: 650;
+		color: var(--text);
+	}
+
+	.bench-sub {
+		margin: 0;
+		font-size: 0.72rem;
+		color: var(--text-faint);
+	}
+
+	.bench-switch {
+		display: inline-flex;
+		padding: 3px;
+		border: 1px solid var(--border-strong);
+		border-radius: var(--radius-sm);
+		background: var(--bg-code);
+		gap: 3px;
+	}
+
+	.bench-tab {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.4rem 0.75rem;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--text-muted);
+		font-size: 0.8rem;
+		font-weight: 600;
+		cursor: pointer;
+		transition:
+			background-color 0.15s ease,
+			color 0.15s ease;
+	}
+
+	.bench-tab:hover {
+		color: var(--text);
+	}
+
+	.bench-tab[aria-selected="true"] {
+		background: var(--btn-primary-bg);
+		color: var(--btn-primary-fg);
+	}
+
+	.bench-tab-badge {
+		font-size: 0.68rem;
+		font-weight: 500;
+		opacity: 0.78;
+	}
+
+	.bench-panel {
+		padding: 1.5rem;
+	}
+
+	.bench-panel[hidden] {
+		display: none;
+	}
+
+	.bench-kpis {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 1.15rem;
+	}
+
+	.bkpi {
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+		min-width: 0;
+		padding: 1rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--bg-card);
+	}
+
+	.bkpi-label {
+		font-size: 0.76rem;
+		color: var(--text-muted);
+	}
+
+	.bkpi-val {
+		font-size: 1.08rem;
+		font-weight: 700;
+		color: var(--text);
+	}
+
+	.bkpi-bar {
+		height: 5px;
+		border-radius: 99px;
+		background: var(--bg-code);
+		overflow: hidden;
+	}
+
+	.bkpi-bar span {
+		display: block;
+		height: 100%;
+		border-radius: 99px;
+		background: var(--border-accent);
+	}
+
+	.bench-meta-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1.5rem;
+		margin-top: 1.15rem;
+		padding-top: 1rem;
+		border-top: 1px solid var(--border);
+		font-size: 0.78rem;
+		color: var(--text-muted);
+	}
+
+	.bench-meta-row strong {
+		color: var(--text);
+	}
+
+	.bench-note {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 1rem;
+		padding: 1rem 1.5rem;
+		border-top: 1px solid var(--border);
+		background: var(--bg-code);
+	}
+
+	.bench-note p {
+		margin: 0;
+		max-width: 46rem;
+		font-size: 0.83rem;
+		line-height: 1.55;
+		color: var(--text-muted);
+	}
+
+	.bench-note strong {
+		color: var(--text-secondary);
+	}
+
+	.bench-note-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1.1rem;
+	}
+
+	@media (max-width: 960px) {
+		.bench-kpis {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+
+	@media (max-width: 600px) {
+		.bench-kpis {
+			grid-template-columns: 1fr;
+		}
+
+		.bench-tab-badge {
+			display: none;
+		}
+	}
+</style>

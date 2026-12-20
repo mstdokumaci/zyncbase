@@ -1,32 +1,35 @@
-name: Docs
+name: Sites
 
 on:
   push:
     branches: [ main ]
     paths:
+      - 'site/**'
       - 'docs/**'
-      - 'site/docs/**'
       - 'assets/brand/**'
-      - '.github/workflows/docs.yml'
+      - 'packages/zyncbase/package.json'
+      - '.github/workflows/sites.yml'
   pull_request:
     branches: [ main, develop ]
     paths:
+      - 'site/**'
       - 'docs/**'
-      - 'site/docs/**'
       - 'assets/brand/**'
-      - '.github/workflows/docs.yml'
+      - 'packages/zyncbase/package.json'
+      - '.github/workflows/sites.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: sites-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
-    name: Build & Verify Docs
+    name: Build & Verify Sites
     runs-on: ubuntu-latest
-    concurrency:
-      group: docs-build-${{ github.ref }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -50,8 +53,26 @@ jobs:
         working-directory: site/docs
         run: bun run build
 
-      - name: Validate Cloudflare config and asset rules
+      - name: Validate docs Cloudflare config and asset rules
         working-directory: site/docs
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: bunx wrangler deploy --dry-run
+
+      - name: Install web dependencies
+        working-directory: site/web
+        run: bun install --frozen-lockfile
+
+      - name: Build and verify web site
+        working-directory: site/web
+        run: bun run build
+
+      - name: Type-check web scripts
+        working-directory: site/web
+        run: bunx tsc --noEmit
+
+      - name: Validate web Cloudflare config and asset rules
+        working-directory: site/web
         env:
           WRANGLER_SEND_METRICS: "false"
         run: bunx wrangler deploy --dry-run

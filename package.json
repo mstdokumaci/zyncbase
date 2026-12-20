@@ -10,6 +10,8 @@
 		"specs:check": "bun scripts/check-specs.js",
 		"docs:dev": "bun run --cwd site/docs dev",
 		"docs:build": "bun run --cwd site/docs build",
+		"web:dev": "bun run --cwd site/web dev",
+		"web:build": "bun run --cwd site/web build",
 		"release:check": "bun scripts/release-check.ts",
 		"release:bump": "bun scripts/bump-version.ts",
 		"build:sdk": "bun run --filter zyncbase build && bun run --filter @zyncbase/client build && bun run --filter @zyncbase/backend build && bun run --filter @zyncbase/testing build",

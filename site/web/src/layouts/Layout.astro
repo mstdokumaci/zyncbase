@@ -1,0 +1,171 @@
+---
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
+import "../styles/tokens.css";
+import "../styles/global.css";
+import siteMeta from "../assets/site-meta.json";
+
+interface Props {
+	title?: string;
+	description?: string;
+	is404?: boolean;
+}
+
+const SITE_ORIGIN = "https://zyncbase.dev";
+const DEFAULT_TITLE =
+	"ZyncBase — Self-Hosted Realtime Database in Zig & SQLite";
+const DEFAULT_DESCRIPTION =
+	"One ~7 MB Zig binary and one SQLite WAL database for server-filtered live queries, 60fps presence, typed backend action workers, and Yjs collaboration over one MessagePack WebSocket.";
+const SOCIAL_IMAGE = `${SITE_ORIGIN}/social-preview.png`;
+
+const {
+	title = DEFAULT_TITLE,
+	description = DEFAULT_DESCRIPTION,
+	is404 = false,
+} = Astro.props;
+
+const jsonLd = {
+	"@context": "https://schema.org",
+	"@graph": [
+		{
+			"@type": "Organization",
+			"@id": `${SITE_ORIGIN}/#organization`,
+			name: "ZyncBase",
+			url: `${SITE_ORIGIN}/`,
+			sameAs: ["https://github.com/mstdokumaci/zyncbase"],
+		},
+		{
+			"@type": "WebSite",
+			"@id": `${SITE_ORIGIN}/#website`,
+			name: "ZyncBase",
+			url: `${SITE_ORIGIN}/`,
+			description: DEFAULT_DESCRIPTION,
+			inLanguage: "en",
+			publisher: { "@id": `${SITE_ORIGIN}/#organization` },
+		},
+		{
+			"@type": ["SoftwareApplication", "SoftwareSourceCode"],
+			"@id": `${SITE_ORIGIN}/#software`,
+			name: "ZyncBase",
+			applicationCategory: "DeveloperApplication",
+			applicationSubCategory: "Realtime Database Server",
+			operatingSystem: "Linux, macOS",
+			softwareVersion: siteMeta.softwareVersion,
+			url: `${SITE_ORIGIN}/`,
+			codeRepository: "https://github.com/mstdokumaci/zyncbase",
+			downloadUrl: "https://www.npmjs.com/package/zyncbase",
+			license: "https://github.com/mstdokumaci/zyncbase/blob/main/LICENSE",
+			programmingLanguage: ["Zig", "TypeScript"],
+			description: DEFAULT_DESCRIPTION,
+			offers: {
+				"@type": "Offer",
+				price: "0",
+				priceCurrency: "USD",
+			},
+			sameAs: [
+				"https://github.com/mstdokumaci/zyncbase",
+				"https://www.npmjs.com/package/zyncbase",
+				"https://docs.zyncbase.dev/",
+			],
+			softwareAddOn: [
+				{
+					"@type": "SoftwareApplication",
+					name: "@zyncbase/client",
+					applicationCategory: "DeveloperApplication",
+					url: "https://www.npmjs.com/package/@zyncbase/client",
+				},
+				{
+					"@type": "SoftwareApplication",
+					name: "@zyncbase/backend",
+					applicationCategory: "DeveloperApplication",
+					url: "https://www.npmjs.com/package/@zyncbase/backend",
+				},
+				{
+					"@type": "SoftwareApplication",
+					name: "@zyncbase/testing",
+					applicationCategory: "DeveloperApplication",
+					url: "https://www.npmjs.com/package/@zyncbase/testing",
+				},
+			],
+		},
+	],
+};
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{title}</title>
+		<meta name="description" content={description} />
+		<link rel="icon" href="/favicon.ico" sizes="any" />
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<meta name="theme-color" content="#0e1422" />
+
+		{is404 ? (
+			<meta name="robots" content="noindex, nofollow" />
+		) : (
+			<>
+				<link rel="canonical" href={`${SITE_ORIGIN}/`} />
+				<link
+					rel="alternate"
+					type="text/plain"
+					href="https://docs.zyncbase.dev/llms.txt"
+					title="LLMs documentation index"
+				/>
+				<meta
+					name="robots"
+					content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
+				/>
+				<meta property="og:type" content="website" />
+				<meta property="og:url" content={`${SITE_ORIGIN}/`} />
+				<meta property="og:site_name" content="ZyncBase" />
+				<meta property="og:title" content={title} />
+				<meta property="og:description" content={description} />
+				<meta property="og:image" content={SOCIAL_IMAGE} />
+				<meta property="og:image:width" content="1280" />
+				<meta property="og:image:height" content="640" />
+				<meta property="og:image:type" content="image/png" />
+				<meta
+					property="og:image:alt"
+					content="ZyncBase — Realtime in one file."
+				/>
+				<meta name="twitter:card" content="summary_large_image" />
+				<meta name="twitter:title" content={title} />
+				<meta name="twitter:description" content={description} />
+				<meta name="twitter:image" content={SOCIAL_IMAGE} />
+				<meta
+					name="twitter:image:alt"
+					content="ZyncBase — Realtime in one file."
+				/>
+				<script
+					is:inline
+					type="application/ld+json"
+					set:html={JSON.stringify(jsonLd).replace(/</g, "\\u003c")}
+				/>
+			</>
+		)}
+
+		<script is:inline>
+			(() => {
+				try {
+					if (localStorage.getItem("zb-theme") === "light") {
+						document.documentElement.dataset.theme = "light";
+						const meta = document.querySelector('meta[name="theme-color"]');
+						if (meta) meta.setAttribute("content", "#ffffff");
+					}
+				} catch {
+					// Ignore storage errors in restricted contexts.
+				}
+			})();
+		</script>
+	</head>
+	<body>
+		<a class="skip-link" href="#main">Skip to content</a>
+		<slot />
+		<script>
+			import "../scripts/interactive.ts";
+		</script>
+	</body>
+</html>

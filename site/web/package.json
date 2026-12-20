@@ -1,0 +1,27 @@
+{
+	"name": "zyncbase-web",
+	"private": true,
+	"type": "module",
+	"packageManager": "bun@1.4.5",
+	"scripts": {
+		"prepare:site": "bun scripts/prepare-site.ts",
+		"verify:build": "bun scripts/verify-build.ts",
+		"predev": "bun scripts/prepare-site.ts",
+		"dev": "astro dev",
+		"prebuild": "bun scripts/prepare-site.ts",
+		"build": "astro build && bun scripts/verify-build.ts",
+		"preview": "astro preview",
+		"deploy": "bun run build && wrangler deploy"
+	},
+	"dependencies": {
+		"@fontsource-variable/inter": "^5.2.5",
+		"@fontsource-variable/jetbrains-mono": "^5.2.5",
+		"astro": "^7.5.1"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.12",
+		"parse5": "^8.1.1",
+		"typescript": "^7.0.2",
+		"wrangler": "^4.173.1"
+	}
+}
