@@ -6,7 +6,7 @@ if (!GlobalRegistrator.isRegistered) {
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
-import { act, createElement, StrictMode } from "react";
+import { Activity, act, createElement, StrictMode } from "react";
 import * as Y from "yjs";
 
 import { createZyncBaseReact } from "../../react/index.js";
@@ -14,7 +14,9 @@ import { asClient, FakeClient } from "../test-helpers.js";
 import { useYjsDocument } from "./index.js";
 
 // Dynamic imports run after happy-dom globals exist.
-const { cleanup, renderHook, waitFor } = await import("@testing-library/react");
+const { cleanup, render, renderHook, waitFor } = await import(
+	"@testing-library/react"
+);
 
 /** `renderHook` publishes `result.current` from a passive effect; flush it. */
 async function waitForResult(predicate: () => boolean): Promise<void> {
@@ -261,5 +263,100 @@ describe("useYjsDocument", () => {
 		});
 		await waitForResult(() => errors.length === 1);
 		expect(errors).toEqual(["latest"]);
+	});
+
+	test("explicit client does not subscribe to ZyncBaseProvider context changes", async () => {
+		const explicit = seededClient();
+		const providerA = seededClient();
+		const providerB = seededClient();
+		let renders = 0;
+		let phase = "idle";
+
+		function Probe() {
+			renders += 1;
+			phase = useYjsDocument(DOC_ID, { client: asClient(explicit) }).phase;
+			return null;
+		}
+
+		const probe = createElement(Probe);
+		const tree = render(
+			createElement(ZyncBaseProvider, { client: asClient(providerA) }, probe),
+		);
+		await waitForResult(() => phase === "ready");
+		const settledRenders = renders;
+
+		tree.rerender(
+			createElement(ZyncBaseProvider, { client: asClient(providerB) }, probe),
+		);
+		expect(renders).toBe(settledRenders);
+	});
+
+	test("enabled pauses and resumes the same document with a provider client", async () => {
+		const client = seededClient();
+		const seen: Array<Y.Doc | null> = [];
+		const { result, rerender } = renderHook(
+			({ enabled }: { enabled: boolean }) => {
+				const state = useYjsDocument(DOC_ID, { enabled });
+				seen.push(state.doc);
+				return state;
+			},
+			{ initialProps: { enabled: true }, wrapper: wrapperFor(client) },
+		);
+		await waitForResult(() => result.current.phase === "ready");
+		const doc = result.current.doc;
+
+		rerender({ enabled: false });
+		expect(result.current).toMatchObject({ phase: "idle", doc: null });
+
+		seen.length = 0;
+		rerender({ enabled: true });
+		await waitForResult(() => result.current.phase === "ready");
+		expect(seen.every((each) => each === doc)).toBe(true);
+	});
+
+	test("Activity hidden destroys the document and reveal syncs a fresh live document", async () => {
+		const client = seededClient();
+		const seen: Array<{ doc: Y.Doc | null; phase: string }> = [];
+
+		function Probe() {
+			const state = useYjsDocument(DOC_ID);
+			seen.push({ doc: state.doc, phase: state.phase });
+			return null;
+		}
+
+		const tree = render(
+			createElement(
+				ZyncBaseProvider,
+				{ client: asClient(client) },
+				createElement(Activity, { mode: "visible" }, createElement(Probe)),
+			),
+		);
+		await waitForResult(() => seen.at(-1)?.phase === "ready");
+		const first = seen.at(-1)?.doc;
+		expect(first).toBeInstanceOf(Y.Doc);
+
+		tree.rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client: asClient(client) },
+				createElement(Activity, { mode: "hidden" }, createElement(Probe)),
+			),
+		);
+		await waitFor(() => expect(first?.isDestroyed).toBe(true));
+
+		seen.length = 0;
+		tree.rerender(
+			createElement(
+				ZyncBaseProvider,
+				{ client: asClient(client) },
+				createElement(Activity, { mode: "visible" }, createElement(Probe)),
+			),
+		);
+		await waitForResult(() => seen.at(-1)?.phase === "ready");
+		expect(seen.map(({ doc }) => doc)).not.toContain(first);
+		const second = seen.at(-1)?.doc;
+		expect(second).toBeInstanceOf(Y.Doc);
+		expect(second?.isDestroyed).toBe(false);
+		expect(second).not.toBe(first);
 	});
 });

@@ -11,7 +11,7 @@ Related contracts: [Store API](./store.md), [Presence API](./presence.md), [Acti
 
 ## Package
 
-Import the React bindings from `@zyncbase/client/react`. React `^19.0.0` is an optional peer dependency, so applications that use only the core client do not need React.
+Import the React bindings from `@zyncbase/client/react`. React `^19.2.0` is an optional peer dependency, so applications that use only the core client do not need React.
 
 ## Provider
 
@@ -106,7 +106,7 @@ const { status, synced } = useSyncStatus();
 
 Returns the client supplied to `ZyncBaseProvider`. Use it for typed writes and client features without a dedicated hook.
 
-`useOptionalClient()` returns the nearest client or `null` outside a provider, for hooks that can also accept an explicit `client` option.
+`useOptionalClient(override?)` returns `override` when provided; otherwise it reads the nearest `<ZyncBaseProvider>` client via `use()` (or returns `null` outside a provider), for hooks that accept an explicit `client` option.
 
 ```tsx
 const client = useClient();
@@ -139,7 +139,7 @@ const editorDoc = editorDocOf(phase, doc);
 - The client comes from `options.client` when set, otherwise from `<ZyncBaseProvider>`. A `null`, empty, or missing `documentId` keeps the hook idle and requires no provider; an id with `enabled` on outside a provider throws the same error as the other hooks.
 - `enabled: false` returns `idle` and pauses the document; turning it back on resumes the same document from the first render.
 - Options are compared field by field, so inline `collections` and `awareness` objects do not recreate the document. Changing the id, a collection name, a numeric option, or the awareness namespace, preset, client id field, or instance does, and the previous document is never returned after that change.
-- `onError`, `toPresence`, and `fromPresence` are held in refs: changing their identity does not recreate the document.
+- `onError`, `toPresence`, and `fromPresence` are React Effect Events, so updated callbacks take effect on the existing document.
 - The document is destroyed on unmount and when it is recreated.
 
 ## Generated Types

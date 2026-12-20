@@ -3,11 +3,11 @@
 // React binding for one Yjs document: a thin adapter over `watchYjsDocument`.
 // See docs/reference/react.md.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import type { ZyncBaseClient } from "../../client.js";
 import { useOptionalClient } from "../../react/index.js";
-import type { SchemaLike } from "../../types.js";
+import type { PresenceEntry, SchemaLike } from "../../types.js";
 import {
 	type WatchYjsDocumentOptions,
 	watchYjsDocument,
@@ -44,15 +44,12 @@ export function useYjsDocument<
 	documentId: string | null | undefined,
 	options?: UseYjsDocumentOptions<S, A, P>,
 ): YjsDocumentState<S, A, P> {
-	const contextClient = useOptionalClient() as unknown as ZyncBaseClient<
-		S,
-		A,
-		P
-	> | null;
-	const client = options?.client ?? contextClient;
 	const id =
 		typeof documentId === "string" && documentId.length > 0 ? documentId : null;
 	const enabled = options?.enabled ?? true;
+	const client = useOptionalClient<S, A, P>(
+		options?.client ?? (id !== null ? undefined : null),
+	);
 	if (client === null && enabled && id !== null) {
 		throw new Error(
 			"ZyncBase React hooks must be used inside <ZyncBaseProvider client={...}> " +
@@ -62,83 +59,145 @@ export function useYjsDocument<
 
 	// Called from provider events, so their identity is not part of the document's.
 	const awareness = options?.awareness || undefined;
-	const handlers = {
-		onError: options?.onError,
-		toPresence: awareness?.toPresence,
-		fromPresence: awareness?.fromPresence,
-	};
-	const handlersRef = useRef(handlers);
-	useEffect(() => {
-		handlersRef.current = handlers;
+	const onWatchError = useEffectEvent((error: unknown) => {
+		options?.onError?.(error);
 	});
+	const mapToPresence = useEffectEvent((value: Record<string, unknown>) => {
+		return awareness?.toPresence?.(value) ?? null;
+	});
+	const mapFromPresence = useEffectEvent(
+		(data: Record<string, unknown>, entry: PresenceEntry<P>) => {
+			return awareness?.fromPresence?.(data, entry) ?? null;
+		},
+	);
+	const readEnabled = useEffectEvent(() => enabled);
 
-	const collections = options?.collections;
-	const hasTo = handlers.toPresence !== undefined;
-	const hasFrom = handlers.fromPresence !== undefined;
-	const deps = [
+	const documents = options?.collections?.documents;
+	const snapshots = options?.collections?.snapshots;
+	const updates = options?.collections?.updates;
+	const chunkSize = options?.chunkSize;
+	const pageSize = options?.pageSize;
+	const writeDebounceMs = options?.writeDebounceMs;
+	const retryDelayMs = options?.retryDelayMs;
+	const maxRetryDelayMs = options?.maxRetryDelayMs;
+	const hasAwareness = awareness !== undefined;
+	const namespace = awareness?.namespace;
+	const preset = awareness?.preset;
+	const clientIdField = awareness?.clientIdField;
+	const instance = awareness?.instance;
+	const hasTo = awareness?.toPresence !== undefined;
+	const hasFrom = awareness?.fromPresence !== undefined;
+	const identity = [
 		client,
 		id,
-		collections?.documents,
-		collections?.snapshots,
-		collections?.updates,
-		options?.chunkSize,
-		options?.pageSize,
-		options?.writeDebounceMs,
-		options?.retryDelayMs,
-		options?.maxRetryDelayMs,
-		awareness?.namespace,
-		awareness?.preset,
-		awareness?.clientIdField,
-		awareness?.instance,
+		documents,
+		snapshots,
+		updates,
+		chunkSize,
+		pageSize,
+		writeDebounceMs,
+		retryDelayMs,
+		maxRetryDelayMs,
+		hasAwareness,
+		namespace,
+		preset,
+		clientIdField,
+		instance,
 		hasTo,
 		hasFrom,
 	];
 	const [state, setState] = useState<{
-		deps: unknown[];
+		identity: unknown[];
 		watch: YjsDocumentWatch<S, A, P>;
 		snapshot: YjsDocumentState<S, A, P>;
 	} | null>(null);
 
 	useEffect(() => {
 		if (client === null || id === null) return;
+		let disposed = false;
+		const collections =
+			documents !== undefined ||
+			snapshots !== undefined ||
+			updates !== undefined
+				? { documents, snapshots, updates }
+				: undefined;
+		const nextIdentity = [
+			client,
+			id,
+			documents,
+			snapshots,
+			updates,
+			chunkSize,
+			pageSize,
+			writeDebounceMs,
+			retryDelayMs,
+			maxRetryDelayMs,
+			hasAwareness,
+			namespace,
+			preset,
+			clientIdField,
+			instance,
+			hasTo,
+			hasFrom,
+		];
 		const watch = watchYjsDocument<S, A, P>(client, id, {
 			collections,
-			chunkSize: options?.chunkSize,
-			pageSize: options?.pageSize,
-			writeDebounceMs: options?.writeDebounceMs,
-			retryDelayMs: options?.retryDelayMs,
-			maxRetryDelayMs: options?.maxRetryDelayMs,
-			enabled,
-			onError: (error) => handlersRef.current.onError?.(error),
-			awareness: awareness && {
-				namespace: awareness.namespace,
-				preset: awareness.preset,
-				clientIdField: awareness.clientIdField,
-				instance: awareness.instance,
-				toPresence: hasTo
-					? (value) => handlersRef.current.toPresence?.(value) ?? null
+			chunkSize,
+			pageSize,
+			writeDebounceMs,
+			retryDelayMs,
+			maxRetryDelayMs,
+			enabled: readEnabled(),
+			onError: (error) => onWatchError(error),
+			awareness:
+				hasAwareness && namespace !== undefined
+					? {
+							namespace,
+							preset,
+							clientIdField,
+							instance,
+							toPresence: hasTo ? (value) => mapToPresence(value) : undefined,
+							fromPresence: hasFrom
+								? (data, entry) => mapFromPresence(data, entry)
+								: undefined,
+						}
 					: undefined,
-				fromPresence: hasFrom
-					? (data, entry) =>
-							handlersRef.current.fromPresence?.(data, entry) ?? null
-					: undefined,
-			},
 		});
-		const publish = (snapshot: YjsDocumentState<S, A, P>) =>
-			setState({ deps, watch, snapshot });
+		const publish = (snapshot: YjsDocumentState<S, A, P>) => {
+			if (!disposed) setState({ identity: nextIdentity, watch, snapshot });
+		};
 		publish(watch.getSnapshot());
 		watch.subscribe(publish);
 		return () => {
+			disposed = true;
 			watch.dispose();
-			// A later watch with the same identity starts loading, not from this state.
+			// `watch.dispose()` destroys `Y.Doc`; clear state so hidden `<Activity>`
+			// never exposes a destroyed document when revealed.
 			setState(null);
 		};
-		// biome-ignore lint/correctness/useExhaustiveDependencies: `deps` lists every field that defines the document; `enabled` only applies at creation.
-	}, deps);
+	}, [
+		client,
+		id,
+		documents,
+		snapshots,
+		updates,
+		chunkSize,
+		pageSize,
+		writeDebounceMs,
+		retryDelayMs,
+		maxRetryDelayMs,
+		hasAwareness,
+		namespace,
+		preset,
+		clientIdField,
+		instance,
+		hasTo,
+		hasFrom,
+	]);
 
 	// Handles belong to the identity that created them: a changed one shows no
 	// document until its own watch exists.
-	const current = state?.deps.every((dep, i) => Object.is(dep, deps[i]))
+	const current = state?.identity.every((dep, i) => Object.is(dep, identity[i]))
 		? state
 		: null;
 	const watch = current?.watch ?? null;
