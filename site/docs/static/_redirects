@@ -1,2 +1,5 @@
+# Redirect conventional /sitemap.xml to Astro/Starlight's sitemap index
+/sitemap.xml /sitemap-index.xml 301
+
 # Add permanent redirects here when documentation URLs move:
 # /old-path /new-path 301

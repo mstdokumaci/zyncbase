@@ -1,6 +1,6 @@
 ---
 title: "Annex: Multiplayer Territory Game"
-description: "Authoritative 20 Hz multiplayer territory game using packed binary bytes chunks, viewport-scoped subscriptions, async input actions, and presence-based disconnect tracking."
+description: "Authoritative 20 Hz multiplayer territory game with packed binary bytes chunks, viewport subscriptions, async input actions, and presence liveness."
 ---
 
 # Annex: Multiplayer Territory Game

@@ -34,6 +34,9 @@ interface PageDom {
 const REQUIRED_ROOT_OUTPUTS = [
 	"404.html",
 	"llms.txt",
+	"robots.txt",
+	"sitemap-index.xml",
+	"sitemap-0.xml",
 	"_headers",
 	"_redirects",
 	"favicon.svg",
@@ -321,11 +324,231 @@ function verifyPage(
 		errors.push(`${relHtml}: missing expected editUrl ${expectedEditUrl}`);
 	}
 
+	checkPageSeo(html, relHtml, docRelPath === "index.md", errors);
+
 	for (const href of dom.anchorHrefs) {
 		verifyLinkHref(href, pageUrl, distDir, relHtml, idsByHtmlFile, errors);
 	}
 
 	return (html.match(/class="[^"]*\bstarlight-aside\b/gi) ?? []).length;
+}
+
+function checkPageSeo(
+	html: string,
+	relHtml: string,
+	isHome: boolean,
+	errors: string[],
+): void {
+	for (const [label, pattern] of [
+		['meta[name="robots"]', /<meta\b[^>]*name=["']robots["'][^>]*>/i],
+		[
+			'meta[name="twitter:title"]',
+			/<meta\b[^>]*name=["']twitter:title["'][^>]*>/i,
+		],
+		[
+			'meta[property="og:image:width"]',
+			/<meta\b[^>]*property=["']og:image:width["'][^>]*>/i,
+		],
+	] as const) {
+		if (!pattern.test(html)) {
+			errors.push(`${relHtml}: missing ${label}`);
+		}
+	}
+
+	if (isHome) {
+		if (
+			!/<meta\b[^>]*property=["']og:type["'][^>]*content=["']website["']/i.test(
+				html,
+			)
+		) {
+			errors.push(`${relHtml}: expected og:type="website" on homepage`);
+		}
+		if (
+			!/<link\b[^>]*rel=["']alternate["'][^>]*type=["']text\/plain["'][^>]*href=["']\/llms\.txt["']/i.test(
+				html,
+			)
+		) {
+			errors.push(
+				`${relHtml}: missing <link rel="alternate" type="text/plain" href="/llms.txt">`,
+			);
+		}
+	}
+
+	checkJsonLd(html, relHtml, isHome, errors);
+}
+
+function checkJsonLd(
+	html: string,
+	relHtml: string,
+	isHome: boolean,
+	errors: string[],
+): void {
+	const match = html.match(
+		/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i,
+	);
+	if (!match) {
+		errors.push(`${relHtml}: missing <script type="application/ld+json">`);
+		return;
+	}
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(match[1]);
+	} catch (err) {
+		errors.push(`${relHtml}: invalid JSON-LD (${String(err)})`);
+		return;
+	}
+
+	const graph =
+		parsed && typeof parsed === "object" && "@graph" in parsed
+			? (parsed as { "@graph"?: unknown })["@graph"]
+			: undefined;
+	if (!Array.isArray(graph)) {
+		errors.push(`${relHtml}: JSON-LD missing @graph array`);
+		return;
+	}
+
+	const types = new Set(
+		graph
+			.filter(
+				(item): item is Record<string, unknown> =>
+					Boolean(item) && typeof item === "object",
+			)
+			.flatMap((item) => {
+				const t = item["@type"];
+				return Array.isArray(t) ? t : [t];
+			})
+			.filter((t): t is string => typeof t === "string"),
+	);
+	const expectedTypes = isHome
+		? [
+				"Organization",
+				"WebSite",
+				"SoftwareApplication",
+				"SoftwareSourceCode",
+				"TechArticle",
+				"FAQPage",
+			]
+		: ["TechArticle", "BreadcrumbList"];
+	for (const expectedType of expectedTypes) {
+		if (!types.has(expectedType)) {
+			errors.push(`${relHtml}: JSON-LD @graph missing ${expectedType}`);
+		}
+	}
+}
+
+function checkRobotsAndRedirects(distDir: string, errors: string[]): void {
+	const robotsPath = path.join(distDir, "robots.txt");
+	if (isNonEmptyFile(robotsPath)) {
+		const robotsText = readFileSync(robotsPath, "utf8");
+		for (const required of [
+			"User-agent: *",
+			"Content-Signal: search=yes, ai-input=yes, ai-train=yes",
+			"Allow: /",
+			"Disallow: /pagefind/",
+			"Sitemap: https://docs.zyncbase.dev/sitemap-index.xml",
+		]) {
+			if (!robotsText.includes(required)) {
+				errors.push(`dist/robots.txt: missing required line "${required}"`);
+			}
+		}
+	}
+
+	const redirectsPath = path.join(distDir, "_redirects");
+	if (isNonEmptyFile(redirectsPath)) {
+		const redirectsText = readFileSync(redirectsPath, "utf8");
+		if (!redirectsText.includes("/sitemap.xml /sitemap-index.xml 301")) {
+			errors.push(
+				'dist/_redirects: missing "/sitemap.xml /sitemap-index.xml 301"',
+			);
+		}
+	}
+}
+
+function checkHeadersFile(
+	distDir: string,
+	docItems: string[],
+	errors: string[],
+): void {
+	const headersPath = path.join(distDir, "_headers");
+	if (!isNonEmptyFile(headersPath)) return;
+
+	const headersText = readFileSync(headersPath, "utf8");
+	const ruleCount = headersText
+		.split(/\r?\n/)
+		.filter((line) => line.startsWith("/")).length;
+	if (ruleCount > 100) {
+		errors.push(
+			`dist/_headers: ${ruleCount} path rules exceeds Cloudflare Workers Assets limit of 100`,
+		);
+	}
+
+	for (const docRelPath of docItems) {
+		const canonical = pageUrlForDoc(docRelPath).href;
+		const expectedLine = `Link: <${canonical}>; rel="canonical"`;
+		if (!headersText.includes(`/${docRelPath}`)) {
+			errors.push(`dist/_headers: missing path rule for /${docRelPath}`);
+		}
+		if (!headersText.includes(expectedLine)) {
+			errors.push(
+				`dist/_headers: missing canonical Link header for /${docRelPath} (${expectedLine})`,
+			);
+		}
+	}
+}
+
+function checkSitemap(
+	siteDir: string,
+	distDir: string,
+	docItems: string[],
+	errors: string[],
+): void {
+	const indexPath = path.join(distDir, "sitemap-index.xml");
+	if (isNonEmptyFile(indexPath)) {
+		const indexXml = readFileSync(indexPath, "utf8");
+		if (!indexXml.includes("https://docs.zyncbase.dev/sitemap-0.xml")) {
+			errors.push(
+				"dist/sitemap-index.xml: missing reference to https://docs.zyncbase.dev/sitemap-0.xml",
+			);
+		}
+	}
+
+	const sitemapPath = path.join(distDir, "sitemap-0.xml");
+	if (!isNonEmptyFile(sitemapPath)) return;
+	const sitemapXml = readFileSync(sitemapPath, "utf8");
+
+	const metaPath = path.join(siteDir, "src/assets/site-meta.json");
+	const lastModByDoc = isNonEmptyFile(metaPath)
+		? ((
+				JSON.parse(readFileSync(metaPath, "utf8")) as {
+					lastModByDoc?: Record<string, string>;
+				}
+			).lastModByDoc ?? {})
+		: {};
+	for (const docRelPath of docItems) {
+		const canonical = pageUrlForDoc(docRelPath).href;
+		const entryPattern = new RegExp(
+			`<url><loc>${canonical.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</loc>(<lastmod>[^<]+</lastmod>)?</url>`,
+		);
+		const match = sitemapXml.match(entryPattern);
+		if (!match) {
+			errors.push(`dist/sitemap-0.xml: missing URL entry for ${canonical}`);
+		} else if (lastModByDoc[docRelPath] && !match[1]) {
+			errors.push(`dist/sitemap-0.xml: missing <lastmod> for ${canonical}`);
+		}
+	}
+}
+
+function check404Page(distDir: string, errors: string[]): void {
+	const notFoundPath = path.join(distDir, "404.html");
+	if (!isNonEmptyFile(notFoundPath)) return;
+	const html = readFileSync(notFoundPath, "utf8");
+	if (!/name=["']robots["'][^>]*content=["']noindex/i.test(html)) {
+		errors.push("dist/404.html: missing noindex robots meta tag");
+	}
+	if (/rel=["']canonical["']/i.test(html)) {
+		errors.push('dist/404.html: must not include rel="canonical"');
+	}
 }
 
 function checkArchitectureDiagram(
@@ -473,6 +696,10 @@ function main(): void {
 
 	checkRootOutputs(distDir, errors);
 	checkLlmsLinks(distDir, errors);
+	checkRobotsAndRedirects(distDir, errors);
+	checkHeadersFile(distDir, docItems, errors);
+	checkSitemap(siteDir, distDir, docItems, errors);
+	check404Page(distDir, errors);
 
 	const { pageHtml, idsByHtmlFile } = collectPages(distDir, docItems, errors);
 	let totalAsides = 0;
@@ -496,7 +723,7 @@ function main(): void {
 	}
 
 	console.log(
-		`Verified ${docItems.length} doc pages, ${totalAsides} asides, ${externalLinks} external target="_blank" links, llms.txt, raw .md mirrors, internal anchors, and architecture SVGs.`,
+		`Verified ${docItems.length} doc pages, ${totalAsides} asides, ${externalLinks} external target="_blank" links, SEO/AEO metadata (robots.txt, sitemap, JSON-LD, headers, 404), llms.txt, raw .md mirrors, internal anchors, and architecture SVGs.`,
 	);
 }
 

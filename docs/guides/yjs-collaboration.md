@@ -1,6 +1,6 @@
 ---
 title: Yjs Collaboration
-description: End-to-end collaborative editing with @zyncbase/client/yjs, watchYjsDocument, React useYjsDocument, Solid createYjsDocument, ProseMirror/Tiptap awareness cursors, and @zyncbase/backend/yjs compaction.
+description: Collaborative editing with @zyncbase/client/yjs, React and Solid hooks, ProseMirror/Tiptap awareness cursors, and @zyncbase/backend/yjs compaction.
 ---
 
 # Yjs Collaboration

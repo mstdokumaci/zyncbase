@@ -9,7 +9,7 @@
 		"predev": "bun scripts/prepare-docs.ts",
 		"dev": "astro dev",
 		"prebuild": "bun scripts/prepare-docs.ts",
-		"build": "astro build && bun scripts/verify-build.ts",
+		"build": "astro build && bun scripts/enhance-sitemap.ts && bun scripts/verify-build.ts",
 		"preview": "astro preview",
 		"deploy": "bun run build && wrangler deploy"
 	},
