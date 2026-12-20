@@ -18,7 +18,11 @@ function watchBrandAssets() {
 			const onFsChange = (changedPath) => {
 				const abs = path.resolve(changedPath);
 				if (abs.startsWith(`${brandDir}${path.sep}`) || abs === pkgPath) {
-					syncSite();
+					try {
+						syncSite();
+					} catch (error) {
+						console.error(error);
+					}
 				}
 			};
 			server.watcher.on("add", onFsChange);

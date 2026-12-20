@@ -238,8 +238,8 @@ function checkAnchor(
 	errors: string[],
 ): number {
 	const { href, target, rel } = anchor;
-	if (href.startsWith("#")) {
-		const targetId = href.slice(1);
+	if (href.startsWith("#") || href.startsWith("/#")) {
+		const targetId = href.slice(href.indexOf("#") + 1);
 		if (targetId && !ids.has(targetId)) {
 			errors.push(`dist/index.html: broken anchor link ${href}`);
 		}
