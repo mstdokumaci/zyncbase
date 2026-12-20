@@ -245,6 +245,7 @@ function buildAgentsMd(
 		providerLine,
 		"- **Action worker safety:** Each store call inside an action commits independently. Restrict writes with `$session.isService`, batch multi-step mutations with `if` precondition guards, and wrap retries in `retryOnConflict`.",
 		"- **Migrations vs. dev reset:** Production schema changes require `zyncbase migrate new <name>` and `bun run migrate:check`. For throwaway local development, run `zyncbase dev --reset` or `--ephemeral`.",
+		"- **Production deployment:** Run `bunx zyncbase deploy init --fly` to scaffold a single-container `Dockerfile` (`nginx-light` + ZyncBase + optional Bun worker + optional `--litestream`) and `fly.toml`, then follow `node_modules/zyncbase/docs/operations/deploy-fly.md`.",
 		"- **Integration testing:** Test against a real ephemeral server using `createTestRuntime` from `@zyncbase/testing`.",
 		"",
 	].join("\n");

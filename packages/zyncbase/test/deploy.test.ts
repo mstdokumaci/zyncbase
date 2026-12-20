@@ -1,0 +1,546 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: generated config strings contain literal `${NAME}` placeholders.
+
+import {
+	afterAll,
+	describe,
+	expect,
+	setDefaultTimeout,
+	spyOn,
+	test,
+} from "bun:test";
+import { spawn, spawnSync } from "node:child_process";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { deployInit, runDeployCli } from "../src/deploy";
+import { initProject } from "../src/init";
+
+setDefaultTimeout(30_000);
+
+const pkgRoot = resolve(import.meta.dir, "..");
+const builtCli = join(pkgRoot, "dist/cli.js");
+const pkgVersion = (
+	JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8")) as {
+		version: string;
+	}
+).version;
+
+const tempRoot = mkdtempSync(join(tmpdir(), "zyncbase-deploy-test-"));
+afterAll(() => {
+	rmSync(tempRoot, { recursive: true, force: true });
+});
+
+let seq = 0;
+function nextAppDir(label = "app"): string {
+	const dir = join(tempRoot, `${label}-${++seq}`);
+	initProject({ dir, cwd: tempRoot });
+	return dir;
+}
+
+async function freePort(): Promise<number> {
+	return new Promise((resolvePort, reject) => {
+		const server = createServer();
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			const addr = server.address();
+			const port = typeof addr === "object" && addr ? addr.port : 0;
+			server.close(() => resolvePort(port));
+		});
+	});
+}
+
+function writeExecutable(filePath: string, body: string): void {
+	writeFileSync(filePath, body, "utf8");
+	chmodSync(filePath, 0o755);
+}
+
+async function waitForFileLines(
+	filePath: string,
+	expectedLine: string,
+	timeoutMs = 10_000,
+): Promise<string[]> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (existsSync(filePath)) {
+			const lines = readFileSync(filePath, "utf8")
+				.split("\n")
+				.filter((line) => line.length > 0);
+			if (lines.includes(expectedLine)) return lines;
+		}
+		await new Promise((r) => setTimeout(r, 50));
+	}
+	const actual = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
+	throw new Error(
+		`timed out waiting for "${expectedLine}" in ${filePath}; got:\n${actual}`,
+	);
+}
+
+describe("zyncbase deploy init --fly", () => {
+	test("scaffolds default single-container Fly.io files", () => {
+		const target = nextAppDir("default-fly");
+		const result = deployInit({ target: "fly", dir: target, cwd: tempRoot });
+
+		expect(result.target).toBe("fly");
+		expect(result.targetDir).toBe(target);
+		expect(result.version).toBe(pkgVersion);
+		expect(result.region).toBe("iad");
+		expect(result.files).toEqual([
+			"Dockerfile",
+			".dockerignore",
+			"deploy/nginx.conf",
+			"deploy/start.ts",
+			"fly.toml",
+		]);
+		expect(existsSync(join(target, "deploy/litestream.yml"))).toBe(false);
+
+		const dockerfile = readFileSync(join(target, "Dockerfile"), "utf8");
+		expect(dockerfile).toContain(
+			`FROM ghcr.io/mstdokumaci/zyncbase:${pkgVersion} AS zyncbase-bin`,
+		);
+		expect(dockerfile).not.toContain(`:v${pkgVersion}`);
+		expect(dockerfile).toContain("tini nginx-light");
+		expect(dockerfile).toContain("# ENV ZYNCBASE_WORKER=src/worker.ts");
+		expect(dockerfile).not.toContain("litestream");
+
+		const flyToml = readFileSync(join(target, "fly.toml"), "utf8");
+		expect(flyToml).toContain(`app = "${result.appName}"`);
+		expect(flyToml).toContain('primary_region = "iad"');
+		expect(flyToml).toContain("cpus = 2");
+		expect(flyToml).toContain('strategy = "immediate"');
+		expect(flyToml).toContain('auto_stop_machines = "off"');
+		expect(flyToml).toContain("min_machines_running = 1");
+		expect(flyToml).toContain('destination = "/app/data"');
+		expect(flyToml).toContain("snapshot_retention = 7");
+
+		const nginx = readFileSync(join(target, "deploy/nginx.conf"), "utf8");
+		expect(nginx).toContain("limit_req_zone $client_ip zone=zyncbase_edge");
+		expect(nginx).toContain("map $http_fly_client_ip");
+		expect(nginx).toContain("map $http_cf_connecting_ip");
+		expect(nginx).toContain("location ~ ^/(auth/ticket|ws)");
+		expect(nginx).toContain("location = /health");
+		expect(nginx).toContain("try_files $uri $uri/ /index.html;");
+		expect(nginx).toContain("Cloudflare Workers Static Assets");
+		expect(nginx).toContain("# location ~ ^/(api|webhooks)(/|$)");
+		expect(nginx).not.toMatch(/^\s*proxy_pass http:\/\/127\.0\.0\.1:4000;/m);
+		expect(nginx).not.toContain("uwsgi_temp_path");
+		expect(nginx).not.toContain("scgi_temp_path");
+		expect(nginx).not.toContain("fastcgi_temp_path");
+	});
+
+	test("supports --app, --region, --worker, and --litestream", async () => {
+		const target = nextAppDir("full-fly");
+		const lines: string[] = [];
+		const logSpy = spyOn(console, "log").mockImplementation((...args) => {
+			lines.push(args.join(" "));
+		});
+		try {
+			await runDeployCli(
+				[
+					"init",
+					"--fly",
+					target,
+					"--app",
+					"my-prod-sync",
+					"--region",
+					"fra",
+					"--worker",
+					"./src/worker.ts",
+					"--litestream",
+				],
+				tempRoot,
+			);
+		} finally {
+			logSpy.mockRestore();
+		}
+
+		const dockerfile = readFileSync(join(target, "Dockerfile"), "utf8");
+		expect(dockerfile).toContain("ENV ZYNCBASE_WORKER=src/worker.ts");
+		expect(dockerfile).toContain(
+			"FROM litestream/litestream:0.3 AS litestream-bin",
+		);
+		expect(dockerfile).toContain(
+			"COPY --from=litestream-bin /usr/local/bin/litestream /usr/local/bin/litestream",
+		);
+		expect(dockerfile).toContain(
+			"ENV LITESTREAM_CONFIG=/app/deploy/litestream.yml",
+		);
+
+		const flyToml = readFileSync(join(target, "fly.toml"), "utf8");
+		expect(flyToml).toContain('app = "my-prod-sync"');
+		expect(flyToml).toContain('primary_region = "fra"');
+
+		const litestream = readFileSync(
+			join(target, "deploy/litestream.yml"),
+			"utf8",
+		);
+		expect(litestream).toContain("path: /app/data/zyncbase.db");
+		expect(litestream).toContain("url: ${LITESTREAM_REPLICA_URL}");
+
+		const output = lines.join("\n");
+		expect(output).toContain("LITESTREAM_REPLICA_URL");
+		expect(output).toContain("fly deploy --ha=false");
+	});
+
+	test("derives app name from scoped package.json name or directory name", () => {
+		const scopedDir = nextAppDir("raw-dir");
+		writeFileSync(
+			join(scopedDir, "package.json"),
+			JSON.stringify({ name: "@acme/My_Realtime.App" }),
+		);
+		const scoped = deployInit({
+			target: "fly",
+			dir: scopedDir,
+			cwd: tempRoot,
+		});
+		expect(scoped.appName).toBe("my-realtime-app");
+
+		const noPkgDir = join(tempRoot, "No_Pkg.App");
+		mkdirSync(noPkgDir, { recursive: true });
+		const noPkg = deployInit({
+			target: "fly",
+			dir: noPkgDir,
+			cwd: tempRoot,
+		});
+		expect(noPkg.appName).toBe("no-pkg-app");
+	});
+
+	test("refuses to overwrite existing files without --force and leaves no partial writes", () => {
+		const target = nextAppDir("no-overwrite");
+		writeFileSync(join(target, "fly.toml"), "keep-me\n");
+
+		expect(() =>
+			deployInit({ target: "fly", dir: target, cwd: tempRoot }),
+		).toThrow(/fly\.toml.*--force/);
+		expect(readFileSync(join(target, "fly.toml"), "utf8")).toBe("keep-me\n");
+		expect(existsSync(join(target, "Dockerfile"))).toBe(false);
+		expect(existsSync(join(target, "deploy/nginx.conf"))).toBe(false);
+
+		deployInit({ target: "fly", dir: target, cwd: tempRoot, force: true });
+		expect(readFileSync(join(target, "fly.toml"), "utf8")).toContain(
+			'strategy = "immediate"',
+		);
+	});
+
+	test("validates subcommand, target, flags, paths, and target directory", async () => {
+		const target = nextAppDir("validation");
+		const missingDir = join(tempRoot, "does-not-exist");
+		const filePath = join(tempRoot, "a-file");
+		writeFileSync(filePath, "hi");
+
+		await expect(runDeployCli(["bogus"], tempRoot)).rejects.toThrow(
+			/unknown deploy command/,
+		);
+		await expect(runDeployCli(["init", target], tempRoot)).rejects.toThrow(
+			/--fly/,
+		);
+		await expect(
+			runDeployCli(["init", "--fly", "--unknown", target], tempRoot),
+		).rejects.toThrow(/unknown option/);
+		await expect(
+			runDeployCli(["init", "--fly", "--app", "BAD_NAME", target], tempRoot),
+		).rejects.toThrow(/invalid --app/);
+		await expect(
+			runDeployCli(["init", "--fly", "--region", "us-east", target], tempRoot),
+		).rejects.toThrow(/invalid --region/);
+		await expect(
+			runDeployCli(
+				["init", "--fly", "--worker", "../escape.ts", target],
+				tempRoot,
+			),
+		).rejects.toThrow(/inside the project root/);
+		await expect(
+			runDeployCli(
+				["init", "--fly", "--worker", "/abs/worker.ts", target],
+				tempRoot,
+			),
+		).rejects.toThrow(/relative/);
+		await expect(
+			runDeployCli(["init", "--fly", "--app"], tempRoot),
+		).rejects.toThrow(/missing value/);
+		await expect(
+			runDeployCli(["init", "--fly", target, "extra"], tempRoot),
+		).rejects.toThrow(/unexpected argument/);
+		await expect(runDeployCli(["init", "--fly", missingDir])).rejects.toThrow(
+			/does not exist/,
+		);
+		await expect(runDeployCli(["init", "--fly", filePath])).rejects.toThrow(
+			/not a directory/,
+		);
+
+		const lines: string[] = [];
+		const logSpy = spyOn(console, "log").mockImplementation((...args) => {
+			lines.push(args.join(" "));
+		});
+		try {
+			await runDeployCli(["--help"], tempRoot);
+			await runDeployCli(["init", "--help"], tempRoot);
+		} finally {
+			logSpy.mockRestore();
+		}
+		expect(lines.join("\n")).toContain("Usage: zyncbase deploy");
+		expect(lines.join("\n")).toContain("Usage: zyncbase deploy init --fly");
+		expect(existsSync(join(target, "fly.toml"))).toBe(false);
+	});
+
+	test("built CLI runs under Node", () => {
+		if (!existsSync(builtCli)) {
+			throw new Error("Run bun run --filter zyncbase build before testing");
+		}
+		const target = nextAppDir("node-deploy");
+		const res = spawnSync(
+			"node",
+			[builtCli, "deploy", "init", "--fly", target],
+			{
+				cwd: tempRoot,
+				encoding: "utf8",
+			},
+		);
+		expect(res.status).toBe(0);
+		expect(existsSync(join(target, "fly.toml"))).toBe(true);
+		expect(existsSync(join(target, "deploy/nginx.conf"))).toBe(true);
+		expect(existsSync(join(target, "deploy/start.ts"))).toBe(true);
+	});
+});
+
+describe("generated deploy/start.ts supervisor", () => {
+	function setupFakeProcesses(target: string) {
+		const eventsFile = join(target, "events.log");
+		const fakeZync = join(target, "fake-zyncbase");
+		const fakeNginx = join(target, "fake-nginx");
+		const fakeLitestream = join(target, "fake-litestream");
+		const fakeWorker = join(target, "fake-worker.ts");
+
+		writeExecutable(
+			fakeZync,
+			`#!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
+const port = Number(process.env.ZYNCBASE_PORT);
+const events = process.env.EVENTS_FILE!;
+appendFileSync(events, "start:zyncbase\\n");
+let healthy = false;
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port,
+  fetch(req) {
+    if (new URL(req.url).pathname === "/health" && healthy) {
+      return new Response("ok", { status: 200 });
+    }
+    return new Response("migrating", { status: 503 });
+  },
+});
+setTimeout(() => {
+  healthy = true;
+  appendFileSync(events, "healthy:zyncbase\\n");
+}, 120);
+process.on("SIGTERM", () => {
+  appendFileSync(events, "stop:zyncbase\\n");
+  server.stop(true);
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`,
+		);
+
+		writeExecutable(
+			fakeNginx,
+			`#!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
+const events = process.env.EVENTS_FILE!;
+appendFileSync(events, "start:nginx\\n");
+process.on("SIGTERM", () => {
+  appendFileSync(events, "stop:nginx\\n");
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`,
+		);
+
+		writeExecutable(
+			fakeLitestream,
+			`#!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
+const events = process.env.EVENTS_FILE!;
+appendFileSync(events, "start:litestream\\n");
+process.on("SIGTERM", () => {
+  appendFileSync(events, "stop:litestream\\n");
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`,
+		);
+
+		writeFileSync(
+			fakeWorker,
+			`import { appendFileSync } from "node:fs";
+const events = process.env.EVENTS_FILE!;
+appendFileSync(events, "start:worker:" + (process.env.ZYNCBASE_URL ?? "") + "\\n");
+if (process.env.FAIL_WORKER === "1") {
+  setTimeout(() => process.exit(2), 80);
+}
+process.on("SIGTERM", () => {
+  appendFileSync(events, "stop:worker\\n");
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`,
+			"utf8",
+		);
+
+		return { eventsFile, fakeZync, fakeNginx, fakeLitestream, fakeWorker };
+	}
+
+	test("starts in order and shuts down nginx -> worker -> zyncbase -> litestream", async () => {
+		const target = nextAppDir("supervisor-order");
+		deployInit({
+			target: "fly",
+			dir: target,
+			cwd: tempRoot,
+			litestream: true,
+		});
+		const port = await freePort();
+		const fakes = setupFakeProcesses(target);
+
+		const child = spawn(
+			process.execPath,
+			["run", join(target, "deploy/start.ts")],
+			{
+				cwd: target,
+				env: {
+					...process.env,
+					EVENTS_FILE: fakes.eventsFile,
+					ZYNCBASE_BIN: fakes.fakeZync,
+					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
+					ZYNCBASE_PORT: String(port),
+					ZYNCBASE_URL: `ws://127.0.0.1:${port}/ws`,
+					ZYNCBASE_WORKER: fakes.fakeWorker,
+					NGINX_BIN: fakes.fakeNginx,
+					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					LITESTREAM_BIN: fakes.fakeLitestream,
+					LITESTREAM_CONFIG: join(target, "deploy/litestream.yml"),
+					LITESTREAM_REPLICA_URL: "s3://test-bucket/zyncbase",
+					HEALTH_POLL_MS: "40",
+				},
+				stdio: "pipe",
+			},
+		);
+
+		const exitPromise = new Promise<number | null>((resolveExit) => {
+			child.once("exit", (code) => resolveExit(code));
+		});
+
+		await waitForFileLines(fakes.eventsFile, "start:nginx");
+		child.kill("SIGTERM");
+		const exitCode = await exitPromise;
+		expect(exitCode).toBe(0);
+
+		const events = readFileSync(fakes.eventsFile, "utf8")
+			.split("\n")
+			.filter(Boolean);
+		expect(events).toEqual([
+			"start:zyncbase",
+			"healthy:zyncbase",
+			"start:litestream",
+			`start:worker:ws://127.0.0.1:${port}/ws`,
+			"start:nginx",
+			"stop:nginx",
+			"stop:worker",
+			"stop:zyncbase",
+			"stop:litestream",
+		]);
+	});
+
+	test("runs cleanly with neither worker nor litestream configured", async () => {
+		const target = nextAppDir("supervisor-minimal");
+		deployInit({ target: "fly", dir: target, cwd: tempRoot });
+		const port = await freePort();
+		const fakes = setupFakeProcesses(target);
+
+		const child = spawn(
+			process.execPath,
+			["run", join(target, "deploy/start.ts")],
+			{
+				cwd: target,
+				env: {
+					...process.env,
+					EVENTS_FILE: fakes.eventsFile,
+					ZYNCBASE_BIN: fakes.fakeZync,
+					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
+					ZYNCBASE_PORT: String(port),
+					ZYNCBASE_WORKER: "",
+					LITESTREAM_REPLICA_URL: "",
+					NGINX_BIN: fakes.fakeNginx,
+					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					HEALTH_POLL_MS: "40",
+				},
+				stdio: "pipe",
+			},
+		);
+
+		const exitPromise = new Promise<number | null>((resolveExit) => {
+			child.once("exit", (code) => resolveExit(code));
+		});
+
+		await waitForFileLines(fakes.eventsFile, "start:nginx");
+		child.kill("SIGTERM");
+		expect(await exitPromise).toBe(0);
+
+		const events = readFileSync(fakes.eventsFile, "utf8")
+			.split("\n")
+			.filter(Boolean);
+		expect(events).toEqual([
+			"start:zyncbase",
+			"healthy:zyncbase",
+			"start:nginx",
+			"stop:nginx",
+			"stop:zyncbase",
+		]);
+	});
+
+	test("fails fast and tears down siblings when worker crashes", async () => {
+		const target = nextAppDir("supervisor-crash");
+		deployInit({ target: "fly", dir: target, cwd: tempRoot });
+		const port = await freePort();
+		const fakes = setupFakeProcesses(target);
+
+		const child = spawn(
+			process.execPath,
+			["run", join(target, "deploy/start.ts")],
+			{
+				cwd: target,
+				env: {
+					...process.env,
+					EVENTS_FILE: fakes.eventsFile,
+					ZYNCBASE_BIN: fakes.fakeZync,
+					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
+					ZYNCBASE_PORT: String(port),
+					ZYNCBASE_WORKER: fakes.fakeWorker,
+					FAIL_WORKER: "1",
+					NGINX_BIN: fakes.fakeNginx,
+					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					HEALTH_POLL_MS: "40",
+				},
+				stdio: "pipe",
+			},
+		);
+
+		const exitCode = await new Promise<number | null>((resolveExit) => {
+			child.once("exit", (code) => resolveExit(code));
+		});
+		expect(exitCode).toBe(2);
+
+		const events = readFileSync(fakes.eventsFile, "utf8")
+			.split("\n")
+			.filter(Boolean);
+		expect(events).toContain("stop:nginx");
+		expect(events).toContain("stop:zyncbase");
+	});
+});

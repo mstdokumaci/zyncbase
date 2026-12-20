@@ -20,6 +20,9 @@ Self-contained native server binaries are published for:
 
 You can run the binary directly (`zyncbase --config zyncbase-config.json`), launch it through the `zyncbase` npm package (`bunx zyncbase --config zyncbase-config.json`), or use the official Docker image.
 
+> [!TIP]
+> For a self-contained single-container production setup (`nginx-light` + ZyncBase + optional Bun action worker + optional Litestream + Day-1 static hosting), run `bunx zyncbase deploy init --fly` and follow [Deploy to Fly.io](./deploy-fly.md).
+
 ## Docker Deployment
 
 The official multi-arch image `ghcr.io/mstdokumaci/zyncbase` packages the Linux glibc 2.28+ binary on `gcr.io/distroless/base-debian12:nonroot` (including `/etc/ssl/certs/ca-certificates.crt` for HTTPS `jwksUrl` fetches), runs as non-root `65532:65532`, stores data in `/data`, and defines a built-in `HEALTHCHECK` using `zyncbase healthcheck`.

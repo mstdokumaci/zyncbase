@@ -70,6 +70,35 @@ bunx zyncbase init my-app [--react | --solid] [--force]
 - `.env.example`: documents optional `ZYNCBASE_JWT_SECRET` and `ZYNCBASE_SERVICE_SECRET` overrides.
 - `AGENTS.md`: concise project invariants and a version-locked documentation map pointing to `node_modules/zyncbase/docs/`.
 
+## Deployment Scaffolding (`zyncbase deploy init`)
+
+`zyncbase deploy init` scaffolds a single-container production deployment (`nginx-light` + ZyncBase + optional Bun action worker + optional Litestream replication) without downloading the native binary:
+
+```sh
+bunx zyncbase deploy init --fly [dir] [--app <name>] [--region <code>] [--worker <path>] [--litestream] [--force]
+```
+
+| Argument / Flag | Purpose |
+|---|---|
+| `--fly` | Required deployment target. Generates `fly.toml` pinned for single-writer SQLite (`cpus = 2`, `strategy = "immediate"`, `auto_stop_machines = "off"`, `min_machines_running = 1`, `/app/data` mount with `snapshot_retention = 7`). |
+| `[dir]` | Existing project directory (defaults to `.`). Fails if missing or not a directory. |
+| `--app <name>` | Target app name (`1-63` lowercase letters, digits, or hyphens). Defaults to the sanitized `package.json` `name` or directory name. |
+| `--region <code>` | Primary 3-letter lowercase Fly.io region code (defaults to `iad`). |
+| `--worker <path>` | Optional relative path (must stay inside the project root) written to `ENV ZYNCBASE_WORKER=<path>` in `Dockerfile`. |
+| `--litestream` | Bundle the Litestream binary in `Dockerfile` and write `deploy/litestream.yml` (activated only when `LITESTREAM_REPLICA_URL` is set at runtime). |
+| `--force` | Overwrite existing deployment files. Without `--force`, any conflicting file aborts before anything is written. |
+
+### Files Created
+
+- `Dockerfile`: Multi-stage image (`oven/bun:1-debian`) with `tini`, `nginx-light`, and `ghcr.io/mstdokumaci/zyncbase:<version>` (plus optional `litestream`).
+- `.dockerignore`: Excludes `.git`, `.env*`, `node_modules`, `data`, `dist`, tests, and local SQLite files.
+- `deploy/nginx.conf`: Non-root `nginx-light` config proxying `/auth/ticket*`, `/ws*`, and `/health` to `127.0.0.1:3000` with per-IP rate limiting, blocking public `/stats` and `/metrics`, serving `/app/dist` for Day-1 static hosting (with a CDN recommendation), and leaving a commented template for optional custom HTTP routes.
+- `deploy/start.ts`: Zero-dependency supervisor that waits for ZyncBase `/health`, launches optional Litestream, the optional Bun worker, and Nginx, fails fast on crashes, and shuts down cleanly in reverse order (`nginx` → `worker` → `zyncbase` → `litestream`).
+- `fly.toml`: Pre-hardened Fly.io configuration.
+- `deploy/litestream.yml`: Created only when `--litestream` is passed.
+
+See [Deploy to Fly.io](../operations/deploy-fly.md) for the full deployment, backup, and CDN offloading runbook.
+
 ## Dev Launcher (`zyncbase dev`)
 
 `zyncbase dev` runs the same `zyncbase-config.json` that production uses, waits for readiness, launches your app or worker processes, and tears everything down cleanly on exit.

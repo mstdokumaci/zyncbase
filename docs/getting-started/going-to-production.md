@@ -50,6 +50,7 @@ Before deploying a schema change, rehearse the migration against a production ba
 
 ## Continue to Operations
 
+- [Deploy to Fly.io](../operations/deploy-fly.md): Scaffold a single-container deployment (`zyncbase deploy init --fly`) with `nginx-light`, optional Bun worker, and optional Litestream.
 - [Deployment](../operations/deployment.md): Docker, Compose + Litestream, TLS, and proxy setup.
 - [Backups and Restore](../operations/backups-and-restore.md): Snapshot scheduling, Litestream, and restore runbook.
 - [Monitoring and Upgrades](../operations/monitoring-and-upgrades.md): Metrics alerts and schema migration upgrades.
