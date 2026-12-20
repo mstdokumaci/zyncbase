@@ -414,11 +414,21 @@ function checkJsonLd(
 				(item): item is Record<string, unknown> =>
 					Boolean(item) && typeof item === "object",
 			)
-			.map((item) => item["@type"])
+			.flatMap((item) => {
+				const t = item["@type"];
+				return Array.isArray(t) ? t : [t];
+			})
 			.filter((t): t is string => typeof t === "string"),
 	);
 	const expectedTypes = isHome
-		? ["WebSite", "SoftwareApplication", "TechArticle", "FAQPage"]
+		? [
+				"Organization",
+				"WebSite",
+				"SoftwareApplication",
+				"SoftwareSourceCode",
+				"TechArticle",
+				"FAQPage",
+			]
 		: ["TechArticle", "BreadcrumbList"];
 	for (const expectedType of expectedTypes) {
 		if (!types.has(expectedType)) {
@@ -515,8 +525,6 @@ function checkSitemap(
 				}
 			).lastModByDoc ?? {})
 		: {};
-	const requireLastMod = Object.keys(lastModByDoc).length > 0;
-
 	for (const docRelPath of docItems) {
 		const canonical = pageUrlForDoc(docRelPath).href;
 		const entryPattern = new RegExp(
@@ -525,7 +533,7 @@ function checkSitemap(
 		const match = sitemapXml.match(entryPattern);
 		if (!match) {
 			errors.push(`dist/sitemap-0.xml: missing URL entry for ${canonical}`);
-		} else if (requireLastMod && !match[1]) {
+		} else if (lastModByDoc[docRelPath] && !match[1]) {
 			errors.push(`dist/sitemap-0.xml: missing <lastmod> for ${canonical}`);
 		}
 	}

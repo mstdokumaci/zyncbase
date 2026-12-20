@@ -11,6 +11,7 @@ const HOME_TITLE = "ZyncBase — Self-Hosted Realtime Database in Zig & SQLite";
 const SOCIAL_IMAGE_URL = `${DOCS_ORIGIN}/social-preview.png`;
 const DEFAULT_DESCRIPTION =
 	"One ~7 MB Zig binary, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.";
+const ORG_ID = `${DOCS_ORIGIN}/#organization`;
 const WEBSITE_ID = `${DOCS_ORIGIN}/#website`;
 const SOFTWARE_ID = `${DOCS_ORIGIN}/#software`;
 
@@ -76,6 +77,13 @@ function buildHomeGraph(
 ): Record<string, unknown>[] {
 	const graph: Record<string, unknown>[] = [
 		{
+			"@type": "Organization",
+			"@id": ORG_ID,
+			name: "ZyncBase",
+			url: `${DOCS_ORIGIN}/`,
+			sameAs: ["https://github.com/mstdokumaci/zyncbase"],
+		},
+		{
 			"@type": "WebSite",
 			"@id": WEBSITE_ID,
 			name: "ZyncBase",
@@ -83,10 +91,10 @@ function buildHomeGraph(
 			url: `${DOCS_ORIGIN}/`,
 			description,
 			inLanguage: "en",
-			publisher: { "@id": SOFTWARE_ID },
+			publisher: { "@id": ORG_ID },
 		},
 		{
-			"@type": "SoftwareApplication",
+			"@type": ["SoftwareApplication", "SoftwareSourceCode"],
 			"@id": SOFTWARE_ID,
 			name: "ZyncBase",
 			applicationCategory: "DeveloperApplication",
@@ -107,12 +115,26 @@ function buildHomeGraph(
 			sameAs: [
 				"https://github.com/mstdokumaci/zyncbase",
 				"https://www.npmjs.com/package/zyncbase",
-				"https://www.npmjs.com/package/@zyncbase/client",
-				"https://www.npmjs.com/package/@zyncbase/backend",
-				"https://www.npmjs.com/package/@zyncbase/testing",
-				"https://verso.zyncbase.dev",
-				"https://quorum.zyncbase.dev",
-				"https://annex.zyncbase.dev",
+			],
+			softwareAddOn: [
+				{
+					"@type": "SoftwareApplication",
+					name: "@zyncbase/client",
+					applicationCategory: "DeveloperApplication",
+					url: "https://www.npmjs.com/package/@zyncbase/client",
+				},
+				{
+					"@type": "SoftwareApplication",
+					name: "@zyncbase/backend",
+					applicationCategory: "DeveloperApplication",
+					url: "https://www.npmjs.com/package/@zyncbase/backend",
+				},
+				{
+					"@type": "SoftwareApplication",
+					name: "@zyncbase/testing",
+					applicationCategory: "DeveloperApplication",
+					url: "https://www.npmjs.com/package/@zyncbase/testing",
+				},
 			],
 			featureList: [
 				"Server-filtered live queries over SQLite WAL",
@@ -176,6 +198,7 @@ function buildSubpageGraph(
 			about: { "@id": SOFTWARE_ID },
 			author: {
 				"@type": "Organization",
+				"@id": ORG_ID,
 				name: "ZyncBase",
 				url: `${DOCS_ORIGIN}/`,
 			},
