@@ -62,7 +62,7 @@ bunx zyncbase deploy init --fly \
 | `.dockerignore` | Excludes `.git`, `.env*`, `node_modules`, `data`, `dist`, tests, and local SQLite files. |
 | `deploy/nginx.conf` | Hardened non-root `nginx-light` config proxying `/auth/ticket*`, `/ws*`, and `/health` to `127.0.0.1:3000`, blocking public `/stats` and `/metrics`, serving `/app/dist`, and providing a commented template for optional HTTP routes. |
 | `deploy/start.ts` | Zero-dependency supervisor: starts ZyncBase, waits for `/health` `200` (covering startup migrations), starts optional Litestream / Bun worker / Nginx, fails fast if any child exits unexpectedly, and shuts down in order (`nginx` → `worker` → `zyncbase` → `litestream`). |
-| `fly.toml` | Pre-hardened Fly.io config with `kill_signal = "SIGTERM"`, `kill_timeout = "35s"`, `cpus = 2`, `strategy = "immediate"`, `auto_stop_machines = "off"`, `min_machines_running = 1`, `/app/data` mount (`snapshot_retention = 7`), and `/health` check. |
+| `fly.toml` | Pre-hardened Fly.io config with `kill_signal = "SIGTERM"`, `kill_timeout = "35s"`, `cpus = 2`, `strategy = "immediate"`, `auto_stop_machines = "off"`, `auto_start_machines = false`, `min_machines_running = 1`, `/app/data` mount (`snapshot_retention = 7`), and `/health` check. |
 | `deploy/litestream.yml` | Created only with `--litestream`; replicates `/app/data/zyncbase.db` to `${LITESTREAM_REPLICA_URL}`. |
 
 ## Prepare `zyncbase-config.json`
@@ -116,7 +116,7 @@ fly deploy --ha=false
 ```
 
 > [!IMPORTANT]
-> Keep `--ha=false` and `strategy = "immediate"`. ZyncBase uses single-node SQLite WAL and runs schema migrations on startup; two machines must never share or concurrently mount the same volume. Keep `cpus = 2` or higher (`ThreadBudget` rejects 1-vCPU machines on startup) and `auto_stop_machines = "off"` so WebSocket connections and background workers stay live.
+> Keep `--ha=false` and `strategy = "immediate"`. ZyncBase uses single-node SQLite WAL and runs schema migrations on startup; two machines must never share or concurrently mount the same volume. Keep `cpus = 2` or higher (`ThreadBudget` rejects 1-vCPU machines on startup), `auto_stop_machines = "off"` so WebSocket connections and background workers stay live, and `auto_start_machines = false` so Fly Proxy cannot wake an explicitly stopped Machine during maintenance or recovery.
 
 On container boot, if started as root (Fly/Docker default), the image ensures `/app/data` is owned by `bun:bun` and drops privileges via `setpriv` before starting `deploy/start.ts`.
 
@@ -162,7 +162,7 @@ Creating a volume from a snapshot produces a new **unattached** volume — it do
    ```sh
    fly volumes create zyncbase_data --app my-app --region fra --size 3 --snapshot-retention 7 --snapshot-id <snapshot_id> -y
    ```
-2. Stop the existing Machine so it releases the live database lock:
+2. Stop the existing Machine so it releases the live database lock (it stays stopped because `fly.toml` sets `auto_start_machines = false`):
    ```sh
    fly machine list --app my-app
    fly machine stop <old_machine_id> --app my-app

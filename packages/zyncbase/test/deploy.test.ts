@@ -122,6 +122,7 @@ describe("zyncbase deploy init --fly", () => {
 		expect(flyToml).toContain("cpus = 2");
 		expect(flyToml).toContain('strategy = "immediate"');
 		expect(flyToml).toContain('auto_stop_machines = "off"');
+		expect(flyToml).toContain("auto_start_machines = false");
 		expect(flyToml).toContain("min_machines_running = 1");
 		expect(flyToml).toContain('destination = "/app/data"');
 		expect(flyToml).toContain("snapshot_retention = 7");
