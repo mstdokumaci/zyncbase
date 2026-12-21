@@ -137,11 +137,19 @@ const google = createGoogleAuth({
 });
 
 const client = createClient({ url: "/ws", auth: google.auth });
+const btn = document.getElementById("google-btn")!;
+
+google.onChange((session) => {
+  if (!session) {
+    client.disconnect();
+    void google.renderButton(btn);
+  }
+});
 
 if (google.user) {
   void client.connect();
 } else {
-  await google.renderButton(document.getElementById("google-btn")!);
+  await google.renderButton(btn);
 }
 ```
 
