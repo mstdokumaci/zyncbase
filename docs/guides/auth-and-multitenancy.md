@@ -56,7 +56,10 @@ google.onChange((session) => {
   // Expiry does not notify on a timer; without a later read of session/user/tokenProvider,
   // the UI may continue showing the previous user.
   console.log("Signed in as:", session?.user.name ?? "signed out");
-  if (!session) void google.renderButton(btn);
+  if (!session) {
+    client.disconnect();
+    void google.renderButton(btn);
+  }
 });
 
 // Reload path: onSignIn does not fire again for a persisted session.

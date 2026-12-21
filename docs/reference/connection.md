@@ -552,7 +552,10 @@ const btn = document.getElementById('google-btn')!
 
 google.onChange((session) => {
   renderUser(session?.user.name ?? null)
-  if (!session) void google.renderButton(btn)
+  if (!session) {
+    client.disconnect()
+    void google.renderButton(btn)
+  }
 })
 
 // Reload path: onSignIn does not fire for a persisted session.
