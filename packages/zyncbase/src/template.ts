@@ -28,16 +28,15 @@ export function renderTemplateString(
 		}
 		return flags[key] ? body : "";
 	});
-	const rendered = withBlocks.replace(VAR_RE, (_, key: string) => {
+	if (/\{\{|\}\}/.test(withBlocks.replace(VAR_RE, ""))) {
+		throw new Error(`unrendered template syntax remaining in ${name}`);
+	}
+	return withBlocks.replace(VAR_RE, (_, key: string) => {
 		if (!Object.hasOwn(vars, key)) {
 			throw new Error(`unknown template variable "{{${key}}}" in ${name}`);
 		}
 		return vars[key] as string;
 	});
-	if (/\{\{|\}\}/.test(rendered)) {
-		throw new Error(`unrendered template syntax remaining in ${name}`);
-	}
-	return rendered;
 }
 
 /** Loads a template file from `packages/zyncbase/templates/` and renders it. */

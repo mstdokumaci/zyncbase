@@ -7,12 +7,12 @@ describe("template helper", () => {
 			"ENV ZYNCBASE_WORKER={{WORKER}}\nSPECIAL={{SPECIAL}}\n",
 			"test.tmpl",
 			{
-				WORKER: '"src/my worker.ts"',
+				WORKER: '"src/{{v1}}/my worker.ts"',
 				SPECIAL: "$& $$ $1 <tag>",
 			},
 		);
 		expect(rendered).toBe(
-			'ENV ZYNCBASE_WORKER="src/my worker.ts"\nSPECIAL=$& $$ $1 <tag>\n',
+			'ENV ZYNCBASE_WORKER="src/{{v1}}/my worker.ts"\nSPECIAL=$& $$ $1 <tag>\n',
 		);
 	});
 
