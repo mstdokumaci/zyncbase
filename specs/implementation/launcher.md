@@ -5,8 +5,9 @@ The `zyncbase` npm package installs and runs the server binary, and runs a local
 | File | Role |
 | --- | --- |
 | `packages/zyncbase/bin/zyncbase.js` | Command shim: picks the runtime (below) and loads `cli`. |
-| `packages/zyncbase/src/cli.ts` | Command entry: runs the binary with signal forwarding, `zyncbase init` and `zyncbase dev` dispatch. |
+| `packages/zyncbase/src/cli.ts` | Command entry: runs the binary with signal forwarding, `zyncbase init`, `zyncbase deploy`, and `zyncbase dev` dispatch. |
 | `packages/zyncbase/src/init.ts` | `zyncbase init` (`initProject`, `runInitCli`): project scaffolding and version-locked `AGENTS.md`. |
+| `packages/zyncbase/src/deploy.ts` | `zyncbase deploy init` (`deployInit`, `runDeployCli`): single-container `nginx-light` deployment scaffolding (`--fly`). |
 | `packages/zyncbase/src/binary.ts` | The release binary: cache lookup, download, and checksum check. |
 | `packages/zyncbase/src/resolve.ts` | Platform to release-asset mapping and the cache directory. |
 | `packages/zyncbase/src/dev.ts` | `zyncbase dev` (`runDevCli`), `startZyncBase`, and the public types of `zyncbase/dev`. |
@@ -105,6 +106,16 @@ Public flags and scaffolded files are defined in [CLI Reference](../../docs/refe
 - Dispatched directly in `src/cli.ts` → `src/init.ts` without resolving or downloading the native server binary.
 - Reads the exact lockstep package version from `package.json`, and loads `docs/nav.json` from bundled `docs/` with fallback to the repository root `docs/nav.json` for unbuilt workspace runs.
 - During `bun run --filter zyncbase build`, `scripts/copy-docs.ts` copies root `docs/` into `packages/zyncbase/docs/` (gitignored, included in `"files"`).
+
+## Deployment Init
+
+Public flags and scaffolded files are defined in [CLI Reference](../../docs/reference/cli.md#deployment-scaffolding-zyncbase-deploy-init) and the Fly.io runbook lives in [Deploy to Fly.io](../../docs/operations/deploy-fly.md). Implementation details:
+
+- Dispatched directly in `src/cli.ts` → `src/deploy.ts` without resolving or downloading the native server binary.
+- Uses Node-only APIs so `dist/cli.js` runs under Node 22+ as well as Bun.
+- `DeployTarget` is structured as a narrow union (currently `"fly"`) so additional targets (such as `"railway"`) extend the flag parser and target config builder without changing the single-container `Dockerfile` / `nginx.conf` / `start.ts` core.
+- Pins `ghcr.io/mstdokumaci/zyncbase:<version>` (no leading `v`) to match `.github/workflows/release.yml` tags.
+- Preflights all output paths before writing so missing `--force` never leaves partial scaffolding.
 
 ## Limits
 

@@ -54,6 +54,16 @@ if (command === "dev") {
 		);
 		process.exitCode = 1;
 	}
+} else if (command === "deploy") {
+	const { runDeployCli } = await import("./deploy");
+	try {
+		await runDeployCli(process.argv.slice(3));
+	} catch (error) {
+		console.error(
+			`zyncbase deploy: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		process.exitCode = 1;
+	}
 } else {
 	run(await resolveBinary());
 }

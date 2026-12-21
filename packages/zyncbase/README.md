@@ -69,7 +69,13 @@ Run the server directly in production with real environment secrets set:
 bunx zyncbase --config zyncbase-config.json
 ```
 
-Or use the official distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, requires `>= 2` vCPUs): [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Going to Production](https://docs.zyncbase.dev/getting-started/going-to-production/) · [Backups and Restore](https://docs.zyncbase.dev/operations/backups-and-restore/) · [Monitoring and Upgrades](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/).
+Scaffold a single-container production deployment (`nginx-light` + ZyncBase + optional Bun action worker + optional Litestream) for Fly.io:
+
+```sh
+bunx zyncbase deploy init --fly
+```
+
+Or use the official distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, requires `>= 2` vCPUs): [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Going to Production](https://docs.zyncbase.dev/getting-started/going-to-production/) · [Backups and Restore](https://docs.zyncbase.dev/operations/backups-and-restore/) · [Monitoring and Upgrades](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/).
 
 - **Binary overrides & cache:** `ZYNCBASE_BINARY` (air-gapped/CI/Docker), `ZYNCBASE_CACHE_DIR`, and `ZYNCBASE_RELEASE_BASE_URL` — see [CLI → Binary & Cache Environment Variables](https://docs.zyncbase.dev/reference/cli/#binary--cache-environment-variables).
 - **Platforms:** macOS (`arm64`, `x64`) and Linux (`arm64`, `x64`, glibc 2.28+; Alpine/musl unsupported). On Windows, run the server in **WSL 2** or **Docker**; the TypeScript SDKs work natively on Windows.

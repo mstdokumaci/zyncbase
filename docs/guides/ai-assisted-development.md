@@ -79,4 +79,5 @@ When starting a non-trivial feature, point your agent at the example walkthrough
 - [Quickstart](../getting-started/quickstart.md): Zero to live queries, presence, and React 19 hooks in five minutes.
 - [Type Generation](./type-generation.md): `zyncbase-generate`, `--check` CI drift gating, and React/Solid bindings.
 - [Testing Applications](./testing.md): Real-server integration tests, authz matrices, and WebSocket fault injection.
-- [CLI Reference](../reference/cli.md): `zyncbase init`, `zyncbase dev`, and `zyncbase migrate`.
+- [Deploy to Fly.io](../operations/deploy-fly.md): Scaffold and deploy a single-container production app with `zyncbase deploy init --fly`.
+- [CLI Reference](../reference/cli.md): `zyncbase init`, `zyncbase deploy init`, `zyncbase dev`, and `zyncbase migrate`.

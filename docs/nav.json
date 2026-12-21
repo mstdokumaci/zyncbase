@@ -32,6 +32,7 @@
 			"title": "Operations",
 			"items": [
 				"operations/deployment.md",
+				"operations/deploy-fly.md",
 				"operations/backups-and-restore.md",
 				"operations/monitoring-and-upgrades.md",
 				"operations/benchmarks.md"
