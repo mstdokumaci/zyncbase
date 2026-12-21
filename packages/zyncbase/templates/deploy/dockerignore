@@ -1,0 +1,13 @@
+.git
+.gitignore
+.env
+.env.*
+node_modules
+data
+dist
+test
+**/*.test.ts
+**/*.test.tsx
+*.db
+*.db-wal
+*.db-shm

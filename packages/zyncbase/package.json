@@ -13,6 +13,7 @@
 		"src",
 		"dist",
 		"docs",
+		"templates",
 		"checksums.json"
 	],
 	"exports": {

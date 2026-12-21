@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readTemplate, renderTemplate } from "./template";
 
 export const INIT_USAGE = [
 	"Usage: zyncbase init [dir] [options]",
@@ -179,76 +180,30 @@ function buildPackageJson(
 	});
 }
 
-function buildEnvExample(): string {
-	return [
-		"# Optional for local development:",
-		"# `zyncbase dev` automatically generates random values for any unset",
-		"# `${ZYNCBASE_*}` secret placeholders in `zyncbase-config.json` and passes",
-		"# them (along with `ZYNCBASE_URL`) to every `--run` child process.",
-		"#",
-		"# Copy this file to `.env` only when you want stable secrets across restarts",
-		"# (Bun loads `.env` automatically; Node 22+ requires `--env-file=.env`).",
-		"# In production, the ZyncBase binary never reads `.env` files — inject",
-		"# environment variables through your host, container, or secret manager.",
-		"",
-		"# ZYNCBASE_JWT_SECRET=",
-		"# ZYNCBASE_SERVICE_SECRET=",
-		"",
-	].join("\n");
-}
-
 function buildAgentsMd(
 	nav: NavManifest,
 	react: boolean,
 	solid: boolean,
 ): string {
-	const docSections = nav.sections.flatMap((section) => [
-		`### ${section.title}`,
-		...section.items.map((item) => `- \`node_modules/zyncbase/docs/${item}\``),
-		"",
-	]);
+	const docSections = nav.sections
+		.flatMap((section) => [
+			`### ${section.title}`,
+			...section.items.map(
+				(item) => `- \`node_modules/zyncbase/docs/${item}\``,
+			),
+			"",
+		])
+		.join("\n");
 	const providerLine = solid
 		? "- **Solid provider:** `<ZyncBaseProvider client={client}>` from `@zyncbase/client/solid` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap. Install `solid-js` and `@solidjs/web` (optional peers) before adding `.tsx` files."
 		: react
 			? "- **React provider:** `<ZyncBaseProvider client={client}>` from `@zyncbase/client/react` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap."
 			: "- **Framework provider:** `<ZyncBaseProvider client={client}>` shares the client instance and does not call `client.connect()`; connect explicitly in app bootstrap.";
 
-	return [
-		"# ZyncBase Project Guide for AI Agents",
-		"",
-		"## Documentation (Version-Locked Primary Source)",
-		"",
-		"Read local Markdown documentation in `node_modules/zyncbase/docs/` first so APIs, flags, and config grammar match the installed `zyncbase` package version (`node_modules/zyncbase/docs/index.md` and `node_modules/zyncbase/docs/nav.json`):",
-		"",
-		...docSections,
-		"## Project Files & Scripts",
-		"",
-		"- `zyncbase-config.json` — server, auth, security, storage, and paths to `schema.json` / `authorization.json`.",
-		"- `schema.json` — collections, fields, constraints, relations, presence, and actions.",
-		"- `authorization.json` — fail-closed namespace, store, and action rules.",
-		"- `tsconfig.json` — strict TypeScript configuration for `src/` and `test/`.",
-		"- `.env.example` — optional local `.env` reference for `ZYNCBASE_*` secrets.",
-		"- `bun run dev` — start `zyncbase dev --config zyncbase-config.json --watch` (pass `--run` flags as you add workers/frontend).",
-		"- `bun run types` / `bun run types:check` — regenerate or drift-check TypeScript schema types (run `bun run types` first so `src/zyncbase-schema.ts` exists before running `bun run typecheck`).",
-		"- `bun run typecheck` / `bun test` — verify TypeScript compilation (requires at least one `.ts` input under `src/` or `test/`, such as generated types from `bun run types`) and run tests.",
-		"- `bun run migrate:check` — validate migration chain and SQL allowlist.",
-		"",
-		"## ZyncBase Invariants & Sharp Edges",
-		"",
-		"- **Lockstep package versions:** Keep `zyncbase`, `@zyncbase/client`, `@zyncbase/backend`, and `@zyncbase/testing` pinned to the exact same version (upgrade together with `--exact`). Keep `zyncbase` and `@zyncbase/testing` in `devDependencies`.",
-		"- **Strict JSON & relative paths:** `zyncbase-config.json`, `schema.json`, and `authorization.json` reject unknown properties. Relative paths in `zyncbase-config.json` resolve against the config file's directory, not the shell `cwd`.",
-		"- **Fail-closed auth & authz:** Anonymous access is disabled by default. When `authorization.json` is configured, unlisted namespaces, collections, and actions are denied by default.",
-		"- **Secrets & `.env`:** Keep `${ZYNCBASE_*}` placeholders (such as `${ZYNCBASE_JWT_SECRET}` and `${ZYNCBASE_SERVICE_SECRET}`) in `zyncbase-config.json`. `zyncbase dev` generates unset values automatically; the native server never reads `.env` files, so production must inject variables via the host environment.",
-		"- **App server lifecycle (`zyncbase/dev`):** Start or attach to ZyncBase from your app server with `startZyncBase({ config })` from `zyncbase/dev`; it attaches automatically when `ZYNCBASE_URL` is set by `zyncbase dev --run` and handles graceful shutdown via `runtime.onStop(...)` and `runtime.stopOnSignals()`.",
-		"- **Auth & `/session` plumbing (`@zyncbase/backend`):** Use `mintToken` / `serviceAuth` for user and worker tokens, and `isAllowedOrigin`, `databaseUrlFor`, and `appUrl` from `@zyncbase/backend` to validate origins and derive browser-facing `ws(s)://` URLs instead of hand-rolling origin/URL logic.",
-		"- **Typegen workflow:** Run `bun run types` after every `schema.json` edit, commit the generated file, and gate CI with `bun run types:check`. Use `createAppClient`, `AppRowOf<C>`, `enums`, and `limits`.",
-		providerLine,
-		"- **Action worker safety:** Each store call inside an action commits independently. Restrict writes with `$session.isService`, batch multi-step mutations with `if` precondition guards, and wrap retries in `retryOnConflict`.",
-		"- **Migrations vs. dev reset:** Production schema changes require `zyncbase migrate new <name>` and `bun run migrate:check`. For throwaway local development, run `zyncbase dev --reset` or `--ephemeral`.",
-		"- **Production deployment:** Run `bunx zyncbase deploy init --fly` to scaffold a single-container `Dockerfile` (`nginx-light` + ZyncBase + optional Bun worker + optional `--litestream`) and `fly.toml`, then follow `node_modules/zyncbase/docs/operations/deploy-fly.md`.",
-		"- **Integration testing:** Test against a real ephemeral server using `createTestRuntime` from `@zyncbase/testing`.",
-		"",
-	].join("\n");
+	return renderTemplate("init/AGENTS.md.tmpl", {
+		DOC_SECTIONS: docSections,
+		PROVIDER_LINE: providerLine,
+	});
 }
 
 function validateTargetDir(
@@ -317,13 +272,8 @@ export function initProject(options: InitOptions = {}): InitResult {
 		],
 		["package.json", buildPackageJson(appName, version, react, solid)],
 		["tsconfig.json", buildTsConfig(react, solid)],
-		[
-			".gitignore",
-			["data/", "node_modules/", ".env", ".env.*", "!.env.example", ""].join(
-				"\n",
-			),
-		],
-		[".env.example", buildEnvExample()],
+		[".gitignore", readTemplate("init/gitignore")],
+		[".env.example", readTemplate("init/env.example")],
 		["AGENTS.md", buildAgentsMd(nav, react, solid)],
 	];
 

@@ -1,0 +1,4 @@
+dbs:
+  - path: /app/data/zyncbase.db
+    replicas:
+      - url: ${LITESTREAM_REPLICA_URL}
