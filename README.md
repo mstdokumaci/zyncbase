@@ -123,9 +123,10 @@ root.render(
 |---|---|
 | Build with an AI coding agent (`AGENTS.md` + version-locked docs) | [AI-Assisted Development Guide](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [llms.txt](https://docs.zyncbase.dev/llms.txt) |
 | Generate strict TypeScript types & typed React hooks (`zyncbase-generate`) | [Type Generation Guide](https://docs.zyncbase.dev/guides/type-generation/) |
-| Lock down reads/writes with `authorization.json` & JWTs/JWKS | [Authentication & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) |
+| Add built-in Google Login, JWTs/JWKS, and `authorization.json` rules | [Authentication & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) |
 | Run conflict-safe backend Action Workers (`@zyncbase/backend`) | [Action Workers Guide](https://docs.zyncbase.dev/guides/action-workers/) |
 | Add collaborative Yjs rich-text docs & cursors (`@zyncbase/client/yjs`) | [Yjs Collaboration Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/) |
+| Deploy to Fly.io in one container (`zyncbase deploy init --fly`) | [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) |
 
 ## Examples
 
@@ -145,7 +146,7 @@ See the [AI-Assisted Development Guide](https://docs.zyncbase.dev/guides/ai-assi
 
 ## Deployment model
 
-ZyncBase is pre-release and runs as a single-node service with no automatic failover. See [Deployment](https://docs.zyncbase.dev/operations/deployment/), [Backups and Restore](https://docs.zyncbase.dev/operations/backups-and-restore/), and [Monitoring and Upgrades](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/) for operating guidance.
+ZyncBase is pre-release and runs as a single-node service with no automatic failover. See [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/), [Deployment](https://docs.zyncbase.dev/operations/deployment/), [Backups and Restore](https://docs.zyncbase.dev/operations/backups-and-restore/), and [Monitoring and Upgrades](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/) for operating guidance.
 
 ## How it works
 
@@ -162,7 +163,7 @@ ZyncBase is pre-release and runs as a single-node service with no automatic fail
 | **Presence** | In-memory user and shared namespace state, schema-validated, ~60fps client throttling, automatic disconnect cleanup |
 | **Actions** | In-memory sync RPCs and async streams to trusted backend workers (`@zyncbase/backend`), schema-typed params/returns, round-robin routing |
 | **Yjs CRDT** | Chunked snapshot + update persistence in SQLite, awareness ↔ presence cursor mirroring, background compactor (`@zyncbase/backend/yjs`) |
-| **Auth & Authz** | JWT validation (HMAC, RSA, ECDSA, JWKS), short-lived WebSocket tickets, declarative JSON rules (`$session`, `$doc`, `$value`, `$namespace`) |
+| **Auth & Authz** | Built-in Google Login (OIDC), JWT validation (HMAC, RSA, ECDSA, JWKS), short-lived WebSocket tickets, declarative JSON rules (`$session`, `$doc`, `$value`, `$namespace`) |
 | **Schema & Migrations** | Strict validation, foreign keys (`cascade`/`restrict`/`set_null`), unique constraints, generated TypeScript types, transactional startup migrations |
 | **Transport & Ops** | MessagePack over uWebSockets, integer-routed fields, online `backup` / `verify` / `restore`, Litestream WAL replication, `/health`, `/stats`, `/metrics` |
 
@@ -183,13 +184,23 @@ All npm packages release at the exact same version. Upgrade them together with `
 
 | Package / Image | Runtime | License | Role |
 |---|---|---|---|
-| [`zyncbase`](packages/zyncbase/README.md) | Bun 1.3.13+ / Node 22+ | FSL-1.1-ALv2 | Server CLI (`zyncbase`, `zyncbase dev`) and `zyncbase/dev` runtime |
-| [`@zyncbase/client`](sdk/typescript/client/README.md) | Browser, Bun, Node | Apache-2.0 | Client SDK, `zyncbase-generate`, `/react`, `/solid`, `/yjs`, `/yjs/react`, `/yjs/solid` |
+| [`zyncbase`](packages/zyncbase/README.md) | Bun 1.3.13+ / Node 22+ | FSL-1.1-ALv2 | Server CLI (`zyncbase`, `zyncbase dev`, `zyncbase deploy`) and `zyncbase/dev` runtime |
+| [`@zyncbase/client`](sdk/typescript/client/README.md) | Browser, Bun, Node | Apache-2.0 | Client SDK, Google Login, `zyncbase-generate`, `/react`, `/solid`, `/yjs`, `/yjs/react`, `/yjs/solid` |
 | [`@zyncbase/backend`](sdk/typescript/backend/README.md) | Bun / Node 22+ | Apache-2.0 | `mintToken`, `serviceAuth`, action workers, conflict helpers, `/yjs` compactor |
 | [`@zyncbase/testing`](sdk/typescript/testing/README.md) | Bun / Node 22+ (dev) | Apache-2.0 | Ephemeral `createTestRuntime`, auth helpers, snapshot/presence waiters |
 | `ghcr.io/mstdokumaci/zyncbase` | Linux (`>= 2` vCPUs) | FSL-1.1-ALv2 | Multi-arch distroless Docker image with built-in `HEALTHCHECK` |
 
 Self-contained native binaries target Linux (glibc 2.28+, x64/arm64) and macOS (x64/arm64). On Windows, run the server in **WSL 2** (keeping `dataDir` on the Linux filesystem) or via **Docker**; the TypeScript SDKs work natively on Windows.
+
+```sh
+# Scaffold a single-container Fly.io deployment (nginx-light + ZyncBase + optional Litestream)
+bunx zyncbase deploy init --fly --region fra --litestream
+
+# With a Bun action worker entrypoint
+bunx zyncbase deploy init --fly --region fra --worker src/worker.ts --litestream
+```
+
+See [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) for the full `flyctl` workflow, secrets, metrics, and Litestream replication, or run the distroless Docker image directly:
 
 ```sh
 docker run -d --name zyncbase \
@@ -215,7 +226,7 @@ Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default confi
 | Follow the 5-minute quickstart & local dev guide | [Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) |
 | Configure server, schema, authorization, or migrations | [Config](https://docs.zyncbase.dev/reference/configuration/) · [Schema](https://docs.zyncbase.dev/reference/schema/) · [Authz](https://docs.zyncbase.dev/reference/authorization/) · [Migrations](https://docs.zyncbase.dev/reference/migrations/) |
 | Look up SDK, CLI, or error references | [Store](https://docs.zyncbase.dev/reference/store/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [CLI](https://docs.zyncbase.dev/reference/cli/) · [Errors](https://docs.zyncbase.dev/reference/errors/) |
-| Deploy, back up, monitor, and upgrade | [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Backups](https://docs.zyncbase.dev/operations/backups-and-restore/) · [Monitoring](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/) |
+| Deploy, back up, monitor, and upgrade | [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Backups](https://docs.zyncbase.dev/operations/backups-and-restore/) · [Monitoring](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/) |
 
 ### For contributors & internals
 

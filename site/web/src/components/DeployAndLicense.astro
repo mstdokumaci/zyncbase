@@ -15,6 +15,15 @@ bun add -D --exact zyncbase @zyncbase/testing
 # Start the local dev supervisor (auto-downloads & verifies binary)
 bunx zyncbase dev --config zyncbase-config.json --ephemeral`;
 
+const flyCode = `# Scaffold a hardened single-container Fly.io deployment
+# (nginx-light + ZyncBase + optional Litestream; add --worker <path> for a Bun worker)
+bunx zyncbase deploy init --fly --app my-app --region fra --litestream
+
+# Provision one app, one volume, secrets, and deploy a single machine
+fly apps create my-app
+fly volumes create zyncbase_data --app my-app --region fra --size 3 --count 1 --snapshot-retention 7 -y
+fly deploy --ha=false`;
+
 const dockerCode = `docker run -d --name zyncbase \\
   --cpus 2 \\
   -p 3000:3000 \\
@@ -29,14 +38,14 @@ const packages = [
 		name: "zyncbase",
 		runtime: "Bun 1.3.13+ / Node 22+",
 		license: "FSL-1.1-ALv2",
-		role: "Server CLI launcher (zyncbase, zyncbase dev) and programmatic zyncbase/dev runtime",
+		role: "Server CLI (zyncbase, zyncbase dev, zyncbase deploy) and programmatic zyncbase/dev runtime",
 		href: "https://www.npmjs.com/package/zyncbase",
 	},
 	{
 		name: "@zyncbase/client",
 		runtime: "Browser, Bun, Node",
 		license: "Apache-2.0",
-		role: "TypeScript client, zyncbase-generate CLI, /react, /solid, and /yjs providers",
+		role: "TypeScript client, built-in Google Login, zyncbase-generate CLI, /react, /solid, and /yjs providers",
 		href: "https://www.npmjs.com/package/@zyncbase/client",
 	},
 	{
@@ -65,9 +74,9 @@ const packages = [
 			</div>
 			<h2 class="section-title">Self-host anywhere. No lock-in.</h2>
 			<p class="section-desc">
-				Native binaries for Linux (x64/arm64) and macOS (x64/arm64), distroless
-				Docker images, and four lockstep npm packages at{" "}
-				<span class="mono">v{version}</span>.
+				Native binaries for Linux (x64/arm64) and macOS (x64/arm64), one-command
+				Fly.io scaffolding, distroless Docker images, and four lockstep npm
+				packages at <span class="mono">v{version}</span>.
 			</p>
 		</div>
 
@@ -83,6 +92,18 @@ const packages = [
 				data-tab-target="cli"
 			>
 				CLI
+			</button>
+			<button
+				type="button"
+				role="tab"
+				id="deploy-tab-fly"
+				aria-controls="deploy-panel-fly"
+				aria-selected="false"
+				tabindex="-1"
+				class="deploy-tab"
+				data-tab-target="fly"
+			>
+				Fly.io
 			</button>
 			<button
 				type="button"
@@ -138,6 +159,47 @@ const packages = [
 					defaultColor={false}
 				/>
 			</div>
+		</div>
+
+		<div
+			id="deploy-panel-fly"
+			role="tabpanel"
+			aria-labelledby="deploy-tab-fly"
+			data-tab-panel="fly"
+			hidden
+		>
+			<div class="code-shell">
+				<div class="code-shell-head">
+					<span class="code-shell-title">zyncbase deploy init --fly</span>
+					<button
+						type="button"
+						class="copy-btn"
+						data-copy-text={flyCode}
+						aria-label="Copy Fly.io deploy commands"
+					>
+						Copy
+					</button>
+				</div>
+				<Code
+					code={flyCode}
+					lang="sh"
+					themes={{
+						dark: "github-dark-default",
+						light: "github-light-default",
+					}}
+					defaultColor={false}
+				/>
+			</div>
+			<p class="deploy-note">
+				One image, one volume, one port, and zero CORS setup on Day 1. Full
+				secrets, metrics, and Litestream walkthrough:{" "}
+				<a
+					class="text-link"
+					href="https://docs.zyncbase.dev/operations/deploy-fly/"
+				>
+					Deploy to Fly.io -&gt;
+				</a>
+			</p>
 		</div>
 
 		<div
@@ -284,12 +346,20 @@ const packages = [
 <style>
 	.deploy-tabs {
 		display: inline-flex;
+		flex-wrap: wrap;
 		gap: 0.25rem;
 		margin-bottom: 1rem;
 		padding: 3px;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-sm);
 		background: var(--bg-subtle);
+	}
+
+	.deploy-note {
+		margin: 0.75rem 0 0;
+		font-size: 0.85rem;
+		line-height: 1.55;
+		color: var(--text-muted);
 	}
 
 	.deploy-tab {

@@ -2,7 +2,7 @@
 	"name": "zyncbase",
 	"version": "0.5.3",
 	"description": "Self-hosted realtime database server in Zig + SQLite (live queries, presence, actions, Yjs) — CLI launcher and dev runtime.",
-	"homepage": "https://docs.zyncbase.dev/",
+	"homepage": "https://zyncbase.dev/",
 	"license": "SEE LICENSE IN LICENSE",
 	"type": "module",
 	"bin": {

@@ -4,9 +4,9 @@
 
 [ZyncBase](https://github.com/mstdokumaci/zyncbase) packs server-filtered live queries, 60fps presence, typed backend action workers, and Yjs CRDT collaboration into a single native binary over one MessagePack WebSocket, with no per-message billing. On a single 12-logical-CPU host, it sustains **50,000 concurrent clients** in ~1.3 GB RAM ([Benchmarks & Sizing](https://docs.zyncbase.dev/operations/benchmarks/)).
 
-The `zyncbase` npm package is the CLI launcher (`zyncbase`, `zyncbase dev`) and programmatic dev runtime (`zyncbase/dev`). On first run it downloads the native binary matching this package's version, verifies its checksum, caches it, and runs it without a `postinstall` script or build step. It also bundles version-locked docs under `node_modules/zyncbase/docs/`.
+The `zyncbase` npm package is the CLI launcher (`zyncbase`, `zyncbase dev`, `zyncbase deploy`) and programmatic dev runtime (`zyncbase/dev`). On first run it downloads the native binary matching this package's version, verifies its checksum, caches it, and runs it without a `postinstall` script or build step. It also bundles version-locked docs under `node_modules/zyncbase/docs/`.
 
-**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [AI-Assisted Dev](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) · [CLI Reference](https://docs.zyncbase.dev/reference/cli/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/))
+**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [AI-Assisted Dev](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) · [CLI Reference](https://docs.zyncbase.dev/reference/cli/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) · [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/))
 
 **Live examples:** [Verso](https://verso.zyncbase.dev) (collaborative workspace · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Quorum](https://quorum.zyncbase.dev) (zero-HTTP-server decision room · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Annex](https://annex.zyncbase.dev) (20 Hz territory game · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
 
@@ -73,6 +73,7 @@ Scaffold a single-container production deployment (`nginx-light` + ZyncBase + op
 
 ```sh
 bunx zyncbase deploy init --fly
+# [--app my-app] [--region fra] [--worker src/worker.ts] [--litestream]
 ```
 
 Or use the official distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, requires `>= 2` vCPUs): [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Going to Production](https://docs.zyncbase.dev/getting-started/going-to-production/) · [Backups and Restore](https://docs.zyncbase.dev/operations/backups-and-restore/) · [Monitoring and Upgrades](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/).
@@ -85,8 +86,8 @@ Or use the official distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, req
 
 | Package | Role | License | Docs |
 | --- | --- | --- | --- |
-| **`zyncbase`** | Server CLI (`zyncbase`, `zyncbase dev`) and `zyncbase/dev` runtime | FSL-1.1-ALv2 | [CLI Reference](https://docs.zyncbase.dev/reference/cli/) |
-| [`@zyncbase/client`](https://www.npmjs.com/package/@zyncbase/client) | Browser-safe client, `zyncbase-generate`, React 19, Solid 2, Yjs provider | Apache-2.0 | [Store API](https://docs.zyncbase.dev/reference/store/) |
+| **`zyncbase`** | Server CLI (`zyncbase`, `zyncbase dev`, `zyncbase deploy`) and `zyncbase/dev` runtime | FSL-1.1-ALv2 | [CLI Reference](https://docs.zyncbase.dev/reference/cli/) |
+| [`@zyncbase/client`](https://www.npmjs.com/package/@zyncbase/client) | Browser-safe client, Google Login, `zyncbase-generate`, React 19, Solid 2, Yjs provider | Apache-2.0 | [Store API](https://docs.zyncbase.dev/reference/store/) |
 | [`@zyncbase/backend`](https://www.npmjs.com/package/@zyncbase/backend) | `mintToken`, `serviceAuth`, action workers/dispatchers, Yjs compactor | Apache-2.0 | [Backend API](https://docs.zyncbase.dev/reference/backend/) |
 | [`@zyncbase/testing`](https://www.npmjs.com/package/@zyncbase/testing) | Ephemeral test server, auth helpers, waiters, socket fault injection | Apache-2.0 | [Testing Guide](https://docs.zyncbase.dev/guides/testing/) |
 
