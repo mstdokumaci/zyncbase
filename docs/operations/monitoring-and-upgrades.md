@@ -14,8 +14,8 @@ This runbook covers liveness/metrics monitoring and safe production upgrades wit
 - `/stats` (JSON) and `/metrics` (Prometheus text exposition) expose WAL size, checkpoint count and failures, connections, message counters, queue depths, active subscriptions, and admission rejections. Both require `security.statsToken` in [Server Configuration](../reference/configuration.md#security-limits) and return `404` when it is unset. Send it as a bearer token:
 
   ```bash
-  curl -H "Authorization: Bearer $STATS_TOKEN" http://127.0.0.1:3000/stats
-  curl -H "Authorization: Bearer $STATS_TOKEN" http://127.0.0.1:3000/metrics
+  curl -H "Authorization: Bearer $ZYNCBASE_STATS_TOKEN" http://127.0.0.1:3000/stats
+  curl -H "Authorization: Bearer $ZYNCBASE_STATS_TOKEN" http://127.0.0.1:3000/metrics
   ```
 
 - `/stats` returns send counters in the `sends` object. The counters are `drains_total`, `groups_total`, `frames_total`, and `frame_bytes_total`.

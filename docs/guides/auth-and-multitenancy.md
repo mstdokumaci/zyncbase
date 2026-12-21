@@ -34,18 +34,32 @@ ZyncBase separates **authentication** (verifying who is calling via JWTs, JWKS, 
 import { createClient, createGoogleAuth } from "@zyncbase/client";
 
 const google = createGoogleAuth({
-  url: "wss://my-app.fly.dev/ws",
+  url: "/ws", // or ws://, wss://, http://, https://
   clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID,
   onSignIn: () => void client.connect(),
+  onError: (err) => console.error("Google sign-in failed:", err),
 });
 
 const client = createClient({
-  url: "wss://my-app.fly.dev/ws",
+  url: "/ws",
   auth: google.auth,
 });
 
-await google.renderButton(document.getElementById("google-btn")!);
+google.onChange((session) => {
+  // Runs on fresh sign-in, sign-out, and expiry (not initial reload restore).
+  console.log("Signed in as:", session?.user.name ?? "signed out");
+});
+
+// Reload path: onSignIn does not fire again for a persisted session.
+if (google.user) {
+  console.log("Restored user:", google.user.name);
+  void client.connect();
+} else {
+  await google.renderButton(document.getElementById("google-btn")!);
+}
 ```
+
+   See [Connection Management → Google Auth](../reference/connection.md#google-auth-creategoogleauth) for the full `GoogleAuth` API, `GoogleUser` / `GoogleSession` shapes, callback ordering, expiry handling, and the GIS singleton note.
 
    In `authorization.json`, combine `$doc.owner_id` with verified `$session.email` allowlists or `$session.hd` checks for Google Workspace apps.
 

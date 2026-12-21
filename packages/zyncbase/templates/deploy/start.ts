@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 
 interface ManagedProcess {
 	name: string;
@@ -28,6 +29,20 @@ const zyncbaseUrl =
 const zyncbaseWorker = (process.env.ZYNCBASE_WORKER || "").trim();
 const nginxBin = process.env.NGINX_BIN || "nginx";
 const nginxConfig = process.env.NGINX_CONFIG || "/app/deploy/nginx.conf";
+const nginxMetricsAuthPath =
+	process.env.NGINX_METRICS_AUTH_PATH || "/tmp/nginx-metrics-auth.conf";
+const STATS_TOKEN_RE = /^[A-Za-z0-9._~+/=-]+$/;
+
+function resolveStatsToken(): string {
+	const raw = (process.env.ZYNCBASE_STATS_TOKEN || "").trim();
+	if (!raw) return randomBytes(32).toString("hex");
+	if (!STATS_TOKEN_RE.test(raw)) {
+		throw new Error(
+			"ZYNCBASE_STATS_TOKEN contains characters not allowed in an HTTP bearer token",
+		);
+	}
+	return raw;
+}
 const healthTimeoutMs = envInt("HEALTH_TIMEOUT_MS", 60_000);
 const healthPollMs = envInt("HEALTH_POLL_MS", 250);
 const litestreamBin = process.env.LITESTREAM_BIN || "/usr/local/bin/litestream";
@@ -112,6 +127,14 @@ async function stopProcess(proc: ManagedProcess | undefined): Promise<void> {
 	clearTimeout(timer);
 }
 
+function removeMetricsAuthFile(): void {
+	try {
+		rmSync(nginxMetricsAuthPath, { force: true });
+	} catch {
+		// Best-effort cleanup.
+	}
+}
+
 function shutdown(exitCode: number): Promise<void> {
 	if (shutdownPromise) return shutdownPromise;
 	shuttingDown = true;
@@ -122,6 +145,7 @@ function shutdown(exitCode: number): Promise<void> {
 		await stopProcess(workerProc);
 		await stopProcess(zyncbaseProc);
 		await stopProcess(litestreamProc);
+		removeMetricsAuthFile();
 		process.exit(exitCode);
 	})();
 	return shutdownPromise;
@@ -156,12 +180,14 @@ process.on("SIGINT", () => {
 });
 
 async function main(): Promise<void> {
+	const statsToken = resolveStatsToken();
 	log(`starting zyncbase (${zyncbaseConfig})`);
 	zyncbaseProc = spawnManaged(
 		"zyncbase",
 		zyncbaseBin,
 		["--config", zyncbaseConfig],
 		10_000,
+		{ ...process.env, ZYNCBASE_STATS_TOKEN: statsToken },
 	);
 
 	await waitForHealth(zyncbaseProc);
@@ -199,11 +225,18 @@ async function main(): Promise<void> {
 		log("worker disabled (ZYNCBASE_WORKER is unset)");
 	}
 
+	rmSync(nginxMetricsAuthPath, { force: true });
+	writeFileSync(
+		nginxMetricsAuthPath,
+		`proxy_set_header Authorization "Bearer ${statsToken}";\n`,
+		{ mode: 0o600 },
+	);
+
 	log(`starting nginx (${nginxConfig})`);
 	nginxProc = spawnManaged(
 		"nginx",
 		nginxBin,
-		["-c", nginxConfig, "-g", "daemon off;"],
+		["-e", "stderr", "-c", nginxConfig, "-g", "daemon off;"],
 		5_000,
 	);
 }

@@ -128,20 +128,41 @@ describe("zyncbase deploy init --fly", () => {
 		expect(flyToml).toContain("min_machines_running = 1");
 		expect(flyToml).toContain('destination = "/app/data"');
 		expect(flyToml).toContain("snapshot_retention = 7");
+		expect(flyToml).toContain("[metrics]");
+		expect(flyToml).toContain("port = 8081");
+		expect(flyToml).toContain('path = "/metrics"');
 
 		const nginx = readFileSync(join(target, "deploy/nginx.conf"), "utf8");
+		expect(nginx).toContain("error_log stderr warn;");
+		expect(nginx).toContain("access_log off;");
+		expect(nginx).toContain("client_body_temp_path /tmp/nginx-client-body;");
+		expect(nginx).toContain("proxy_temp_path       /tmp/nginx-proxy;");
+		expect(nginx).toContain("fastcgi_temp_path     /tmp/nginx-fastcgi;");
+		expect(nginx).toContain("uwsgi_temp_path       /tmp/nginx-uwsgi;");
+		expect(nginx).toContain("scgi_temp_path        /tmp/nginx-scgi;");
+		expect(nginx).toContain("listen 8080;");
+		expect(nginx).toContain("listen [::]:8080;");
+		expect(nginx).toContain("listen 8081;");
+		expect(nginx).toContain("listen [::]:8081;");
+		expect(nginx).toContain("location = /metrics");
+		expect(nginx).toContain("include /tmp/nginx-metrics-auth.conf*;");
+		expect(nginx).toContain("return 405;");
 		expect(nginx).toContain("limit_req_zone $client_ip zone=zyncbase_edge");
 		expect(nginx).toContain("map $http_fly_client_ip");
 		expect(nginx).toContain("map $http_cf_connecting_ip");
 		expect(nginx).toContain("location ~ ^/(auth/|ws)");
-		expect(nginx).toContain("location = /health");
+		expect(nginx).toMatch(
+			/location = \/health \{[\s\S]*?proxy_http_version 1\.1;[\s\S]*?proxy_set_header Connection "";[\s\S]*?proxy_pass http:\/\/127\.0\.0\.1:3000;[\s\S]*?\}/,
+		);
 		expect(nginx).toContain("try_files $uri $uri/ /index.html;");
 		expect(nginx).toContain("Cloudflare Workers Static Assets");
 		expect(nginx).toContain("# location ~ ^/(api|webhooks)(/|$)");
 		expect(nginx).not.toMatch(/^\s*proxy_pass http:\/\/127\.0\.0\.1:4000;/m);
-		expect(nginx).not.toContain("uwsgi_temp_path");
-		expect(nginx).not.toContain("scgi_temp_path");
-		expect(nginx).not.toContain("fastcgi_temp_path");
+
+		const startTs = readFileSync(join(target, "deploy/start.ts"), "utf8");
+		expect(startTs).toContain(
+			'["-e", "stderr", "-c", nginxConfig, "-g", "daemon off;"]',
+		);
 	});
 
 	test("supports --app, --region, --worker, and --litestream", async () => {
@@ -195,6 +216,11 @@ describe("zyncbase deploy init --fly", () => {
 
 		const output = lines.join("\n");
 		expect(output).toContain("--snapshot-retention 7");
+		expect(output).toContain("security.statsToken");
+		expect(output).toContain("ZYNCBASE_STATS_TOKEN");
+		const secretsLine = lines.find((line) => line.includes("fly secrets set"));
+		expect(secretsLine).toBeDefined();
+		expect(secretsLine).not.toContain("ZYNCBASE_STATS_TOKEN");
 		expect(output).toContain("LITESTREAM_REPLICA_URL");
 		expect(output).toContain(`  cd ${target}\n  fly deploy --ha=false`);
 	});
@@ -518,6 +544,7 @@ setInterval(() => {}, 1000);
 					ZYNCBASE_WORKER: fakes.fakeWorker,
 					NGINX_BIN: fakes.fakeNginx,
 					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					NGINX_METRICS_AUTH_PATH: join(target, "nginx-metrics-auth.conf"),
 					LITESTREAM_BIN: fakes.fakeLitestream,
 					LITESTREAM_CONFIG: join(target, "deploy/litestream.yml"),
 					LITESTREAM_REPLICA_URL: "s3://test-bucket/zyncbase",
@@ -577,6 +604,7 @@ setInterval(() => {}, 1000);
 					LITESTREAM_REPLICA_URL: "",
 					NGINX_BIN: fakes.fakeNginx,
 					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					NGINX_METRICS_AUTH_PATH: join(target, "nginx-metrics-auth.conf"),
 					HEALTH_POLL_MS: "40",
 				},
 				stdio: "pipe",
@@ -626,6 +654,7 @@ setInterval(() => {}, 1000);
 					CRASH_WORKER_FILE: crashFile,
 					NGINX_BIN: fakes.fakeNginx,
 					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					NGINX_METRICS_AUTH_PATH: join(target, "nginx-metrics-auth.conf"),
 					HEALTH_POLL_MS: "40",
 				},
 				stdio: "pipe",
@@ -716,6 +745,7 @@ setInterval(() => {}, 1000);
 					ZYNCBASE_WORKER: fakes.fakeWorker,
 					NGINX_BIN: fakes.fakeNginx,
 					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					NGINX_METRICS_AUTH_PATH: join(target, "nginx-metrics-auth.conf"),
 					LITESTREAM_BIN: fakes.fakeLitestream,
 					LITESTREAM_CONFIG: join(target, "deploy/litestream.yml"),
 					LITESTREAM_REPLICA_URL: "s3://test-bucket/zyncbase",
@@ -742,5 +772,201 @@ setInterval(() => {}, 1000);
 		expect(events).not.toContain("start:litestream");
 		expect(events.some((e) => e.startsWith("start:worker"))).toBe(false);
 		expect(events).not.toContain("start:nginx");
+	});
+
+	test("generates a per-boot ZYNCBASE_STATS_TOKEN, writes 0600 nginx auth snippet, and cleans it up", async () => {
+		const target = nextAppDir("supervisor-metrics-generated");
+		deployInit({ target: "fly", dir: target, cwd: tempRoot });
+		const port = await freePort();
+		const fakes = setupFakeProcesses(target);
+		const authPath = join(target, "nginx-metrics-auth.conf");
+		const tokenFile = join(target, "zyncbase-token.txt");
+		const snippetAtNginxStart = join(target, "nginx-seen-auth.conf");
+		const recordingZync = join(target, "recording-zyncbase");
+		const recordingNginx = join(target, "recording-nginx");
+		writeExecutable(
+			recordingZync,
+			`#!/usr/bin/env bun
+import { appendFileSync, writeFileSync } from "node:fs";
+const port = Number(process.env.ZYNCBASE_PORT);
+writeFileSync(process.env.TOKEN_FILE!, process.env.ZYNCBASE_STATS_TOKEN ?? "");
+let server: ReturnType<typeof Bun.serve> | undefined;
+process.on("SIGTERM", () => {
+  appendFileSync(process.env.EVENTS_FILE!, "stop:zyncbase\\n");
+  server?.stop(true);
+  process.exit(0);
+});
+server = Bun.serve({
+  hostname: "127.0.0.1",
+  port,
+  fetch: () => new Response("ok", { status: 200 }),
+});
+appendFileSync(process.env.EVENTS_FILE!, "start:zyncbase\\n");
+setInterval(() => {}, 1000);
+`,
+		);
+		writeExecutable(
+			recordingNginx,
+			`#!/usr/bin/env bun
+import { appendFileSync, copyFileSync, statSync } from "node:fs";
+const authPath = process.env.NGINX_METRICS_AUTH_PATH!;
+const mode = (statSync(authPath).mode & 0o777).toString(8);
+copyFileSync(authPath, process.env.SEEN_AUTH_FILE!);
+appendFileSync(process.env.EVENTS_FILE!, "start:nginx:" + mode + "\\n");
+process.on("SIGTERM", () => {
+  appendFileSync(process.env.EVENTS_FILE!, "stop:nginx\\n");
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`,
+		);
+
+		const child = spawn(
+			process.execPath,
+			["run", join(target, "deploy/start.ts")],
+			{
+				cwd: target,
+				env: {
+					...process.env,
+					EVENTS_FILE: fakes.eventsFile,
+					TOKEN_FILE: tokenFile,
+					SEEN_AUTH_FILE: snippetAtNginxStart,
+					ZYNCBASE_BIN: recordingZync,
+					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
+					ZYNCBASE_PORT: String(port),
+					ZYNCBASE_STATS_TOKEN: "",
+					ZYNCBASE_WORKER: "",
+					LITESTREAM_REPLICA_URL: "",
+					NGINX_BIN: recordingNginx,
+					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					NGINX_METRICS_AUTH_PATH: authPath,
+					HEALTH_POLL_MS: "20",
+				},
+				stdio: "pipe",
+			},
+		);
+
+		const exitPromise = new Promise<number | null>((resolveExit) => {
+			child.once("exit", (code) => resolveExit(code));
+		});
+
+		await waitForFileLines(fakes.eventsFile, "start:nginx:600");
+		const token = readFileSync(tokenFile, "utf8");
+		expect(token).toMatch(/^[0-9a-f]{64}$/);
+		expect(readFileSync(snippetAtNginxStart, "utf8")).toBe(
+			`proxy_set_header Authorization "Bearer ${token}";\n`,
+		);
+
+		child.kill("SIGTERM");
+		expect(await exitPromise).toBe(0);
+		expect(existsSync(authPath)).toBe(false);
+	});
+
+	test("forwards an explicit valid ZYNCBASE_STATS_TOKEN to zyncbase and nginx snippet", async () => {
+		const target = nextAppDir("supervisor-metrics-explicit");
+		deployInit({ target: "fly", dir: target, cwd: tempRoot });
+		const port = await freePort();
+		const fakes = setupFakeProcesses(target);
+		const authPath = join(target, "nginx-metrics-auth.conf");
+		const tokenFile = join(target, "zyncbase-token.txt");
+		const explicitToken = "custom_stats.token-123+abc=";
+		const recordingZync = join(target, "recording-zyncbase");
+		writeExecutable(
+			recordingZync,
+			`#!/usr/bin/env bun
+import { appendFileSync, writeFileSync } from "node:fs";
+const port = Number(process.env.ZYNCBASE_PORT);
+writeFileSync(process.env.TOKEN_FILE!, process.env.ZYNCBASE_STATS_TOKEN ?? "");
+let server: ReturnType<typeof Bun.serve> | undefined;
+process.on("SIGTERM", () => {
+  appendFileSync(process.env.EVENTS_FILE!, "stop:zyncbase\\n");
+  server?.stop(true);
+  process.exit(0);
+});
+server = Bun.serve({
+  hostname: "127.0.0.1",
+  port,
+  fetch: () => new Response("ok", { status: 200 }),
+});
+appendFileSync(process.env.EVENTS_FILE!, "start:zyncbase\\n");
+setInterval(() => {}, 1000);
+`,
+		);
+
+		const child = spawn(
+			process.execPath,
+			["run", join(target, "deploy/start.ts")],
+			{
+				cwd: target,
+				env: {
+					...process.env,
+					EVENTS_FILE: fakes.eventsFile,
+					TOKEN_FILE: tokenFile,
+					ZYNCBASE_BIN: recordingZync,
+					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
+					ZYNCBASE_PORT: String(port),
+					ZYNCBASE_STATS_TOKEN: explicitToken,
+					ZYNCBASE_WORKER: "",
+					LITESTREAM_REPLICA_URL: "",
+					NGINX_BIN: fakes.fakeNginx,
+					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					NGINX_METRICS_AUTH_PATH: authPath,
+					HEALTH_POLL_MS: "20",
+				},
+				stdio: "pipe",
+			},
+		);
+
+		const exitPromise = new Promise<number | null>((resolveExit) => {
+			child.once("exit", (code) => resolveExit(code));
+		});
+
+		await waitForFileLines(fakes.eventsFile, "start:nginx");
+		expect(readFileSync(tokenFile, "utf8")).toBe(explicitToken);
+		expect(readFileSync(authPath, "utf8")).toBe(
+			`proxy_set_header Authorization "Bearer ${explicitToken}";\n`,
+		);
+
+		child.kill("SIGTERM");
+		expect(await exitPromise).toBe(0);
+		expect(existsSync(authPath)).toBe(false);
+	});
+
+	test("rejects ZYNCBASE_STATS_TOKEN with characters unsafe for nginx header config", async () => {
+		const target = nextAppDir("supervisor-metrics-invalid");
+		deployInit({ target: "fly", dir: target, cwd: tempRoot });
+		const port = await freePort();
+		const fakes = setupFakeProcesses(target);
+		const authPath = join(target, "nginx-metrics-auth.conf");
+
+		const child = spawn(
+			process.execPath,
+			["run", join(target, "deploy/start.ts")],
+			{
+				cwd: target,
+				env: {
+					...process.env,
+					EVENTS_FILE: fakes.eventsFile,
+					ZYNCBASE_BIN: fakes.fakeZync,
+					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
+					ZYNCBASE_PORT: String(port),
+					ZYNCBASE_STATS_TOKEN: 'bad"; return 200; #',
+					ZYNCBASE_WORKER: "",
+					LITESTREAM_REPLICA_URL: "",
+					NGINX_BIN: fakes.fakeNginx,
+					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					NGINX_METRICS_AUTH_PATH: authPath,
+					HEALTH_POLL_MS: "20",
+				},
+				stdio: "pipe",
+			},
+		);
+
+		const exitCode = await new Promise<number | null>((resolveExit) => {
+			child.once("exit", (code) => resolveExit(code));
+		});
+		expect(exitCode).toBe(1);
+		expect(existsSync(authPath)).toBe(false);
+		expect(existsSync(fakes.eventsFile)).toBe(false);
 	});
 });

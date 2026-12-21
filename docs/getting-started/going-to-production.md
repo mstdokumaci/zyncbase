@@ -44,7 +44,7 @@ Before deploying a schema change, rehearse the migration against a production ba
 
 ## 5. Enable Monitoring, Health Checks & Backups
 
-- Set `security.statsToken` and scrape `/metrics` (Prometheus) or `/stats` (JSON), and wire `/health` to your process supervisor or container healthcheck.
+- Set `"security": { "statsToken": "${ZYNCBASE_STATS_TOKEN}" }` and scrape `/metrics` (Prometheus) or `/stats` (JSON), and wire `/health` to your process supervisor or container healthcheck.
 - Allocate at least **2 vCPUs** (`ThreadBudget` refuses 1-vCPU hosts/containers).
 - Schedule `zyncbase backup` snapshots (every 15 minutes via cron/systemd) plus offsite copies or Litestream WAL replication, and run a quarterly restore drill.
 

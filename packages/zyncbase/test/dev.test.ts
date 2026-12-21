@@ -74,6 +74,7 @@ afterEach(() => {
 	for (const name of [
 		"PORT",
 		"ZYNCBASE_JWT_SECRET",
+		"ZYNCBASE_STATS_TOKEN",
 		"ZYNCBASE_QUIET",
 		"ZYNCBASE_SERVER_BIN",
 		"FAKE_SERVER_FAIL",
@@ -145,6 +146,21 @@ describe("startZyncBase options", () => {
 		expect(runtime.port).toBe(8080);
 		expect(() => runtime.serviceSecret).toThrow(
 			"authentication.service.secret is not set",
+		);
+		expect(() => runtime.statsToken).toThrow("security.statsToken is not set");
+	});
+
+	test("external statsToken with env: false throws naming the placeholder", async () => {
+		process.env.ZYNCBASE_STATS_TOKEN = "s".repeat(40);
+		const runtime = await startZyncBase({
+			...external,
+			env: false,
+			config: writeConfig({
+				security: { statsToken: "${ZYNCBASE_STATS_TOKEN}" },
+			}).path,
+		});
+		expect(() => runtime.statsToken).toThrow(
+			'security.statsToken is "${ZYNCBASE_STATS_TOKEN}"',
 		);
 	});
 });
@@ -221,6 +237,9 @@ describe("config file", () => {
 					secret: "${ZYNCBASE_GOOGLE_SECRET}",
 				},
 			},
+			security: {
+				statsToken: "${ZYNCBASE_STATS_TOKEN}",
+			},
 		});
 		const runtime = await startZyncBase({
 			...spawned,
@@ -230,10 +249,15 @@ describe("config file", () => {
 		try {
 			const { config, env } = serverRecord();
 			expect(config.authentication.jwt.secret).toBe("${ZYNCBASE_JWT_SECRET}");
+			expect(config.security.statsToken).toBe("${ZYNCBASE_STATS_TOKEN}");
 			expect(runtime.jwtSecret).toHaveLength(64);
 			expect(env.ZYNCBASE_JWT_SECRET).toBe(runtime.jwtSecret);
 			expect(env.ZYNCBASE_SERVICE_SECRET).toBe(runtime.serviceSecret);
 			expect(runtime.serviceSecret).not.toBe(runtime.jwtSecret);
+			expect(runtime.statsToken).toHaveLength(64);
+			expect(env.ZYNCBASE_STATS_TOKEN).toBe(runtime.statsToken);
+			expect(runtime.statsToken).not.toBe(runtime.jwtSecret);
+			expect(runtime.statsToken).not.toBe(runtime.serviceSecret);
 			expect(env.ZYNCBASE_TICKET_SECRET).toHaveLength(64);
 			expect(env.ZYNCBASE_GOOGLE_SECRET).toHaveLength(64);
 			expect(env.ZYNCBASE_GOOGLE_SECRET).not.toBe(runtime.jwtSecret);
@@ -248,7 +272,11 @@ describe("config file", () => {
 
 	test("a secret set in the environment is used, not generated", async () => {
 		process.env.ZYNCBASE_JWT_SECRET = "s".repeat(40);
-		const { path } = writeConfig(secrets);
+		process.env.ZYNCBASE_STATS_TOKEN = "t".repeat(40);
+		const { path } = writeConfig({
+			...secrets,
+			security: { statsToken: "${ZYNCBASE_STATS_TOKEN}" },
+		});
 		const runtime = await startZyncBase({
 			...spawned,
 			env: true,
@@ -258,6 +286,8 @@ describe("config file", () => {
 		try {
 			expect(runtime.jwtSecret).toBe("s".repeat(40));
 			expect(serverRecord().env.ZYNCBASE_JWT_SECRET).toBe("s".repeat(40));
+			expect(runtime.statsToken).toBe("t".repeat(40));
+			expect(serverRecord().env.ZYNCBASE_STATS_TOKEN).toBe("t".repeat(40));
 			expect(runtime.serviceSecret).toHaveLength(64);
 		} finally {
 			await runtime.stop();
@@ -380,14 +410,22 @@ describe("dev overrides", () => {
 describe("test runtime", () => {
 	test("test: true is quiet, ephemeral, on port 0, and ignores the shell", async () => {
 		process.env.PORT = "9999";
+		process.env.ZYNCBASE_STATS_TOKEN = "from-shell";
 		// The binary variables still apply when the rest of the shell is ignored.
 		process.env.ZYNCBASE_SERVER_BIN = serverBin;
-		const { dir, path } = writeConfig({ ...secrets, server: { port: 4321 } });
+		const { dir, path } = writeConfig({
+			...secrets,
+			server: { port: 4321 },
+			security: { statsToken: "${ZYNCBASE_STATS_TOKEN}" },
+		});
 		const runtime = await startZyncBase({ config: path, test: true });
 		try {
 			expect(runtime.quiet).toBe(true);
 			expect(runtime.port).toBe(8080);
 			expect(serverRecord().config.server.port).toBe(0);
+			expect(runtime.statsToken).toHaveLength(64);
+			expect(runtime.statsToken).not.toBe("from-shell");
+			expect(serverRecord().env.ZYNCBASE_STATS_TOKEN).toBe(runtime.statsToken);
 			expect(runtime.databasePort).toBeGreaterThan(0);
 			expect(runtime.databasePort).not.toBe(4321);
 			expect(runtime.dataDir).not.toBe(join(dir, "data"));
@@ -721,6 +759,7 @@ describe("zyncbase dev --watch", () => {
 	const clearSecrets = () => {
 		delete process.env.ZYNCBASE_JWT_SECRET;
 		delete process.env.ZYNCBASE_SERVICE_SECRET;
+		delete process.env.ZYNCBASE_STATS_TOKEN;
 	};
 
 	test("propagates a run command's exit code", async () => {

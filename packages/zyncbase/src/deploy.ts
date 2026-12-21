@@ -407,6 +407,10 @@ export async function runDeployCli(
 	console.log(
 		`  - Set "security.allowedOrigins": ["https://${result.appName}.fly.dev"] and "security.allowLocalhost": false.`,
 	);
+	console.log(
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: config placeholder is a literal `${NAME}` string.
+		'  - Set "security.statsToken": "${ZYNCBASE_STATS_TOKEN}" to enable Fly.io Prometheus metrics on internal port 8081 (a per-boot token is generated automatically if unset).',
+	);
 	console.log("");
 	console.log("Next steps (Fly.io):");
 	console.log(`  fly apps create ${result.appName}`);

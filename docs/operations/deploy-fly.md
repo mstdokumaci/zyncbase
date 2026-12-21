@@ -12,11 +12,14 @@ description: Single-container Fly.io deployment with nginx-light, ZyncBase, an o
 ```text
 Fly Proxy (:443, TLS termination)
   └── Container :8080 (tini PID 1, non-root `bun` user)
-        ├── nginx-light (:8080)
+        ├── nginx-light (:8080, IPv4 + IPv6)
         │     ├── /auth/*, /ws*       ──► 127.0.0.1:3000 (ZyncBase, per-IP limit_req)
-        │     ├── /health             ──► 127.0.0.1:3000 (ZyncBase liveness probe)
-        │     ├── /stats, /metrics    ──► 404 (internal only; query over loopback/SSH)
+        │     ├── /health             ──► 127.0.0.1:3000 (HTTP/1.1 liveness probe)
+        │     ├── /stats, /metrics    ──► 404 (public listener blocked)
         │     └── /*                  ──► /app/dist (Day-1 static SPA; move to a CDN later)
+        │
+        ├── nginx-light (:8081, private 6PN only; Fly [metrics] scraper)
+        │     └── GET /metrics        ──► 127.0.0.1:3000/metrics (Bearer header from /tmp)
         │
         ├── ZyncBase (127.0.0.1:3000, volume mounted at /app/data)
         ├── Bun action worker (optional; outbound ws://127.0.0.1:3000/ws)
@@ -60,9 +63,9 @@ bunx zyncbase deploy init --fly \
 | --- | --- |
 | `Dockerfile` | Multi-stage image based on `oven/bun:1-debian` with `tini`, `nginx-light`, and the exact matching `ghcr.io/mstdokumaci/zyncbase:<version>` binary (plus optional `litestream`). Runs `bun run build` only when `package.json` defines a `build` script. |
 | `.dockerignore` | Excludes `.git`, `.env*`, `node_modules`, `data`, `dist`, tests, and local SQLite files. |
-| `deploy/nginx.conf` | Hardened non-root `nginx-light` config proxying `/auth/*`, `/ws*`, and `/health` to `127.0.0.1:3000`, blocking public `/stats` and `/metrics`, serving `/app/dist`, and providing a commented template for optional HTTP routes. |
-| `deploy/start.ts` | Zero-dependency supervisor: starts ZyncBase, waits for `/health` `200` (covering startup migrations), starts optional Litestream / Bun worker / Nginx, fails fast if any child exits unexpectedly, and shuts down in order (`nginx` → `worker` → `zyncbase` → `litestream`). |
-| `fly.toml` | Pre-hardened Fly.io config with `kill_signal = "SIGTERM"`, `kill_timeout = "35s"`, `cpus = 2`, `strategy = "immediate"`, `[[restart]]` (`policy = "always"`), `auto_stop_machines = "off"`, `auto_start_machines = false`, `min_machines_running = 1`, `/app/data` mount (`snapshot_retention = 7`), and `/health` check. |
+| `deploy/nginx.conf` | Hardened non-root `nginx-light` config listening dual-stack on `:8080` (proxying `/auth/*`, `/ws*`, and HTTP/1.1 `/health` to `127.0.0.1:3000`, blocking public `/stats` and `/metrics`, serving `/app/dist`, and leaving a commented template for optional HTTP routes) and dual-stack on internal `:8081` (proxying `GET /metrics` with the bearer header included from `/tmp/nginx-metrics-auth.conf`). All temp paths live under `/tmp`, errors log to `stderr`, and `access_log` is `off`. |
+| `deploy/start.ts` | Zero-dependency supervisor: generates a per-boot `ZYNCBASE_STATS_TOKEN` if unset, starts ZyncBase, waits for `/health` `200` (covering startup migrations), starts optional Litestream / Bun worker, writes the `0600` `/tmp/nginx-metrics-auth.conf` header snippet, starts Nginx (`-e stderr`), fails fast if any child exits unexpectedly, and shuts down in order (`nginx` → `worker` → `zyncbase` → `litestream`) before removing the snippet. |
+| `fly.toml` | Pre-hardened Fly.io config with `kill_signal = "SIGTERM"`, `kill_timeout = "35s"`, `cpus = 2`, `strategy = "immediate"`, `[[restart]]` (`policy = "always"`), `auto_stop_machines = "off"`, `auto_start_machines = false`, `min_machines_running = 1`, `/app/data` mount (`snapshot_retention = 7`), `/health` check, and `[metrics]` scraping on internal port `8081`. |
 | `deploy/litestream.yml` | Created only with `--litestream`; replicates `/app/data/zyncbase.db` to `${LITESTREAM_REPLICA_URL}`. |
 
 ## Prepare `zyncbase-config.json`
@@ -76,12 +79,13 @@ Update `zyncbase-config.json` before your first production deploy:
      "dataDir": "./data"
    }
    ```
-2. Restrict browser origins and disable localhost origins:
+2. Restrict browser origins, disable localhost origins, and wire the Prometheus metrics token:
    ```json
    {
      "security": {
        "allowedOrigins": ["https://my-app.fly.dev"],
-       "allowLocalhost": false
+       "allowLocalhost": false,
+       "statsToken": "${ZYNCBASE_STATS_TOKEN}"
      }
    }
    ```
@@ -133,7 +137,27 @@ fly logs --app my-app
 fly ssh console --app my-app -C "/usr/local/bin/zyncbase migrate status --config /app/zyncbase-config.json"
 ```
 
-`/stats` and `/metrics` return `404` on the public listener. When `security.statsToken` is configured, query them over SSH against loopback (`http://127.0.0.1:3000/metrics`). See [Monitoring and Upgrades](./monitoring-and-upgrades.md) for alert thresholds and migration rollbacks.
+### Prometheus Metrics on Fly.io
+
+`/stats` and `/metrics` remain `404` on the public `:8080` listener. The generated `fly.toml` configures Fly's scraper on internal port `8081` (`[metrics]`), which is never mapped in `[http_service]` and is reachable only over Fly's private 6PN network:
+
+```toml
+[metrics]
+  port = 8081
+  path = "/metrics"
+```
+
+`deploy/start.ts` generates a random 32-byte hex `ZYNCBASE_STATS_TOKEN` on every boot when the env var is unset (no extra Fly secret or hardcoded token in git), passes it to ZyncBase, and writes a `0600` `/tmp/nginx-metrics-auth.conf` snippet containing `proxy_set_header Authorization "Bearer <token>";` before launching Nginx. `nginx-light` includes that snippet in the internal `:8081` `GET /metrics` location and returns `404` for all other paths (`405` for non-`GET`). Set `ZYNCBASE_STATS_TOKEN` explicitly only if you want a fixed token across restarts (for example, to query `127.0.0.1:3000/stats` over SSH).
+
+Because `zyncbase dev` and `createTestRuntime` also auto-generate unset `${ZYNCBASE_STATS_TOKEN}` placeholders, the same `zyncbase-config.json` works locally, in tests, and on Fly.
+
+Verify the internal listener over SSH:
+
+```sh
+fly ssh console --app my-app -C "curl -s http://127.0.0.1:8081/metrics | head"
+```
+
+Alert starting points: watch `zyncbase_checkpoint_failures_total`, a growing `zyncbase_wal_size_bytes`, `zyncbase_write_queue_pending` near `16,384`, `zyncbase_read_queue_pending` near `65,536`, and rising `zyncbase_subscription_rejections_total`. See [Monitoring and Upgrades](./monitoring-and-upgrades.md) for full metric details and migration rollbacks.
 
 ## Backups on Fly.io
 
