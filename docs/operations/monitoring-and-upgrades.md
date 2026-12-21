@@ -38,6 +38,14 @@ This runbook covers liveness/metrics monitoring and safe production upgrades wit
 - Alert on a rising `zyncbase_subscription_rejections_total`. It means a connection hit the per-connection cap (`4,096`) or the server hit `security.maxSubscriptions` (compare with `zyncbase_subscriptions_active`).
 - The JSON `/stats` endpoint keeps the original field names (`queues.write_pending`, `wal_size_bytes`, ...), while the Prometheus names are the ones in the `/metrics` text exposition.
 
+### Grafana Dashboard
+
+A ready-to-import dashboard covering all 22 `zyncbase_*` metrics is available at [grafana-dashboard.json](./grafana-dashboard.json) (also bundled offline at `node_modules/zyncbase/docs/operations/grafana-dashboard.json`). It works with any Grafana connected to Prometheus:
+
+1. In Grafana, open **Dashboards → New → Import**.
+2. Upload or paste [grafana-dashboard.json](./grafana-dashboard.json).
+3. Select your Prometheus datasource in the **Datasource** dropdown.
+
 ## Upgrades and Schema Migrations
 
 The server migrates the database at startup, before it listens. A release ships the binary, `schema.json`, and the migrations directory together. Additive changes apply automatically; destructive changes run the release's `migration.sql` files. The whole run is one transaction: either the database reaches the new schema, or it stays as it was and the server exits with the reason. See [Schema Migrations](../reference/migrations.md) for how migrations are authored.

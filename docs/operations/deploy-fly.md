@@ -159,6 +159,8 @@ fly ssh console --app my-app -C "sh -c 'curl -s http://127.0.0.1:8081/metrics | 
 
 Alert starting points: watch `zyncbase_checkpoint_failures_total`, a growing `zyncbase_wal_size_bytes`, `zyncbase_write_queue_pending` near `16,384`, `zyncbase_read_queue_pending` near `65,536`, and rising `zyncbase_subscription_rejections_total`. See [Monitoring and Upgrades](./monitoring-and-upgrades.md) for full metric details and migration rollbacks.
 
+To graph all ZyncBase metrics in Fly's hosted Grafana (`fly dashboard metrics` or `fly-metrics.net`), open **Dashboards → New → Import** and upload [grafana-dashboard.json](./grafana-dashboard.json) (also bundled at `node_modules/zyncbase/docs/operations/grafana-dashboard.json`).
+
 ## Backups on Fly.io
 
 Use at least two layers: Fly volume snapshots for quick host recovery, plus either periodic `zyncbase backup` snapshots or continuous Litestream replication offsite.

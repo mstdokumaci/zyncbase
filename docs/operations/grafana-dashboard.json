@@ -1,0 +1,356 @@
+{
+  "title": "ZyncBase",
+  "uid": "zyncbase-overview",
+  "description": "General-purpose Grafana dashboard for ZyncBase (Prometheus /metrics).",
+  "tags": ["zyncbase", "sqlite", "realtime"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "refresh": 1
+      },
+      {
+        "name": "app",
+        "label": "App",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "query": {
+          "query": "label_values(zyncbase_uptime_seconds, app)",
+          "refId": "StandardVariableQuery"
+        },
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "query": {
+          "query": "label_values(zyncbase_uptime_seconds{app=~\"$app\"}, instance)",
+          "refId": "StandardVariableQuery"
+        },
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 2,
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Uptime",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(zyncbase_uptime_seconds{app=~\"$app\", instance=~\"$instance\"})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "s" },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Active Connections",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(zyncbase_connections_active{app=~\"$app\", instance=~\"$instance\"})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Active Subscriptions",
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(zyncbase_subscriptions_active{app=~\"$app\", instance=~\"$instance\"})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "WAL Size",
+      "gridPos": { "x": 12, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(zyncbase_wal_size_bytes{app=~\"$app\", instance=~\"$instance\"})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Checkpoint Failures",
+      "gridPos": { "x": 16, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(zyncbase_checkpoint_failures_total{app=~\"$app\", instance=~\"$instance\"})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Time Since Last Checkpoint",
+      "gridPos": { "x": 20, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(time() - max(zyncbase_last_checkpoint_timestamp_seconds{app=~\"$app\", instance=~\"$instance\"})) and (max(zyncbase_last_checkpoint_timestamp_seconds{app=~\"$app\", instance=~\"$instance\"}) > 0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No checkpoint yet",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 60 },
+              { "color": "red", "value": 300 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Connections & Subscriptions",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "active connections",
+          "expr": "sum(zyncbase_connections_active{app=~\"$app\", instance=~\"$instance\"})"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "active subscriptions",
+          "expr": "sum(zyncbase_subscriptions_active{app=~\"$app\", instance=~\"$instance\"})"
+        },
+        {
+          "refId": "C",
+          "legendFormat": "connections opened /s",
+          "expr": "sum(rate(zyncbase_connections_opened_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Errors & Admission Rejections (/s)",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "error responses /s",
+          "expr": "sum(rate(zyncbase_error_responses_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "rate limit rejections /s",
+          "expr": "sum(rate(zyncbase_rate_limit_rejections_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        },
+        {
+          "refId": "C",
+          "legendFormat": "write rejections /s",
+          "expr": "sum(rate(zyncbase_write_rejections_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        },
+        {
+          "refId": "D",
+          "legendFormat": "read rejections /s",
+          "expr": "sum(rate(zyncbase_read_rejections_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        },
+        {
+          "refId": "E",
+          "legendFormat": "subscription rejections /s",
+          "expr": "sum(rate(zyncbase_subscription_rejections_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Write & Read Queue Depth",
+      "description": "Write cap: 16,384; Read cap: 65,536.",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "write pending",
+          "expr": "max(zyncbase_write_queue_pending{app=~\"$app\", instance=~\"$instance\"})"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "read pending",
+          "expr": "max(zyncbase_read_queue_pending{app=~\"$app\", instance=~\"$instance\"})"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "SQLite WAL Size & Checkpoints",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "WAL size",
+          "expr": "max(zyncbase_wal_size_bytes{app=~\"$app\", instance=~\"$instance\"})"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "last checkpoint duration",
+          "expr": "max(zyncbase_last_checkpoint_duration_seconds{app=~\"$app\", instance=~\"$instance\"})"
+        },
+        {
+          "refId": "C",
+          "legendFormat": "checkpoints",
+          "expr": "sum(increase(zyncbase_checkpoints_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        },
+        {
+          "refId": "D",
+          "legendFormat": "checkpoint failures",
+          "expr": "sum(increase(zyncbase_checkpoint_failures_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "bytes" },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "last checkpoint duration" },
+            "properties": [
+              { "id": "unit", "value": "s" },
+              { "id": "custom.axisPlacement", "value": "right" }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "checkpoints|checkpoint failures"
+            },
+            "properties": [
+              { "id": "unit", "value": "short" },
+              { "id": "custom.axisPlacement", "value": "right" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Messages (/s)",
+      "gridPos": { "x": 0, "y": 20, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "received /s",
+          "expr": "sum(rate(zyncbase_messages_received_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "sent /s",
+          "expr": "sum(rate(zyncbase_messages_sent_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "WebSocket Framing & Throughput",
+      "gridPos": { "x": 12, "y": 20, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "frames sent /s",
+          "expr": "sum(rate(zyncbase_ws_frames_sent_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "send drains /s",
+          "expr": "sum(rate(zyncbase_send_drains_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        },
+        {
+          "refId": "C",
+          "legendFormat": "drain groups /s",
+          "expr": "sum(rate(zyncbase_drain_groups_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        },
+        {
+          "refId": "D",
+          "legendFormat": "frame bytes /s",
+          "expr": "sum(rate(zyncbase_ws_frame_bytes_total{app=~\"$app\", instance=~\"$instance\"}[$__rate_interval]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "ops" },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "frame bytes /s" },
+            "properties": [
+              { "id": "unit", "value": "Bps" },
+              { "id": "custom.axisPlacement", "value": "right" }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
