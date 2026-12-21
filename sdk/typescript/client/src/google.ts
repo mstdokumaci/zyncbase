@@ -36,6 +36,11 @@ export interface GoogleButtonOptions {
 	locale?: string;
 }
 
+/**
+ * Options for `createGoogleAuth`. Note: Google Identity Services
+ * (`renderButton` / `prompt`) is a page-global singleton, so only one active
+ * `GoogleAuth` instance should drive GIS per page.
+ */
 export interface GoogleAuthOptions {
 	/** ZyncBase server URL (ws/wss/http/https, or relative like `"/ws"` in a browser). */
 	url: string;
