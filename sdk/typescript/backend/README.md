@@ -37,7 +37,7 @@ Subjects must start with `service:`. Claims use `$session` names directly and ar
 
 ## User Tokens (`mintToken`)
 
-ZyncBase verifies external IdP tokens via `authentication.jwt.jwksUrl`. When your own backend issues user sessions, call `mintToken` after verifying the user's login:
+ZyncBase supports built-in Google Login (`authentication.google`) and external IdPs (`authentication.jwt.jwksUrl`) with no custom auth server. When your own backend issues user sessions, call `mintToken` after verifying the user's login:
 
 ```ts
 import { mintToken } from "@zyncbase/backend";
@@ -50,7 +50,7 @@ const token = mintToken({
 });
 ```
 
-Subjects starting with `service:` or `anon:` are reserved and rejected for user JWTs. See [Auth & Multi-Tenancy → Choosing a User Auth Strategy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#choosing-a-user-auth-strategy).
+Subjects starting with `service:`, `anon:`, or `google:` are reserved and rejected for user JWTs. See [Auth & Multi-Tenancy → Choosing a User Auth Strategy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#choosing-a-user-auth-strategy).
 
 ## Action Workers & Dispatchers
 
@@ -199,8 +199,8 @@ See [Backend API → App Server URL & Origin Helpers](https://docs.zyncbase.dev/
 
 | Package | Role | License | Docs |
 | --- | --- | --- | --- |
-| [`zyncbase`](https://www.npmjs.com/package/zyncbase) | Server CLI (`zyncbase`, `zyncbase dev`) and `zyncbase/dev` runtime | FSL-1.1-ALv2 | [CLI Reference](https://docs.zyncbase.dev/reference/cli/) |
-| [`@zyncbase/client`](https://www.npmjs.com/package/@zyncbase/client) | Browser-safe client, `zyncbase-generate`, React 19, Solid 2, Yjs provider | Apache-2.0 | [Store API](https://docs.zyncbase.dev/reference/store/) |
+| [`zyncbase`](https://www.npmjs.com/package/zyncbase) | Server CLI (`zyncbase`, `zyncbase dev`, `zyncbase deploy`) and `zyncbase/dev` runtime | FSL-1.1-ALv2 | [CLI Reference](https://docs.zyncbase.dev/reference/cli/) |
+| [`@zyncbase/client`](https://www.npmjs.com/package/@zyncbase/client) | Browser-safe client, Google Login, `zyncbase-generate`, React 19, Solid 2, Yjs provider | Apache-2.0 | [Store API](https://docs.zyncbase.dev/reference/store/) |
 | **`@zyncbase/backend`** | `mintToken`, `serviceAuth`, action workers/dispatchers, Yjs compactor | Apache-2.0 | [Backend API](https://docs.zyncbase.dev/reference/backend/) |
 | [`@zyncbase/testing`](https://www.npmjs.com/package/@zyncbase/testing) | Ephemeral test server, auth helpers, waiters, socket fault injection | Apache-2.0 | [Testing Guide](https://docs.zyncbase.dev/guides/testing/) |
 

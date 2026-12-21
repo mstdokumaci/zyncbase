@@ -61,7 +61,7 @@ flowchart TD
     Wire["MessagePack Binary WebSocket (1 connection · JWT / service auth)"]
 
     subgraph Server["ZyncBase Server (~7 MB Zig Binary)"]
-        Gate["uWebSockets Reactors (up to 4) · Auth (JWT/JWKS) · Schema & JSON Rules"]
+        Gate["uWebSockets Reactors (up to 4) · Auth (Google/JWT/JWKS) · Schema & JSON Rules"]
         Store["Store (1 Writer + N Readers · Sharded Fanout)"]
         Presence["Presence Worker (In-Memory · ~60fps · User & Shared)"]
         Actions["Actions Router (In-Memory · Sync RPC & Async Streams)"]
@@ -80,7 +80,7 @@ flowchart TD
 ## Deployment model
 
 > [!NOTE]
-> ZyncBase is pre-release and runs as a single-node service with no automatic failover. See [Deployment](./operations/deployment.md), [Backups and Restore](./operations/backups-and-restore.md), and [Monitoring and Upgrades](./operations/monitoring-and-upgrades.md) for operating guidance.
+> ZyncBase is pre-release and runs as a single-node service with no automatic failover. See [Deploy to Fly.io](./operations/deploy-fly.md), [Deployment](./operations/deployment.md), [Backups and Restore](./operations/backups-and-restore.md), and [Monitoring and Upgrades](./operations/monitoring-and-upgrades.md) for operating guidance.
 
 ## Packages & Distribution
 
@@ -88,8 +88,8 @@ All four npm packages release at the exact same version. Install them with `--ex
 
 | Package / Artifact | Runtime | License | Purpose |
 |---|---|---|---|
-| `zyncbase` | Bun 1.3.13+ / Node 22+ | FSL-1.1-ALv2 | Server CLI launcher (`zyncbase`, `zyncbase dev`) and programmatic `zyncbase/dev` runtime; downloads and verifies the native binary on first run. |
-| `@zyncbase/client` | Browser, Bun, Node | Apache-2.0 | Browser-safe TypeScript client, `zyncbase-generate` typegen CLI, React 19 hooks (`/react`), Solid bindings (`/solid`), and Yjs provider (`/yjs`, `/yjs/react`, `/yjs/solid`). |
+| `zyncbase` | Bun 1.3.13+ / Node 22+ | FSL-1.1-ALv2 | Server CLI launcher (`zyncbase`, `zyncbase dev`, `zyncbase deploy`) and programmatic `zyncbase/dev` runtime; downloads and verifies the native binary on first run. |
+| `@zyncbase/client` | Browser, Bun, Node | Apache-2.0 | Browser-safe TypeScript client, built-in Google Login (`createGoogleAuth`), `zyncbase-generate` typegen CLI, React 19 hooks (`/react`), Solid bindings (`/solid`), and Yjs provider (`/yjs`, `/yjs/react`, `/yjs/solid`). |
 | `@zyncbase/backend` | Bun / Node 22+ | Apache-2.0 | Server-only helpers: `mintToken`, `serviceAuth`, `createActionWorker`, `createActionDispatcher`, `retryOnConflict`, HTTP origin helpers, and `/yjs` compactor. |
 | `@zyncbase/testing` | Bun / Node 22+ (dev) | Apache-2.0 | Ephemeral test runtime (`createTestRuntime`), tracked clients, auth minting, live-query/presence waiters, and WebSocket fault injection. |
 | `ghcr.io/mstdokumaci/zyncbase` | Linux containers (`>= 2` vCPUs) | FSL-1.1-ALv2 | Multi-arch distroless Docker image with non-root user and built-in `HEALTHCHECK`. |
@@ -102,13 +102,13 @@ All four npm packages release at the exact same version. Install them with `--ex
 | Build with an AI coding agent (Claude Code, Cursor, Codex…) | [AI-Assisted Development](./guides/ai-assisted-development.md) |
 | Supervise server, workers, and codegen in local dev | [Local Development](./getting-started/local-development.md) |
 | Generate strict TypeScript types & React and Solid bindings | [Type Generation](./guides/type-generation.md) |
-| Set up JWTs, JWKS, `serviceAuth`, and multi-tenant rules | [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md) |
+| Add built-in Google Login, JWTs/JWKS, `serviceAuth`, and multi-tenant rules | [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md) |
 | Build conflict-safe backend action workers | [Action Workers](./guides/action-workers.md) |
 | Add collaborative Yjs editing & ProseMirror carets | [Yjs Collaboration](./guides/yjs-collaboration.md) |
 | Write fast integration tests against a real server | [Testing Applications](./guides/testing.md) |
 | Explore real-world architectures & live demos | [Verso](./examples/verso.md) · [Quorum](./examples/quorum.md) · [Annex](./examples/annex.md) |
 | Check single-node capacity, latency & sizing | [Benchmarks & Sizing](./operations/benchmarks.md) |
-| Deploy, configure Litestream backups, and migrate schemas | [Going to Production](./getting-started/going-to-production.md) · [Deployment](./operations/deployment.md) |
+| Deploy, configure Litestream backups, and migrate schemas | [Going to Production](./getting-started/going-to-production.md) · [Deploy to Fly.io](./operations/deploy-fly.md) · [Deployment](./operations/deployment.md) |
 
 ## Frequently Asked Questions
 
@@ -150,13 +150,14 @@ The server (`zyncbase` binary and Docker image) is licensed under FSL-1.1-ALv2, 
 
 - [AI-Assisted Development](./guides/ai-assisted-development.md): Version-locked `AGENTS.md`, `node_modules/zyncbase/docs/`, `llms.txt`, strict typegen, and real-server agent verification loops.
 - [Type Generation](./guides/type-generation.md): `zyncbase-generate`, `createAppClient`, row aliases, UI `enums`/`limits`, and `schemaVersion` checks.
-- [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md): External JWKS/JWT vs. `mintToken`, `tokenProvider`, `serviceAuth`, and `$namespace` isolation.
+- [Authentication & Multi-Tenancy](./guides/auth-and-multitenancy.md): Built-in Google Login (`createGoogleAuth`), external JWKS/JWT vs. `mintToken`, `tokenProvider`, `serviceAuth`, and `$namespace` isolation.
 - [Action Workers](./guides/action-workers.md): `createActionWorker`, pools, guarded `store.batch`, `retryOnConflict`, and idempotency ledgers.
 - [Yjs Collaboration](./guides/yjs-collaboration.md): `yjsStoreSchema`, `ZyncBaseYjsProvider`, `watchYjsDocument`, React `useYjsDocument`, Solid `createYjsDocument`, ProseMirror/Tiptap awareness, and `startYjsCompactor`.
 - [Testing Applications](./guides/testing.md): Real-server integration tests with `@zyncbase/testing`.
 
 ### Operations
 
+- [Deploy to Fly.io](./operations/deploy-fly.md): One-command single-container Fly.io scaffolding (`nginx-light`, ZyncBase, optional action worker, optional Litestream, and CDN offloading).
 - [Deployment](./operations/deployment.md): Native binaries, distroless Docker, Compose with Litestream, TLS, and security notes.
 - [Backups and Restore](./operations/backups-and-restore.md): `storage.synchronous`, online snapshots, cron/systemd scheduling, Litestream, and restore drills.
 - [Monitoring and Upgrades](./operations/monitoring-and-upgrades.md): `/health`, `/stats`, `/metrics`, Prometheus alerts, and schema migration release/rollback runbooks.

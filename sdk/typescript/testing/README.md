@@ -110,8 +110,8 @@ try {
 
 | Package | Role | License | Docs |
 | --- | --- | --- | --- |
-| [`zyncbase`](https://www.npmjs.com/package/zyncbase) | Server CLI (`zyncbase`, `zyncbase dev`) and `zyncbase/dev` runtime | FSL-1.1-ALv2 | [CLI Reference](https://docs.zyncbase.dev/reference/cli/) |
-| [`@zyncbase/client`](https://www.npmjs.com/package/@zyncbase/client) | Browser-safe client, `zyncbase-generate`, React 19, Solid 2, Yjs provider | Apache-2.0 | [Store API](https://docs.zyncbase.dev/reference/store/) |
+| [`zyncbase`](https://www.npmjs.com/package/zyncbase) | Server CLI (`zyncbase`, `zyncbase dev`, `zyncbase deploy`) and `zyncbase/dev` runtime | FSL-1.1-ALv2 | [CLI Reference](https://docs.zyncbase.dev/reference/cli/) |
+| [`@zyncbase/client`](https://www.npmjs.com/package/@zyncbase/client) | Browser-safe client, Google Login, `zyncbase-generate`, React 19, Solid 2, Yjs provider | Apache-2.0 | [Store API](https://docs.zyncbase.dev/reference/store/) |
 | [`@zyncbase/backend`](https://www.npmjs.com/package/@zyncbase/backend) | `mintToken`, `serviceAuth`, action workers/dispatchers, Yjs compactor | Apache-2.0 | [Backend API](https://docs.zyncbase.dev/reference/backend/) |
 | **`@zyncbase/testing`** | Ephemeral test server, auth helpers, waiters, socket fault injection | Apache-2.0 | [Testing Guide](https://docs.zyncbase.dev/guides/testing/) |
 

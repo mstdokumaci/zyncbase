@@ -2,7 +2,7 @@
 
 Browser-safe TypeScript client for [ZyncBase](https://github.com/mstdokumaci/zyncbase) — the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node, `$0` per-message fees; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Connect to server-filtered live queries, optimistic store writes, 60fps presence, typed backend actions, and Yjs CRDT collaboration over one MessagePack WebSocket.
 
-**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Store](https://docs.zyncbase.dev/reference/store/) · [Query Language](https://docs.zyncbase.dev/reference/query-language/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/))
+**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Store](https://docs.zyncbase.dev/reference/store/) · [Query Language](https://docs.zyncbase.dev/reference/query-language/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [Auth & Google Login](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/))
 
 **Live examples:** [Verso](https://verso.zyncbase.dev) (Solid 2 + Yjs + carets · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Quorum](https://quorum.zyncbase.dev) (React 19 + actions · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Annex](https://annex.zyncbase.dev) (binary `bytes` chunks + async actions · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
 
@@ -18,7 +18,7 @@ Keep `@zyncbase/client` on the exact same version as `zyncbase`; all four ZyncBa
 
 | Entry Point | Purpose | Docs |
 | --- | --- | --- |
-| `@zyncbase/client` | Core WebSocket client, optimistic store, live queries, presence, actions | [Connection](https://docs.zyncbase.dev/reference/connection/) · [Store](https://docs.zyncbase.dev/reference/store/) |
+| `@zyncbase/client` | Core WebSocket client, `createGoogleAuth`, optimistic store, live queries, presence, actions | [Connection](https://docs.zyncbase.dev/reference/connection/) · [Store](https://docs.zyncbase.dev/reference/store/) |
 | `@zyncbase/client/react` | React 19 hooks (`ZyncBaseProvider`, `useQuery`, `useListen`, `useAction`, `usePresence`, `useSyncStatus`) | [React API](https://docs.zyncbase.dev/reference/react/) |
 | `@zyncbase/client/solid` | Solid 2 bindings (`createQuery`, `createListen`, `createAction`, `createPresence`, `createSyncStatus`) | [Solid API](https://docs.zyncbase.dev/reference/solid/) |
 | `@zyncbase/client/yjs` | `ZyncBaseYjsProvider`, `watchYjsDocument`, `ChunkAssembler`, awareness bridge (`yjs` optional peer) | [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/) |
@@ -125,16 +125,31 @@ Full schema, `ZyncBaseYjsProvider`, `watchYjsDocument`, awareness cursor rules, 
 
 ## Authentication & Token Refresh
 
-Pass `auth: { anonymous: true }`, a static JWT, or a dynamic `tokenProvider` that refreshes tokens in place without dropping subscriptions. Server-only token minting (`mintToken`, `serviceAuth`) lives in `@zyncbase/backend` so this package stays browser-safe.
+Use built-in Google Login (`authentication.google` + `createGoogleAuth`) so ZyncBase verifies Google OIDC `id_token`s and issues sessions directly — no separate auth server or IdP vendor required, with verified `$session.email` and `$session.hd` claims available in `authorization.json`:
 
-See [Authentication & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/), [Connection → Token Refresh](https://docs.zyncbase.dev/reference/connection/#token-refresh), and [Authorization](https://docs.zyncbase.dev/reference/authorization/).
+```ts
+import { createClient, createGoogleAuth } from "@zyncbase/client";
+
+const google = createGoogleAuth({
+  url: "/ws",
+  clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID,
+  onSignIn: () => void client.connect(),
+});
+
+const client = createClient({ url: "/ws", auth: google.auth });
+await google.renderButton(document.getElementById("google-btn")!);
+```
+
+You can also pass `auth: { anonymous: true }`, a static JWT, or a dynamic `tokenProvider` that refreshes tokens in place without dropping subscriptions. Server-only token minting (`mintToken`, `serviceAuth`) lives in `@zyncbase/backend` so this package stays browser-safe.
+
+See [Connection → Google Auth](https://docs.zyncbase.dev/reference/connection/#google-auth-creategoogleauth), [Authentication & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/), [Connection → Token Refresh](https://docs.zyncbase.dev/reference/connection/#token-refresh), and [Authorization](https://docs.zyncbase.dev/reference/authorization/).
 
 ## ZyncBase Packages
 
 | Package | Role | License | Docs |
 | --- | --- | --- | --- |
-| [`zyncbase`](https://www.npmjs.com/package/zyncbase) | Server CLI (`zyncbase`, `zyncbase dev`) and `zyncbase/dev` runtime | FSL-1.1-ALv2 | [CLI Reference](https://docs.zyncbase.dev/reference/cli/) |
-| **`@zyncbase/client`** | Browser-safe client, `zyncbase-generate`, React 19, Solid 2, Yjs provider | Apache-2.0 | [Store API](https://docs.zyncbase.dev/reference/store/) |
+| [`zyncbase`](https://www.npmjs.com/package/zyncbase) | Server CLI (`zyncbase`, `zyncbase dev`, `zyncbase deploy`) and `zyncbase/dev` runtime | FSL-1.1-ALv2 | [CLI Reference](https://docs.zyncbase.dev/reference/cli/) |
+| **`@zyncbase/client`** | Browser-safe client, Google Login, `zyncbase-generate`, React 19, Solid 2, Yjs provider | Apache-2.0 | [Store API](https://docs.zyncbase.dev/reference/store/) |
 | [`@zyncbase/backend`](https://www.npmjs.com/package/@zyncbase/backend) | `mintToken`, `serviceAuth`, action workers/dispatchers, Yjs compactor | Apache-2.0 | [Backend API](https://docs.zyncbase.dev/reference/backend/) |
 | [`@zyncbase/testing`](https://www.npmjs.com/package/@zyncbase/testing) | Ephemeral test server, auth helpers, waiters, socket fault injection | Apache-2.0 | [Testing Guide](https://docs.zyncbase.dev/guides/testing/) |
 
