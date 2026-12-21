@@ -31,6 +31,7 @@ import { run as runErrors } from "./test-errors";
 import { run as runFilterConformance } from "./test-filter-conformance";
 import { run as runFilters } from "./test-filters";
 import { run as runGlobalSubscription } from "./test-global-subscription";
+import { run as runGoogleAuth } from "./test-google-auth";
 import { run as runLauncher } from "./test-launcher";
 import { run as runMigrations } from "./test-migrations";
 import {
@@ -376,6 +377,12 @@ describe("ZyncBase E2E", () => {
 					await runServiceAuth(port, PRESENCE_E2E_JWT_SECRET);
 				},
 			);
+		});
+	});
+
+	test("Google OIDC login exchanges RS256 id_token for isolated session token", async () => {
+		await runE2ETest("Google auth", async (ctx) => {
+			await runGoogleAuth(ctx);
 		});
 	});
 

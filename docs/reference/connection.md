@@ -32,7 +32,7 @@ const client = createClient({
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `url` | string | *(required)* | WebSocket server URL. In a browser it may be relative (`'/ws'`) when a dev server or proxy forwards `/ws` and `/auth/ticket` to ZyncBase |
+| `url` | string | *(required)* | WebSocket server URL. In a browser it may be relative (`'/ws'`) when a dev server or proxy forwards `/ws`, `/auth/ticket`, and `/auth/google` to ZyncBase |
 | `auth` | `{ token }` \| `{ tokenProvider, token? }` \| `{ anonymous: true }` | `{ anonymous: true }` | External JWT, a [token provider](#token-providers), or an SDK-generated anonymous subject |
 | `storeNamespace` | string \| `null` | `'public'` | Namespace for store operations. Can also be derived from JWT on the server. `null` skips the store scope, for a service connection that only registers pattern handlers and makes no store calls. |
 | `presenceNamespace` | string \| `null` | same as `storeNamespace` | Namespace for presence. Usually more specific (e.g., document-scoped). `null` skips the presence scope. |

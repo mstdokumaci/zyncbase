@@ -13,7 +13,7 @@ description: Single-container Fly.io deployment with nginx-light, ZyncBase, an o
 Fly Proxy (:443, TLS termination)
   └── Container :8080 (tini PID 1, non-root `bun` user)
         ├── nginx-light (:8080)
-        │     ├── /auth/ticket*, /ws* ──► 127.0.0.1:3000 (ZyncBase, per-IP limit_req)
+        │     ├── /auth/*, /ws*       ──► 127.0.0.1:3000 (ZyncBase, per-IP limit_req)
         │     ├── /health             ──► 127.0.0.1:3000 (ZyncBase liveness probe)
         │     ├── /stats, /metrics    ──► 404 (internal only; query over loopback/SSH)
         │     └── /*                  ──► /app/dist (Day-1 static SPA; move to a CDN later)
@@ -23,7 +23,7 @@ Fly Proxy (:443, TLS termination)
         └── Litestream (optional; replicates /app/data/zyncbase.db → S3/R2)
 ```
 
-- **Why `nginx-light`?** It is small, uses negligible memory per idle WebSocket, has zero GC pauses, and adds per-IP rate limiting (keyed on `Fly-Client-IP`, `CF-Connecting-IP`, or `X-Forwarded-For`) so one client cannot exhaust `POST /auth/ticket` or WebSocket handshakes.
+- **Why `nginx-light`?** It is small, uses negligible memory per idle WebSocket, has zero GC pauses, and adds per-IP rate limiting (keyed on `Fly-Client-IP`, `CF-Connecting-IP`, or `X-Forwarded-For`) so one client cannot exhaust `POST /auth/google`, `POST /auth/ticket`, or WebSocket handshakes.
 - **No custom HTTP server required:** Most ZyncBase apps do not need a Bun HTTP server — use ZyncBase actions plus an external JWKS provider or anonymous auth. `deploy/nginx.conf` leaves a **commented-out template block** you can uncomment only if you genuinely need webhooks, OAuth callbacks, or custom HTTP routes on `127.0.0.1:4000`.
 - **Day-1 static hosting:** Serving `/app/dist` from `nginx-light` keeps the initial deploy to one service and one origin. Once traffic grows, **strongly prefer moving static assets to a CDN** (see [Move Static Assets to a CDN](#move-static-assets-to-a-cdn-strongly-recommended)).
 
@@ -60,7 +60,7 @@ bunx zyncbase deploy init --fly \
 | --- | --- |
 | `Dockerfile` | Multi-stage image based on `oven/bun:1-debian` with `tini`, `nginx-light`, and the exact matching `ghcr.io/mstdokumaci/zyncbase:<version>` binary (plus optional `litestream`). Runs `bun run build` only when `package.json` defines a `build` script. |
 | `.dockerignore` | Excludes `.git`, `.env*`, `node_modules`, `data`, `dist`, tests, and local SQLite files. |
-| `deploy/nginx.conf` | Hardened non-root `nginx-light` config proxying `/auth/ticket*`, `/ws*`, and `/health` to `127.0.0.1:3000`, blocking public `/stats` and `/metrics`, serving `/app/dist`, and providing a commented template for optional HTTP routes. |
+| `deploy/nginx.conf` | Hardened non-root `nginx-light` config proxying `/auth/*`, `/ws*`, and `/health` to `127.0.0.1:3000`, blocking public `/stats` and `/metrics`, serving `/app/dist`, and providing a commented template for optional HTTP routes. |
 | `deploy/start.ts` | Zero-dependency supervisor: starts ZyncBase, waits for `/health` `200` (covering startup migrations), starts optional Litestream / Bun worker / Nginx, fails fast if any child exits unexpectedly, and shuts down in order (`nginx` → `worker` → `zyncbase` → `litestream`). |
 | `fly.toml` | Pre-hardened Fly.io config with `kill_signal = "SIGTERM"`, `kill_timeout = "35s"`, `cpus = 2`, `strategy = "immediate"`, `[[restart]]` (`policy = "always"`), `auto_stop_machines = "off"`, `auto_start_machines = false`, `min_machines_running = 1`, `/app/data` mount (`snapshot_retention = 7`), and `/health` check. |
 | `deploy/litestream.yml` | Created only with `--litestream`; replicates `/app/data/zyncbase.db` to `${LITESTREAM_REPLICA_URL}`. |
@@ -235,7 +235,7 @@ Serving `/app/dist` from `nginx-light` is intentionally a Day-1 shortcut so you 
 You have two clean options with zero server rewrite:
 
 1. **Separate frontend origin (simplest):** Deploy `dist/` to Cloudflare Workers Static Assets or Vercel, set your client build env (e.g. `VITE_ZYNCBASE_URL=wss://my-app.fly.dev/ws`), and add the frontend origin to `security.allowedOrigins` in `zyncbase-config.json`.
-2. **Same origin via Cloudflare Worker Routes:** Put Cloudflare in front of your custom domain, serve static assets from Cloudflare Workers Static Assets, and configure route bypasses so `/auth/ticket*`, `/ws*`, and `/health` pass straight through to Fly.io.
+2. **Same origin via Cloudflare Worker Routes:** Put Cloudflare in front of your custom domain, serve static assets from Cloudflare Workers Static Assets, and configure route bypasses so `/auth/*`, `/ws*`, and `/health` pass straight through to Fly.io.
 
 Once assets live on a CDN, you can keep `deploy/nginx.conf` for rate limiting and WebSocket proxying (and drop the `bun run build` step from `Dockerfile` when you no longer need `/app/dist` inside the image).
 

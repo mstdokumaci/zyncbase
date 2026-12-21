@@ -57,8 +57,17 @@ pub const Config = struct {
         ticket_ttl_seconds: u32 = 60,
         /// Verifies backend-signed service tokens; null disables them.
         service_secret: ?[]const u8 = null,
+        /// Built-in Google OIDC login exchange; null disables `/auth/google`.
+        google: ?GoogleConfig = null,
         anonymous_enabled: bool = false,
         session: SessionConfig = .{},
+
+        pub const GoogleConfig = struct {
+            client_id: []const u8,
+            secret: []const u8,
+            session_ttl_seconds: u32 = 604_800,
+            jwks_url: []const u8,
+        };
 
         const SessionConfig = struct {
             claims: std.StringHashMapUnmanaged([]const u8) = .{},
@@ -139,6 +148,11 @@ pub const Config = struct {
         }
         if (self.authentication.service_secret) |secret| {
             self.allocator.free(secret);
+        }
+        if (self.authentication.google) |google| {
+            self.allocator.free(google.client_id);
+            self.allocator.free(google.secret);
+            self.allocator.free(google.jwks_url);
         }
         {
             var it = self.authentication.session.claims.iterator();

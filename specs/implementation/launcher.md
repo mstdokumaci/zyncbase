@@ -51,7 +51,7 @@ These are the only changes the launcher makes. Each applied override is printed 
 | Bind host | `--host`, `host`, then `HOST` | Written to `server.host`; also the app host. Adds LAN origins (below). |
 | Localhost origins | Always | `security.allowLocalhost: true`. |
 | App origins | Always | The app origins (`origins`, then `ORIGINS`, then `http(s)://localhost:$PORT`, plus LAN origins) are appended to `security.allowedOrigins`. The app's pages open the WebSocket, so every origin the app serves must reach the server. |
-| Generated secrets | Always | An unset or empty `${ZYNCBASE_*}` placeholder in `authentication.jwt.secret`, `authentication.ticket.secret`, or `authentication.service.secret` gets 32 random bytes, hex-encoded. Placeholders in other fields are never generated. |
+| Generated secrets | Always | An unset or empty `${ZYNCBASE_*}` placeholder in `authentication.jwt.secret`, `authentication.ticket.secret`, `authentication.service.secret`, or `authentication.google.secret` gets 32 random bytes, hex-encoded. Placeholders in other fields are never generated. |
 
 Generated secrets reach the server and every `--run` command through the environment, so each process resolves the same placeholders to the same values. They change on every start; set the variables for stable secrets.
 

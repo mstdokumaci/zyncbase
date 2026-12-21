@@ -234,10 +234,62 @@ test "JwtValidator: a service token stripped of its kid takes the user path" {
 test "JwtValidator: user tokens cannot claim reserved subjects" {
     const allocator = std.testing.allocator;
     const validator = JwtValidator.init(testing.io, .{ .secret = user_secret });
-    for ([_][]const u8{ "service:worker", "anon:0123456789abcdef0123456789abcdef" }) |sub| {
+    for ([_][]const u8{ "service:worker", "anon:0123456789abcdef0123456789abcdef", "google:12345" }) |sub| {
         const token = try createHmacJwt(allocator, user_secret, sub, inOneHour(), null, null, &.{});
         defer allocator.free(token);
         try testing.expectError(error.InvalidSubject, validateSubject(validator, allocator, token));
+    }
+}
+
+test "JwtValidator: google session token routes independently and projects mapped claims" {
+    const allocator = std.testing.allocator;
+    const google_secret = "google-secret-key-0123456789abcdef01";
+    const google_header = "{\"alg\":\"HS256\",\"typ\":\"JWT\",\"kid\":\"zyncbase-google\"}";
+
+    const validator = JwtValidator.init(testing.io, .{
+        .algorithm = "RS256",
+        .issuer = "https://idp.example",
+        .audience = "app",
+        .service_secret = service_secret,
+        .google_secret = google_secret,
+    });
+
+    const token = try createJwtWithHeader(allocator, google_header, google_secret, "google:10769", inOneHour(), null, null, &.{
+        .{ .name = "email", .value = "alice@example.com" },
+        .{ .name = "hd", .value = "example.com" },
+        .{ .name = "ignored", .value = "dropped" },
+    });
+    defer allocator.free(token);
+
+    var mapping: std.StringHashMapUnmanaged([]const u8) = .{};
+    defer mapping.deinit(allocator);
+    try mapping.put(allocator, "email", "userEmail");
+    try mapping.put(allocator, "hd", "hd");
+
+    var result = try validator.validateWithClaims(allocator, token, mapping);
+    defer result.deinit(allocator);
+    try testing.expectEqualStrings("google:10769", result.subject);
+    try testing.expectEqual(@as(u32, 2), result.claims.count());
+    try testing.expectEqualStrings("alice@example.com", result.claims.get("userEmail").?.scalar.text);
+    try testing.expectEqualStrings("example.com", result.claims.get("hd").?.scalar.text);
+
+    // Wrong secret, wrong alg, disabled secret, and missing suffix all fail.
+    const bad_secret = try createJwtWithHeader(allocator, google_header, user_secret, "google:10769", inOneHour(), null, null, &.{});
+    defer allocator.free(bad_secret);
+    try testing.expectError(error.AuthFailed, validateSubject(validator, allocator, bad_secret));
+
+    const bad_alg_header = "{\"alg\":\"HS512\",\"typ\":\"JWT\",\"kid\":\"zyncbase-google\"}";
+    const bad_alg = try createJwtWithHeader(allocator, bad_alg_header, google_secret, "google:10769", inOneHour(), null, null, &.{});
+    defer allocator.free(bad_alg);
+    try testing.expectError(error.AlgorithmMismatch, validateSubject(validator, allocator, bad_alg));
+
+    const disabled = JwtValidator.init(testing.io, .{ .secret = user_secret });
+    try testing.expectError(error.GoogleTokensDisabled, validateSubject(disabled, allocator, token));
+
+    for ([_][]const u8{ "10769", "google:", "service:worker" }) |sub| {
+        const bad_sub = try createJwtWithHeader(allocator, google_header, google_secret, sub, inOneHour(), null, null, &.{});
+        defer allocator.free(bad_sub);
+        try testing.expectError(error.InvalidSubject, validateSubject(validator, allocator, bad_sub));
     }
 }
 
@@ -257,6 +309,7 @@ test "parseJwks refuses a key with the reserved service kid" {
     const n_b64 = "2SJJNHh5kweKQwpXL796HER09fDVdeKAn6VO9pI9JGpv_WCM4KUxfuPyoJUlMNKsNj5QQCuOvJ4lrNwNRr5wPK2wPDsYRZSwhhr3ocUNAFgXf9YeBxSRoax9WHjPSTK6ai-lPWykj_gTl0AbOcw9bgY1ZOlh6DEVu_uPUkUOo7NXLkd5kIxakCWaf4MAl0qAs4bNmnPM78Nn5PdoF8UJ-vbEZ2sYu_PYp3q-GsdIfCxLLV8F3Xj5lQLR6nfIoz1L8tHPuPSh08B_rFuDdDhtcfsW0fPF_CyYelTydwTyVD_CzZpM0vgTLr8Uuxd8f7rqEdSp3h0IzR0cNGp4jcKHHw";
     const idp_key = "{\"kty\":\"RSA\",\"kid\":\"key1\",\"n\":\"" ++ n_b64 ++ "\",\"e\":\"AQAB\"}";
     const reserved_key = "{\"kty\":\"RSA\",\"kid\":\"" ++ jwt_validator.service_kid ++ "\",\"n\":\"" ++ n_b64 ++ "\",\"e\":\"AQAB\"}";
+    const reserved_google_key = "{\"kty\":\"RSA\",\"kid\":\"" ++ jwt_validator.google_kid ++ "\",\"n\":\"" ++ n_b64 ++ "\",\"e\":\"AQAB\"}";
 
     const keys = try jwt_validator.parseJwks(allocator, "{\"keys\":[" ++ idp_key ++ "]}");
     defer {
@@ -265,10 +318,13 @@ test "parseJwks refuses a key with the reserved service kid" {
     }
     try testing.expectEqual(@as(usize, 1), keys.len);
 
-    // Startup and refresh both parse through here, so a rotation that adds the
+    // Startup and refresh both parse through here, so a rotation that adds either
     // reserved kid is refused like a bad key set at boot.
     const reserved = "{\"keys\":[" ++ idp_key ++ "," ++ reserved_key ++ "]}";
     try testing.expectError(error.ReservedJwksKid, jwt_validator.parseJwks(allocator, reserved));
+
+    const reserved_google = "{\"keys\":[" ++ idp_key ++ "," ++ reserved_google_key ++ "]}";
+    try testing.expectError(error.ReservedJwksKid, jwt_validator.parseJwks(allocator, reserved_google));
 }
 
 test "Jwks: getJwk looks up populated keys" {

@@ -216,6 +216,10 @@ describe("config file", () => {
 				jwt: { secret: "${ZYNCBASE_JWT_SECRET}", issuer: "${ZYNCBASE_ISSUER}" },
 				ticket: { secret: "${ZYNCBASE_TICKET_SECRET}" },
 				service: { secret: "${ZYNCBASE_SERVICE_SECRET}" },
+				google: {
+					clientId: "${ZYNCBASE_GOOGLE_CLIENT_ID}",
+					secret: "${ZYNCBASE_GOOGLE_SECRET}",
+				},
 			},
 		});
 		const runtime = await startZyncBase({
@@ -231,8 +235,12 @@ describe("config file", () => {
 			expect(env.ZYNCBASE_SERVICE_SECRET).toBe(runtime.serviceSecret);
 			expect(runtime.serviceSecret).not.toBe(runtime.jwtSecret);
 			expect(env.ZYNCBASE_TICKET_SECRET).toHaveLength(64);
+			expect(env.ZYNCBASE_GOOGLE_SECRET).toHaveLength(64);
+			expect(env.ZYNCBASE_GOOGLE_SECRET).not.toBe(runtime.jwtSecret);
+			expect(env.ZYNCBASE_GOOGLE_SECRET).not.toBe(runtime.serviceSecret);
 			// Only secret fields get generated values.
 			expect(env.ZYNCBASE_ISSUER).toBeUndefined();
+			expect(env.ZYNCBASE_GOOGLE_CLIENT_ID).toBeUndefined();
 		} finally {
 			await runtime.stop();
 		}

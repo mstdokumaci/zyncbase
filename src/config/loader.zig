@@ -13,11 +13,17 @@ const Diagnostics = diagnostics.Diagnostics;
 const root_keys = [_][]const u8{ "server", "authentication", "dataDir", "schema", "authorization", "migrations", "security", "logging", "performance", "storage" };
 const server_keys = [_][]const u8{ "host", "port", "idleTimeoutSeconds", "tls" };
 const tls_keys = [_][]const u8{ "certFile", "keyFile" };
-const authentication_keys = [_][]const u8{ "jwt", "ticket", "service", "anonymous", "session" };
+const authentication_keys = [_][]const u8{ "jwt", "ticket", "service", "google", "anonymous", "session" };
 const jwt_keys = [_][]const u8{ "secret", "algorithm", "issuer", "audience", "jwksUrl", "subjectClaim" };
 const ticket_keys = [_][]const u8{ "secret", "ttlSeconds" };
 const service_keys = [_][]const u8{"secret"};
+const google_keys = [_][]const u8{ "clientId", "secret", "sessionTtlSeconds", "jwksUrl" };
 const anonymous_keys = [_][]const u8{"enabled"};
+
+const default_google_jwks_url = "https://www.googleapis.com/oauth2/v3/certs";
+const default_google_session_ttl_seconds: u32 = 604_800; // 7 days
+const min_google_session_ttl_seconds: u32 = 60; // > client 30s expiry buffer
+const max_google_session_ttl_seconds: u32 = 2_592_000; // 30 days
 const session_keys = [_][]const u8{ "tokenGracePeriodSeconds", "claims" };
 const migrations_keys = [_][]const u8{ "dir", "snapshot" };
 const security_keys = [_][]const u8{ "allowedOrigins", "allowLocalhost", "maxMessagesPerSecond", "maxConnections", "maxConnectionsPerSubject", "maxSubscriptions", "maxMessageSize", "maxQueryResponseSize", "violationThreshold", "statsToken" };
@@ -229,6 +235,7 @@ pub const ConfigLoader = struct {
         try parseAuthJwt(diag, allocator, &config.authentication, auth_obj);
         try parseAuthTicket(diag, allocator, &config.authentication, auth_obj);
         try parseAuthService(diag, allocator, &config.authentication, auth_obj);
+        try parseAuthGoogle(diag, allocator, &config.authentication, auth_obj);
         try parseAuthAnonymous(diag, &config.authentication, auth_obj);
         try parseAuthSession(diag, allocator, &config.authentication, auth_obj);
     }
@@ -255,6 +262,34 @@ pub const ConfigLoader = struct {
         const service_obj = (try json_read.getObject(diag, auth_obj, "service")) orelse return;
         try json_read.rejectUnknownKeys(diag, error.UnknownConfigKey, &service_keys, service_obj);
         try json_read.setString(diag, allocator, &auth.service_secret, service_obj, "secret");
+    }
+
+    fn parseAuthGoogle(diag: *Diagnostics, allocator: Allocator, auth: *Config.AuthConfig, auth_obj: std.json.ObjectMap) !void {
+        const google_obj = (try json_read.getObject(diag, auth_obj, "google")) orelse return;
+        try json_read.rejectUnknownKeys(diag, error.UnknownConfigKey, &google_keys, google_obj);
+
+        const client_id_raw = (try json_read.getString(diag, google_obj, "clientId")) orelse
+            return diagnostics.fail(diag, error.InvalidGoogleConfig, "authentication.google.clientId is required", .{});
+        const secret_raw = (try json_read.getString(diag, google_obj, "secret")) orelse
+            return diagnostics.fail(diag, error.InvalidGoogleConfig, "authentication.google.secret is required", .{});
+        const jwks_url_raw = (try json_read.getString(diag, google_obj, "jwksUrl")) orelse default_google_jwks_url;
+
+        var session_ttl_seconds: u32 = default_google_session_ttl_seconds;
+        try json_read.setInt(diag, u32, &session_ttl_seconds, google_obj, "sessionTtlSeconds");
+
+        const client_id = try allocator.dupe(u8, client_id_raw);
+        errdefer allocator.free(client_id);
+        const secret = try allocator.dupe(u8, secret_raw);
+        errdefer allocator.free(secret);
+        const jwks_url = try allocator.dupe(u8, jwks_url_raw);
+        errdefer allocator.free(jwks_url);
+
+        auth.google = .{
+            .client_id = client_id,
+            .secret = secret,
+            .session_ttl_seconds = session_ttl_seconds,
+            .jwks_url = jwks_url,
+        };
     }
 
     fn parseAuthAnonymous(diag: *Diagnostics, auth: *Config.AuthConfig, auth_obj: std.json.ObjectMap) !void {
@@ -490,6 +525,34 @@ pub const ConfigLoader = struct {
                 if (std.mem.eql(u8, secret, jwt_secret)) {
                     return diagnostics.fail(diag, error.ServiceSecretMatchesJwtSecret, "authentication.service.secret must differ from authentication.jwt.secret", .{});
                 }
+            }
+        }
+
+        if (config.authentication.google) |google| {
+            if (google.client_id.len == 0 or std.mem.indexOf(u8, google.client_id, "${") != null) {
+                return diagnostics.fail(diag, error.InvalidGoogleConfig, "authentication.google.clientId must be non-empty and contain no unresolved placeholder", .{});
+            }
+            if (google.jwks_url.len == 0 or std.mem.indexOf(u8, google.jwks_url, "${") != null) {
+                return diagnostics.fail(diag, error.InvalidGoogleConfig, "authentication.google.jwksUrl must be non-empty and contain no unresolved placeholder", .{});
+            }
+            if (google.secret.len == 0 or std.mem.indexOf(u8, google.secret, "${") != null) {
+                return diagnostics.fail(diag, error.InvalidGoogleConfig, "authentication.google.secret must be non-empty and contain no unresolved placeholder", .{});
+            }
+            if (google.secret.len < 32) {
+                return diagnostics.fail(diag, error.GoogleSecretTooShort, "authentication.google.secret must be at least 32 bytes", .{});
+            }
+            if (config.authentication.service_secret) |service_secret| {
+                if (std.mem.eql(u8, google.secret, service_secret)) {
+                    return diagnostics.fail(diag, error.GoogleSecretMatchesServiceSecret, "authentication.google.secret must differ from authentication.service.secret", .{});
+                }
+            }
+            if (config.authentication.jwt_secret) |jwt_secret| {
+                if (std.mem.eql(u8, google.secret, jwt_secret)) {
+                    return diagnostics.fail(diag, error.GoogleSecretMatchesJwtSecret, "authentication.google.secret must differ from authentication.jwt.secret", .{});
+                }
+            }
+            if (google.session_ttl_seconds < min_google_session_ttl_seconds or google.session_ttl_seconds > max_google_session_ttl_seconds) {
+                return diagnostics.fail(diag, error.InvalidGoogleSessionTtl, "authentication.google.sessionTtlSeconds must be between {d} and {d}", .{ min_google_session_ttl_seconds, max_google_session_ttl_seconds });
             }
         }
 

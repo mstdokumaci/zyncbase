@@ -9,9 +9,49 @@ ZyncBase separates **authentication** (verifying who is calling via JWTs, JWKS, 
 
 ## Choosing a User Auth Strategy
 
-1. **External Identity Provider (Clerk, Auth0, Supabase, Keycloak, etc.):**
+1. **Built-in Google Login (`authentication.google`):**
+   Configure `authentication.google.clientId` and `authentication.google.secret` in `zyncbase-config.json` (no `authentication.jwt` block or separate session server required). The browser obtains an `RS256` Google `id_token` via Google Identity Services and exchanges it at `POST /auth/google` using `createGoogleAuth` from `@zyncbase/client`. In Google Cloud Console, add your dev origins (`http://localhost` and `http://localhost:<port>`) and production origin to **Authorized JavaScript origins**; no client secret or redirect URI is needed. Also list every non-localhost production frontend origin in `security.allowedOrigins` in `zyncbase-config.json`, including when the frontend and server share the same origin — localhost origins need no entry because `security.allowLocalhost` defaults to `true`, and Google's Authorized JavaScript origins setting does not replace this configuration.
+
+```json
+{
+  "authentication": {
+    "google": {
+      "clientId": "${GOOGLE_CLIENT_ID}",
+      "secret": "${ZYNCBASE_GOOGLE_SECRET}"
+    },
+    "service": { "secret": "${ZYNCBASE_SERVICE_SECRET}" },
+    "session": {
+      "claims": { "email": "email", "hd": "hd" }
+    }
+  },
+  "security": {
+    "allowedOrigins": ["https://app.example.com"]
+  }
+}
+```
+
+```ts
+import { createClient, createGoogleAuth } from "@zyncbase/client";
+
+const google = createGoogleAuth({
+  url: "wss://my-app.fly.dev/ws",
+  clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID,
+  onSignIn: () => void client.connect(),
+});
+
+const client = createClient({
+  url: "wss://my-app.fly.dev/ws",
+  auth: google.auth,
+});
+
+await google.renderButton(document.getElementById("google-btn")!);
+```
+
+   In `authorization.json`, combine `$doc.owner_id` with verified `$session.email` allowlists or `$session.hd` checks for Google Workspace apps.
+
+2. **External Identity Provider (Clerk, Auth0, Supabase, Keycloak, etc.):**
    Point `authentication.jwt.jwksUrl` at your IdP's JWKS endpoint (or set `authentication.jwt.secret` for shared HMAC verification) and match `algorithm`, `issuer`, `audience`, and `subjectClaim`. ZyncBase verifies tokens locally using cached JWKS keys and maps claims into `$session.*`.
-2. **Self-Issued App Tokens (`mintToken`):**
+3. **Self-Issued App Tokens (`mintToken`):**
    When your own Node/Bun backend handles login, sign `HS256` user tokens with `mintToken` from `@zyncbase/backend` after verifying the user's session:
 
 ```ts
@@ -25,7 +65,7 @@ const token = mintToken({
 });
 ```
 
-Subjects starting with `service:` or `anon:` are reserved and rejected for user JWTs.
+Subjects starting with `service:`, `anon:`, or `google:` are reserved and rejected for user JWTs.
 
 ## Projecting Claims into `$session`
 

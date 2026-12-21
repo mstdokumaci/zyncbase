@@ -819,6 +819,99 @@ test "config: service secret and reserved authentication names" {
     }
 }
 
+test "config: google authentication parsing and validation" {
+    const allocator = std.heap.smp_allocator;
+    var context = try schema_helpers.TestContext.init(allocator, "config-google-auth");
+    defer context.deinit();
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-schema-google-auth.json" });
+    defer allocator.free(schema_file_path);
+
+    const google_secret = "google-secret-0123456789abcdef012345";
+    const other_secret = "other-secret-0123456789abcdef0123456";
+    const client_id = "123456.apps.googleusercontent.com";
+
+    // Valid defaults
+    {
+        const config_content = try std.fmt.allocPrint(allocator,
+            \\{{
+            \\  "authentication": {{
+            \\    "google": {{
+            \\      "clientId": "{s}",
+            \\      "secret": "{s}"
+            \\    }}
+            \\  }},
+            \\  "schema": "{s}"
+            \\}}
+        , .{ client_id, google_secret, schema_file_path });
+        defer allocator.free(config_content);
+        const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, "google-defaults.json", schema_file_path, config_content);
+        defer allocator.free(temp_file_path);
+        var config = try loadConfig(allocator, temp_file_path);
+        defer config.deinit();
+        const g = config.authentication.google orelse return error.TestExpectedValue;
+        try std.testing.expectEqualStrings(client_id, g.client_id);
+        try std.testing.expectEqualStrings(google_secret, g.secret);
+        try std.testing.expectEqual(@as(u32, 604_800), g.session_ttl_seconds);
+        try std.testing.expectEqualStrings("https://www.googleapis.com/oauth2/v3/certs", g.jwks_url);
+    }
+
+    // Valid overrides
+    {
+        const config_content = try std.fmt.allocPrint(allocator,
+            \\{{
+            \\  "authentication": {{
+            \\    "jwt": {{ "secret": "{s}" }},
+            \\    "google": {{
+            \\      "clientId": "{s}",
+            \\      "secret": "{s}",
+            \\      "sessionTtlSeconds": 3600,
+            \\      "jwksUrl": "http://127.0.0.1:9999/certs"
+            \\    }}
+            \\  }},
+            \\  "schema": "{s}"
+            \\}}
+        , .{ other_secret, client_id, google_secret, schema_file_path });
+        defer allocator.free(config_content);
+        const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, "google-overrides.json", schema_file_path, config_content);
+        defer allocator.free(temp_file_path);
+        var config = try loadConfig(allocator, temp_file_path);
+        defer config.deinit();
+        const g = config.authentication.google orelse return error.TestExpectedValue;
+        try std.testing.expectEqual(@as(u32, 3600), g.session_ttl_seconds);
+        try std.testing.expectEqualStrings("http://127.0.0.1:9999/certs", g.jwks_url);
+    }
+
+    const cases = [_]struct { auth: []const u8, expected: anyerror }{
+        .{ .auth = "\"google\": { \"secret\": \"" ++ google_secret ++ "\" }", .expected = error.InvalidGoogleConfig },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\" }", .expected = error.InvalidGoogleConfig },
+        .{ .auth = "\"google\": { \"clientId\": \"\", \"secret\": \"" ++ google_secret ++ "\" }", .expected = error.InvalidGoogleConfig },
+        .{ .auth = "\"google\": { \"clientId\": \"${UNSET_GOOGLE_CLIENT_ID}\", \"secret\": \"" ++ google_secret ++ "\" }", .expected = error.InvalidGoogleConfig },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"${UNSET_GOOGLE_SECRET}\" }", .expected = error.InvalidGoogleConfig },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\", \"jwksUrl\": \"${UNSET_JWKS}\" }", .expected = error.InvalidGoogleConfig },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"short-secret\" }", .expected = error.GoogleSecretTooShort },
+        .{ .auth = "\"service\": { \"secret\": \"" ++ google_secret ++ "\" }, \"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\" }", .expected = error.GoogleSecretMatchesServiceSecret },
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ google_secret ++ "\" }, \"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\" }", .expected = error.GoogleSecretMatchesJwtSecret },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\", \"sessionTtlSeconds\": 0 }", .expected = error.InvalidGoogleSessionTtl },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\", \"sessionTtlSeconds\": 59 }", .expected = error.InvalidGoogleSessionTtl },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\", \"sessionTtlSeconds\": 2592001 }", .expected = error.InvalidGoogleSessionTtl },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\", \"unknown\": true }", .expected = error.UnknownConfigKey },
+    };
+    for (cases, 0..) |case, i| {
+        const config_content = try std.fmt.allocPrint(allocator,
+            \\{{
+            \\  "authentication": {{ {s} }},
+            \\  "schema": "{s}"
+            \\}}
+        , .{ case.auth, schema_file_path });
+        defer allocator.free(config_content);
+        const name = try std.fmt.allocPrint(allocator, "google-err-{d}.json", .{i});
+        defer allocator.free(name);
+        const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, name, schema_file_path, config_content);
+        defer allocator.free(temp_file_path);
+        try std.testing.expectError(case.expected, loadConfig(allocator, temp_file_path));
+    }
+}
+
 test "config: parses session token grace period" {
     const allocator = std.heap.smp_allocator;
 

@@ -1,6 +1,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const google_exchange = @import("authentication/google_exchange.zig");
 const authentication_session = @import("authentication/session.zig");
 const ticket_exchange = @import("authentication/ticket_exchange.zig");
 const authorization_defaults = @import("authorization/defaults.zig");
@@ -49,6 +50,7 @@ const WebSocket = @import("uwebsockets_wrapper.zig").WebSocket;
 const WebSocketServer = @import("uwebsockets_wrapper.zig").WebSocketServer;
 const uws_c = @import("uwebsockets_wrapper.zig").c;
 
+const GoogleExchange = google_exchange.GoogleExchange;
 const Session = authentication_session.Session;
 const TicketExchange = ticket_exchange.TicketExchange;
 const SessionResolver = session_resolver.SessionResolver;
@@ -119,7 +121,9 @@ pub const ZyncBaseServer = struct {
     schema_identity: canonical.Identity,
     auth_config: authorization_types.AuthConfig,
     ticket_exchange: ?*TicketExchange = null,
+    google_exchange: ?*GoogleExchange = null,
     jwks: ?*Jwks = null,
+    google_jwks: ?*Jwks = null,
     jwt_validator: ?JwtValidator = null,
     shutdown_mutex: std.Io.Mutex = .init,
     workers_stopped: bool = false,
@@ -145,6 +149,8 @@ pub const ZyncBaseServer = struct {
         self.environ = environ;
         self.allocator = allocator;
         self.data_lock = null;
+        self.google_exchange = null;
+        self.google_jwks = null;
         self.wake_registry = WakeRegistry.init();
         for (&self.event_loops, 0..) |*loop, index| {
             loop.* = .{
@@ -252,11 +258,18 @@ pub const ZyncBaseServer = struct {
         );
 
         try self.initJWT(config);
-        errdefer if (self.jwks) |jc| {
-            jc.deinit();
-            self.memory_strategy.generalAllocator().destroy(jc);
-            self.jwks = null;
-        };
+        errdefer {
+            if (self.jwks) |jc| {
+                jc.deinit();
+                self.memory_strategy.generalAllocator().destroy(jc);
+                self.jwks = null;
+            }
+            if (self.google_jwks) |gjc| {
+                gjc.deinit();
+                self.memory_strategy.generalAllocator().destroy(gjc);
+                self.google_jwks = null;
+            }
+        }
 
         self.initMessageHandlerWired(config);
         errdefer self.message_handler.deinit();
@@ -289,6 +302,11 @@ pub const ZyncBaseServer = struct {
         errdefer if (self.ticket_exchange) |te| {
             te.deinit();
             self.ticket_exchange = null;
+        };
+        try self.initGoogleExchangeInternal(config);
+        errdefer if (self.google_exchange) |ge| {
+            ge.deinit();
+            self.google_exchange = null;
         };
         self.event_loops[0].websocket_server.verify_ticket_cb = verifyTicketCallback;
         self.event_loops[0].websocket_server.origin_policy = &self.origin_policy;
@@ -489,7 +507,20 @@ pub const ZyncBaseServer = struct {
             try jc.loadJwks();
         }
         self.jwks = jwks_ptr;
-        const jwt_config: ?JwtValidationConfig = if (auth_cfg.jwt_secret != null or jwks_ptr != null or auth_cfg.service_secret != null)
+
+        var google_jwks_ptr: ?*Jwks = null;
+        if (auth_cfg.google) |google_cfg| {
+            const gjc = try self.memory_strategy.generalAllocator().create(Jwks);
+            errdefer self.memory_strategy.generalAllocator().destroy(gjc);
+            gjc.* = try Jwks.init(self.io, self.memory_strategy.generalAllocator(), google_cfg.jwks_url);
+            errdefer gjc.deinit();
+            try gjc.loadJwks();
+            google_jwks_ptr = gjc;
+        }
+        self.google_jwks = google_jwks_ptr;
+
+        const google_secret: ?[]const u8 = if (auth_cfg.google) |g| g.secret else null;
+        const jwt_config: ?JwtValidationConfig = if (auth_cfg.jwt_secret != null or jwks_ptr != null or auth_cfg.service_secret != null or google_secret != null)
             JwtValidationConfig{
                 .secret = auth_cfg.jwt_secret,
                 .algorithm = auth_cfg.jwt_algorithm,
@@ -498,6 +529,7 @@ pub const ZyncBaseServer = struct {
                 .subject_claim = auth_cfg.jwt_subject_claim,
                 .jwks = jwks_ptr,
                 .service_secret = auth_cfg.service_secret,
+                .google_secret = google_secret,
             }
         else
             null;
@@ -566,6 +598,22 @@ pub const ZyncBaseServer = struct {
             auth_cfg.anonymous_enabled,
             self.event_loops[0].websocket_server.ssl,
             &auth_cfg.session.claims,
+            &self.origin_policy,
+        );
+    }
+
+    fn initGoogleExchangeInternal(self: *ZyncBaseServer, config: *const Config) !void {
+        self.google_exchange = null;
+        const google_cfg = config.authentication.google orelse return;
+        const gjc = self.google_jwks orelse return;
+        self.google_exchange = try GoogleExchange.init(
+            self.io,
+            self.memory_strategy.generalAllocator(),
+            google_cfg.client_id,
+            google_cfg.secret,
+            google_cfg.session_ttl_seconds,
+            gjc,
+            self.event_loops[0].websocket_server.ssl,
             &self.origin_policy,
         );
     }
@@ -749,6 +797,10 @@ pub const ZyncBaseServer = struct {
             server_ws.post("/auth/ticket", te, ticket_exchange.handleAuthTicket);
             server_ws.options("/auth/ticket", te, ticket_exchange.handleAuthTicketPreflight);
         }
+        if (self.google_exchange) |ge| {
+            server_ws.post("/auth/google", ge, google_exchange.handleAuthGoogle);
+            server_ws.options("/auth/google", ge, google_exchange.handleAuthGooglePreflight);
+        }
         server_ws.get("/health", &self.http_context, http_handlers.handleHealth);
         server_ws.get("/stats", &self.http_context, http_handlers.handleStats);
         server_ws.get("/metrics", &self.http_context, http_handlers.handleMetrics);
@@ -807,6 +859,7 @@ pub const ZyncBaseServer = struct {
         self.connection_manager.stopTokenSweepTimer();
         self.actions_service.stopSweepTimer();
         if (self.jwks) |jc| jc.stopRefreshTimer();
+        if (self.google_jwks) |gjc| gjc.stopRefreshTimer();
         std.log.info("Flushing pending writes and performing final checkpoint", .{});
         try self.storage_engine.flushPendingWrites();
         _ = try self.checkpoint_manager.performCheckpointWithRetry(.full, 5);
@@ -823,8 +876,9 @@ pub const ZyncBaseServer = struct {
 
         std.log.info("Stopping background workers", .{});
 
-        // Stop JWKS refresh timer thread.
+        // Stop JWKS refresh timer threads.
         if (self.jwks) |jc| jc.stopRefreshTimer();
+        if (self.google_jwks) |gjc| gjc.stopRefreshTimer();
 
         // Stop token sweep timer.
         self.connection_manager.stopTokenSweepTimer();
@@ -951,6 +1005,11 @@ pub const ZyncBaseServer = struct {
             jc.deinit();
             self.memory_strategy.generalAllocator().destroy(jc);
         }
+        if (self.google_jwks) |gjc| {
+            gjc.deinit();
+            self.memory_strategy.generalAllocator().destroy(gjc);
+        }
+        if (self.google_exchange) |ge| ge.deinit();
         if (self.ticket_exchange) |te| te.deinit();
 
         // Free config - need to use pointer to field
@@ -995,6 +1054,7 @@ pub const ZyncBaseServer = struct {
                 if (loop.id == 0) {
                     self.actions_service.stopSweepTimer();
                     if (self.jwks) |jc| jc.stopRefreshTimer();
+                    if (self.google_jwks) |gjc| gjc.stopRefreshTimer();
                 }
                 if (loop.websocket_server.listen_socket) |ls| {
                     uws_c.us_listen_socket_close(if (loop.websocket_server.ssl) 1 else 0, ls);
@@ -1059,6 +1119,7 @@ fn closeLoop(loop: *EventLoopContext) void {
     if (loop.id == 0) {
         self.actions_service.stopSweepTimer();
         if (self.jwks) |jc| jc.stopRefreshTimer();
+        if (self.google_jwks) |gjc| gjc.stopRefreshTimer();
     }
     if (loop.websocket_server.listen_socket) |ls| {
         uws_c.us_listen_socket_close(if (loop.websocket_server.ssl) 1 else 0, ls);
@@ -1118,6 +1179,11 @@ fn loopReadyDispatcher(ctx: ?*anyopaque, loop: ?*uws_c.struct_us_loop_t) void {
         if (server.jwks) |jc| {
             jc.startRefreshTimer(loop.?) catch |err| {
                 std.log.err("Failed to start JWKS refresh timer: {}", .{err});
+            };
+        }
+        if (server.google_jwks) |gjc| {
+            gjc.startRefreshTimer(loop.?) catch |err| {
+                std.log.err("Failed to start Google JWKS refresh timer: {}", .{err});
             };
         }
     }

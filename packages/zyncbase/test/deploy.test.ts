@@ -133,7 +133,7 @@ describe("zyncbase deploy init --fly", () => {
 		expect(nginx).toContain("limit_req_zone $client_ip zone=zyncbase_edge");
 		expect(nginx).toContain("map $http_fly_client_ip");
 		expect(nginx).toContain("map $http_cf_connecting_ip");
-		expect(nginx).toContain("location ~ ^/(auth/ticket|ws)");
+		expect(nginx).toContain("location ~ ^/(auth/|ws)");
 		expect(nginx).toContain("location = /health");
 		expect(nginx).toContain("try_files $uri $uri/ /index.html;");
 		expect(nginx).toContain("Cloudflare Workers Static Assets");
