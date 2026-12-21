@@ -154,7 +154,7 @@ Because `zyncbase dev` and `createTestRuntime` also auto-generate unset `${ZYNCB
 Verify the internal listener over SSH:
 
 ```sh
-fly ssh console --app my-app -C "curl -s http://127.0.0.1:8081/metrics | head"
+fly ssh console --app my-app -C "sh -c 'curl -s http://127.0.0.1:8081/metrics | head'"
 ```
 
 Alert starting points: watch `zyncbase_checkpoint_failures_total`, a growing `zyncbase_wal_size_bytes`, `zyncbase_write_queue_pending` near `16,384`, `zyncbase_read_queue_pending` near `65,536`, and rising `zyncbase_subscription_rejections_total`. See [Monitoring and Upgrades](./monitoring-and-upgrades.md) for full metric details and migration rollbacks.

@@ -532,20 +532,27 @@ const client = createClient({
 ```typescript
 import { createClient, createGoogleAuth } from '@zyncbase/client'
 
+// Relative '/ws' resolves /ws, /auth/ticket, and /auth/google against the frontend origin.
+// Use the full server URL (e.g. 'wss://my-app.fly.dev/ws') when frontend and server are separate.
+const url = '/ws'
+
 const google = createGoogleAuth({
-  url: '/ws', // or ws://, wss://, http://, https://
+  url,
   clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID,
   onSignIn: () => void client.connect(),
   onError: (err) => console.error('Google sign-in failed:', err),
 })
 
 const client = createClient({
-  url: '/ws',
+  url,
   auth: google.auth,
 })
 
+const btn = document.getElementById('google-btn')!
+
 google.onChange((session) => {
   renderUser(session?.user.name ?? null)
+  if (!session) void google.renderButton(btn)
 })
 
 // Reload path: onSignIn does not fire for a persisted session.
@@ -553,7 +560,7 @@ if (google.user) {
   renderUser(google.user.name ?? null)
   void client.connect()
 } else {
-  await google.renderButton(document.getElementById('google-btn')!)
+  await google.renderButton(btn)
 }
 ```
 
@@ -561,7 +568,7 @@ if (google.user) {
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `url` | `string` | *(required)* | ZyncBase server URL: `ws://`, `wss://`, `http://`, `https://`, or a relative browser path such as `'/ws'` (resolved against `window.location`). |
+| `url` | `string` | *(required)* | ZyncBase server URL: `ws://`, `wss://`, `http://`, `https://`, or a relative browser path such as `'/ws'` (resolves `/ws`, `/auth/ticket`, and `/auth/google` against the frontend origin, so those paths must be proxied to ZyncBase; use the full server URL for separate deployments). |
 | `clientId` | `string` | *(required)* | Public Google OAuth 2.0 Web Client ID (matches `authentication.google.clientId`). |
 | `storageKey` | `string` | `'zyncbase_google_session'` | `localStorage` key used to persist the session. Falls back to in-memory storage when `localStorage` is unavailable or throws. |
 | `onSignIn` | `(session: GoogleSession) => void` | unset | Called after a successful `signInWithIdToken` exchange (including GIS button and One Tap callbacks). Does **not** fire on page reload for a restored session. |
@@ -576,7 +583,7 @@ if (google.user) {
 | `user` | `GoogleUser \| null` | Currently signed-in user profile (`session?.user ?? null`). |
 | `signInWithIdToken(idToken)` | `Promise<GoogleSession>` | Exchanges a Google OIDC `id_token` at `POST /auth/google` for a ZyncBase Google session token. Throws `ZyncBaseError` on failure or `REQUEST_SUPERSEDED` if superseded by a newer sign-in or `signOut()`. |
 | `signOut()` | `void` | Invalidates any in-flight exchange, clears stored session, notifies `onChange(null)`, and calls `google.accounts.id.disableAutoSelect()` if GIS is loaded. Does not disconnect `client` — call `client.disconnect()` yourself. |
-| `onChange(listener)` | `(listener: (session: GoogleSession \| null) => void) => () => void` | Subscribes to sign-in, sign-out, and expiry transitions. Returns an unsubscribe function. Does not fire for the initial session restored on construction. |
+| `onChange(listener)` | `(listener: (session: GoogleSession \| null) => void) => () => void` | Subscribes to sign-in, sign-out, and read-detected expiry transitions. Returns an unsubscribe function. Does not fire for the initial session restored on construction, and expiry does not notify on a timer — `onChange(null)` fires only when a later read of `session`, `user`, or `auth.tokenProvider()` detects expiry (without such a read, UI may keep showing the previous user). |
 | `renderButton(element, options?)` | `Promise<void>` | Lazily loads Google Identity Services and renders the Sign in with Google button into `element`. |
 | `prompt()` | `Promise<void>` | Lazily loads Google Identity Services and triggers the One Tap / FedCM prompt. |
 
