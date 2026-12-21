@@ -90,6 +90,7 @@ function getGisIdApi(): GisIdApi | undefined {
 }
 
 let gisLoadPromise: Promise<GisIdApi> | null = null;
+let activeGisOwner: object | null = null;
 
 function loadGis(): Promise<GisIdApi> {
 	const existing = getGisIdApi();
@@ -145,8 +146,8 @@ function isExpired(session: GoogleSession): boolean {
 }
 
 function readStoredSession(storageKey: string): GoogleSession | null {
-	if (typeof localStorage === "undefined") return null;
 	try {
+		if (typeof localStorage === "undefined") return null;
 		const raw = localStorage.getItem(storageKey);
 		if (!raw) return null;
 		const parsed: unknown = JSON.parse(raw);
@@ -164,21 +165,28 @@ function readStoredSession(storageKey: string): GoogleSession | null {
 }
 
 function writeStoredSession(storageKey: string, session: GoogleSession): void {
-	if (typeof localStorage === "undefined") return;
 	try {
+		if (typeof localStorage === "undefined") return;
 		localStorage.setItem(storageKey, JSON.stringify(session));
 	} catch {}
 }
 
 function clearStoredSession(storageKey: string): void {
-	if (typeof localStorage === "undefined") return;
 	try {
+		if (typeof localStorage === "undefined") return;
 		localStorage.removeItem(storageKey);
 	} catch {}
 }
 
+function fallbackErrorCodeForStatus(status: number): string {
+	if (status === 429) return ErrorCodes.RATE_LIMITED;
+	if (status >= 500) return ErrorCodes.INTERNAL_ERROR;
+	if (status === 403) return ErrorCodes.PERMISSION_DENIED;
+	return ErrorCodes.AUTH_FAILED;
+}
+
 async function parseErrorResponse(response: Response): Promise<never> {
-	let code: string = ErrorCodes.AUTH_FAILED;
+	let code = fallbackErrorCodeForStatus(response.status);
 	let message = "Google sign-in failed";
 	try {
 		const body = (await response.json()) as {
@@ -194,8 +202,9 @@ async function parseErrorResponse(response: Response): Promise<never> {
 export function createGoogleAuth(options: GoogleAuthOptions): GoogleAuth {
 	const storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY;
 	const listeners = new Set<(session: GoogleSession | null) => void>();
+	const gisOwner = {};
 	let current: GoogleSession | null = readStoredSession(storageKey);
-	let gisInitialized = false;
+	let authGeneration = 0;
 
 	const getHttpBase = () => deriveHttpBase(resolveServerUrl(options.url));
 
@@ -232,6 +241,7 @@ export function createGoogleAuth(options: GoogleAuthOptions): GoogleAuth {
 		if (!idToken || typeof idToken !== "string") {
 			throw new AuthRequiredError("Google idToken must be a non-empty string");
 		}
+		const generation = ++authGeneration;
 		const endpoint = `${getHttpBase()}/auth/google`;
 		let response: Response;
 		try {
@@ -259,6 +269,12 @@ export function createGoogleAuth(options: GoogleAuthOptions): GoogleAuth {
 		if (!isValidSession(body)) {
 			throw new AuthRequiredError("Invalid Google auth response payload");
 		}
+		if (generation !== authGeneration) {
+			throw ZyncBaseError.fromServerResponse({
+				code: ErrorCodes.REQUEST_SUPERSEDED,
+				message: "Google sign-in was superseded",
+			});
+		}
 		setSession(body);
 		options.onSignIn?.(body);
 		return body;
@@ -266,11 +282,12 @@ export function createGoogleAuth(options: GoogleAuthOptions): GoogleAuth {
 
 	const ensureGis = async (): Promise<GisIdApi> => {
 		const api = await loadGis();
-		if (!gisInitialized) {
-			gisInitialized = true;
+		if (activeGisOwner !== gisOwner) {
+			activeGisOwner = gisOwner;
 			api.initialize({
 				client_id: options.clientId,
 				callback: (response) => {
+					if (activeGisOwner !== gisOwner) return;
 					const credential = response?.credential;
 					if (!credential) {
 						options.onError?.(
@@ -279,6 +296,12 @@ export function createGoogleAuth(options: GoogleAuthOptions): GoogleAuth {
 						return;
 					}
 					void signInWithIdToken(credential).catch((err: unknown) => {
+						if (
+							err instanceof ZyncBaseError &&
+							err.code === ErrorCodes.REQUEST_SUPERSEDED
+						) {
+							return;
+						}
 						options.onError?.(err);
 					});
 				},
@@ -301,6 +324,7 @@ export function createGoogleAuth(options: GoogleAuthOptions): GoogleAuth {
 		},
 		signInWithIdToken,
 		signOut() {
+			authGeneration++;
 			setSession(null);
 			try {
 				getGisIdApi()?.disableAutoSelect();

@@ -210,4 +210,186 @@ describe("createGoogleAuth", () => {
 		google.signOut();
 		expect(google.session).toBeNull();
 	});
+
+	test("falls back to in-memory session when localStorage getter throws", async () => {
+		Object.defineProperty(globalThis, "localStorage", {
+			get() {
+				throw new Error("SecurityError");
+			},
+			configurable: true,
+		});
+		const session = futureSession();
+		globalThis.fetch = (async () =>
+			new Response(JSON.stringify(session), { status: 200 })) as typeof fetch;
+
+		const google = createGoogleAuth({
+			url: "ws://localhost:3000/ws",
+			clientId: "client-id",
+		});
+		expect(google.session).toBeNull();
+		await google.signInWithIdToken("tok");
+		expect(google.session).toEqual(session);
+		google.signOut();
+		expect(google.session).toBeNull();
+	});
+
+	test("derives retryable fallback error codes from HTTP status when body has no code", async () => {
+		const google = createGoogleAuth({
+			url: "ws://localhost:3000/ws",
+			clientId: "client-id",
+		});
+		const cases = [
+			{
+				status: 503,
+				body: "Service Unavailable",
+				code: ErrorCodes.INTERNAL_ERROR,
+				retryable: true,
+			},
+			{
+				status: 429,
+				body: "Too Many Requests",
+				code: ErrorCodes.RATE_LIMITED,
+				retryable: true,
+			},
+			{
+				status: 401,
+				body: "Unauthorized",
+				code: ErrorCodes.AUTH_FAILED,
+				retryable: false,
+			},
+			{
+				status: 503,
+				body: JSON.stringify({ code: "AUTH_FAILED", message: "explicit" }),
+				code: ErrorCodes.AUTH_FAILED,
+				retryable: false,
+			},
+		];
+		for (const c of cases) {
+			globalThis.fetch = (async () =>
+				new Response(c.body, { status: c.status })) as typeof fetch;
+			try {
+				await google.signInWithIdToken("tok");
+				expect.unreachable(`expected error for status ${c.status}`);
+			} catch (err) {
+				expect(err).toBeInstanceOf(ZyncBaseError);
+				expect((err as ZyncBaseError).code).toBe(c.code);
+				expect((err as ZyncBaseError).retryable).toBe(c.retryable);
+			}
+		}
+	});
+
+	test("signOut invalidates an in-flight signInWithIdToken exchange", async () => {
+		let resolveFetch!: (response: Response) => void;
+		globalThis.fetch = (async () =>
+			new Promise<Response>((resolve) => {
+				resolveFetch = resolve;
+			})) as typeof fetch;
+
+		let signedInCalled = false;
+		const google = createGoogleAuth({
+			url: "ws://localhost:3000/ws",
+			clientId: "client-id",
+			onSignIn: () => {
+				signedInCalled = true;
+			},
+		});
+
+		const pending = google.signInWithIdToken("tok");
+		google.signOut();
+		resolveFetch(
+			new Response(JSON.stringify(futureSession()), { status: 200 }),
+		);
+
+		try {
+			await pending;
+			expect.unreachable("expected superseded error");
+		} catch (err) {
+			expect(err).toBeInstanceOf(ZyncBaseError);
+			expect((err as ZyncBaseError).code).toBe(ErrorCodes.REQUEST_SUPERSEDED);
+		}
+		expect(signedInCalled).toBe(false);
+		expect(google.session).toBeNull();
+	});
+
+	test("re-binds global GIS callback to whichever instance calls prompt or renderButton", async () => {
+		const originalGoogle = (globalThis as { google?: unknown }).google;
+		let activeCallback: ((response: { credential?: string }) => void) | null =
+			null;
+		let initCount = 0;
+		const gisApi = {
+			initialize(config: {
+				client_id: string;
+				callback: (response: { credential?: string }) => void;
+			}) {
+				initCount++;
+				activeCallback = config.callback;
+			},
+			renderButton() {},
+			prompt() {},
+			disableAutoSelect() {},
+		};
+		Object.defineProperty(globalThis, "google", {
+			value: { accounts: { id: gisApi } },
+			configurable: true,
+			writable: true,
+		});
+
+		try {
+			const sessionA = futureSession({ token: "token-a" });
+			const sessionB = futureSession({ token: "token-b" });
+			const signedInA: GoogleSession[] = [];
+			const signedInB: GoogleSession[] = [];
+			globalThis.fetch = (async (
+				_url: RequestInfo | URL,
+				init?: RequestInit,
+			) => {
+				const { idToken } = JSON.parse(String(init?.body ?? "{}")) as {
+					idToken: string;
+				};
+				return new Response(
+					JSON.stringify(idToken === "tok-a" ? sessionA : sessionB),
+					{ status: 200 },
+				);
+			}) as typeof fetch;
+
+			const authA = createGoogleAuth({
+				url: "ws://localhost:3000/ws",
+				clientId: "client-a",
+				storageKey: "google-a",
+				onSignIn: (s) => signedInA.push(s),
+			});
+			const authB = createGoogleAuth({
+				url: "ws://localhost:3000/ws",
+				clientId: "client-b",
+				storageKey: "google-b",
+				onSignIn: (s) => signedInB.push(s),
+			});
+
+			await authA.prompt();
+			expect(initCount).toBe(1);
+			await authB.prompt();
+			expect(initCount).toBe(2);
+			// Re-calling prompt() on authA must re-claim the page-global callback.
+			await authA.prompt();
+			expect(initCount).toBe(3);
+
+			const cb = activeCallback as
+				| ((response: { credential?: string }) => void)
+				| null;
+			if (!cb) expect.unreachable("expected active callback");
+			cb({ credential: "tok-a" });
+			await Bun.sleep(10);
+
+			expect(signedInA).toEqual([sessionA]);
+			expect(signedInB).toEqual([]);
+			expect(authA.session).toEqual(sessionA);
+			expect(authB.session).toBeNull();
+		} finally {
+			Object.defineProperty(globalThis, "google", {
+				value: originalGoogle,
+				configurable: true,
+				writable: true,
+			});
+		}
+	});
 });

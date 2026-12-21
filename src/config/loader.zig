@@ -22,6 +22,7 @@ const anonymous_keys = [_][]const u8{"enabled"};
 
 const default_google_jwks_url = "https://www.googleapis.com/oauth2/v3/certs";
 const default_google_session_ttl_seconds: u32 = 604_800; // 7 days
+const min_google_session_ttl_seconds: u32 = 60; // > client 30s expiry buffer
 const max_google_session_ttl_seconds: u32 = 2_592_000; // 30 days
 const session_keys = [_][]const u8{ "tokenGracePeriodSeconds", "claims" };
 const migrations_keys = [_][]const u8{ "dir", "snapshot" };
@@ -550,8 +551,8 @@ pub const ConfigLoader = struct {
                     return diagnostics.fail(diag, error.GoogleSecretMatchesJwtSecret, "authentication.google.secret must differ from authentication.jwt.secret", .{});
                 }
             }
-            if (google.session_ttl_seconds == 0 or google.session_ttl_seconds > max_google_session_ttl_seconds) {
-                return diagnostics.fail(diag, error.InvalidGoogleSessionTtl, "authentication.google.sessionTtlSeconds must be between 1 and {d}", .{max_google_session_ttl_seconds});
+            if (google.session_ttl_seconds < min_google_session_ttl_seconds or google.session_ttl_seconds > max_google_session_ttl_seconds) {
+                return diagnostics.fail(diag, error.InvalidGoogleSessionTtl, "authentication.google.sessionTtlSeconds must be between {d} and {d}", .{ min_google_session_ttl_seconds, max_google_session_ttl_seconds });
             }
         }
 

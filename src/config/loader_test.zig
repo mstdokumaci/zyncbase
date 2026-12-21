@@ -892,6 +892,7 @@ test "config: google authentication parsing and validation" {
         .{ .auth = "\"service\": { \"secret\": \"" ++ google_secret ++ "\" }, \"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\" }", .expected = error.GoogleSecretMatchesServiceSecret },
         .{ .auth = "\"jwt\": { \"secret\": \"" ++ google_secret ++ "\" }, \"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\" }", .expected = error.GoogleSecretMatchesJwtSecret },
         .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\", \"sessionTtlSeconds\": 0 }", .expected = error.InvalidGoogleSessionTtl },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\", \"sessionTtlSeconds\": 59 }", .expected = error.InvalidGoogleSessionTtl },
         .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\", \"sessionTtlSeconds\": 2592001 }", .expected = error.InvalidGoogleSessionTtl },
         .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ google_secret ++ "\", \"unknown\": true }", .expected = error.UnknownConfigKey },
     };

@@ -10,7 +10,7 @@ ZyncBase separates **authentication** (verifying who is calling via JWTs, JWKS, 
 ## Choosing a User Auth Strategy
 
 1. **Built-in Google Login (`authentication.google`):**
-   Configure `authentication.google.clientId` and `authentication.google.secret` in `zyncbase-config.json` (no `authentication.jwt` block or separate session server required). The browser obtains an `RS256` Google `id_token` via Google Identity Services and exchanges it at `POST /auth/google` using `createGoogleAuth` from `@zyncbase/client`. In Google Cloud Console, add your dev origins (`http://localhost` and `http://localhost:<port>`) and production origin to **Authorized JavaScript origins**; no client secret or redirect URI is needed.
+   Configure `authentication.google.clientId` and `authentication.google.secret` in `zyncbase-config.json` (no `authentication.jwt` block or separate session server required). The browser obtains an `RS256` Google `id_token` via Google Identity Services and exchanges it at `POST /auth/google` using `createGoogleAuth` from `@zyncbase/client`. In Google Cloud Console, add your dev origins (`http://localhost` and `http://localhost:<port>`) and production origin to **Authorized JavaScript origins**; no client secret or redirect URI is needed. If your frontend is served from a separate origin in production, also add it to `security.allowedOrigins` in `zyncbase-config.json` — localhost origins need no entry because `security.allowLocalhost` defaults to `true`, and Google's Authorized JavaScript origins setting does not replace this configuration.
 
 ```json
 {
@@ -23,6 +23,9 @@ ZyncBase separates **authentication** (verifying who is calling via JWTs, JWKS, 
     "session": {
       "claims": { "email": "email", "hd": "hd" }
     }
+  },
+  "security": {
+    "allowedOrigins": ["https://app.example.com"]
   }
 }
 ```
