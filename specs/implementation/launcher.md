@@ -51,7 +51,7 @@ These are the only changes the launcher makes. Each applied override is printed 
 | Bind host | `--host`, `host`, then `HOST` | Written to `server.host`; also the app host. Adds LAN origins (below). |
 | Localhost origins | Always | `security.allowLocalhost: true`. |
 | App origins | Always | The app origins (`origins`, then `ORIGINS`, then `http(s)://localhost:$PORT`, plus LAN origins) are appended to `security.allowedOrigins`. The app's pages open the WebSocket, so every origin the app serves must reach the server. |
-| Generated secrets | Always | An unset or empty `${ZYNCBASE_*}` placeholder in `authentication.jwt.secret`, `authentication.ticket.secret`, `authentication.service.secret`, or `authentication.google.secret` gets 32 random bytes, hex-encoded. Placeholders in other fields are never generated. |
+| Generated secrets | Always | An unset or empty `${ZYNCBASE_*}` placeholder in `authentication.jwt.secret`, `authentication.ticket.secret`, `authentication.service.secret`, `authentication.google.secret`, or `security.statsToken` gets 32 random bytes, hex-encoded. Placeholders in other fields are never generated. |
 
 Generated secrets reach the server and every `--run` command through the environment, so each process resolves the same placeholders to the same values. They change on every start; set the variables for stable secrets.
 
@@ -96,8 +96,8 @@ Generated secrets reach the server and every `--run` command through the environ
 
 - For a spawned server, `startZyncBase` resolves once it accepts TCP connections, within 30 seconds. An external server (`databaseUrl` or `ZYNCBASE_URL`) is not checked.
 - A quiet server's stderr is still piped and read for its whole life, so the pipe never fills. When it fails to start, the thrown error carries its last 20 log lines. A binary that fails to spawn fails at once.
-- The runtime reports the app `host`, `port`, `origins`; `dataDir`; `databaseHost`, `databasePort`, `databaseUrl`; `jwtSecret` and `serviceSecret`; `tls` (the config's `server.tls`, resolved, for an app listener to reuse); `quiet`, for an app that follows it in its own logs; and `config` (the written config).
-- `jwtSecret` and `serviceSecret` are getters typed `string`. Reading one throws, naming the config file and field, when the config has no such secret or its placeholder is unset in this process. An app that never mints tokens never reads them.
+- The runtime reports the app `host`, `port`, `origins`; `dataDir`; `databaseHost`, `databasePort`, `databaseUrl`; `jwtSecret`, `serviceSecret`, and `statsToken`; `tls` (the config's `server.tls`, resolved, for an app listener to reuse); `quiet`, for an app that follows it in its own logs; and `config` (the written config).
+- `jwtSecret`, `serviceSecret`, and `statsToken` are getters typed `string`. Reading one throws, naming the config file and field, when the config has no such secret or its placeholder is unset in this process. An app that never uses a secret never reads it.
 - With `databaseUrl` or `ZYNCBASE_URL`, nothing is spawned and no override applies. Secrets resolve from the process environment; `ephemeral` is rejected.
 - `stop()` runs `onStop` callbacks newest first, then sends SIGINT to the server, SIGKILL after 5 seconds, and removes the temporary config and an ephemeral data directory. Every call returns the same shutdown. `stopOnSignals()` stops on SIGINT or SIGTERM and exits 0, or 1 if stopping failed.
 

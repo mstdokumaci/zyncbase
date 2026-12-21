@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: config placeholders are literal `${NAME}` strings.
 // @zyncbase/testing against the real server. Its pure helpers are unit-tested
 // in sdk/typescript/testing, so `bun test sdk` never needs a binary.
 import {
@@ -8,7 +9,7 @@ import {
 	setDefaultTimeout,
 	test,
 } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AuthConfig } from "@zyncbase/client";
@@ -72,6 +73,43 @@ test("starts on a free port with generated secrets", async () => {
 	expect(rt.url).toMatch(/^ws:\/\/127\.0\.0\.1:\d+/);
 	expect(rt.jwtSecret.length).toBeGreaterThanOrEqual(32);
 	expect(rt.serviceSecret.length).toBeGreaterThanOrEqual(32);
+});
+
+test("auto-generates security.statsToken placeholder and serves /metrics", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "zyncbase-stats-token-"));
+	const configPath = join(dir, "zyncbase-config.json");
+	writeFileSync(
+		configPath,
+		JSON.stringify({
+			authentication: {
+				jwt: { secret: "${ZYNCBASE_JWT_SECRET}" },
+				service: { secret: "${ZYNCBASE_SERVICE_SECRET}" },
+			},
+			security: {
+				statsToken: "${ZYNCBASE_STATS_TOKEN}",
+			},
+		}),
+	);
+	const saved = process.env.ZYNCBASE_STATS_TOKEN;
+	process.env.ZYNCBASE_STATS_TOKEN = "from-shell";
+	try {
+		const rt = await runtime({ config: configPath });
+		expect(rt.statsToken).toHaveLength(64);
+		expect(rt.statsToken).not.toBe("from-shell");
+
+		const unauth = await fetch(`http://127.0.0.1:${rt.databasePort}/metrics`);
+		expect(unauth.status).toBe(401);
+
+		const ok = await fetch(`http://127.0.0.1:${rt.databasePort}/metrics`, {
+			headers: { Authorization: `Bearer ${rt.statsToken}` },
+		});
+		expect(ok.status).toBe(200);
+		expect(await ok.text()).toContain("zyncbase_uptime_seconds");
+	} finally {
+		if (saved === undefined) delete process.env.ZYNCBASE_STATS_TOKEN;
+		else process.env.ZYNCBASE_STATS_TOKEN = saved;
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("mints user and service tokens", async () => {

@@ -35,7 +35,7 @@ Supports explicit resource management (`await using rt = await createTestRuntime
 |---|---|
 | `url` | WebSocket URL (`ws://127.0.0.1:<port>`) of the test server. |
 | `databasePort`, `dataDir` | Bound port and active data directory. |
-| `jwtSecret`, `serviceSecret` | Resolved secrets for this runtime instance. |
+| `jwtSecret`, `serviceSecret`, `statsToken` | Resolved secrets for this runtime instance. |
 | `connect(options)` | Create, connect, and track a `ZyncBaseClient<S, A, P>`. Options match `ClientOptions` without `url` (`auth` is required). Tracked clients are disconnected before the server stops. |
 | `userAuth({ sub, claims?, ttlSeconds? })` | Mint a user `AuthConfig` signed with `rt.jwtSecret`. |
 | `serviceAuth({ sub, claims?, ttlSeconds? })` | Mint a service `AuthConfig` signed with `rt.serviceSecret` (`sub` must start with `service:`). |

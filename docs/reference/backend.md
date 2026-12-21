@@ -138,7 +138,7 @@ runtime.stopOnSignals();
 | `host`, `port`, `origins` | Resolved app bind host, port, and allowed browser origins. |
 | `dataDir` | Resolved server data directory. |
 | `databaseHost`, `databasePort`, `databaseUrl` | Resolved ZyncBase bind host, port, and `ws(s)://` URL. |
-| `jwtSecret`, `serviceSecret` | Resolved secrets from config placeholders (reading an unconfigured/unset secret throws). |
+| `jwtSecret`, `serviceSecret`, `statsToken` | Resolved secrets from config placeholders (reading an unconfigured/unset secret throws). |
 | `tls` | Resolved `{ certFile, keyFile }` from `server.tls`, or `undefined`. |
 | `quiet`, `config`, `external`, `exited` | Quiet flag, effective config snapshot, whether attached to an external URL, and child exit code promise. |
 | `onStop(callback)` | Register cleanup callback executed newest-first during `stop()` before stopping the database. |

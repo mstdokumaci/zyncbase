@@ -102,6 +102,11 @@ export interface ZyncBaseRuntime {
 	 * Throws on read like `jwtSecret`.
 	 */
 	readonly serviceSecret: string;
+	/**
+	 * `security.statsToken` with placeholders resolved, for scraping `/stats`
+	 * and `/metrics`. Throws on read like `jwtSecret`.
+	 */
+	readonly statsToken: string;
 	/** The config's `server.tls`, resolved; an app listener can reuse it. */
 	readonly tls: TlsFiles | undefined;
 	/** Whether the runtime is quiet; an app can follow it for its own logs. */
@@ -330,16 +335,20 @@ function authSection(config: JsonObject, name: string): JsonObject {
 	return isObject(section) ? section : {};
 }
 
+function securitySection(config: JsonObject): JsonObject {
+	return isObject(config.security) ? config.security : {};
+}
+
 /**
- * Reads a secret when it is used, so an app that mints no tokens needs none.
+ * Reads a secret when it is used, so an app that does not need it never fails.
  * A secret that still holds a placeholder is unknown to this process.
  */
-function configSecret(
+function configFieldSecret(
 	file: ConfigFile,
-	name: string,
+	fieldPath: string,
+	raw: unknown,
 	lookup: Lookup,
 ): () => string {
-	const raw = authSection(file.config, name).secret;
 	const value = configString(raw, lookup);
 	if (value !== undefined && !HAS_PLACEHOLDER.test(value)) return () => value;
 	const problem =
@@ -347,10 +356,21 @@ function configSecret(
 			? "is not set"
 			: `is "${raw}", and that variable is unset in this process`;
 	return () => {
-		throw new Error(
-			`${file.configPath}: authentication.${name}.secret ${problem}`,
-		);
+		throw new Error(`${file.configPath}: ${fieldPath} ${problem}`);
 	};
+}
+
+function configSecret(
+	file: ConfigFile,
+	name: string,
+	lookup: Lookup,
+): () => string {
+	return configFieldSecret(
+		file,
+		`authentication.${name}.secret`,
+		authSection(file.config, name).secret,
+		lookup,
+	);
 }
 
 /** Unset `${ZYNCBASE_*}` placeholders in secret fields get a random value. */
@@ -359,15 +379,18 @@ function generateSecrets(
 	serverEnv: NodeJS.ProcessEnv,
 ): Record<string, string> {
 	const generated: Record<string, string> = {};
-	for (const name of SECRET_SECTIONS) {
-		const secret = authSection(config, name).secret;
-		if (typeof secret !== "string") continue;
-		for (const [, variable] of secret.matchAll(PLACEHOLDERS)) {
+	const generateFrom = (field: unknown) => {
+		if (typeof field !== "string") return;
+		for (const [, variable] of field.matchAll(PLACEHOLDERS)) {
 			if (variable.startsWith("ZYNCBASE_") && !serverEnv[variable]) {
 				generated[variable] ??= randomBytes(32).toString("hex");
 			}
 		}
+	};
+	for (const name of SECRET_SECTIONS) {
+		generateFrom(authSection(config, name).secret);
 	}
+	generateFrom(securitySection(config).statsToken);
 	return generated;
 }
 
@@ -487,6 +510,12 @@ function resolveRuntimeSettings(
 			app.hostOverride ?? configString(server.host, lookup) ?? "0.0.0.0",
 		jwtSecret: configSecret(file, "jwt", lookup),
 		serviceSecret: configSecret(file, "service", lookup),
+		statsToken: configFieldSecret(
+			file,
+			"security.statsToken",
+			securitySection(file.config).statsToken,
+			lookup,
+		),
 		externalUrl,
 		quiet: options.quiet ?? read("ZYNCBASE_QUIET") === "1",
 		serverBin: options.serverBin,
@@ -739,6 +768,9 @@ function runtimeFields<F extends object>(settings: RuntimeSettings, fields: F) {
 			},
 			get serviceSecret() {
 				return settings.serviceSecret();
+			},
+			get statsToken() {
+				return settings.statsToken();
 			},
 			tls: settings.tls,
 			quiet: settings.quiet,

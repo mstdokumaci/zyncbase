@@ -31,6 +31,7 @@ export interface TestRuntime {
 	readonly dataDir: string;
 	readonly jwtSecret: string;
 	readonly serviceSecret: string;
+	readonly statsToken: string;
 
 	/** A user token signed with this runtime's JWT secret. */
 	userAuth(options: {
@@ -97,6 +98,9 @@ export async function createTestRuntime(
 		},
 		get serviceSecret() {
 			return inner.serviceSecret;
+		},
+		get statsToken() {
+			return inner.statsToken;
 		},
 		userAuth: (auth) => ({
 			token: mintToken({ secret: inner.jwtSecret, ...auth }),

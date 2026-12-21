@@ -33,19 +33,45 @@ ZyncBase separates **authentication** (verifying who is calling via JWTs, JWKS, 
 ```ts
 import { createClient, createGoogleAuth } from "@zyncbase/client";
 
+// Relative "/ws" resolves /ws, /auth/ticket, and /auth/google against the frontend origin.
+// Use the full server URL (e.g. "wss://my-app.fly.dev/ws") when frontend and server are separate.
+const url = "/ws";
+
 const google = createGoogleAuth({
-  url: "wss://my-app.fly.dev/ws",
+  url,
   clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID,
   onSignIn: () => void client.connect(),
+  onError: (err) => console.error("Google sign-in failed:", err),
 });
 
 const client = createClient({
-  url: "wss://my-app.fly.dev/ws",
+  url,
   auth: google.auth,
 });
 
-await google.renderButton(document.getElementById("google-btn")!);
+const btn = document.getElementById("google-btn")!;
+
+google.onChange((session) => {
+  // Runs on fresh sign-in, sign-out, and read-detected expiry (not initial reload restore).
+  // Expiry does not notify on a timer; without a later read of session/user/tokenProvider,
+  // the UI may continue showing the previous user.
+  console.log("Signed in as:", session?.user.name ?? "signed out");
+  if (!session) {
+    client.disconnect();
+    void google.renderButton(btn);
+  }
+});
+
+// Reload path: onSignIn does not fire again for a persisted session.
+if (google.user) {
+  console.log("Restored user:", google.user.name);
+  void client.connect();
+} else {
+  await google.renderButton(btn);
+}
 ```
+
+   See [Connection Management → Google Auth](../reference/connection.md#google-auth-creategoogleauth) for the full `GoogleAuth` API, `GoogleUser` / `GoogleSession` shapes, callback ordering, expiry handling, and the GIS singleton note.
 
    In `authorization.json`, combine `$doc.owner_id` with verified `$session.email` allowlists or `$session.hd` checks for Google Workspace apps.
 
