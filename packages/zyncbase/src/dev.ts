@@ -141,7 +141,7 @@ type RuntimeSettings = ReturnType<typeof resolveRuntimeSettings>;
 type ServerLog = ReturnType<typeof readLog>;
 
 /** `authentication.<section>.secret` fields that get generated values. */
-const SECRET_SECTIONS = ["jwt", "ticket", "service"];
+const SECRET_SECTIONS = ["jwt", "ticket", "service", "google"];
 const PLACEHOLDERS = /\$\{([^}]*)\}/g;
 const HAS_PLACEHOLDER = /\$\{[^}]*\}/;
 /** Server log lines a failed quiet start reports. */

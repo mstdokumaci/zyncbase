@@ -9,6 +9,35 @@ import type { AuthConfig, TicketResponse } from "./types.js";
 
 const httpBaseCache = new Map<string, string>();
 
+/**
+ * Absolute ws(s) URL for `url`. A browser may pass a relative URL, resolved
+ * against the page; `/auth/ticket` and `/auth/google` then live on the page's
+ * origin too.
+ */
+export function resolveServerUrl(url: string): string {
+	let resolved: URL;
+	try {
+		resolved = new URL(url);
+	} catch {
+		const page = (globalThis as { location?: { href?: string } }).location
+			?.href;
+		if (!page) {
+			throw new TypeError(
+				`ClientOptions.url must be an absolute ws:// or wss:// URL outside a browser (got "${url}")`,
+			);
+		}
+		resolved = new URL(url, page);
+	}
+	if (resolved.protocol === "http:") resolved.protocol = "ws:";
+	else if (resolved.protocol === "https:") resolved.protocol = "wss:";
+	if (resolved.protocol !== "ws:" && resolved.protocol !== "wss:") {
+		throw new TypeError(
+			`ClientOptions.url must use ws:, wss:, http: or https: (got "${url}")`,
+		);
+	}
+	return resolved.toString();
+}
+
 export function deriveHttpBase(wsUrl: string): string {
 	const cached = httpBaseCache.get(wsUrl);
 	if (cached) return cached;

@@ -16,6 +16,14 @@ export {
 	ZyncBaseError,
 } from "./errors.js";
 export type {
+	GoogleAuth,
+	GoogleAuthOptions,
+	GoogleButtonOptions,
+	GoogleSession,
+	GoogleUser,
+} from "./google.js";
+export { createGoogleAuth } from "./google.js";
+export type {
 	ActionCallOptions,
 	ActionContext,
 	ActionHandler,

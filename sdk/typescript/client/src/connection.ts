@@ -1,6 +1,6 @@
 // Connection Manager
 
-import { acquireTicket, noSessionError } from "./auth.js";
+import { acquireTicket, noSessionError, resolveServerUrl } from "./auth.js";
 import {
 	ConnectionWireCodec,
 	errorResponseToError,
@@ -61,34 +61,6 @@ function serverDisconnectError(code: string, message: string): ZyncBaseError {
 		code: SERVER_DISCONNECT_CODES[code] ?? ErrorCodes.INTERNAL_ERROR,
 		message: message || code,
 	});
-}
-
-/**
- * Absolute ws(s) URL for `url`. A browser may pass a relative URL, resolved
- * against the page; `/auth/ticket` then lives on the page's origin too.
- */
-function resolveServerUrl(url: string): string {
-	let resolved: URL;
-	try {
-		resolved = new URL(url);
-	} catch {
-		const page = (globalThis as { location?: { href?: string } }).location
-			?.href;
-		if (!page) {
-			throw new TypeError(
-				`ClientOptions.url must be an absolute ws:// or wss:// URL outside a browser (got "${url}")`,
-			);
-		}
-		resolved = new URL(url, page);
-	}
-	if (resolved.protocol === "http:") resolved.protocol = "ws:";
-	else if (resolved.protocol === "https:") resolved.protocol = "wss:";
-	if (resolved.protocol !== "ws:" && resolved.protocol !== "wss:") {
-		throw new TypeError(
-			`ClientOptions.url must use ws:, wss:, http: or https: (got "${url}")`,
-		);
-	}
-	return resolved.toString();
 }
 
 function cancelledAttempt(): ZyncBaseError {

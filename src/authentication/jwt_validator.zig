@@ -342,14 +342,14 @@ fn fetchJwks(io: std.Io, allocator: Allocator, url_str: []const u8) ![]Jwk {
 
     return parseJwks(allocator, response.body) catch |err| {
         if (err == error.ReservedJwksKid) {
-            std.log.err("JWKS at {s} has a key with the reserved kid \"{s}\"; its tokens would route to the service verifier", .{ url_str, service_kid });
+            std.log.err("JWKS at {s} has a key with a reserved kid (\"{s}\" or \"{s}\")", .{ url_str, service_kid, google_kid });
         }
         return err;
     };
 }
 
 /// Parses a JWKS document. Startup and every refresh go through here, so a
-/// key with the reserved service kid is refused the same way at both.
+/// key with a reserved kid is refused the same way at both.
 pub fn parseJwks(allocator: Allocator, body: []const u8) ![]Jwk {
     const parsed = try std.json.parseFromSlice(
         struct { keys: []JwkWire },
@@ -365,9 +365,9 @@ pub fn parseJwks(allocator: Allocator, body: []const u8) ![]Jwk {
         list.deinit(allocator);
     }
     for (parsed.value.keys) |key| {
-        // Tokens with the service kid never reach the JWKS, so such a key
+        // Tokens with reserved kids never reach the JWKS, so such a key
         // could never verify anything.
-        if (std.mem.eql(u8, key.kid, service_kid)) return error.ReservedJwksKid;
+        if (std.mem.eql(u8, key.kid, service_kid) or std.mem.eql(u8, key.kid, google_kid)) return error.ReservedJwksKid;
         var jwk = try (Jwk{
             .kty = key.kty,
             .kid = key.kid,
@@ -387,10 +387,111 @@ pub fn parseJwks(allocator: Allocator, body: []const u8) ![]Jwk {
 
 /// Header `kid` of tokens the app backend signs with the service secret. It
 /// selects the service verifier before anything else is checked; every other
-/// token goes through the user verifier.
+/// token goes through the Google or user verifier.
 pub const service_kid = "zyncbase-service";
-/// The only algorithm service tokens may use; both ends are ZyncBase code.
+/// Header `kid` of Google session tokens minted by `/auth/google`.
+pub const google_kid = "zyncbase-google";
+/// The only algorithm service and Google session tokens may use; both ends are ZyncBase code.
 const service_algorithm = "HS256";
+const google_algorithm = "HS256";
+
+pub const VerifiedGoogleIdentity = struct {
+    sub: []const u8,
+    email: ?[]const u8 = null,
+    hd: ?[]const u8 = null,
+    name: ?[]const u8 = null,
+    picture: ?[]const u8 = null,
+
+    pub fn deinit(self: *VerifiedGoogleIdentity, allocator: Allocator) void {
+        allocator.free(self.sub);
+        if (self.email) |v| allocator.free(v);
+        if (self.hd) |v| allocator.free(v);
+        if (self.name) |v| allocator.free(v);
+        if (self.picture) |v| allocator.free(v);
+    }
+};
+
+/// Verifies a Google OIDC `id_token` (RS256) strictly against the cached Google JWKS.
+pub fn verifyGoogleIdToken(
+    io: std.Io,
+    allocator: Allocator,
+    jwks: *Jwks,
+    client_id: []const u8,
+    id_token: []const u8,
+) !VerifiedGoogleIdentity {
+    var decoded = try splitToken(allocator, id_token);
+    defer decoded.deinit(allocator);
+
+    if (!std.mem.eql(u8, decoded.header_alg, "RS256")) return error.AlgorithmMismatch;
+    const kid = decoded.header_kid orelse return error.KidMissing;
+    if (std.mem.eql(u8, kid, service_kid) or std.mem.eql(u8, kid, google_kid)) {
+        return error.ReservedJwksKid;
+    }
+
+    const jwk = jwks.getJwk(kid) orelse {
+        jwks.refresh_requested.store(true, .release);
+        return error.KeyNotFound;
+    };
+    defer jwk.deinit(jwks.allocator);
+
+    if (!try verifyAsymmetricSignature("RS256", jwk, decoded.msg, decoded.sig_bytes)) {
+        return error.AuthFailed;
+    }
+
+    const now = std.Io.Clock.real.now(io).toSeconds();
+    if (!validateTimeClaims(decoded.payload, now)) return error.TokenExpired;
+
+    const obj = decoded.payload.object;
+    const iss = (try json_read.getString(null, obj, "iss")) orelse return error.IssuerMismatch;
+    if (!std.mem.eql(u8, iss, "https://accounts.google.com") and !std.mem.eql(u8, iss, "accounts.google.com")) {
+        return error.IssuerMismatch;
+    }
+
+    if (!validateAudience(decoded.payload, client_id)) return error.AudienceMismatch;
+
+    const raw_sub = (try json_read.getString(null, obj, "sub")) orelse return error.SubjectClaimMissing;
+    if (std.mem.trim(u8, raw_sub, " \t\r\n").len == 0 or raw_sub.len > 255) {
+        return error.InvalidSubject;
+    }
+    for (raw_sub) |ch| {
+        if (ch < 0x20 or ch == 0x7f) return error.InvalidSubject;
+    }
+
+    var email_opt: ?[]const u8 = null;
+    if (obj.get("email")) |email_val| {
+        if (email_val != .null) {
+            if (email_val != .string or std.mem.trim(u8, email_val.string, " \t\r\n").len == 0) {
+                return error.InvalidEmail;
+            }
+            const verified_val = obj.get("email_verified") orelse return error.UnverifiedEmail;
+            if (verified_val != .bool or !verified_val.bool) return error.UnverifiedEmail;
+            email_opt = email_val.string;
+        }
+    }
+
+    const hd_opt = try json_read.getString(null, obj, "hd");
+    const name_opt = try json_read.getString(null, obj, "name");
+    const picture_opt = try json_read.getString(null, obj, "picture");
+
+    const sub = try allocator.dupe(u8, raw_sub);
+    errdefer allocator.free(sub);
+    const email = try dupeOptionalBytes(allocator, email_opt);
+    errdefer freeOptionalBytes(allocator, email);
+    const hd = try dupeOptionalBytes(allocator, hd_opt);
+    errdefer freeOptionalBytes(allocator, hd);
+    const name = try dupeOptionalBytes(allocator, name_opt);
+    errdefer freeOptionalBytes(allocator, name);
+    const picture = try dupeOptionalBytes(allocator, picture_opt);
+    errdefer freeOptionalBytes(allocator, picture);
+
+    return .{
+        .sub = sub,
+        .email = email,
+        .hd = hd,
+        .name = name,
+        .picture = picture,
+    };
+}
 
 pub const JwtValidationConfig = struct {
     secret: ?[]const u8 = null,
@@ -401,6 +502,8 @@ pub const JwtValidationConfig = struct {
     jwks: ?*Jwks = null,
     /// Verifies tokens carrying `service_kid`. Null disables service tokens.
     service_secret: ?[]const u8 = null,
+    /// Verifies tokens carrying `google_kid`. Null disables Google session tokens.
+    google_secret: ?[]const u8 = null,
 };
 
 pub const JwtValidator = struct {
@@ -439,17 +542,22 @@ pub const JwtValidator = struct {
         // The kid only picks the verifier; each verifier pins its own
         // algorithm and key, so a forged kid cannot weaken a check.
         const service = if (decoded.header_kid) |kid| std.mem.eql(u8, kid, service_kid) else false;
+        const google = if (!service) (if (decoded.header_kid) |kid| std.mem.eql(u8, kid, google_kid) else false) else false;
         if (service) {
             try verifyServiceSignature(self.config, decoded);
+        } else if (google) {
+            try verifyGoogleSignature(self.config, decoded);
         } else {
             try verifyTokenSignature(self.config, decoded);
         }
-        try validateStandardClaims(self.io, self.config, decoded.payload, service);
+        try validateStandardClaims(self.io, self.config, decoded.payload, service or google);
 
-        const subject_claim = if (service) "sub" else self.config.subject_claim;
+        const subject_claim = if (service or google) "sub" else self.config.subject_claim;
         const sub = (try json_read.getString(null, decoded.payload.object, subject_claim)) orelse return error.SubjectClaimMissing;
         if (service) {
             if (!subjects.isService(sub) or sub.len == subjects.service_prefix.len) return error.InvalidSubject;
+        } else if (google) {
+            if (!subjects.isGoogle(sub) or sub.len == subjects.google_prefix.len) return error.InvalidSubject;
         } else if (std.mem.trim(u8, sub, " \t\r\n").len == 0 or subjects.isReserved(sub)) {
             return error.InvalidSubject;
         }
@@ -570,6 +678,14 @@ fn verifyServiceSignature(config: JwtValidationConfig, decoded: DecodedToken) !v
     const secret = config.service_secret orelse return error.ServiceTokensDisabled;
     if (!std.mem.eql(u8, decoded.header_alg, service_algorithm)) return error.AlgorithmMismatch;
     if (!try verifyHmacSignature(service_algorithm, secret, decoded.msg, decoded.sig_bytes)) {
+        return error.AuthFailed;
+    }
+}
+
+fn verifyGoogleSignature(config: JwtValidationConfig, decoded: DecodedToken) !void {
+    const secret = config.google_secret orelse return error.GoogleTokensDisabled;
+    if (!std.mem.eql(u8, decoded.header_alg, google_algorithm)) return error.AlgorithmMismatch;
+    if (!try verifyHmacSignature(google_algorithm, secret, decoded.msg, decoded.sig_bytes)) {
         return error.AuthFailed;
     }
 }

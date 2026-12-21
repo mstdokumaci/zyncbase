@@ -158,7 +158,7 @@ ZyncBase validates external identity material and issues short-lived tickets for
 | `authentication.jwt.audience` | string | omitted | If set, the JWT `aud` claim must match. |
 | `authentication.jwt.subjectClaim` | string | `"sub"` | JWT claim used as the external subject. |
 
-These settings verify user tokens from your identity provider, or from your own login when the app issues HS256 tokens itself. Provide `secret` for HMAC verification or `jwksUrl` for public-key verification. Verification supports HMAC SHA-2 (`HS256`, `HS384`, `HS512`), RSA (`RS256`, `RS384`, `RS512`), RSA-PSS (`PS256`, `PS384`, `PS512`), and ECDSA identifiers beginning with `ES` when the JWK uses `P-256`, `P-384`, or `P-521`. A user token's `alg` must match the configured string exactly. A user token whose subject starts with `service:` or `anon:` is rejected. If the JWKS contains a key with the reserved `kid` `zyncbase-service`, startup fails with `ReservedJwksKid`; a later refresh that adds one is rejected with an error log, and the current keys stay in use.
+These settings verify user tokens from your identity provider, or from your own login when the app issues HS256 tokens itself. Provide `secret` for HMAC verification or `jwksUrl` for public-key verification. Verification supports HMAC SHA-2 (`HS256`, `HS384`, `HS512`), RSA (`RS256`, `RS384`, `RS512`), RSA-PSS (`PS256`, `PS384`, `PS512`), and ECDSA identifiers beginning with `ES` when the JWK uses `P-256`, `P-384`, or `P-521`. A user token's `alg` must match the configured string exactly. A user token whose subject starts with `service:`, `anon:`, or `google:` is rejected. If the JWKS contains a key with the reserved `kid` `zyncbase-service` or `zyncbase-google`, startup fails with `ReservedJwksKid`; a later refresh that adds one is rejected with an error log, and the current keys stay in use.
 
 ### Service Tokens
 
@@ -167,6 +167,19 @@ These settings verify user tokens from your identity provider, or from your own 
 | `authentication.service.secret` | string | omitted | Secret for tokens that your own backend processes sign with `mintServiceToken` or `serviceAuth` from `@zyncbase/backend`. Must be at least 32 bytes; a shorter secret fails startup with `ServiceSecretTooShort`. It must differ from `authentication.jwt.secret`, or startup fails with `ServiceSecretMatchesJwtSecret`: whoever holds the user-token secret, such as an HMAC identity provider, could otherwise sign service tokens. Omit it to refuse service tokens. |
 
 Service tokens let action workers, compactors, and simulations run next to any identity provider. A token whose header carries `kid: "zyncbase-service"` is verified only against this secret, only as `HS256`; every other token goes through the JWT settings above. Service tokens are checked for `exp` and `nbf`; the JWT `issuer`, `audience`, and `subjectClaim` settings do not apply. The subject must start with `service:`. Claims in a service token use `$session` names directly, and only names declared in `authentication.session.claims` are projected; a claim sent under its JWT claim name is ignored with a warning. Sessions from service tokens resolve `$session.isService` to `true`.
+
+### Google
+
+Enables built-in Google OIDC login at `POST /auth/google` without requiring `authentication.jwt` or a separate session server. ZyncBase verifies Google's `RS256` `id_token` in memory against Google's cached JWKS and mints an isolated HS256 session token (`kid: "zyncbase-google"`, `sub: "google:<sub>"`).
+
+| Property | Type | Default | Validation and behavior |
+|---|---|---|---|
+| `authentication.google.clientId` | string | required | Public Google OAuth 2.0 Web Client ID matched against the Google `id_token` `aud` claim. Must be non-empty and contain no `${`. |
+| `authentication.google.secret` | string | required | Secret used to sign and verify ZyncBase Google session tokens (`HS256`, full secret length). Must be at least 32 bytes (`GoogleSecretTooShort`), contain no `${`, and differ from `authentication.service.secret` and `authentication.jwt.secret`. |
+| `authentication.google.sessionTtlSeconds` | integer | `604800` | Session lifetime in seconds (default 7 days). Must be between `1` and `2592000` (30 days); otherwise fails startup with `InvalidGoogleSessionTtl`. |
+| `authentication.google.jwksUrl` | string | `"https://www.googleapis.com/oauth2/v3/certs"` | JWKS endpoint used to verify Google `id_token`s. Must be non-empty and contain no `${`. |
+
+If `authentication.google` is omitted or `null`, `/auth/google` is not registered and Google session tokens are rejected. Google session claims (`email`, `hd`, `name`, `picture`) are projected into `$session` through `authentication.session.claims` just like user JWT claims; `email` is included only when Google marks `email_verified: true`.
 
 ### Tickets
 
@@ -207,7 +220,7 @@ Anonymous subjects start with `anon:` followed by at least 32 hex digits; the SD
 | `security.violationThreshold` | integer | `10` | Number of messages exceeding the MessagePack decoding limits (nesting depth, or array, map, string, binary, or extension size) after which the server closes the connection. The server closes when the count reaches this threshold, so the default of 10 closes on the tenth violating message. The count is per connection; a new connection starts at zero. |
 | `security.statsToken` | string | `null` | Bearer token required by `GET /stats` and `GET /metrics`, sent as `Authorization: Bearer <token>`. When unset, both endpoints return `404`. Must not be empty or contain `${`. |
 
-ZyncBase does not use client IPs; per-IP policy lives at the edge. Every limit above applies per connection, per server, or per subject (`security.maxConnectionsPerSubject`, counted per external id across all namespaces). Rate-limit `POST /auth/ticket` and WebSocket upgrades per client IP at your proxy, CDN, or load balancer, and expose the backend only to that edge with a firewall or private listener so clients cannot bypass the proxy limits by connecting directly.
+ZyncBase does not use client IPs; per-IP policy lives at the edge. Every limit above applies per connection, per server, or per subject (`security.maxConnectionsPerSubject`, counted per external id across all namespaces). Rate-limit `POST /auth/google`, `POST /auth/ticket`, and WebSocket upgrades per client IP at your proxy, CDN, or load balancer, and expose the backend only to that edge with a firewall or private listener so clients cannot bypass the proxy limits by connecting directly.
 
 ## Logging
 
