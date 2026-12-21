@@ -1,0 +1,47 @@
+app = "{{APP_NAME}}"
+primary_region = "{{REGION}}"
+kill_signal = "SIGTERM"
+# Covers sequential shutdown timeouts (nginx 5s + worker 5s + zyncbase 10s + litestream 10s) + margin.
+kill_timeout = "35s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  # SQLite single-writer safety: stop the old machine before starting the new one.
+  strategy = "immediate"
+
+[env]
+  PORT = "8080"
+
+[mounts]
+  source = "zyncbase_data"
+  destination = "/app/data"
+  snapshot_retention = 7
+
+[[vm]]
+  cpu_kind = "shared"
+  # ZyncBase ThreadBudget requires at least 2 vCPUs.
+  cpus = 2
+  memory = "1gb"
+
+[[restart]]
+  # Recover from unintended exits without a retry cap; explicit `fly machine stop` still stops the Machine.
+  policy = "always"
+  processes = ["app"]
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  # Keep explicitly stopped machines down during maintenance/restore.
+  auto_start_machines = false
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "15s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"

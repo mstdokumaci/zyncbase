@@ -1,0 +1,43 @@
+FROM ghcr.io/mstdokumaci/zyncbase:{{VERSION}} AS zyncbase-bin
+{{#if LITESTREAM}}
+
+FROM litestream/litestream:0.3 AS litestream-bin
+{{/if}}
+
+FROM oven/bun:1-debian AS deps-prod
+WORKDIR /app
+COPY package.json bun.lock* ./
+RUN if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile --production; else bun install --production; fi
+
+FROM oven/bun:1-debian AS builder
+WORKDIR /app
+COPY package.json bun.lock* ./
+RUN if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; else bun install; fi
+COPY . .
+RUN if bun -e "const p = JSON.parse(await Bun.file('package.json').text()); process.exit(p.scripts?.build ? 0 : 1)"; then bun run build; fi && mkdir -p dist
+
+FROM oven/bun:1-debian AS runtime
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends tini nginx-light \
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=zyncbase-bin /usr/local/bin/zyncbase /usr/local/bin/zyncbase
+{{#if LITESTREAM}}
+COPY --from=litestream-bin /usr/local/bin/litestream /usr/local/bin/litestream
+{{/if}}
+COPY --from=deps-prod /app/node_modules ./node_modules
+COPY . .
+COPY --from=builder /app/dist ./dist
+
+ENV NODE_ENV=production
+ENV ZYNCBASE_CONFIG=/app/zyncbase-config.json
+ENV ZYNCBASE_URL=ws://127.0.0.1:3000/ws
+{{WORKER_ENV}}
+{{#if LITESTREAM}}
+ENV LITESTREAM_CONFIG=/app/deploy/litestream.yml
+{{/if}}
+
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --start-period=15s --retries=3 CMD ["/usr/local/bin/zyncbase", "healthcheck", "--url", "http://127.0.0.1:8080/health"]
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["sh", "-c", "if [ \"$(id -u)\" = \"0\" ]; then mkdir -p /app/data && chown -R bun:bun /app/data && exec setpriv --reuid=$(id -u bun) --regid=$(id -g bun) --init-groups bun run deploy/start.ts; else exec bun run deploy/start.ts; fi"]

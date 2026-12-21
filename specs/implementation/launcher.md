@@ -8,6 +8,8 @@ The `zyncbase` npm package installs and runs the server binary, and runs a local
 | `packages/zyncbase/src/cli.ts` | Command entry: runs the binary with signal forwarding, `zyncbase init`, `zyncbase deploy`, and `zyncbase dev` dispatch. |
 | `packages/zyncbase/src/init.ts` | `zyncbase init` (`initProject`, `runInitCli`): project scaffolding and version-locked `AGENTS.md`. |
 | `packages/zyncbase/src/deploy.ts` | `zyncbase deploy init` (`deployInit`, `runDeployCli`): single-container `nginx-light` deployment scaffolding (`--fly`). |
+| `packages/zyncbase/src/template.ts` | Zero-dependency template loader/renderer (`readTemplate`, `renderTemplate`, `renderTemplateString`). |
+| `packages/zyncbase/templates/` | Static and `{{VAR}}` template files copied/rendered by `init` and `deploy init` (dotfiles stored without leading dots). |
 | `packages/zyncbase/src/binary.ts` | The release binary: cache lookup, download, and checksum check. |
 | `packages/zyncbase/src/resolve.ts` | Platform to release-asset mapping and the cache directory. |
 | `packages/zyncbase/src/dev.ts` | `zyncbase dev` (`runDevCli`), `startZyncBase`, and the public types of `zyncbase/dev`. |
