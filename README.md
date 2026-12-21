@@ -193,7 +193,10 @@ All npm packages release at the exact same version. Upgrade them together with `
 Self-contained native binaries target Linux (glibc 2.28+, x64/arm64) and macOS (x64/arm64). On Windows, run the server in **WSL 2** (keeping `dataDir` on the Linux filesystem) or via **Docker**; the TypeScript SDKs work natively on Windows.
 
 ```sh
-# Scaffold a single-container Fly.io deployment (nginx-light + ZyncBase + optional worker + Litestream)
+# Scaffold a single-container Fly.io deployment (nginx-light + ZyncBase + optional Litestream)
+bunx zyncbase deploy init --fly --region fra --litestream
+
+# With a Bun action worker entrypoint
 bunx zyncbase deploy init --fly --region fra --worker src/worker.ts --litestream
 ```
 

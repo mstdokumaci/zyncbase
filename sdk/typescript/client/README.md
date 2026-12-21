@@ -137,7 +137,12 @@ const google = createGoogleAuth({
 });
 
 const client = createClient({ url: "/ws", auth: google.auth });
-await google.renderButton(document.getElementById("google-btn")!);
+
+if (google.user) {
+  void client.connect();
+} else {
+  await google.renderButton(document.getElementById("google-btn")!);
+}
 ```
 
 You can also pass `auth: { anonymous: true }`, a static JWT, or a dynamic `tokenProvider` that refreshes tokens in place without dropping subscriptions. Server-only token minting (`mintToken`, `serviceAuth`) lives in `@zyncbase/backend` so this package stays browser-safe.

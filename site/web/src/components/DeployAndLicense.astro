@@ -16,8 +16,8 @@ bun add -D --exact zyncbase @zyncbase/testing
 bunx zyncbase dev --config zyncbase-config.json --ephemeral`;
 
 const flyCode = `# Scaffold a hardened single-container Fly.io deployment
-# (nginx-light + ZyncBase + optional Bun worker + optional Litestream)
-bunx zyncbase deploy init --fly --app my-app --region fra --worker src/worker.ts --litestream
+# (nginx-light + ZyncBase + optional Litestream; add --worker <path> for a Bun worker)
+bunx zyncbase deploy init --fly --app my-app --region fra --litestream
 
 # Provision one app, one volume, secrets, and deploy a single machine
 fly apps create my-app
