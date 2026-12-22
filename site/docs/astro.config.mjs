@@ -79,7 +79,7 @@ export default defineConfig({
 		starlight({
 			title: "ZyncBase",
 			description:
-				"One ~7 MB Zig binary, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.",
+				"One ~7 MB Zig server, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.",
 			logo: {
 				dark: "./src/assets/lockup-on-dark.svg",
 				light: "./src/assets/lockup-on-light.svg",
@@ -116,7 +116,7 @@ export default defineConfig({
 					attrs: {
 						property: "og:image:alt",
 						content:
-							"ZyncBase — Self-hosted realtime database in one ~7 MB Zig binary and SQLite WAL",
+							"ZyncBase — Self-hosted realtime database in one ~7 MB Zig server and SQLite WAL",
 					},
 				},
 				{
@@ -135,7 +135,7 @@ export default defineConfig({
 					attrs: {
 						name: "twitter:image:alt",
 						content:
-							"ZyncBase — Self-hosted realtime database in one ~7 MB Zig binary and SQLite WAL",
+							"ZyncBase — Self-hosted realtime database in one ~7 MB Zig server and SQLite WAL",
 					},
 				},
 			],

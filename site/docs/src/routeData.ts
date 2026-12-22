@@ -10,7 +10,7 @@ const GITHUB_EDIT_BASE =
 const HOME_TITLE = "ZyncBase — Self-Hosted Realtime Database in Zig & SQLite";
 const SOCIAL_IMAGE_URL = `${DOCS_ORIGIN}/social-preview.png`;
 const DEFAULT_DESCRIPTION =
-	"One ~7 MB Zig binary, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.";
+	"One ~7 MB Zig server, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.";
 const ORG_ID = `${DOCS_ORIGIN}/#organization`;
 const WEBSITE_ID = `${DOCS_ORIGIN}/#website`;
 const SOFTWARE_ID = `${DOCS_ORIGIN}/#software`;

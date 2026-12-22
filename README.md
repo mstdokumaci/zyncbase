@@ -4,7 +4,7 @@
     <img alt="ZyncBase" src="assets/brand/lockup-on-light.svg" height="56">
   </picture>
 
-  <h3>Self-hosted realtime backend in one ~7 MB Zig binary backed by SQLite.</h3>
+  <h3>Self-hosted realtime backend in one ~7 MB Zig server backed by SQLite.</h3>
 
   <p>
 ZyncBase brings server-filtered live queries, 60fps presence, typed backend actions, and Yjs collaboration together in one Zig server. Its TypeScript SDK connects over one MessagePack WebSocket, with no per-message billing.
@@ -30,12 +30,12 @@ ZyncBase brings server-filtered live queries, 60fps presence, typed backend acti
 | Binary Size | Burst Scale | Resource Footprint | Per-message Fee |
 | :---: | :---: | :---: | :---: |
 | **`~7 MB`** | **`50,000` clients** | **`~1.3 GB` RAM · ~3 cores** | **`$0`** |
-| Single Zig binary + SQLite WAL | Single-node run across five namespaces | Reference run on a 12-logical-CPU host | Self-hosted; infrastructure costs apply |
+| One Zig server + SQLite WAL | Single-node run across five namespaces | Reference run on a 12-logical-CPU host | Self-hosted; infrastructure costs apply |
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/stack-collapse-on-dark.svg">
-    <img alt="ZyncBase collapses database, WebSocket relay, presence service, and CRDT server into one binary and one SQLite file" src="assets/brand/stack-collapse-on-light.svg" width="100%">
+    <img alt="ZyncBase collapses database, WebSocket relay, presence service, and CRDT server into one Zig server and one SQLite file" src="assets/brand/stack-collapse-on-light.svg" width="100%">
   </picture>
 </p>
 
