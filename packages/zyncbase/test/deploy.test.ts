@@ -646,14 +646,15 @@ const counter = process.env.COUNTER_FILE!;
 const runs = existsSync(counter) ? readFileSync(counter, "utf8").trim().split("\\n").filter(Boolean).length : 0;
 const attempt = runs + 1;
 appendFileSync(counter, String(attempt) + "\\n");
-appendFileSync(events, "start:worker:" + attempt + "\\n");
 if (attempt <= 2) {
+  appendFileSync(events, "start:worker:" + attempt + "\\n");
   process.exit(2);
 }
 process.on("SIGTERM", () => {
   appendFileSync(events, "stop:worker:" + attempt + "\\n");
   process.exit(0);
 });
+appendFileSync(events, "start:worker:" + attempt + "\\n");
 setInterval(() => {}, 1000);
 `,
 			"utf8",
@@ -804,14 +805,15 @@ const counter = process.env.COUNTER_FILE!;
 const runs = existsSync(counter) ? readFileSync(counter, "utf8").trim().split("\\n").filter(Boolean).length : 0;
 const attempt = runs + 1;
 appendFileSync(counter, String(attempt) + "\\n");
-appendFileSync(events, "start:litestream:" + attempt + "\\n");
 if (attempt === 1) {
+  appendFileSync(events, "start:litestream:" + attempt + "\\n");
   process.exit(1);
 }
 process.on("SIGTERM", () => {
   appendFileSync(events, "stop:litestream:" + attempt + "\\n");
   process.exit(0);
 });
+appendFileSync(events, "start:litestream:" + attempt + "\\n");
 setInterval(() => {}, 1000);
 `,
 		);

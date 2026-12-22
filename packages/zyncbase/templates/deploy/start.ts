@@ -25,12 +25,15 @@ interface ManagedService {
 	startedAt: number;
 }
 
-function envInt(name: string, fallback: number): number {
+function envInt(name: string, fallback: number, max?: number): number {
 	const raw = process.env[name];
 	if (!raw) return fallback;
 	const value = Number.parseInt(raw, 10);
 	if (!Number.isFinite(value) || value <= 0) {
 		throw new Error(`${name} must be a positive integer, got ${raw}`);
+	}
+	if (max !== undefined && value > max) {
+		throw new Error(`${name} must be at most ${max}, got ${raw}`);
 	}
 	return value;
 }
@@ -61,7 +64,7 @@ function resolveStatsToken(): string {
 const healthTimeoutMs = envInt("HEALTH_TIMEOUT_MS", 60_000);
 const healthPollMs = envInt("HEALTH_POLL_MS", 250);
 const restartInitialMs = envInt("RESTART_INITIAL_MS", 1_000);
-const restartMaxMs = envInt("RESTART_MAX_MS", 30_000);
+const restartMaxMs = envInt("RESTART_MAX_MS", 30_000, 2_147_483_647);
 const restartResetMs = envInt("RESTART_RESET_MS", 60_000);
 const litestreamBin = process.env.LITESTREAM_BIN || "/usr/local/bin/litestream";
 const litestreamConfig =

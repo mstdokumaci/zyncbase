@@ -1596,7 +1596,7 @@ test "config: cli mode still rejects structural errors and missing explicit sche
         content: []const u8,
         expected: anyerror,
     }{
-        .{ .name = "bad-json.json", .content = "{not json", .expected = error.InvalidJson },
+        .{ .name = "bad-json.json", .content = "{not json", .expected = error.SyntaxError },
         .{ .name = "unknown-key.json", .content = "{\"bogus\": 1}", .expected = error.UnknownConfigKey },
         .{ .name = "missing-schema.json", .content = "{\"schema\": \"/nonexistent/schema.json\"}", .expected = error.SchemaFileNotFound },
         .{ .name = "bad-port.json", .content = "{\"server\": {\"port\": 70000}}", .expected = error.InvalidPort },
