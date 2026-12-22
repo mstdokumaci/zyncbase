@@ -17,7 +17,7 @@ const DocId = typed_doc_id.DocId;
 
 /// PresenceService is the domain-level facade for presence operations.
 /// It owns authorization, patch memory management, and worker dispatch.
-/// `enqueue` is private — no external caller can reach PresenceWorker or PresenceOp.
+/// `enqueue` is private: no external caller can reach PresenceWorker or PresenceOp.
 pub const PresenceService = struct {
     allocator: Allocator,
     worker: ?*PresenceWorker,
@@ -46,7 +46,7 @@ pub const PresenceService = struct {
         };
     }
 
-    // === Public API — each method owns its full policy chain ===
+    // === Public API: each method owns its full policy chain ===
 
     /// Authorize user presence write, clone patch onto service allocator, enqueue set_user.
     pub fn setUser(self: *PresenceService, ctx: Context, patch: msgpack.Payload) !void {
@@ -73,7 +73,7 @@ pub const PresenceService = struct {
         } });
     }
 
-    /// Enqueue remove_user. No per-op auth — namespace admission already gatekept presenceRead.
+    /// Enqueue remove_user. No per-op auth: namespace admission already gatekept presenceRead.
     pub fn removeUser(self: *PresenceService, ctx: Context) void {
         self.enqueue(.{ .remove_user = .{
             .namespace_id = ctx.request.presence_namespace_id,
@@ -121,7 +121,7 @@ pub const PresenceService = struct {
     }
 
     /// Enqueue remove_all_for_connection. Used by teardown and scope reset.
-    /// Returns void — called from void contexts; enqueue errors are swallowed internally.
+    /// Returns void: called from void contexts; enqueue errors are swallowed internally.
     pub fn removeAllForConnection(self: *PresenceService, namespace_id: i64, user_doc_id: DocId, conn_id: u64) void {
         self.enqueue(.{ .remove_all_for_connection = .{
             .namespace_id = namespace_id,
@@ -130,7 +130,7 @@ pub const PresenceService = struct {
         } });
     }
 
-    // === Private policies — not accessible from outside ===
+    // === Private policies: not accessible from outside ===
 
     fn authorizeWrite(self: *PresenceService, ctx: Context, patch: *const msgpack.Payload) !void {
         try authorization_presence.authorizePresenceWrite(
@@ -169,7 +169,7 @@ pub const PresenceService = struct {
 
     /// Only path to PresenceWorker. Builds the PresenceOp internally.
     /// Silently drops ops when worker is null (test environments).
-    /// Swallows enqueue errors (fire-and-forget system — logged, not propagated).
+    /// Swallows enqueue errors (fire-and-forget system: logged, not propagated).
     fn enqueue(self: *PresenceService, op: PresenceOp.Op) void {
         var temp_op = PresenceOp{ .op = op, .allocator = self.allocator };
         const worker = self.worker orelse {

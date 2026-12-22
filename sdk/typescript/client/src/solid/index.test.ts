@@ -40,7 +40,7 @@ const { render } = await import("@solidjs/web");
 import type { ZyncBaseClient } from "../client.js";
 import { ZyncBaseError } from "../errors.js";
 
-// ─── Mocks (mirrors src/react/hooks.test.ts) ─────────────────────────────────
+// Mocks (mirrors src/react/hooks.test.ts)
 
 type QueryCallback = (
 	rows: unknown[],
@@ -212,7 +212,7 @@ function failure(code: string): ZyncBaseError {
 	});
 }
 
-// ─── Harness ─────────────────────────────────────────────────────────────────
+// Harness
 
 const mounted: Array<() => void> = [];
 
@@ -247,7 +247,7 @@ afterEach(() => {
 	flush();
 });
 
-// ─── Provider ────────────────────────────────────────────────────────────────
+// Provider
 
 describe("provider", () => {
 	test("bindings throw a descriptive error outside the provider", () => {
@@ -322,7 +322,7 @@ describe("provider", () => {
 	});
 });
 
-// ─── createQuery ─────────────────────────────────────────────────────────────
+// createQuery
 
 describe("createQuery", () => {
 	test("triad transitions from loading to snapshot", () => {
@@ -459,7 +459,7 @@ describe("createQuery", () => {
 	});
 });
 
-// ─── createListen ────────────────────────────────────────────────────────────
+// createListen
 
 describe("createListen", () => {
 	test("delivers the path value and follows pending", () => {
@@ -535,7 +535,7 @@ describe("createListen", () => {
 	});
 });
 
-// ─── createAction ────────────────────────────────────────────────────────────
+// createAction
 
 describe("createAction", () => {
 	test("bound caller uses hook options, call options win, receiver preserved", async () => {
@@ -586,7 +586,7 @@ describe("createAction", () => {
 	});
 });
 
-// ─── createPresence ──────────────────────────────────────────────────────────
+// createPresence
 
 describe("createPresence", () => {
 	test("delivers peers and reads mine", async () => {
@@ -656,7 +656,7 @@ describe("createPresence", () => {
 	});
 });
 
-// ─── createSyncStatus ────────────────────────────────────────────────────────
+// createSyncStatus
 
 describe("createSyncStatus", () => {
 	test("follows the syncStatus event", () => {

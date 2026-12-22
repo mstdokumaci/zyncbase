@@ -888,7 +888,7 @@ pub const ZyncBaseServer = struct {
 
         // Stop the storage engine writer thread. Must be after final flush+checkpoint
         // in finishShutdown(), which uses the writer thread. Safe to call even if
-        // already stopped — stop() checks and sets write_thread to null.
+        // already stopped: stop() checks and sets write_thread to null.
         self.storage_engine.write_worker.stop();
 
         // Stop subscription workers to ensure no one pushes to change_queue/send_queue during their deinit.
@@ -1111,7 +1111,7 @@ pub const ZyncBaseServer = struct {
 
 /// Final reactor close: stop every timer the loop owns, then close its listener
 /// and sockets. Application timers are non-fallthrough polls, so `us_loop_run`
-/// cannot return while one is still open — including the grace timer whose own
+/// cannot return while one is still open: including the grace timer whose own
 /// callback runs this.
 fn closeLoop(loop: *EventLoopContext) void {
     const self = loop.server;

@@ -362,7 +362,7 @@ test "checkpoint: integrity - no data loss occurs during checkpoint" {
     try testing.expect(metrics_after.checkpoint_count == metrics_before.checkpoint_count + 1);
     try testing.expect(metrics_after.last_checkpoint_time >= metrics_before.last_checkpoint_time);
 
-    // Property: Checkpoint must not lose data — every record inserted
+    // Property: Checkpoint must not lose data: every record inserted
     // before the checkpoint must be readable afterwards, unchanged.
     const alpha = try sth.readDoc(allocator, &ctx.storage_engine, table_metadata.index, 1, namespace_id);
     defer if (alpha) |r| r.deinit(allocator);

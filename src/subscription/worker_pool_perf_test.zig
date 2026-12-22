@@ -60,10 +60,10 @@ const TestContext = struct {
 
 // Measures the full subscription fanout for one change that matches 5k of 10k subscribers,
 // broken down by stage so regressions can be attributed to a specific stage:
-//   A: handleRecordChange (filter evaluation + Match gathering)   — matching
-//   B: encodeSetDeltaSuffix (delta encoding, once per change)      — suffix
-//   C: dispatchDeltasToMatches (arena dupe + send_queue push)      — fan-out dispatch
-//   D: drain send_queue (per-match pop + free)                     — consumer side
+//   A: handleRecordChange (filter evaluation + Match gathering)  : matching
+//   B: encodeSetDeltaSuffix (delta encoding, once per change)     : suffix
+//   C: dispatchDeltasToMatches (arena dupe + send_queue push)     : fan-out dispatch
+//   D: drain send_queue (per-match pop + free)                    : consumer side
 test "SubscriptionWorkerPool: dispatch fanout performance" {
     const allocator = std.heap.smp_allocator;
     var ctx: TestContext = undefined;
@@ -97,7 +97,7 @@ test "SubscriptionWorkerPool: dispatch fanout performance" {
         }
     }
 
-    // Worker is constructed but never started — we drive dispatch synchronously
+    // Worker is constructed but never started: we drive dispatch synchronously
     // (no thread scheduling jitter) to isolate the fanout cost from worker plumbing.
     var worker = SubscriptionWorker.init(
         0,
@@ -183,14 +183,14 @@ test "SubscriptionWorkerPool: dispatch fanout performance" {
         last_ns = now_ns;
 
         // Note: notifier callback is a counter increment, not a futex/semaphore
-        // wake — C understates the real OS-level notification cost in production.
+        // wake: C understates the real OS-level notification cost in production.
         worker.dispatchDeltasToMatches(matches, set_suffix, null, handle);
         now_ns = std.Io.Clock.awake.now(std.testing.io).toNanoseconds();
         total_c += @intCast(now_ns - last_ns);
         last_ns = now_ns;
 
         // Same-thread cache-warm drain. Real consumer is on a separate thread with
-        // cache-cold access — D understates production consumer latency.
+        // cache-cold access: D understates production consumer latency.
         // The final pop releases the arena back to the pool.
         while (ctx.send_queue.popFrom(0)) |entry| {
             entry.deinit();

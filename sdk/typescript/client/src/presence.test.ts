@@ -827,7 +827,7 @@ describe("PresenceImpl", () => {
 		} as OkResponse);
 		await new Promise((resolve) => setTimeout(resolve, 10));
 
-		// Cache should NOT have stale data — still has the new namespace data
+		// Cache should NOT have stale data: still has the new namespace data
 		expect(presence.getAll().length).toBe(1);
 		const newUserId = conn.schema.decodeUserId(packDocId("user_2"));
 		expect(presence.get(newUserId)).toBeDefined();

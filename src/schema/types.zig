@@ -274,7 +274,7 @@ pub const Table = struct {
     index: usize = 0,
     has_incoming_cascade_or_set_null: bool = false,
     /// Always populated for runtime tables (built by `buildRuntimeTable`).
-    /// Bare declared-table literals use the empty default — they are never
+    /// Bare declared-table literals use the empty default: they are never
     /// queried and only `deinit`'d (a no-op on an empty map).
     field_index_map: std.StringHashMapUnmanaged(usize) = .{},
     canonical_fields: bool = false,
@@ -487,7 +487,7 @@ pub const Schema = struct {
     version: []const u8,
     tables: []Table,
     /// Always populated for runtime schemas (built by `buildTableIndex`).
-    /// A bare `Schema` literal uses the empty default — never queried,
+    /// A bare `Schema` literal uses the empty default: never queried,
     /// `deinit` is a no-op on an empty map.
     table_index_map: std.StringHashMapUnmanaged(usize) = .{},
     metadata: ?Metadata = null,

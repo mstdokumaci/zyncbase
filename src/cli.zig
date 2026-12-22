@@ -117,7 +117,7 @@ fn runNamespaceCommand(
             return err;
         };
     }
-    var config = try ConfigLoader.load(io, &env_map, allocator, config_path);
+    var config = try ConfigLoader.loadCli(io, &env_map, allocator, config_path);
     defer config.deinit();
 
     var buffer: [4096]u8 = undefined;
@@ -157,7 +157,7 @@ fn runMigrationCommand(
             return err;
         };
     }
-    var config = try ConfigLoader.load(io, &env_map, allocator, config_path);
+    var config = try ConfigLoader.loadCli(io, &env_map, allocator, config_path);
     defer config.deinit();
 
     var buffer: [4096]u8 = undefined;
@@ -227,7 +227,7 @@ fn resolveDataDir(
     var env_map = try environ.createMap(allocator);
     defer env_map.deinit();
 
-    config_out.* = try ConfigLoader.load(
+    config_out.* = try ConfigLoader.loadCli(
         io,
         &env_map,
         allocator,
@@ -384,7 +384,7 @@ fn runHealthcheck(
                 return err;
             };
         }
-        var config = try ConfigLoader.load(io, &env_map, allocator, config_path);
+        var config = try ConfigLoader.loadCli(io, &env_map, allocator, config_path);
         defer config.deinit();
         // Local loopback probes connect to 127.0.0.1 / [::1], which typically does
         // not match an external certificate SAN; non-loopback hosts still verify TLS.

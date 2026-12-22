@@ -235,7 +235,7 @@ Treat the `yjs_documents` (or custom `documents`) row as your domain entity:
 |---|---|---|
 | `chunkSize` | 32 KiB | `security.maxMessageSize` (1 MiB default) |
 | `pageSize` | 64 | `security.maxQueryResponseSize` (8 MiB default) |
-| `writeDebounceMs` | 150 | — |
+| `writeDebounceMs` | 150 | - |
 
 Readers accept chunks written with any `chunkSize`, and halve `pageSize` automatically on `RESPONSE_TOO_LARGE`.
 

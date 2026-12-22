@@ -22,7 +22,7 @@ fn setKeys(jwks: *Jwks, keys: []Jwk) !void {
 }
 
 /// Test-only: wraps validateWithClaims with an empty claims mapping,
-/// extracting just the subject — equivalent to the deleted `validate` method.
+/// extracting just the subject: equivalent to the deleted `validate` method.
 fn validateSubject(validator: JwtValidator, allocator: Allocator, token: []const u8) ![]const u8 {
     var result = try validator.validateWithClaims(allocator, token, .{});
     defer result.deinit(allocator);

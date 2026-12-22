@@ -636,7 +636,7 @@ pub const WriteWorker = struct {
 
     /// Handles post-execute bookkeeping shared by all three write paths:
     /// change log push and guard-conflict detection.
-    /// `old_record` / `new_record` ownership is consumed here — caller must
+    /// `old_record` / `new_record` ownership is consumed here: caller must
     /// not deinit them afterwards regardless of the return value.
     /// Returns true on success (row was affected or no guard conflict),
     /// false when a guard conflict was detected (caller tracks as rejected).
@@ -652,7 +652,7 @@ pub const WriteWorker = struct {
         new_record: ?Record,
     ) !bool {
         if (new_record != null or (is_delete and old_record != null)) {
-            // Row was affected — push change.
+            // Row was affected: push change.
             errdefer {
                 if (old_record) |r| r.deinit(self.allocator);
                 if (new_record) |r| r.deinit(self.allocator);
@@ -660,7 +660,7 @@ pub const WriteWorker = struct {
             try pushRowChange(ctx, namespace_id, table_metadata.index, doc_id, old_record, new_record);
             return true;
         } else {
-            // Row was not affected — check for guard conflict.
+            // Row was not affected: check for guard conflict.
             const guard_conflict = old_record != null and has_guard;
             if (old_record) |r| r.deinit(self.allocator);
             if (new_record) |r| r.deinit(self.allocator);

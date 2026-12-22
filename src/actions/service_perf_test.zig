@@ -56,10 +56,10 @@ fn makePairs(allocator: std.mem.Allocator, pairs: []const Pair) !msgpack.Payload
 // Measures the staged async forward path with one registered worker, shaped as
 // event-loop iterations: `burst_size` calls arrive, then flushOutbox() delivers
 // one concatenated frame per worker. Stages:
-//   A: call() × burst_size — authorization, schema validation, exec-id
+//   A: call() × burst_size: authorization, schema validation, exec-id
 //      allocation, forward encoding, and staging into the outbox.
-//   B: flushOutbox() + drain — one frame per worker per burst.
-//   C: encodeActionForward() alone — attribution reference for A.
+//   B: flushOutbox() + drain: one frame per worker per burst.
+//   C: encodeActionForward() alone: attribution reference for A.
 // Pre-batching baseline for the same 1-worker path: call=347 ns/call,
 // frames/call=1.0 (ReleaseFast).
 test "ActionsService: async forward dispatch throughput (1 worker)" {

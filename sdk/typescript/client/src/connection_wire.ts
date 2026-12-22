@@ -440,7 +440,7 @@ export class ConnectionWireCodec {
 				pos = reader.pos;
 			}
 		} catch {
-			// Malformed or incomplete frame — keep whatever decoded.
+			// Malformed or incomplete frame: keep whatever decoded.
 		}
 		return out;
 	}
@@ -453,7 +453,7 @@ export class ConnectionWireCodec {
 				if (msg) out.push(msg);
 			}
 		} catch {
-			// Malformed or incomplete frame — keep whatever decoded.
+			// Malformed or incomplete frame: keep whatever decoded.
 		}
 		return out;
 	}

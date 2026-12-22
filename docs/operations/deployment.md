@@ -98,10 +98,10 @@ Browser
   └── /auth/ticket & /ws  ──► Reverse Proxy (TLS + per-IP rate limit) ──► ZyncBase
                                                                             ▲
 Backend Workers (optional: actions, Yjs compactor, simulation) ─────────────┘
-  (outbound serviceAuth WebSocket — no public HTTP port required)
+  (outbound serviceAuth WebSocket; no public HTTP port required)
 ```
 
-For apps using anonymous auth or an external JWKS provider, you often do not need a custom HTTP API server at all — see [Quorum: Live Decision Room](../examples/quorum.md) for a complete zero-HTTP-server deployment. For sizing memory, CPU, and fanout on a single node, see [Benchmarks & Sizing](./benchmarks.md).
+For apps using anonymous auth or an external JWKS provider, you often do not need a custom HTTP API server at all. See [Quorum: Live Decision Room](../examples/quorum.md) for a complete zero-HTTP-server deployment. For sizing memory, CPU, and fanout on a single node, see [Benchmarks & Sizing](./benchmarks.md).
 
 ## TLS & Reverse Proxying
 
@@ -110,6 +110,6 @@ For apps using anonymous auth or an external JWKS provider, you often do not nee
 
 ## Security Notes
 
-- **Origin policy**: Set `security.allowedOrigins` to your app's browser origins (exact, or a leftmost `*.` wildcard such as `https://*.example.com` for dynamic subdomains). Browsers on any other origin are refused tickets and WebSocket upgrades; non-browser clients without an `Origin` header (backend workers, scripts) are unaffected. `security.allowLocalhost` is `true` by default and admits `localhost`, `127.0.0.1`, and `[::1]` on any port — set `"allowLocalhost": false` in production unless local origins are explicitly needed.
+- **Origin policy**: Set `security.allowedOrigins` to your app's browser origins (exact, or a leftmost `*.` wildcard such as `https://*.example.com` for dynamic subdomains). Browsers on any other origin are refused tickets and WebSocket upgrades; non-browser clients without an `Origin` header (backend workers, scripts) are unaffected. `security.allowLocalhost` is `true` by default and admits `localhost`, `127.0.0.1`, and `[::1]` on any port; set `"allowLocalhost": false` in production unless local origins are explicitly needed.
 - **Per-IP rate limiting**: ZyncBase does not inspect client IPs; per-IP policy lives at the edge. Rate-limit `POST /auth/ticket` and WebSocket upgrades per client IP at your proxy, CDN, or load balancer. `security.violationThreshold` closes only the offending connection.
 - **Protect backup artifacts**: Backups contain every namespace, user, and row and bypass `authorization.json` entirely. Use `umask 077`, disk encryption, and bucket-side encryption, and never commit snapshots to source control.

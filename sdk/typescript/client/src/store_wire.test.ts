@@ -217,7 +217,7 @@ describe("store_wire", () => {
 		expect(result.nextCursor).toBe("next");
 	});
 
-	describe("encodeQueryOptions — preservation property", () => {
+	describe("encodeQueryOptions: preservation property", () => {
 		test("empty options returns empty object", () => {
 			const result = encodeQueryOptions({});
 			expect(result).toEqual({});

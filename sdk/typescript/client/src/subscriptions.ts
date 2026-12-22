@@ -3,7 +3,7 @@ import { type OverlayKeys, PendingWrites } from "./optimistic.js";
 import { fieldPathToFlat, getDeepProperty, unflatten } from "./path.js";
 import type { JsonValue, StoreDelta, StoreSubscribe } from "./types.js";
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// Types
 
 /** Projection info for store.listen registrations. */
 export interface ListenProjection {
@@ -31,7 +31,7 @@ export type DeliveryCallback = (value: JsonValue, meta: DeliveryMeta) => void;
 
 /** A single registered subscription entry. */
 export interface SubscriptionEntry {
-	/** Original StoreSubscribe params — used for replay on reconnect. */
+	/** Original StoreSubscribe params: used for replay on reconnect. */
 	params: Omit<StoreSubscribe, "id">;
 	/** Collection the entry reads. */
 	collection: string;
@@ -49,7 +49,7 @@ export interface SubscriptionEntry {
 	onRemap?: (newSubId: number) => void;
 	/** Private suppression baseline: an isolated copy of the last value. */
 	lastValue?: JsonValue;
-	/** Last value delivered to callbacks — what `getSnapshot()` returns. */
+	/** Last value delivered to callbacks: what `getSnapshot()` returns. */
 	deliveredValue?: JsonValue;
 	/** Pending marker delivered with `deliveredValue`. */
 	deliveredPending?: ReadonlySet<string> | boolean;
@@ -59,7 +59,7 @@ export interface SubscriptionEntry {
 
 export const NO_PENDING: ReadonlySet<string> = new Set();
 
-// ─── SubscriptionTracker ─────────────────────────────────────────────────────
+// SubscriptionTracker
 
 export class SubscriptionTracker {
 	/** Local writes shown before they commit. */
@@ -119,7 +119,7 @@ export class SubscriptionTracker {
 	}
 
 	/**
-	 * Mark the tracker as disconnected — incoming deltas will be queued.
+	 * Mark the tracker as disconnected: incoming deltas will be queued.
 	 */
 	setDisconnected(): void {
 		this.connected = false;
@@ -307,7 +307,7 @@ export class SubscriptionTracker {
 
 	/**
 	 * Re-send all active StoreSubscribe messages via the provided send function.
-	 * Called on reconnect. The send function receives the params (without id —
+	 * Called on reconnect. The send function receives the params (without id -
 	 * the caller is responsible for assigning a fresh msg_id).
 	 */
 	async replayAll(
@@ -351,7 +351,7 @@ export class SubscriptionTracker {
 		// Drop pre-reconnect deltas still in the pending buffer: an already
 		// armed flush timer would otherwise apply them after the view clear.
 		this.pendingDeltas = [];
-		// Clear materialized views — they'll be re-populated from fresh snapshots
+		// Clear materialized views: they'll be re-populated from fresh snapshots
 		this.clearMaterializedViews();
 
 		this.connected = true;
@@ -360,7 +360,7 @@ export class SubscriptionTracker {
 			beforeDrain(oldToNew);
 		}
 
-		// Drain queued deltas — routed through dispatch so materialized views
+		// Drain queued deltas: routed through dispatch so materialized views
 		// batch them under the same per-tick flush semantics.
 		const queued = this.deltaQueue.splice(0);
 		for (const delta of queued) {
@@ -386,7 +386,7 @@ export class SubscriptionTracker {
 		}
 	}
 
-	// ─── Private helpers ────────────────────────────────────────────────────────
+	// Private helpers
 
 	/** Listen deltas: the latest server record, with local writes applied. */
 	private _dispatchDelta(delta: StoreDelta): void {

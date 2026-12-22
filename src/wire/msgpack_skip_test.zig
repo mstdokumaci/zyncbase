@@ -199,7 +199,7 @@ test "truncated input returns InvalidMessageFormat" {
 }
 
 test "unknown marker returns InvalidMessageFormat" {
-    // 0xc1 is reserved/unused in the MsgPack spec — not a valid marker.
+    // 0xc1 is reserved/unused in the MsgPack spec: not a valid marker.
     const bytes = [_]u8{0xc1};
     var pos: usize = 0;
     try std.testing.expectError(error.InvalidMessageFormat, skip.skipValue(&bytes, &pos));

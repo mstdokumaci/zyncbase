@@ -81,7 +81,7 @@ typedef struct {
 } uws_socket_behavior_t;
 
 // SSL options struct (defined in libusockets.h)
-// us_socket_context_options_t — see vendor/usockets/libusockets.h
+// us_socket_context_options_t (see vendor/usockets/libusockets.h)
 
 // Function declarations
 uws_app_t *uws_create_app(int ssl, struct us_socket_context_options_t options);
@@ -90,7 +90,7 @@ void uws_app_run(int ssl, uws_app_t *app);
 void uws_app_close(int ssl, uws_app_t *app);
 struct us_listen_socket_t *uws_app_listen(int ssl, uws_app_t *app, const char *host, size_t host_length, int port, uws_listen_handler handler, void *user_data);
 
-// Loop helpers — us_wakeup_loop, us_listen_socket_close declared in libusockets.h
+// Loop helpers: us_wakeup_loop, us_listen_socket_close declared in libusockets.h
 struct us_loop_t *uws_get_loop();
 void uws_loop_addPostHandler(void *loop, void *ctx, void (*cb)(void *ctx, void *loop));
 void uws_loop_defer(void *loop, void *ctx, void (*cb)(void *ctx));

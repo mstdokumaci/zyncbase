@@ -1,6 +1,6 @@
 <h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-testing-card.svg" alt="ZyncBase - @zyncbase/testing" height="72"></h1>
 
-Mock-free integration testing helpers for [ZyncBase](https://github.com/mstdokumaci/zyncbase) — the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Boot a real ephemeral server on a free port, mint user and service credentials, await live queries and presence, and inject WebSocket disconnects in your test suite.
+Mock-free integration testing helpers for [ZyncBase](https://github.com/mstdokumaci/zyncbase), the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Boot a real ephemeral server on a free port, mint user and service credentials, await live queries and presence, and inject WebSocket disconnects in your test suite.
 
 **Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Testing Guide](https://docs.zyncbase.dev/guides/testing/) · [Testing API Reference](https://docs.zyncbase.dev/reference/testing/) · [Authorization](https://docs.zyncbase.dev/reference/authorization/))
 
@@ -117,4 +117,4 @@ try {
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE).

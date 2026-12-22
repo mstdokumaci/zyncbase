@@ -272,7 +272,7 @@ pub const StoreService = struct {
     /// Builds a ReadRequest for a load-more read over an existing subscription.
     /// Clones the subscription's filter, decodes the cursor token against the
     /// subscription's table metadata and canonical descriptors, and attaches it
-    /// as the filter's `after` anchor. No re-authorization — the stored
+    /// as the filter's `after` anchor. No re-authorization: the stored
     /// subscription filter already includes the guard from subscribe time.
     pub fn prepareLoadMoreRead(
         self: *StoreService,
@@ -298,7 +298,7 @@ pub const StoreService = struct {
         if (filter_clone.after) |*old| old.deinit(ctx.allocator);
         filter_clone.after = cursor;
 
-        // Recompute structural hash — after presence is part of the hash,
+        // Recompute structural hash: after presence is part of the hash,
         // so transitioning from null to a cursor changes it.
         filter_clone.structural_hash = query_hasher.computeStructuralHash(table_index, &filter_clone);
 

@@ -150,7 +150,7 @@ await server.actions.handle('checkout', async (ctx, params) => {
     throw err;
   }
 
-  // The increment is committed. This read is "balance now" — it may include
+  // The increment is committed. This read is "balance now"; it may include
   // later writes from other workers.
   const user = await server.store.get(['users', ctx.userId]);
 
@@ -242,7 +242,7 @@ The action's scope determines which namespace rules apply. `invoke` rules author
 | `WorkerDisconnectedError` | `WORKER_DISCONNECTED` | `server` | Worker disconnected while processing a sync action. The action may have partially executed. |
 | `ActionValidationError` | `SCHEMA_VALIDATION_FAILED` | `validation` | Input params or worker return payload violated schema constraints. |
 | `ActionExecutionError` | Custom (e.g. `INSUFFICIENT_FUNDS`) | `server` | Worker threw an application-level `ActionError`. |
-| — | `PERMISSION_DENIED` | `authorization` | The `invoke` rule denied the call, or a non-service session tried to register a handler. |
+| - | `PERMISSION_DENIED` | `authorization` | The `invoke` rule denied the call, or a non-service session tried to register a handler. |
 
 ### Timeout Semantics
 

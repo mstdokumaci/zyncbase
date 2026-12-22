@@ -201,7 +201,7 @@ pub const AppTestContext = struct {
 
     pub fn initWithSchemaJSON(self: *AppTestContext, allocator: std.mem.Allocator, prefix: []const u8, json: []const u8) !void {
         const schema = try schema_parse.initFromJson(allocator, json);
-        // No errdefer here — ownership transfers to initWithSchemaAndOptions
+        // No errdefer here: ownership transfers to initWithSchemaAndOptions
         try self.initWithSchemaAndOptions(allocator, prefix, schema, .{ .in_memory = true, .reader_pool_size = 1 });
     }
 
@@ -247,7 +247,7 @@ pub const AppTestContext = struct {
         // 7. Initialize Store Service
         self.store_service = StoreService.init(std.testing.io, gpa, &self.storage_engine, &self.schema, &self.auth_config);
 
-        // 8b. Initialize Presence Service (null worker — no spawn in tests)
+        // 8b. Initialize Presence Service (null worker: no spawn in tests)
         self.presence_service = PresenceService.init(gpa, null, &self.auth_config, &self.schema);
 
         // 8c. Initialize Actions Service (event-loop only, no worker)

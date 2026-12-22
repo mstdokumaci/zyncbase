@@ -322,7 +322,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 		return hasMore;
 	}
 
-	// ─── Loop ────────────────────────────────────────────────────────────────
+	// Loop
 
 	private async loop(): Promise<void> {
 		if (this.stopped) return;
@@ -379,7 +379,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 		return state;
 	}
 
-	// ─── Namespace pass ──────────────────────────────────────────────────────
+	// Namespace pass
 
 	private async runNamespacePass(namespace: string): Promise<boolean> {
 		const state = this.stateFor(namespace);
@@ -483,7 +483,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 		});
 	}
 
-	// ─── Document compaction ─────────────────────────────────────────────────
+	// Document compaction
 
 	private async compactDocument(
 		namespace: string,
@@ -796,7 +796,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 		return snapshotId;
 	}
 
-	// ─── Cleanup ─────────────────────────────────────────────────────────────
+	// Cleanup
 
 	private async cleanupNamespace(
 		namespace: string,
@@ -1077,7 +1077,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 		}
 	}
 
-	// ─── Query pager ─────────────────────────────────────────────────────────
+	// Query pager
 
 	private async *pages(
 		collection: string,
@@ -1109,7 +1109,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 		}
 	}
 
-	// ─── Events ──────────────────────────────────────────────────────────────
+	// Events
 
 	private reportError(error: unknown, context: YjsCompactorErrorContext): void {
 		try {

@@ -458,7 +458,7 @@ pub const ReadWorkerPool = struct {
     /// (not managedThread's) for new work. Calling shutdown() on the queue unblocks all
     /// waiting workers, allowing isRequested() to be seen and the thread loop to exit cleanly.
     ///
-    /// The managedThread inside each ReadWorker is used only for spawn/stop/isRequested —
+    /// The managedThread inside each ReadWorker is used only for spawn/stop/isRequested -
     /// it does not participate in the per-request wait cycle.
     pub fn stop(self: *ReadWorkerPool) void {
         self.request_queue.shutdown();

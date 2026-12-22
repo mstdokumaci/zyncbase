@@ -87,7 +87,7 @@ test "SpscQueue: deinit releases only the stub node" {
     try q.push(2);
     try q.push(3);
 
-    // deinit only releases the stub — callers must drain first
+    // deinit only releases the stub: callers must drain first
     _ = q.pop();
     _ = q.pop();
     _ = q.pop();

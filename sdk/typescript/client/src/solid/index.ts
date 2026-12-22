@@ -39,7 +39,7 @@ import type {
 
 export type { SyncStatus } from "../types.js";
 
-// ─── Public types ────────────────────────────────────────────────────────────
+// Public types
 
 /** State held by the accessor returned by `createQuery`. */
 export interface QueryState<R> {
@@ -92,7 +92,7 @@ const EMPTY_ROWS: never[] = [];
 const NO_PENDING: ReadonlySet<string> = new Set();
 const EMPTY_PEERS: never[] = [];
 
-// ─── Shared provider context ─────────────────────────────────────────────────
+// Shared provider context
 
 /** The loose client type every factory's provider stores. */
 type AnyClient = ZyncBaseClient<SchemaLike, unknown, unknown>;
@@ -109,7 +109,7 @@ export function useOptionalClient(): AnyClient | null {
 const PROVIDER_HELP =
 	"from @zyncbase/client/solid. See https://docs.zyncbase.dev/reference/solid.";
 
-// ─── Factory ─────────────────────────────────────────────────────────────────
+// Factory
 
 /**
  * Creates a typed set of Solid bindings. Apps with a generated schema call
@@ -409,7 +409,7 @@ export function createZyncBaseSolid<
 	};
 }
 
-// ─── Loose defaults (no generated schema) ────────────────────────────────────
+// Loose defaults (no generated schema)
 
 const defaultBindings = createZyncBaseSolid();
 

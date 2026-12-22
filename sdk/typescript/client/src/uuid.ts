@@ -1,4 +1,4 @@
-// UUIDv7 generator — RFC 9562
+// UUIDv7 generator: RFC 9562
 // Uses only Web Platform APIs (crypto.getRandomValues)
 
 let lastMsecs = 0;

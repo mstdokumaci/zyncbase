@@ -4,11 +4,11 @@ pub const ServerMetrics = struct {
     /// Unix timestamp (seconds) when the server started accepting connections.
     started_at: i64,
 
-    // ── Connection counters ───────────────────────────────────────────
+    // Connection counters
     /// Lifetime total of accepted WebSocket connections.
     connections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
 
-    // ── Message counters ─────────────────────────────────────────────
+    // Message counters
     /// Total inbound WebSocket messages processed (including pings and
     /// rejected text frames).
     messages_received_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
@@ -24,7 +24,7 @@ pub const ServerMetrics = struct {
     /// Payload bytes of those frames.
     ws_frame_bytes_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
 
-    // ── Error / rejection counters ───────────────────────────────────
+    // Error / rejection counters
     /// Messages rejected by the rate limiter.
     rate_limit_rejections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
     /// Error responses sent (wire errors).

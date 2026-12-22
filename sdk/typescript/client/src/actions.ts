@@ -1,4 +1,4 @@
-// Actions API — schema-validated client-to-worker calls and worker handlers.
+// Actions API: schema-validated client-to-worker calls and worker handlers.
 
 import type { OutboundRequest } from "./connection_wire.js";
 import {

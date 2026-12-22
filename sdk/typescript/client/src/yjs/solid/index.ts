@@ -39,7 +39,7 @@ const LOADING = {
 /**
  * Owns the document for one id while its owner lives. The id and options are
  * accessors: the watch is recreated only when a structural field they read
- * actually changes (`enabled` excluded — it pauses/resumes the same watch).
+ * actually changes (`enabled` excluded: it pauses/resumes the same watch).
  * Handler callbacks are captured at creation; close over signals in them to
  * always read the latest values when events fire.
  */

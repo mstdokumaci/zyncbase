@@ -1,4 +1,4 @@
-/// field_path.zig — canonical helpers for the `__`-separated flat field path format.
+/// field_path.zig: canonical helpers for the `__`-separated flat field path format.
 ///
 /// Internally, nested field names are stored as flat strings joined with `__`
 /// (e.g. `"address__city"`).  User-facing schema JSON uses dot-notation

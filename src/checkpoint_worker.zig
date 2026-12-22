@@ -169,7 +169,7 @@ pub const CheckpointWorker = struct {
 
         self.last_checkpoint.store(std.Io.Clock.real.now(self.io).toSeconds(), .release);
         // this counts checkpoints that ran, not checkpoints that did
-        // useful work — a no-op passive and a truncate abandoned by the retry
+        // useful work: a no-op passive and a truncate abandoned by the retry
         // wrapper both count here. Move the increment to the completion gate in
         // performCheckpointWithRetry if checkpoint_total needs to mean "done".
         _ = self.checkpoint_count.fetchAdd(1, .acq_rel);
@@ -254,7 +254,7 @@ pub const CheckpointWorker = struct {
 
             // A truncate that could not reset the WAL has not done its job even
             // though the pragma ran without throwing, so it must not count as a
-            // completed attempt — a reader pinning the WAL is usually a
+            // completed attempt: a reader pinning the WAL is usually a
             // millisecond-scale conflict, not a permanent one. Passive, full and
             // restart backfill frames without promising to reset the file, so
             // `success` stays the sole gate for them.
@@ -304,7 +304,7 @@ pub const CheckpointWorker = struct {
 
                 std.log.info("Checkpoint triggered: wal_size={} bytes, time_since_last={}s", .{ wal_size, time_since_last });
 
-                // Release the lock for the duration of the checkpoint — checkpoint operations
+                // Release the lock for the duration of the checkpoint: checkpoint operations
                 // can be slow (WAL flush, fsync) and must not block stop() from acquiring the
                 // mutex during that time.
                 self.thread.unlockWork();

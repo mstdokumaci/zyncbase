@@ -738,7 +738,7 @@ fn insertNamedWithMetadata(
     try enqueueUpsert(engine, table_metadata.index, id, namespace_id, typed_doc_id.zero, &resolved, null, null);
 }
 
-// ─── Record field accessors (module-level, for callers with raw Record + metadata) ───
+// Record field accessors (module-level, for callers with raw Record + metadata)
 
 fn getRecordField(doc: typed.Record, metadata: *const TableMetadata, key: []const u8) ?typed.Value {
     const idx = metadata.fieldIndex(key) orelse return null;

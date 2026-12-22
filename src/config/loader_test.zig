@@ -1524,3 +1524,94 @@ test "config: an invalid config does not create the data directory" {
     try std.testing.expectError(error.InvalidBatchSize, loadConfig(allocator, path));
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(std.testing.io, data_dir, .{}));
 }
+
+test "config: cli mode allows unresolved placeholders and skips creating data dir" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-cli-mode-placeholders");
+    defer context.deinit();
+
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "schema.json" });
+    defer allocator.free(schema_file_path);
+    const data_dir = try std.fs.path.join(allocator, &.{ context.test_dir, "cli-data-never-created" });
+    defer allocator.free(data_dir);
+
+    const config_content = try std.fmt.allocPrint(allocator,
+        \\{{
+        \\  "dataDir": "{s}",
+        \\  "schema": "{s}",
+        \\  "authorization": "./missing-auth.json",
+        \\  "security": {{
+        \\    "allowedOrigins": ["${{APP_ORIGIN}}"],
+        \\    "statsToken": "${{ZYNCBASE_STATS_TOKEN}}"
+        \\  }},
+        \\  "authentication": {{
+        \\    "jwt": {{ "secret": "${{ZYNCBASE_JWT_SECRET}}" }},
+        \\    "ticket": {{ "secret": "${{ZYNCBASE_TICKET_SECRET}}" }},
+        \\    "service": {{ "secret": "${{ZYNCBASE_SERVICE_SECRET}}" }},
+        \\    "google": {{
+        \\      "clientId": "${{GOOGLE_CLIENT_ID}}",
+        \\      "secret": "${{GOOGLE_SECRET}}",
+        \\      "jwksUrl": "${{GOOGLE_JWKS_URL}}"
+        \\    }}
+        \\  }}
+        \\}}
+    , .{ data_dir, schema_file_path });
+    defer allocator.free(config_content);
+
+    const config_path = try writeConfigWithSchema(allocator, context.test_dir, "zyncbase-config.json", schema_file_path, config_content);
+    defer allocator.free(config_path);
+
+    var empty_env = std.process.Environ.Map.init(allocator);
+    defer empty_env.deinit();
+
+    // Server mode must still reject unresolved placeholders / invalid origins.
+    var server_diag = Diagnostics.init(allocator);
+    defer server_diag.deinit();
+    try std.testing.expectError(
+        error.InvalidAllowedOrigin,
+        ConfigLoader.loadWithDiagnosticsMode(std.testing.io, &empty_env, allocator, config_path, .server, &server_diag),
+    );
+
+    // CLI mode accepts unresolved runtime placeholders, missing authorization file,
+    // and leaves dataDir uncreated.
+    var cli_diag = Diagnostics.init(allocator);
+    defer cli_diag.deinit();
+    var config = try ConfigLoader.loadWithDiagnosticsMode(std.testing.io, &empty_env, allocator, config_path, .cli, &cli_diag);
+    defer config.deinit();
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(std.testing.io, data_dir, .{}));
+}
+
+test "config: cli mode still rejects structural errors and missing explicit schema" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-cli-mode-errors");
+    defer context.deinit();
+
+    var empty_env = std.process.Environ.Map.init(allocator);
+    defer empty_env.deinit();
+
+    const cases = [_]struct {
+        name: []const u8,
+        content: []const u8,
+        expected: anyerror,
+    }{
+        .{ .name = "bad-json.json", .content = "{not json", .expected = error.SyntaxError },
+        .{ .name = "unknown-key.json", .content = "{\"bogus\": 1}", .expected = error.UnknownConfigKey },
+        .{ .name = "missing-schema.json", .content = "{\"schema\": \"/nonexistent/schema.json\"}", .expected = error.SchemaFileNotFound },
+        .{ .name = "bad-port.json", .content = "{\"server\": {\"port\": 70000}}", .expected = error.InvalidPort },
+    };
+
+    for (cases) |case| {
+        const path = try std.fs.path.join(allocator, &.{ context.test_dir, case.name });
+        defer allocator.free(path);
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = case.content });
+
+        var diag = Diagnostics.init(allocator);
+        defer diag.deinit();
+        try std.testing.expectError(
+            case.expected,
+            ConfigLoader.loadWithDiagnosticsMode(std.testing.io, &empty_env, allocator, path, .cli, &diag),
+        );
+    }
+}

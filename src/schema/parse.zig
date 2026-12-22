@@ -120,7 +120,7 @@ fn collectTables(
     store_obj: std.json.ObjectMap,
     declared_tables: *std.ArrayList(types.Table),
 ) !void {
-    // Users table first — explicit or implicit
+    // Users table first: explicit or implicit
     if (store_obj.get("users")) |users_def| {
         var table = try parseTable(allocator, diag, "users", users_def, true);
         var appended = false;

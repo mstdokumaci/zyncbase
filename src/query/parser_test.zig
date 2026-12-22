@@ -595,7 +595,7 @@ test "canonical order: explicit final id ASC is not duplicated; id DESC retained
     defer schema.deinit();
     const tbl = schema.table("items") orelse return error.TestExpectedValue;
 
-    // [{ id: 'asc' }] — already total, so nothing is appended.
+    // [{ id: 'asc' }]: already total, so nothing is appended.
     {
         const root = try qth.createQueryFilterPayload(allocator, tbl, .{
             .orderBy = .{.{ "id", @as(usize, 0) }},
@@ -608,7 +608,7 @@ test "canonical order: explicit final id ASC is not duplicated; id DESC retained
         try testing.expect(!filter.order_by[0].desc);
     }
 
-    // [{ id: 'desc' }] — direction retained, nothing appended.
+    // [{ id: 'desc' }]: direction retained, nothing appended.
     {
         const root = try qth.createQueryFilterPayload(allocator, tbl, .{
             .orderBy = .{.{ "id", @as(usize, 1) }},
@@ -774,7 +774,7 @@ test "sort rejects: empty array, duplicates, ninth clause, unknown field, array 
     {
         var clauses: [9][2]usize = undefined;
         // Alternate two distinct fields is invalid (dup), so use distinct valid indexes:
-        // only a/b exist as user fields; use system fields too — they are distinct fields.
+        // only a/b exist as user fields; use system fields too: they are distinct fields.
         clauses[0] = .{ a_index, 0 };
         clauses[1] = .{ b_index, 0 };
         clauses[2] = .{ schema_system.namespace_id_field_index, 0 };

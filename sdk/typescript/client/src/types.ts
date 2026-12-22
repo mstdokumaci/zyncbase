@@ -2,7 +2,7 @@
 // Source of truth: specs/implementation/wire-protocol.md (ADR-008)
 import type { ZyncBaseError } from "./errors";
 
-// ─── Primitive / utility types ───────────────────────────────────────────────
+// Primitive / utility types
 
 export type JsonValue =
 	| string
@@ -16,7 +16,7 @@ export type JsonValue =
 /** A data address: dot-notation string or string array. */
 export type Path = string | string[];
 
-// ─── Schema-derived types ────────────────────────────────────────────────────
+// Schema-derived types
 
 /**
  * Permissive schema fallback: any collection, any field, any value.
@@ -44,7 +44,7 @@ export type DocumentRowOf<S, C extends keyof S & string> = S[C] & {
 	updated_at: number;
 };
 
-/** Types written as whole values — field paths never descend into these. */
+/** Types written as whole values: field paths never descend into these. */
 type WholeValue = readonly unknown[] | Uint8Array;
 
 /** Whether a field's value is an addressable nested object. */
@@ -166,7 +166,7 @@ type GetValue<S, P> =
 /**
  * Marker for a dot-string path whose field segment does not resolve. The call
  * itself still compiles (`${collection}.${string}` covers doc-level ids), but
- * the result is unusable — assigning it forces the typo into the open.
+ * the result is unusable: assigning it forces the typo into the open.
  */
 type PathError = { readonly __zyncbaseUnknownFieldPath: true };
 
@@ -227,7 +227,7 @@ export type ConnectionStatus =
 	| "reconnecting"
 	| "disconnected";
 
-/** Payload of the `disconnected` event — why the connection ended and what comes next. */
+/** Payload of the `disconnected` event: why the connection ended and what comes next. */
 export interface DisconnectDetail {
 	/** Machine-readable cause; always set. */
 	code: string;
@@ -248,7 +248,7 @@ export interface SyncStatus {
 	synced: boolean;
 }
 
-/** Typed event map — `client.on` and `client.off` are keyed by this. */
+/** Typed event map: `client.on` and `client.off` are keyed by this. */
 export interface ClientEvents {
 	connected: () => void;
 	reconnected: () => void;
@@ -266,7 +266,7 @@ export interface ClientEvents {
 /** Lifecycle events emitted by the Connection Manager. */
 export type LifecycleEvent = keyof ClientEvents;
 
-// ─── Client configuration ────────────────────────────────────────────────────
+// Client configuration
 
 /**
  * `tokenProvider` supplies the token for every ticket and in-place refresh.
@@ -312,10 +312,10 @@ export interface ClientOptions {
 		intervalMs?: number; // default: 15_000; minimum: 1_000
 		timeoutMs?: number; // default: 10_000; range: 1..2_147_483_647
 	};
-	writeTimeoutMs?: number; // default: 30_000; range: 1..2_147_483_647 — reject a write whose outcome has not arrived
-	retryRateLimits?: boolean; // default: true — auto-retry RATE_LIMITED
-	retryServerErrors?: boolean; // default: true — auto-retry INTERNAL_ERROR, ENGINE_UNHEALTHY
-	maxServerRetries?: number; // default: 3 — max attempts for server errors
+	writeTimeoutMs?: number; // default: 30_000; range: 1..2_147_483_647: reject a write whose outcome has not arrived
+	retryRateLimits?: boolean; // default: true: auto-retry RATE_LIMITED
+	retryServerErrors?: boolean; // default: true: auto-retry INTERNAL_ERROR, ENGINE_UNHEALTHY
+	maxServerRetries?: number; // default: 3: max attempts for server errors
 	debug?: boolean; // default: false
 }
 
@@ -348,7 +348,7 @@ export interface StatusDetail {
 	error?: ZyncBaseError;
 }
 
-// ─── SDK-side query types (Prisma-style, encoded to wire tuples before sending) ──
+// SDK-side query types (Prisma-style, encoded to wire tuples before sending)
 
 export type SortDirection = "asc" | "desc";
 
@@ -357,12 +357,12 @@ export type SortClause = Readonly<Record<string, SortDirection>>;
 
 export interface QueryOptions {
 	where?: Record<string, JsonValue | Record<string, JsonValue> | JsonValue[]>; // e.g. { age: { gte: 18 }, or: [...] }
-	orderBy?: readonly SortClause[]; // e.g. [{ created_at: 'desc' }] — array order defines precedence
+	orderBy?: readonly SortClause[]; // e.g. [{ created_at: 'desc' }]: array order defines precedence
 	limit?: number;
 	after?: string; // opaque cursor token
 }
 
-// ─── Schema-checked query types ──────────────────────────────────────────────
+// Schema-checked query types
 
 /** Operand object for one field predicate; operators are filtered by value type. */
 export type WhereOperators<V> = {
@@ -687,7 +687,7 @@ export interface ListenMeta {
 	pending: boolean;
 }
 
-// ─── Store interface ──────────────────────────────────────────────────────────
+// Store interface
 
 export interface Store<S extends object = SchemaLike> {
 	/** Set a value at a specific path. Resolves when the write commits. */
@@ -760,7 +760,7 @@ export interface Store<S extends object = SchemaLike> {
 	): Promise<RowOf<S, C>[]>;
 }
 
-// ─── Outbound wire messages: auth ─────────────────────────────────────────────
+// Outbound wire messages: auth
 
 export interface AuthRefresh {
 	type: "AuthRefresh";
@@ -773,7 +773,7 @@ export interface Ping {
 	id: number;
 }
 
-// ─── Outbound wire messages: writes ──────────────────────────────────────────
+// Outbound wire messages: writes
 
 /** Encoded write precondition: conditions with field names, before integer encoding. */
 export type WireConditionTuple = [field: string, op: number, value?: JsonValue];
@@ -823,7 +823,7 @@ export interface StoreSetNamespace {
 	namespace: string;
 }
 
-// ─── Outbound wire messages: reads (one-shot) ─────────────────────────────────
+// Outbound wire messages: reads (one-shot)
 
 export interface StoreQuery {
 	type: "StoreQuery";
@@ -836,7 +836,7 @@ export interface StoreQuery {
 	after?: string; // opaque Base64 cursor
 }
 
-// ─── Outbound wire messages: subscriptions (ongoing) ─────────────────────────
+// Outbound wire messages: subscriptions (ongoing)
 
 export interface StoreSubscribe {
 	type: "StoreSubscribe";
@@ -861,7 +861,7 @@ export interface StoreLoadMore {
 	nextCursor: string;
 }
 
-// ─── Outbound wire messages: presence ─────────────────────────────────────────
+// Outbound wire messages: presence
 
 export interface PresenceSetNamespace {
 	type: "PresenceSetNamespace";
@@ -908,7 +908,7 @@ export interface PresenceRemove {
 	id: number;
 }
 
-// ─── Outbound wire messages: actions ─────────────────────────────────────────
+// Outbound wire messages: actions
 
 export interface ActionCall {
 	type: "ActionCall";
@@ -968,7 +968,7 @@ export type OutboundMessage =
 	| ActionRegister
 	| ActionUnregister;
 
-// ─── Inbound wire messages ────────────────────────────────────────────────────
+// Inbound wire messages
 
 /** Success response for unknown request. Extra fields present depending on request type. */
 export interface OkResponse {
@@ -1014,7 +1014,7 @@ export interface ServerDisconnect {
 	message: string;
 }
 
-/** Server push — record-level delta for an active subscription. No request id. */
+/** Server push: record-level delta for an active subscription. No request id. */
 export interface StoreDelta {
 	type: "StoreDelta";
 	subId: number;
@@ -1056,7 +1056,7 @@ export interface WriteError {
 	batchIndex?: number;
 }
 
-/** Server push — batched user presence changes. No request id. */
+/** Server push: batched user presence changes. No request id. */
 export interface PresenceBroadcast {
 	type: "PresenceBroadcast";
 	subId: number;
@@ -1071,7 +1071,7 @@ export interface PresenceBroadcastEntry {
 	joinedAt?: number; // Unix timestamp ms; present only for join
 }
 
-/** Server push — shared state changes. No request id. */
+/** Server push: shared state changes. No request id. */
 export interface SharedStateBroadcast {
 	type: "SharedStateBroadcast";
 	subId: number;
@@ -1081,7 +1081,7 @@ export interface SharedStateBroadcast {
 /** Flat sparse field array: `[field_index, value, field_index, value, ...]`. */
 export type SparseFieldArray = unknown[];
 
-/** Server push — forward an action call to a registered worker. */
+/** Server push: forward an action call to a registered worker. */
 export interface ActionForward {
 	type: "ActionForward";
 	execId: number;
@@ -1172,7 +1172,7 @@ export interface Presence<P = never> {
 	layer(initial?: PresenceUserOf<P>): PresenceLayer<P>;
 }
 
-// ─── Actions interface ────────────────────────────────────────────────────────
+// Actions interface
 
 export type ActionScope = "store" | "presence";
 
@@ -1194,7 +1194,7 @@ export interface ActionContext {
 	readonly execId: number;
 	/**
 	 * Caller session claims projected through the action's schema `claims`
-	 * list. Keys are session variable names — the same names `$session.<field>`
+	 * list. Keys are session variable names: the same names `$session.<field>`
 	 * resolves in authorization rules. Projected at forward time; a claim
 	 * absent from the caller's session is omitted, not `null`. `{}` when the
 	 * action declares no `claims`.

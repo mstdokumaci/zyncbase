@@ -349,7 +349,7 @@ pub const StorageEngine = struct {
 
         try self.bootstrapRuntimeTableState();
 
-        // ─── Prepare static stmts (schema is locked, threads not yet spawned) ───
+        // Prepare static stmts (schema is locked, threads not yet spawned)
         // Writer: per-table select_document + the two compile-time resolve stmts.
         self.write_worker.select_document_stmts =
             sql.prepareSelectDocumentStmts(self.allocator, &self.write_worker.conn, self.schema) catch |err|
@@ -527,7 +527,7 @@ pub const StorageEngine = struct {
         self.write_worker.flushPendingWrites();
     }
 
-    // ─── Write path ──────────────────────────────────────────────────────
+    // Write path
 
     /// shortcut: counts ops, not bytes (worst case ops × maxMessageSize); switch to byte accounting if large-payload workloads appear
     /// Checked outside the work lock, so it may overshoot by one per concurrent producer; an exact bound is not required.

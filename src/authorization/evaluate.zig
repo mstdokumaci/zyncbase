@@ -80,7 +80,7 @@ pub fn evaluateCondition(condition: types.Condition, ctx: EvalContext) EvalResul
     return evaluateConditionInternal(condition, ctx, false);
 }
 
-/// Strict evaluation — $doc references cause .deny (for commands where $doc is forbidden).
+/// Strict evaluation: $doc references cause .deny (for commands where $doc is forbidden).
 pub fn evaluateConditionStrict(condition: types.Condition, ctx: EvalContext) bool {
     return evaluateConditionInternal(condition, ctx, true) == .allow;
 }

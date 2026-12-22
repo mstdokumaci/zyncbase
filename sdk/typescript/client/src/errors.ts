@@ -292,7 +292,7 @@ export class SchemaError extends Error {
 	}
 }
 
-// ─── Action errors ────────────────────────────────────────────────────────────
+// Action errors
 
 /** No connected worker is registered for the action in the bound namespace. */
 export class NoActionWorkerError extends ZyncBaseError {

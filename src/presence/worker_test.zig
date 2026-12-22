@@ -108,7 +108,7 @@ test "PresenceWorker: set_user op produces broadcast to send_queue" {
         allocator.destroy(worker);
     }
 
-    // Enqueue a set_user op — the patch is cloned into the op's allocator
+    // Enqueue a set_user op: the patch is cloned into the op's allocator
     const user_id: typed.DocId = 42;
     const patch = try makePresencePatch(allocator, &.{
         .{ .idx = 0, .value = .{ .float = 100.0 } },
@@ -205,7 +205,7 @@ test "PresenceWorker: no ops enqueued does not push to send_queue" {
         allocator.destroy(worker);
     }
 
-    // Wait briefly — no work enqueued, nothing should happen
+    // Wait briefly: no work enqueued, nothing should happen
     try std.testing.io.sleep(.fromNanoseconds(50 * std.time.ns_per_ms), .awake);
 
     // Verify send_queue is empty

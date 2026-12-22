@@ -7,13 +7,13 @@ const OrClause = query_ast.OrClause;
 const QueryFilter = query_ast.QueryFilter;
 
 /// Computes a u64 structural hash of a QueryFilter.
-/// The hash identifies the SQL template — it includes all structural
+/// The hash identifies the SQL template: it includes all structural
 /// elements that affect the generated SQL string, but excludes literal
 /// values (which are bound as ? parameters at execution time).
 pub fn computeStructuralHash(table_index: usize, filter: *const QueryFilter) u64 {
     var hasher = std.hash.Wyhash.init(0);
 
-    // 1. Table identity — the cached SQL includes the table name and schema.
+    // 1. Table identity: the cached SQL includes the table name and schema.
     std.hash.autoHash(&hasher, table_index);
 
     // 2. Predicate state
@@ -36,14 +36,14 @@ pub fn computeStructuralHash(table_index: usize, filter: *const QueryFilter) u64
         }
     }
 
-    // 5. Order by — descriptor count, then each field index + direction in order
+    // 5. Order by: descriptor count, then each field index + direction in order
     std.hash.autoHash(&hasher, filter.order_by.len);
     for (filter.order_by) |d| {
         std.hash.autoHash(&hasher, d.field_index);
         std.hash.autoHash(&hasher, d.desc);
     }
 
-    // 6. Limit presence and value — the reader inlines LIMIT into the SQL.
+    // 6. Limit presence and value: the reader inlines LIMIT into the SQL.
     const has_limit = filter.limit != null;
     std.hash.autoHash(&hasher, has_limit);
     if (filter.limit) |limit| std.hash.autoHash(&hasher, limit);
@@ -61,7 +61,7 @@ fn hashConditionStructure(hasher: *std.hash.Wyhash, c: Condition) void {
     std.hash.autoHash(hasher, c.field_type);
     std.hash.autoHash(hasher, c.items_type);
 
-    // Array length for in/notIn — determines number of ? placeholders
+    // Array length for in/notIn: determines number of ? placeholders
     if (c.op == .in or c.op == .notIn) {
         if (c.value) |v| {
             if (v == .array) {

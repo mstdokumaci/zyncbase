@@ -107,4 +107,4 @@ Parameterize reusable helpers over the schema type (`Store<S>`, `ZyncBaseClient<
 | Local development | Add `--watch` (for example as a `--run` command under `zyncbase dev`) to regenerate on save. |
 | CI | Add `--check` to exit non-zero if committed generated files are stale. |
 
-Generated files are the single source of truth for client TypeScript types — never edit them by hand.
+Generated files are the single source of truth for client TypeScript types; never edit them by hand.

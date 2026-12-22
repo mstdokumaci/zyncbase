@@ -27,7 +27,7 @@ Fly Proxy (:443, TLS termination)
 ```
 
 - **Why `nginx-light`?** It is small, uses negligible memory per idle WebSocket, has zero GC pauses, and adds per-IP rate limiting (keyed on `Fly-Client-IP`, `CF-Connecting-IP`, or `X-Forwarded-For`) so one client cannot exhaust `POST /auth/google`, `POST /auth/ticket`, or WebSocket handshakes.
-- **No custom HTTP server required:** Most ZyncBase apps do not need a Bun HTTP server — use ZyncBase actions plus an external JWKS provider or anonymous auth. `deploy/nginx.conf` leaves a **commented-out template block** you can uncomment only if you genuinely need webhooks, OAuth callbacks, or custom HTTP routes on `127.0.0.1:4000`.
+- **No custom HTTP server required:** Most ZyncBase apps do not need a Bun HTTP server. Use ZyncBase actions plus an external JWKS provider or anonymous auth. `deploy/nginx.conf` leaves a **commented-out template block** you can uncomment only if you need webhooks, OAuth callbacks, or custom HTTP routes on `127.0.0.1:4000`.
 - **Day-1 static hosting:** Serving `/app/dist` from `nginx-light` keeps the initial deploy to one service and one origin. Once traffic grows, **strongly prefer moving static assets to a CDN** (see [Move Static Assets to a CDN](#move-static-assets-to-a-cdn-strongly-recommended)).
 
 ## Scaffold with `zyncbase deploy init --fly`
@@ -64,7 +64,7 @@ bunx zyncbase deploy init --fly \
 | `Dockerfile` | Multi-stage image based on `oven/bun:1-debian` with `tini`, `nginx-light`, and the exact matching `ghcr.io/mstdokumaci/zyncbase:<version>` binary (plus optional `litestream`). Runs `bun run build` only when `package.json` defines a `build` script. |
 | `.dockerignore` | Excludes `.git`, `.env*`, `node_modules`, `data`, `dist`, tests, and local SQLite files. |
 | `deploy/nginx.conf` | Hardened non-root `nginx-light` config listening dual-stack on `:8080` (proxying `/auth/*`, `/ws*`, and HTTP/1.1 `/health` to `127.0.0.1:3000`, blocking public `/stats` and `/metrics`, serving `/app/dist`, and leaving a commented template for optional HTTP routes) and dual-stack on internal `:8081` (proxying `GET /metrics` with the bearer header included from `/tmp/nginx-metrics-auth.conf`). All temp paths live under `/tmp`, errors log to `stderr`, and `access_log` is `off`. |
-| `deploy/start.ts` | Zero-dependency supervisor: generates a per-boot `ZYNCBASE_STATS_TOKEN` if unset, starts ZyncBase, waits for `/health` `200` (covering startup migrations), starts optional Litestream / Bun worker, writes the `0600` `/tmp/nginx-metrics-auth.conf` header snippet, starts Nginx (`-e stderr`), fails fast if any child exits unexpectedly, and shuts down in order (`nginx` → `worker` → `zyncbase` → `litestream`) before removing the snippet. |
+| `deploy/start.ts` | Zero-dependency supervisor: generates a per-boot `ZYNCBASE_STATS_TOKEN` if unset, starts ZyncBase, waits for `/health` `200` (covering startup migrations), starts optional Litestream / Bun worker, writes the `0600` `/tmp/nginx-metrics-auth.conf` header snippet, starts Nginx (`-e stderr`), fails fast if critical processes (`zyncbase`, `nginx`) exit unexpectedly, restarts non-critical processes (`worker`, `litestream`) with exponential backoff and loud `stderr` logging, and on shutdown cancels pending restart timers and shuts down in order (`nginx` → `worker` → `zyncbase` → `litestream`) before removing the snippet. |
 | `fly.toml` | Pre-hardened Fly.io config with `kill_signal = "SIGTERM"`, `kill_timeout = "35s"`, `cpus = 2`, `strategy = "immediate"`, `[[restart]]` (`policy = "always"`), `auto_stop_machines = "off"`, `auto_start_machines = false`, `min_machines_running = 1`, `/app/data` mount (`snapshot_retention = 7`), `/health` check, and `[metrics]` scraping on internal port `8081`. |
 | `deploy/litestream.yml` | Created only with `--litestream`; replicates `/app/data/zyncbase.db` to `${LITESTREAM_REPLICA_URL}`. |
 
@@ -127,6 +127,9 @@ On container boot, if started as root (Fly/Docker default), the image ensures `/
 ## Verify & Operate
 
 ```sh
+# Confirm the Machine is started and passing health checks
+fly status --app my-app
+
 # Public liveness check (proxied through nginx-light to ZyncBase)
 curl -i https://my-app.fly.dev/health
 
@@ -136,6 +139,12 @@ fly logs --app my-app
 # Inspect schema migration status inside the running container
 fly ssh console --app my-app -C "/usr/local/bin/zyncbase migrate status --config /app/zyncbase-config.json"
 ```
+
+> [!NOTE]
+> Deploying to a previously `stopped` Machine can promote the new release while leaving the Machine `stopped`. Because `fly.toml` sets `auto_start_machines = false`, incoming HTTP traffic will not wake it (requests fail until it is started). Confirm `fly status --app my-app` shows the Machine `started` with passing health checks; if it is `stopped`, run:
+> ```sh
+> fly machine start <machine_id> --app my-app
+> ```
 
 ### Prometheus Metrics on Fly.io
 
@@ -182,7 +191,7 @@ fly volumes snapshots list <vol_id>
 fly volumes snapshots create <vol_id>
 ```
 
-Creating a volume from a snapshot produces a new **unattached** volume — it does not attach to the existing Machine. To recover while keeping the old volume until verified:
+Creating a volume from a snapshot produces a new **unattached** volume; it does not attach to the existing Machine. To recover while keeping the old volume until verified:
 
 1. Create a new volume in `fly.toml`'s `primary_region` (`fra` in this example; pass `--size 3`, or the source volume's current size if it has been expanded) and note the returned `<restored_vol_id>`:
    ```sh
@@ -246,9 +255,12 @@ To restore from Litestream offline on Fly.io without hitting the live database l
    rm -f /tmp/restore.db
    exit
    ```
-4. Redeploy to restore the default `Dockerfile` command (`deploy/start.ts`), then verify `/health` and application data:
+4. Redeploy to restore the default `Dockerfile` command (`deploy/start.ts`), confirm the Machine is `started` (start it manually if it remained `stopped` because `auto_start_machines = false`), then verify `/health` and application data:
    ```sh
    fly deploy --ha=false
+   fly status --app my-app
+   # If the Machine is still stopped:
+   # fly machine start <machine_id> --app my-app
    curl -i https://my-app.fly.dev/health
    ```
 

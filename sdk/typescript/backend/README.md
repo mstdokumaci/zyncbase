@@ -1,6 +1,6 @@
 <h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-backend-card.svg" alt="ZyncBase - @zyncbase/backend" height="72"></h1>
 
-Server-side SDK for [ZyncBase](https://github.com/mstdokumaci/zyncbase) — the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node, `$0` per-message fees; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Build trusted action workers, on-demand multi-namespace dispatchers, JWT/service authentication, Yjs document compaction, and HTTP origin helpers in Bun or Node 22+. Browser code imports `@zyncbase/client` instead.
+Server-side SDK for [ZyncBase](https://github.com/mstdokumaci/zyncbase), the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node, `$0` per-message fees; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Build trusted action workers, on-demand multi-namespace dispatchers, JWT/service authentication, Yjs document compaction, and HTTP origin helpers in Bun or Node 22+. Browser code imports `@zyncbase/client` instead.
 
 **Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Backend & Dev API](https://docs.zyncbase.dev/reference/backend/) · [Auth & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [Action Workers](https://docs.zyncbase.dev/guides/action-workers/) · [Yjs Compactor](https://docs.zyncbase.dev/guides/yjs-collaboration/#6-server-side-compaction-zyncbasebackendyjs))
 
@@ -210,4 +210,4 @@ Bun 1.3.13+ or Node 22+ (requires a global `WebSocket`). No browser entry point.
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE).

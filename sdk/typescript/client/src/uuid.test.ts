@@ -10,7 +10,7 @@ const UUID_V7_REGEX =
  * Validates: Requirements 10.1
  */
 describe("generateUUIDv7", () => {
-	test("Property 6: format conformance — each UUID matches the UUIDv7 regex", () => {
+	test("Property 6: format conformance: each UUID matches the UUIDv7 regex", () => {
 		fc.assert(
 			fc.property(fc.integer({ min: 1, max: 200 }), (n) => {
 				for (let i = 0; i < n; i++) {
@@ -27,7 +27,7 @@ describe("generateUUIDv7", () => {
 	 * Property 7: UUIDv7 uniqueness
 	 * Validates: Requirements 10.2
 	 */
-	test("Property 7: uniqueness — N generated UUIDs are all distinct", () => {
+	test("Property 7: uniqueness: N generated UUIDs are all distinct", () => {
 		fc.assert(
 			fc.property(fc.integer({ min: 2, max: 200 }), (n) => {
 				const uuids = Array.from({ length: n }, () => generateUUIDv7());
@@ -42,7 +42,7 @@ describe("generateUUIDv7", () => {
 	 * Property 8: UUIDv7 lexicographic monotonicity
 	 * Validates: Requirements 10.3
 	 */
-	test("Property 8: lexicographic monotonicity — sort order matches generation order", () => {
+	test("Property 8: lexicographic monotonicity: sort order matches generation order", () => {
 		fc.assert(
 			fc.property(fc.integer({ min: 2, max: 200 }), (n) => {
 				const uuids = Array.from({ length: n }, () => generateUUIDv7());

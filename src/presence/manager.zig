@@ -579,7 +579,7 @@ pub const PresenceManager = struct {
         self.data_mutex.lockUncancelable(self.io);
         defer self.data_mutex.unlock(self.io);
 
-        // Build snapshot before registering subscriber — any failure here
+        // Build snapshot before registering subscriber: any failure here
         // must not leave a subscriber registered with no snapshot delivered.
         var snapshot = UserSnapshot{
             .users = std.ArrayList(UserEntry).empty,
@@ -794,7 +794,7 @@ pub const PresenceManager = struct {
         const now = std.Io.Clock.real.now(self.io).toMilliseconds();
         const grace_ms: i64 = 5_000;
 
-        // Collect expired keys first — modifying the map while iterating is UB.
+        // Collect expired keys first: modifying the map while iterating is UB.
         var to_remove = std.ArrayList(i64).empty;
         defer to_remove.deinit(self.allocator);
         to_remove.ensureTotalCapacity(self.allocator, self.namespace_empty_at.count()) catch return;

@@ -2,6 +2,8 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 
+type RestartPolicy = "critical" | "restart";
+
 interface ManagedProcess {
 	name: string;
 	child: ChildProcess;
@@ -10,12 +12,28 @@ interface ManagedProcess {
 	exitPromise: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
 }
 
-function envInt(name: string, fallback: number): number {
+interface ManagedService {
+	name: string;
+	policy: RestartPolicy;
+	cmd: string;
+	args: string[];
+	stopTimeoutMs: number;
+	env: NodeJS.ProcessEnv;
+	proc: ManagedProcess | undefined;
+	restartTimer: ReturnType<typeof setTimeout> | undefined;
+	attempt: number;
+	startedAt: number;
+}
+
+function envInt(name: string, fallback: number, max?: number): number {
 	const raw = process.env[name];
 	if (!raw) return fallback;
 	const value = Number.parseInt(raw, 10);
 	if (!Number.isFinite(value) || value <= 0) {
 		throw new Error(`${name} must be a positive integer, got ${raw}`);
+	}
+	if (max !== undefined && value > max) {
+		throw new Error(`${name} must be at most ${max}, got ${raw}`);
 	}
 	return value;
 }
@@ -45,6 +63,9 @@ function resolveStatsToken(): string {
 }
 const healthTimeoutMs = envInt("HEALTH_TIMEOUT_MS", 60_000);
 const healthPollMs = envInt("HEALTH_POLL_MS", 250);
+const restartInitialMs = envInt("RESTART_INITIAL_MS", 1_000);
+const restartMaxMs = envInt("RESTART_MAX_MS", 30_000, 2_147_483_647);
+const restartResetMs = envInt("RESTART_RESET_MS", 60_000);
 const litestreamBin = process.env.LITESTREAM_BIN || "/usr/local/bin/litestream";
 const litestreamConfig =
 	process.env.LITESTREAM_CONFIG || "/app/deploy/litestream.yml";
@@ -63,31 +84,54 @@ function delay(ms: number): Promise<void> {
 }
 
 let shuttingDown = false;
-let zyncbaseProc: ManagedProcess | undefined;
-let litestreamProc: ManagedProcess | undefined;
-let workerProc: ManagedProcess | undefined;
-let nginxProc: ManagedProcess | undefined;
+let zyncbaseService: ManagedService | undefined;
+let litestreamService: ManagedService | undefined;
+let workerService: ManagedService | undefined;
+let nginxService: ManagedService | undefined;
 let shutdownPromise: Promise<void> | undefined;
 
-function spawnManaged(
+function createService(
 	name: string,
+	policy: RestartPolicy,
 	cmd: string,
 	args: string[],
 	stopTimeoutMs: number,
 	env: NodeJS.ProcessEnv = process.env,
-): ManagedProcess {
-	const child = spawn(cmd, args, { stdio: "inherit", env });
-	const entry: ManagedProcess = {
+): ManagedService {
+	const service: ManagedService = {
 		name,
-		child,
+		policy,
+		cmd,
+		args,
 		stopTimeoutMs,
+		env,
+		proc: undefined,
+		restartTimer: undefined,
+		attempt: 0,
+		startedAt: 0,
+	};
+	startService(service);
+	return service;
+}
+
+function startService(service: ManagedService): ManagedProcess {
+	const child = spawn(service.cmd, service.args, {
+		stdio: "inherit",
+		env: service.env,
+	});
+	service.startedAt = Date.now();
+	const entry: ManagedProcess = {
+		name: service.name,
+		child,
+		stopTimeoutMs: service.stopTimeoutMs,
 		exited: false,
 		exitPromise: Promise.resolve({ code: null, signal: null }),
 	};
+	service.proc = entry;
 	entry.exitPromise = new Promise((resolve) => {
 		child.once("error", (error) => {
 			entry.exited = true;
-			logError(`${name} failed to start: ${error.message}`);
+			logError(`${service.name} failed to start: ${error.message}`);
 			resolve({ code: 1, signal: null });
 		});
 		child.once("exit", (code, signal) => {
@@ -98,11 +142,37 @@ function spawnManaged(
 	entry.exitPromise.then(({ code, signal }) => {
 		if (shuttingDown) return;
 		const detail = signal ? `signal ${signal}` : `code ${code ?? 1}`;
-		logError(`${name} exited unexpectedly (${detail}); shutting down`);
-		const exitCode = code && code !== 0 ? code : 1;
-		void shutdown(exitCode);
+		if (service.policy === "critical") {
+			logError(
+				`${service.name} exited unexpectedly (${detail}); shutting down`,
+			);
+			const exitCode = code && code !== 0 ? code : 1;
+			void shutdown(exitCode);
+			return;
+		}
+		if (Date.now() - service.startedAt >= restartResetMs) {
+			service.attempt = 0;
+		}
+		const exponent = Math.min(service.attempt, 30);
+		const backoffMs = Math.min(restartInitialMs * 2 ** exponent, restartMaxMs);
+		service.attempt += 1;
+		logError(
+			`${service.name} exited unexpectedly (${detail}); restarting in ${backoffMs}ms (attempt ${service.attempt})`,
+		);
+		service.restartTimer = setTimeout(() => {
+			service.restartTimer = undefined;
+			if (shuttingDown) return;
+			log(`restarting ${service.name} (attempt ${service.attempt})`);
+			startService(service);
+		}, backoffMs);
 	});
 	return entry;
+}
+
+function clearRestartTimer(service: ManagedService | undefined): void {
+	if (!service?.restartTimer) return;
+	clearTimeout(service.restartTimer);
+	service.restartTimer = undefined;
 }
 
 async function stopProcess(proc: ManagedProcess | undefined): Promise<void> {
@@ -139,12 +209,16 @@ function shutdown(exitCode: number): Promise<void> {
 	if (shutdownPromise) return shutdownPromise;
 	shuttingDown = true;
 	shutdownPromise = (async () => {
+		clearRestartTimer(nginxService);
+		clearRestartTimer(workerService);
+		clearRestartTimer(zyncbaseService);
+		clearRestartTimer(litestreamService);
 		// Stop ingress first, then worker, then ZyncBase so SQLite checkpoints cleanly,
 		// and finally Litestream so final WAL frames flush to object storage.
-		await stopProcess(nginxProc);
-		await stopProcess(workerProc);
-		await stopProcess(zyncbaseProc);
-		await stopProcess(litestreamProc);
+		await stopProcess(nginxService?.proc);
+		await stopProcess(workerService?.proc);
+		await stopProcess(zyncbaseService?.proc);
+		await stopProcess(litestreamService?.proc);
 		removeMetricsAuthFile();
 		process.exit(exitCode);
 	})();
@@ -182,14 +256,19 @@ process.on("SIGINT", () => {
 async function main(): Promise<void> {
 	const statsToken = resolveStatsToken();
 	log(`starting zyncbase (${zyncbaseConfig})`);
-	zyncbaseProc = spawnManaged(
+	zyncbaseService = createService(
 		"zyncbase",
+		"critical",
 		zyncbaseBin,
 		["--config", zyncbaseConfig],
 		10_000,
 		{ ...process.env, ZYNCBASE_STATS_TOKEN: statsToken },
 	);
 
+	const zyncbaseProc = zyncbaseService.proc;
+	if (!zyncbaseProc) {
+		throw new Error("zyncbase failed to start");
+	}
 	await waitForHealth(zyncbaseProc);
 	if (shuttingDown) return;
 	log(`zyncbase healthy on 127.0.0.1:${zyncbasePort}`);
@@ -197,8 +276,9 @@ async function main(): Promise<void> {
 	if (litestreamReplicaUrl) {
 		if (existsSync(litestreamBin) && existsSync(litestreamConfig)) {
 			log(`starting litestream (${litestreamConfig})`);
-			litestreamProc = spawnManaged(
+			litestreamService = createService(
 				"litestream",
+				"restart",
 				litestreamBin,
 				["replicate", "-config", litestreamConfig],
 				10_000,
@@ -214,8 +294,9 @@ async function main(): Promise<void> {
 
 	if (zyncbaseWorker) {
 		log(`starting worker (${zyncbaseWorker})`);
-		workerProc = spawnManaged(
+		workerService = createService(
 			"worker",
+			"restart",
 			process.execPath,
 			["run", zyncbaseWorker],
 			5_000,
@@ -233,8 +314,9 @@ async function main(): Promise<void> {
 	);
 
 	log(`starting nginx (${nginxConfig})`);
-	nginxProc = spawnManaged(
+	nginxService = createService(
 		"nginx",
+		"critical",
 		nginxBin,
 		["-e", "stderr", "-c", nginxConfig, "-g", "daemon off;"],
 		5_000,

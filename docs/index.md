@@ -14,7 +14,7 @@ ZyncBase brings server-filtered live queries, 60fps presence, typed backend acti
 | **`~7 MB`** | **`50,000` clients** | **`~1.3 GB` RAM · ~3 cores** | **`$0`** |
 | Single Zig binary + SQLite WAL | Single-node run across five namespaces | Reference run on a 12-logical-CPU host | Self-hosted; infrastructure costs apply |
 
-Measured on 10k, 50k, and 100k concurrent clients — see [Benchmarks & Sizing](./operations/benchmarks.md) for latency, memory, and reproduction steps.
+Measured on 10k, 50k, and 100k concurrent clients. See [Benchmarks & Sizing](./operations/benchmarks.md) for latency, memory, and reproduction steps.
 
 ## What You Can Build
 

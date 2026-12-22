@@ -203,4 +203,4 @@ All commands read `zyncbase-config.json` unless `--config` names another file. `
 
 - [Server Configuration](./configuration.md)
 - [Schema](./schema.md)
-- [Monitoring and Upgrades](../operations/monitoring-and-upgrades.md) — Production release, dry-run, and rollback runbooks
+- [Monitoring and Upgrades](../operations/monitoring-and-upgrades.md): Production release, dry-run, and rollback runbooks
