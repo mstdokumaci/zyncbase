@@ -279,7 +279,7 @@ pub const WebSocket = struct {
     test_send_status: if (builtin.is_test) SendStatus else void = if (builtin.is_test) .success else {},
 
     /// Send a message and return the delivery status.
-    /// Callers must inspect the result — never discard it silently.
+    /// Callers must inspect the result: never discard it silently.
     pub fn send(self: *WebSocket, message: []const u8, msg_type: MessageType) SendStatus {
         if (comptime builtin.is_test) {
             if (self.test_send_observer) |observer| {
@@ -383,7 +383,7 @@ fn postHandler(ctx: ?*anyopaque, loop_ptr: ?*anyopaque) callconv(.c) void {
         // this handler synchronously. Erasing the entry from within the
         // iteration leaves postCb's iterator dangling on freed map memory,
         // and the next loop iteration crashes inside libc++ __tree traversal
-        // (segfault) — or silently corrupts the map. The event loop exits
+        // (segfault): or silently corrupts the map. The event loop exits
         // immediately after uws_app_close (num_polls reaches zero) and the
         // post-handler map is destroyed together with the loop at thread
         // exit, so removal is unnecessary.

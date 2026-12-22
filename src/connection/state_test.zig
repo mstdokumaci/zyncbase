@@ -265,7 +265,7 @@ test "connection: uWS backpressure is accepted and dropped is terminal" {
     dummy_ws.test_send_observer = helpers.sendRecorderObserver;
     dummy_ws.test_send_observer_ctx = &recorder;
     try app.connection_manager.onOpen(&dummy_ws);
-    // onOpen sends schema sync — ignore it.
+    // onOpen sends schema sync: ignore it.
     recorder.reset();
 
     const conn = try app.connection_manager.acquireConnection(dummy_ws.getConnId());

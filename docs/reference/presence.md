@@ -303,7 +303,7 @@ client.presence.subscribeShared(({ playing, timestamp }) => {
 
 ---
 
-## Best Practices
+## Usage Guidelines
 
 1. **Keep user fields minimal**: Only include transient state. Move stable data like `name` and `color` to the `users` collection in the store, where they persist and can be queried.
 2. **Send only what changed**: Merge semantics mean you pay only for what you send. Cursor-only updates should not include status or name.

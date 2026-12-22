@@ -620,7 +620,7 @@ test "PresenceManager - leave event with leftover transferred item is preserved"
     defer patch.free(allocator);
     try manager.setUser(1, user_id, 1, patch);
 
-    // Flush successfully — pending_user_updates is cleared
+    // Flush successfully: pending_user_updates is cleared
     {
         var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
         defer {
@@ -659,7 +659,7 @@ test "PresenceManager - leave event with leftover transferred item is preserved"
     if (manager.pending_user_updates.items[0].patch != .nil) manager.pending_user_updates.items[0].patch.free(allocator);
     manager.pending_user_updates.items[0].patch = .nil;
 
-    // User leaves — removeUser should convert the leftover transferred item into a leave
+    // User leaves: removeUser should convert the leftover transferred item into a leave
     // (not early-return because is_leave is false on the transferred item).
     try manager.removeUser(1, user_id);
     try testing.expectEqual(@as(usize, 1), manager.pending_user_updates.items.len);
@@ -745,13 +745,13 @@ test "PresenceManager - setUser after removeUser coalesce resets is_leave" {
     try testing.expect(!manager.pending_user_updates.items[0].is_new_user);
     try testing.expect(!manager.pending_user_updates.items[0].is_leave);
 
-    // Remove user — converts pending update to is_leave=true, patch=null
+    // Remove user: converts pending update to is_leave=true, patch=null
     try manager.removeUser(1, user_id);
     try testing.expectEqual(@as(usize, 1), manager.pending_user_updates.items.len);
     try testing.expect(manager.pending_user_updates.items[0].is_leave);
     try testing.expect(manager.pending_user_updates.items[0].patch == .nil);
 
-    // Set user again — coalesces with the leave-converted pending update
+    // Set user again: coalesces with the leave-converted pending update
     var patch3 = try makePresencePatch(allocator, &.{
         .{ .idx = 1, .value = .{ .float = 99.0 } },
     });

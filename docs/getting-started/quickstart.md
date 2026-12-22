@@ -18,7 +18,7 @@ bun install
 ```
 
 > [!TIP]
-> Building with Claude Code, Cursor, Codex, or another coding agent? `zyncbase init` automatically generates `AGENTS.md` pointing to the version-locked docs in `node_modules/zyncbase/docs/` — see [AI-Assisted Development](../guides/ai-assisted-development.md) for the agent verification loop and reference architecture tips.
+> Building with Claude Code, Cursor, Codex, or another coding agent? `zyncbase init` automatically generates `AGENTS.md` pointing to the version-locked docs in `node_modules/zyncbase/docs/`. See [AI-Assisted Development](../guides/ai-assisted-development.md) for the agent verification loop and reference architecture tips.
 
 Or install into an existing project at the exact same version:
 

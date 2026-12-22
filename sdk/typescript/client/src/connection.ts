@@ -580,7 +580,7 @@ export class ConnectionManager {
 		this.emit("error", err);
 		// A failed handshake (e.g. the socket dropped while the
 		// namespace messages were in flight) must keep the
-		// reconnect loop alive — only an intentional disconnect
+		// reconnect loop alive: only an intentional disconnect
 		// may end it.
 		if (retry) {
 			this.scheduleReconnect(err as ZyncBaseError, scheduleAttempt);

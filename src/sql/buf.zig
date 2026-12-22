@@ -78,7 +78,7 @@ pub const SqlBuf = struct {
 
 /// Stack-allocated separator-aware cursor into a `SqlBuf`.
 /// Create one per list context with `SqlList.init(&buf, sep)`.
-/// Multiple nested `SqlList` instances are safe — each carries its own state.
+/// Multiple nested `SqlList` instances are safe: each carries its own state.
 ///
 /// Methods that emit a complete single item (`appendItemSlice`, `appendQuoted`)
 /// call `maybeSep` automatically. For multi-part items, call

@@ -548,7 +548,7 @@ test "schema_property: nested flattening uses only internal separator" {
     }
 }
 
-// ─── Unique constraints ──────────────────────────────────────────────────────
+// Unique constraints
 
 test "schema_parse: parses single-field and compound unique constraints" {
     const allocator = std.testing.allocator;

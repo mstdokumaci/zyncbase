@@ -22,7 +22,7 @@ const std = @import("std");
 /// so two live nodes sharing an arena keep the refcount above zero
 /// regardless of retain/release ordering.
 ///
-/// The queue is not blocking — callers are expected to pair it with a
+/// The queue is not blocking: callers are expected to pair it with a
 /// notifier for blocking semantics (see SubscriptionWorkerPool).
 ///
 /// `deinit` only frees the stub node. Callers must drain remaining items

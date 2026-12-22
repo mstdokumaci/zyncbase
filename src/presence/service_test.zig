@@ -65,7 +65,7 @@ fn denyWriteSession(claims: *const std.StringHashMapUnmanaged(typed.Value), aren
     return s;
 }
 
-// ─── Auth: setUser ───────────────────────────────────────────────────────────
+// Auth: setUser
 
 test "PresenceService: setUser authorized with permissive config" {
     const allocator = std.testing.allocator;
@@ -99,7 +99,7 @@ test "PresenceService: setUser rejected with unauthorized namespace" {
     try testing.expectError(error.NamespaceUnauthorized, svc.setUser(session, patch));
 }
 
-// ─── Auth: setShared ─────────────────────────────────────────────────────────
+// Auth: setShared
 
 test "PresenceService: setShared authorized with permissive config" {
     const allocator = std.heap.smp_allocator;
@@ -157,7 +157,7 @@ test "PresenceService: rejects invalid user and shared patches before enqueue" {
     try testing.expectError(error.RangeViolation, svc.setShared(session, shared_patch));
 }
 
-// ─── Null worker silently drops ops ──────────────────────────────────────────
+// Null worker silently drops ops
 
 test "PresenceService: removeUser with null worker (no crash)" {
     const allocator = std.heap.smp_allocator;
@@ -240,9 +240,9 @@ test "PresenceService: removeAllForConnection with null worker (no crash)" {
     svc.removeAllForConnection(1, 42, 100);
 }
 
-// ─── Patch cloning ───────────────────────────────────────────────────────────
+// Patch cloning
 
-test "PresenceService: setUser clones patch — original can be freed after call" {
+test "PresenceService: setUser clones patch: original can be freed after call" {
     const allocator = std.heap.smp_allocator;
     var schema = try makeServiceTestSchema(allocator);
     defer schema.deinit();
@@ -256,5 +256,5 @@ test "PresenceService: setUser clones patch — original can be freed after call
     defer patch.free(allocator);
 
     try svc.setUser(session, patch);
-    // original patch freed by defer — no crash, service cloned it internally
+    // original patch freed by defer: no crash, service cloned it internally
 }

@@ -192,7 +192,7 @@ pub fn prepareSelectDocumentStmts(
     return stmts;
 }
 
-/// Finalize all non-null stmts in `stmts`. Does not free the slice — caller owns it.
+/// Finalize all non-null stmts in `stmts`. Does not free the slice: caller owns it.
 pub fn finalizeStaticStmts(stmts: []?*sqlite.c.sqlite3_stmt) void {
     for (stmts) |s| {
         if (s) |stmt| _ = sqlite.c.sqlite3_finalize(stmt);

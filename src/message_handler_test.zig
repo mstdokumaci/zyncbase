@@ -384,7 +384,7 @@ test "MessageHandler: empty StoreBatch commits synchronously" {
     try expectWriteCommitted(&app, sc.conn.id, &.{});
 }
 
-// ─── Namespace switching enforcement tests ────────────────────────────────
+// Namespace switching enforcement tests
 
 fn createStoreSetNamespaceMessageBytes(allocator: std.mem.Allocator, id: u64, namespace: []const u8) ![]u8 {
     const namespace_payload = try msgpack.Payload.strToPayload(namespace, allocator);
@@ -618,7 +618,7 @@ test "NamespaceSwitch: initial store namespace setup succeeds with users.namespa
     // Pre-warm "public" in cache (implicit auth allows "public" namespace)
     _ = try app.resolveStoreScopeForTest("public", helpers.test_external_user_id);
 
-    // Route the StoreSetNamespace message — initial setup always allowed
+    // Route the StoreSetNamespace message: initial setup always allowed
     const msg = try createStoreSetNamespaceMessageBytes(allocator, 1, "public");
     defer allocator.free(msg);
 

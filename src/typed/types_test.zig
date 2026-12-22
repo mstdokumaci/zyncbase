@@ -43,7 +43,7 @@ test "Value: clone preserves eql and ownership" {
         const cloned = try v.clone(allocator);
         try testing.expect(v.eql(cloned));
         v.deinit(allocator);
-        // Deinit clone independently — no double free
+        // Deinit clone independently: no double free
         cloned.deinit(allocator);
     }
 

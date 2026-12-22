@@ -16,7 +16,7 @@ import {
 	validateSchema,
 } from "./generate";
 
-// tsc spawns are slow — give the compile test plenty of time
+// tsc spawns are slow: give the compile test plenty of time
 setDefaultTimeout(120_000);
 
 const sampleSchema: SchemaFile = {

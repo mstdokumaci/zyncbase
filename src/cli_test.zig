@@ -1,7 +1,9 @@
 const std = @import("std");
 
 const cli = @import("cli.zig");
+const migration_cli = @import("cli/migration.zig");
 const schema_helpers = @import("schema/test_helpers.zig");
+const ConfigLoader = @import("config/loader.zig").ConfigLoader;
 
 test "isCommand recognizes healthcheck and existing commands" {
     try std.testing.expect(cli.isCommand("healthcheck"));
@@ -137,6 +139,20 @@ test "migrate check succeeds with unresolved secret placeholders and does not cr
         .data = config_content,
     });
 
-    try cli.run(std.testing.io, std.testing.environ, allocator, &.{ "migrate", "check", "--config", config_path });
+    var empty_env = std.process.Environ.Map.init(allocator);
+    defer empty_env.deinit();
+    var config = try ConfigLoader.loadCli(std.testing.io, &empty_env, allocator, config_path);
+    defer config.deinit();
+
+    const cmd = try migration_cli.parseMigrate(&.{ "check", "--config", config_path });
+    var out_buf: [4096]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&out_buf);
+    try migration_cli.execute(.{
+        .io = std.testing.io,
+        .allocator = allocator,
+        .config = &config,
+        .out = &out,
+    }, cmd);
+    try std.testing.expect(out.buffered().len > 0);
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(std.testing.io, data_dir, .{}));
 }

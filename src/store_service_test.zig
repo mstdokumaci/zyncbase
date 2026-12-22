@@ -874,7 +874,7 @@ test "StoreService: validateFieldWrite with constraints" {
     }
 }
 
-// ── Batch helpers ──────────────────────────────────────────────────────
+// Batch helpers
 
 /// Build a msgpack batch "set" tuple: [0, path, value]
 fn batchSetTuple(
@@ -1304,7 +1304,7 @@ test "StoreService: batchWrite - rejects batch exceeding 500 ops" {
     });
     defer app.deinit();
 
-    // Allocate 501 nil entries — the length check happens before parsing
+    // Allocate 501 nil entries: the length check happens before parsing
     const ops_arr = try allocator.alloc(msgpack.Payload, 501);
     defer allocator.free(ops_arr);
     @memset(ops_arr, .nil);

@@ -89,7 +89,7 @@ export interface StoreConnection {
  */
 interface RegistrationKey {
 	/**
-	 * Canonical key — kind prefix + registration identity.
+	 * Canonical key: kind prefix + registration identity.
 	 *
 	 * Listen keys use the full normalized path because the wire message omits
 	 * the projected field. Subscribe keys use the serialized wire message,
@@ -107,7 +107,7 @@ interface RegistrationKey {
 	collection: string | null;
 	/** Query options for the comparator (subscribe only). */
 	options: QueryOptions | null;
-	/** Shared consumer callbacks — the tracker entry holds this same array. */
+	/** Shared consumer callbacks: the tracker entry holds this same array. */
 	callbacks: DeliveryCallback[];
 	/** Live consumers, keyed by their unique delivery wrapper. */
 	consumers: Map<DeliveryCallback, ConsumerState>;
@@ -377,7 +377,7 @@ export class StoreImpl {
 			message: command.message,
 			segments: null,
 			collection,
-			// The wire message froze the options at call time — the comparator
+			// The wire message froze the options at call time: the comparator
 			// reads only `orderBy`, so copy just that and never `structuredClone`
 			// (which throws `DataCloneError` on non-cloneable user values).
 			options: { orderBy: options.orderBy?.map((clause) => ({ ...clause })) },
@@ -414,7 +414,7 @@ export class StoreImpl {
 		};
 	}
 
-	// ─── Subscription registry ──────────────────────────────────────────────
+	// Subscription registry
 
 	/** Finds or creates the keyed shared subscription for a registration. */
 	private acquireKey(
@@ -599,7 +599,7 @@ export class StoreImpl {
 		if (state.closed || state.callbacks.length > 0 || state.subId === null) {
 			return;
 		}
-		// Last consumer left — hold the server subscription briefly so an
+		// Last consumer left: hold the server subscription briefly so an
 		// immediate re-attach (viewport churn) costs zero round trips.
 		state.graceTimer = setTimeout(() => {
 			state.graceTimer = null;
@@ -681,7 +681,7 @@ export class StoreImpl {
 		if (subId === undefined) throw missingSubIdError(state.kind);
 		if (state.closed || this.keys.get(state.key) !== state) {
 			// Everyone left (or the client shut down) while the ack was in
-			// flight — free the server subscription when the socket is live.
+			// flight: free the server subscription when the socket is live.
 			if (this.sessionReady && gen === this.scopeGen) {
 				this.dispatchUnsubscribe(subId).catch(() => {});
 			}
@@ -689,7 +689,7 @@ export class StoreImpl {
 		}
 		if (gen !== this.scopeGen) {
 			// The scope was committed away (accepted switch) or the connection
-			// dropped under us — the server has invalidated these
+			// dropped under us: the server has invalidated these
 			// subscriptions, so the ack is stale.
 			return true;
 		}
@@ -857,7 +857,7 @@ export class StoreImpl {
 
 	/**
 	 * Internal: the client calls this once the session (schema + replay) is
-	 * ready — it wakes queued establishments and waits for their acks.
+	 * ready: it wakes queued establishments and waits for their acks.
 	 */
 	markSessionReady(): Promise<void> {
 		this.sessionReady = true;
@@ -876,25 +876,25 @@ export class StoreImpl {
 		this.tracker.refresh(this.tracker.pending.clear());
 	}
 
-	/** Internal: a namespace switch is in flight — pause new establishments. */
+	/** Internal: a namespace switch is in flight: pause new establishments. */
 	beginNamespaceSwitch(): void {
 		this.switchPending++;
 	}
 
-	/** Internal: the switch was rejected — the old scope is still valid. */
+	/** Internal: the switch was rejected: the old scope is still valid. */
 	rollbackNamespaceSwitch(): void {
 		this.switchPending--;
 		this.wakeReady();
 	}
 
-	/** Internal: the switch landed — invalidate anything from the old scope. */
+	/** Internal: the switch landed: invalidate anything from the old scope. */
 	commitNamespaceSwitch(): void {
 		this.switchPending--;
 		this.namespaceGen++;
 		this.markNotReady();
 	}
 
-	/** Internal: `client.disconnect()` — discard queued registrations. */
+	/** Internal: `client.disconnect()`: discard queued registrations. */
 	rejectPending(): void {
 		const err = new ZyncBaseError(
 			"Client disconnected before the registration was established",

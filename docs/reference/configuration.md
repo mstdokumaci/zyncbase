@@ -121,8 +121,8 @@ When `zyncbase-config.json` is missing, the server uses these defaults. When `sc
 | `host` | string | `"0.0.0.0"` | Listener bind address. |
 | `idleTimeoutSeconds` | integer | `15` | Must be between 2 and 239. The server sends a WebSocket ping before the timeout and closes an unresponsive connection. |
 | `tls` | object | omitted | Enables HTTPS and secure WebSockets on the listener. Both certificate properties are required together. `null` is invalid. |
-| `tls.certFile` | string | — | PEM certificate-chain file. |
-| `tls.keyFile` | string | — | PEM private-key file. |
+| `tls.certFile` | string | - | PEM certificate-chain file. |
+| `tls.keyFile` | string | - | PEM private-key file. |
 
 Both TLS paths must be non-empty. A certificate loading error stops startup; the server does not fall back to plaintext. Restart the server after replacing certificates.
 

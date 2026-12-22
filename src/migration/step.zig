@@ -87,7 +87,7 @@ pub fn execute(arena: Allocator, io: std.Io, db: *sqlite.Db, input: Input, diag:
     var prev_tables = std.ArrayList([]const u8).empty;
     var rebuilt = false;
 
-    // ─── Staging ────────────────────────────────────────────────────────
+    // Staging
     for (diff.tables, 0..) |*t, i| {
         reports[i] = .{ .name = t.name, .action = t.action, .rows_before = 0, .rows_after = 0, .rows_dropped = 0 };
     }
@@ -145,14 +145,14 @@ pub fn execute(arena: Allocator, io: std.Io, db: *sqlite.Db, input: Input, diag:
         .prev_tables = prev_tables.items,
     };
 
-    // ─── Fill ───────────────────────────────────────────────────────────
+    // Fill
     var written: []const []const u8 = &.{};
     switch (input.fill) {
         .generated => try generatedFill(arena, db, diff, reports, diag),
         .developer => |dev| written = try dev.run(dev.context, arena, db, &staged, diag),
     }
 
-    // ─── Row guard and prev cleanup ─────────────────────────────────────
+    // Row guard and prev cleanup
     var guard_failed = false;
     for (diff.tables, 0..) |*t, i| {
         if (t.action != .rebuild and t.action != .remove) continue;
@@ -167,7 +167,7 @@ pub fn execute(arena: Allocator, io: std.Io, db: *sqlite.Db, input: Input, diag:
         try execSql(db, try std.fmt.allocPrint(arena, "DROP TABLE \"{s}\"", .{prev}), diag);
     }
 
-    // ─── Managed indexes ────────────────────────────────────────────────
+    // Managed indexes
     for (diff.tables) |*t| {
         const to = t.to orelse continue;
         const needs_indexes = switch (t.action) {
@@ -180,7 +180,7 @@ pub fn execute(arena: Allocator, io: std.Io, db: *sqlite.Db, input: Input, diag:
         try createManagedIndexes(arena, db, &gen, to, diag);
     }
 
-    // ─── Row counts and validation ──────────────────────────────────────
+    // Row counts and validation
     var violations: u64 = 0;
     for (diff.tables, 0..) |*t, i| {
         const to = t.to orelse continue;
@@ -201,7 +201,7 @@ pub fn execute(arena: Allocator, io: std.Io, db: *sqlite.Db, input: Input, diag:
         return error.DataValidationFailed;
     }
 
-    // ─── Catalog check ──────────────────────────────────────────────────
+    // Catalog check
     var drifted = false;
     for (input.target.tables) |*table| {
         const drift = try catalog.checkTable(arena, db, table, diag);

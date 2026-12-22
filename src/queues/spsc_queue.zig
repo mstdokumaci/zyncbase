@@ -11,7 +11,7 @@ const std = @import("std");
 /// Use `MemoryStrategy.IndexPool` for zero-allocation pooled nodes, or
 /// `MemoryStrategy.AllocPool` for simple on-demand allocation.
 ///
-/// The queue is not blocking — callers are expected to pair it with a condition
+/// The queue is not blocking: callers are expected to pair it with a condition
 /// variable for blocking semantics (see WriteWorker or PresenceWorker).
 ///
 /// `deinit` only releases the stub node. Callers must drain remaining items

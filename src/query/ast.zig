@@ -119,7 +119,7 @@ fn compareContains(lhs: Value, rhs: Value) bool {
 /// predicate validator (which checks the shape of an already-parsed literal
 /// `Value`). Deriving both from this predicate guarantees that a condition a
 /// client query can send is also one an authorization rule may express, and
-/// vice versa — eliminating the divergent op × field-type matrix that
+/// vice versa: eliminating the divergent op × field-type matrix that
 /// previously let a rule validate while the equivalent query failed to parse.
 pub const ValueShape = enum {
     /// Operator takes no right-hand side operand (isNull / isNotNull).
@@ -607,7 +607,7 @@ fn conditionLessThan(_: void, a: Condition, b: Condition) bool {
     } else if (a_items != null and b_items == null) {
         return false; // non-null > null
     }
-    // both null or equal — continue to value comparison
+    // both null or equal: continue to value comparison
     return hash_context.conditionValueLessThan(a.value, b.value);
 }
 

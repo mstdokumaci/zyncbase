@@ -151,7 +151,7 @@ const element = client.store.listen('elements.rect-1', (value, { pending }) => {
 
 await element.ready // the initial value has been delivered
 
-// Synchronous read of the current value — no round trip
+// Synchronous read of the current value (no round trip)
 const current = element.getSnapshot()
 
 element.unlisten()

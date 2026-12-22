@@ -1,4 +1,4 @@
-// Schema Dictionary — Client-side integer routing (ADR-009)
+// Schema Dictionary: Client-side integer routing (ADR-009)
 //
 // Maintains bidirectional mappings between schema string identifiers
 // (collection names, field names) and their dense integer indices.
@@ -101,7 +101,7 @@ function buildFieldPaths(fields: string[]): Array<string[] | undefined> {
  *     `schemaChange` event.
  */
 export class SchemaDictionary {
-	// ─── Raw positional arrays (from SchemaSync) ──────────────────────────
+	// Raw positional arrays (from SchemaSync)
 	private tables: string[] = [];
 	private fields: string[][] = [];
 	private fieldFlags: number[][] = [];
@@ -109,38 +109,38 @@ export class SchemaDictionary {
 	private fieldEnums: (string[] | null)[][] = [];
 	private fieldEnumBytes: Array<Array<Uint8Array[] | null>> = [];
 
-	// ─── Presence field arrays (from SchemaSync) ──────────────────────────
+	// Presence field arrays (from SchemaSync)
 	private presenceUserFields: string[] = [];
 	private presenceSharedFields: string[] = [];
 	private presenceUserFieldPaths: Array<string[] | undefined> = [];
 	private presenceSharedFieldPaths: Array<string[] | undefined> = [];
 
-	// ─── Bidirectional maps ────────────────────────────────────────────────
+	// Bidirectional maps
 	private tableToIndex = new Map<string, number>();
 	private fieldToIndex: Map<number, Map<string, number>> = new Map();
 
-	// ─── Presence bidirectional maps ───────────────────────────────────────
+	// Presence bidirectional maps
 	private presenceUserFieldToIndex = new Map<string, number>();
 	private presenceSharedFieldToIndex = new Map<string, number>();
 
-	// ─── Action arrays (from SchemaSync) ───────────────────────────────────
+	// Action arrays (from SchemaSync)
 	private actionNames: string[] = [];
 	private actionParams: string[][] = [];
 	private actionReturns: string[][] = [];
 	private actionFlags: number[] = [];
 
-	// ─── Action bidirectional maps ─────────────────────────────────────────
+	// Action bidirectional maps
 	private actionToIndex = new Map<string, number>();
 	private actionsByIndex: ActionSchemaEntry[] = [];
 
-	// ─── Offline safety hash and schema version ────────────────────────────
+	// Offline safety hash and schema version
 	private hash: number | null = null;
 	private version: string | null = null;
 
-	// ─── State ─────────────────────────────────────────────────────────────
+	// State
 	private ready = false;
 
-	// ─── Public API ────────────────────────────────────────────────────────
+	// Public API
 
 	/** Whether the dictionary has been populated from a SchemaSync message. */
 	isReady(): boolean {
@@ -408,7 +408,7 @@ export class SchemaDictionary {
 		return tableFields[fieldIndex];
 	}
 
-	// ─── Path Encoding / Decoding ──────────────────────────────────────────
+	// Path Encoding / Decoding
 
 	/**
 	 * Encode a logical SDK path into a wire-format path with integer indices.
@@ -495,7 +495,7 @@ export class SchemaDictionary {
 		return [tableName, docId, splitFieldPath(flatField).join(".")];
 	}
 
-	// ─── Value Encoding / Decoding ─────────────────────────────────────────
+	// Value Encoding / Decoding
 
 	/**
 	 * Encode a flat string-keyed value map into an integer-keyed sparse array.
@@ -738,7 +738,7 @@ export class SchemaDictionary {
 		return this.fields[tableIndex];
 	}
 
-	// ─── Presence Encoding / Decoding ─────────────────────────────────────
+	// Presence Encoding / Decoding
 
 	/**
 	 * Encode a nested presence data object into a flat sparse field array for user presence.
@@ -917,7 +917,7 @@ export class SchemaDictionary {
 		return this.presenceSharedFields.length > 0;
 	}
 
-	// ─── Action Encoding / Decoding ───────────────────────────────────────
+	// Action Encoding / Decoding
 
 	/** Get the dictionary entry for an action name. Throws if not found. */
 	getAction(name: string): ActionSchemaEntry {
@@ -1038,7 +1038,7 @@ export class SchemaDictionary {
 		return result;
 	}
 
-	// ─── Private helpers ───────────────────────────────────────────────────
+	// Private helpers
 	private getFieldFlags(tableIndex: number, fieldIndex: number): number {
 		if (tableIndex < 0 || tableIndex >= this.tables.length) {
 			throw new SchemaError(

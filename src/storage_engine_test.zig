@@ -391,7 +391,7 @@ test "StorageEngine: all pending writes are flushed before deinit returns" {
     var test_dir: []const u8 = undefined;
 
     {
-        // Enqueue a burst of writes without waiting — deinit must flush them.
+        // Enqueue a burst of writes without waiting: deinit must flush them.
         var ctx: sth.EngineTestContext = undefined;
         try sth.setupEngineWithOptions(&ctx, allocator, "engine-deinit-flush", table, .{ .in_memory = false });
         errdefer ctx.deinit();

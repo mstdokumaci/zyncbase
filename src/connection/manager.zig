@@ -526,7 +526,7 @@ pub const ConnectionManager = struct {
             if (group.entries.items.len == 0) continue;
 
             const conn = self.acquireConnection(conn_id) catch |err| {
-                // Connection gone — its deliveries are dropped; owners are
+                // Connection gone: its deliveries are dropped; owners are
                 // released by the defer above.
                 std.log.debug("drainSendQueue: connection {} unavailable: {}", .{ conn_id, err });
                 continue;
@@ -743,7 +743,7 @@ fn sendDisconnectAndEnd(ws: *WebSocket, allocator: Allocator, code: []const u8, 
 /// Send a group of send-queue entries as a single frame: complete msgpack
 /// messages concatenated in pop order. A lone entry is sent directly without
 /// copying. Falls back to per-entry sends if the concat buffer cannot be
-/// allocated (graceful degradation). Deinits every entry after sending —
+/// allocated (graceful degradation). Deinits every entry after sending -
 /// uWS copies the payload into its send buffer synchronously, so the concat
 /// buffer (drain arena) may be reset on the next drain pass.
 fn sendConcatenatedOrClose(conn: *Connection, entries: []const []const u8, alloc: Allocator, message_handler: *MessageHandler, metrics: ?*ServerMetrics) void {

@@ -4,7 +4,7 @@ const sqlite = @import("sqlite");
 
 const schema_helpers = @import("schema/test_helpers.zig");
 const schema_types = @import("schema/types.zig");
-// ─── User-defined unique constraint enforcement ──────────────────────────────
+// User-defined unique constraint enforcement
 const st_errors = @import("storage_engine/errors.zig");
 const sth = @import("storage_engine_test_helpers.zig");
 const typed_doc_id = @import("typed/doc_id.zig");

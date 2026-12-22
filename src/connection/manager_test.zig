@@ -377,17 +377,17 @@ test "ConnectionManager: drain sends one concatenated frame per connection" {
     dummy_ws.test_send_observer_ctx = &recorder;
     try app.connection_manager.onOpen(&dummy_ws);
     defer app.connection_manager.onClose(&dummy_ws, 1000, "");
-    // onOpen sends schema sync — ignore it.
+    // onOpen sends schema sync: ignore it.
     recorder.reset();
 
     const conn_id = dummy_ws.getConnId();
 
     // Local queue: the queue is a pointer-linked structure, so copies
-    // would share nodes with the source — build one of our own.
+    // would share nodes with the source: build one of our own.
     var queue = try SendQueueType.init(app.memory_strategy.generalAllocator());
     defer queue.deinit();
 
-    // Two entries for one connection — concatenated into a single frame:
+    // Two entries for one connection: concatenated into a single frame:
     // the client decodes multiple messages per frame (decodeMulti).
     const handle = try app.memory_strategy.acquireArenaDeferred();
     const arena_alloc = handle.allocator();
@@ -401,7 +401,7 @@ test "ConnectionManager: drain sends one concatenated frame per connection" {
 
     app.connection_manager.drainSendQueue(&queue, 0);
 
-    // One ws.send for the whole group — entries are concatenated into a
+    // One ws.send for the whole group: entries are concatenated into a
     // single frame in queue order per connection per drain pass.
     try testing.expectEqual(@as(u64, 1), recorder.send_count.load(.monotonic));
     try testing.expectEqualSlices(u8, "first-messagesecond-message", recorder.bytes());
@@ -435,7 +435,7 @@ test "ConnectionManager: drain drops and closes a connection that exceeds the pe
     defer queue.deinit();
 
     // Entry payloads for the over-cap connection. Only .len is ever read on the
-    // drop path, so every entry can share one buffer — no 4 MiB of test heap.
+    // drop path, so every entry can share one buffer: no 4 MiB of test heap.
     const chunk = try allocator.alloc(u8, max_pending_group_bytes / 2);
     defer allocator.free(chunk);
     @memset(chunk, 0xAB);

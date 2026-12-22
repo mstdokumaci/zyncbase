@@ -783,7 +783,7 @@ describe("ConnectionManager", () => {
 		});
 	});
 
-	describe("dispatch() — msg_id and PendingRequests", () => {
+	describe("dispatch(): msg_id and PendingRequests", () => {
 		test("assigns incrementing msg_ids starting at 1", async () => {
 			const { manager, mockWs } = makeManager();
 			await connectManager(manager, mockWs);
@@ -1342,7 +1342,7 @@ describe("ConnectionManager", () => {
 		});
 	});
 
-	describe("reconnection — exponential backoff", () => {
+	describe("reconnection: exponential backoff", () => {
 		test("emits 'reconnecting' on unexpected close when reconnect=true", async () => {
 			const mockWs = new MockWebSocket();
 			function wsFactory1() {
@@ -1387,7 +1387,7 @@ describe("ConnectionManager", () => {
 			expect(mockWs.sentMessages).toHaveLength(1);
 
 			// A user dispatch must not hit the wire before the server session
-			// exists — otherwise the server answers SESSION_NOT_READY.
+			// exists: otherwise the server answers SESSION_NOT_READY.
 			const user = manager.dispatch({
 				type: "StoreSet",
 				path: ["a"],
@@ -1418,7 +1418,7 @@ describe("ConnectionManager", () => {
 			const connected = manager.connect();
 			await new Promise((r) => setTimeout(r, 0));
 			mockWs.triggerOpen();
-			// StoreSetNamespace (id=1) is rejected with a retryable error — a
+			// StoreSetNamespace (id=1) is rejected with a retryable error: a
 			// failed handshake must not terminate the reconnect loop.
 			mockWs.triggerMessage(
 				encodeToBuffer({
@@ -1447,7 +1447,7 @@ describe("ConnectionManager", () => {
 			const connected = manager.connect();
 			await new Promise((r) => setTimeout(r, 0));
 			mockWs.triggerOpen();
-			// PERMISSION_DENIED derives authorization/retryable: false — the
+			// PERMISSION_DENIED derives authorization/retryable: false: the
 			// client must stop instead of retrying a permanently denied
 			// namespace forever.
 			mockWs.triggerMessage(
@@ -2030,7 +2030,7 @@ describe("ConnectionManager", () => {
 		});
 	});
 
-	describe("dispatch() — automatic retry", () => {
+	describe("dispatch(): automatic retry", () => {
 		test("retries on RATE_LIMITED and succeeds", async () => {
 			const { manager, mockWs } = makeManager({ reconnectDelay: 10 });
 			await connectManager(manager, mockWs);

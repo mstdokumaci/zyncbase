@@ -109,7 +109,7 @@ pub const Node = struct {
 
 /// Per-collection predicate discrimination trie.
 /// Parent/child topology is fully determined by a fixed total order on AND conditions.
-/// Subscribe/unsubscribe only insert/delete along that path — no periodic recalculation.
+/// Subscribe/unsubscribe only insert/delete along that path: no periodic recalculation.
 pub const PredicateTrie = struct {
     allocator: Allocator,
     root: Node = .{},

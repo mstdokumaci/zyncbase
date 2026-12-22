@@ -279,7 +279,7 @@ client.on('synced', () => {
 })
 
 client.on('disconnected', (detail) => {
-  console.log('Disconnected:', detail.code, '—', detail.reason)
+  console.log('Disconnected:', detail.code, '-', detail.reason)
 })
 
 client.on('reconnecting', (attempt, delayMs) => {
@@ -346,7 +346,7 @@ Two behaviors follow:
 
 ```typescript
 client.on('statusChange', (status, detail) => {
-  // status: current ConnectionStatus — see `client.status` below
+  // status: current ConnectionStatus (see `client.status` below)
   // detail.previousStatus: the state before this transition
   // detail.retryCount: current attempt number (0 when first connecting)
   // detail.retryIn: ms until next attempt (null if not reconnecting)
@@ -585,8 +585,8 @@ if (google.user) {
 | `session` | `GoogleSession \| null` | Currently active non-expired session, or `null`. Reading it checks expiry (see below). |
 | `user` | `GoogleUser \| null` | Currently signed-in user profile (`session?.user ?? null`). |
 | `signInWithIdToken(idToken)` | `Promise<GoogleSession>` | Exchanges a Google OIDC `id_token` at `POST /auth/google` for a ZyncBase Google session token. Throws `ZyncBaseError` on failure or `REQUEST_SUPERSEDED` if superseded by a newer sign-in or `signOut()`. |
-| `signOut()` | `void` | Invalidates any in-flight exchange, clears stored session, notifies `onChange(null)`, and calls `google.accounts.id.disableAutoSelect()` if GIS is loaded. Does not disconnect `client` — call `client.disconnect()` yourself. |
-| `onChange(listener)` | `(listener: (session: GoogleSession \| null) => void) => () => void` | Subscribes to sign-in, sign-out, and read-detected expiry transitions. Returns an unsubscribe function. Does not fire for the initial session restored on construction, and expiry does not notify on a timer — `onChange(null)` fires only when a later read of `session`, `user`, or `auth.tokenProvider()` detects expiry (without such a read, UI may keep showing the previous user). |
+| `signOut()` | `void` | Invalidates any in-flight exchange, clears stored session, notifies `onChange(null)`, and calls `google.accounts.id.disableAutoSelect()` if GIS is loaded. Does not disconnect `client`; call `client.disconnect()` yourself. |
+| `onChange(listener)` | `(listener: (session: GoogleSession \| null) => void) => () => void` | Subscribes to sign-in, sign-out, and read-detected expiry transitions. Returns an unsubscribe function. Does not fire for the initial session restored on construction, and expiry does not notify on a timer: `onChange(null)` fires only when a later read of `session`, `user`, or `auth.tokenProvider()` detects expiry (without such a read, UI may keep showing the previous user). |
 | `renderButton(element, options?)` | `Promise<void>` | Lazily loads Google Identity Services and renders the Sign in with Google button into `element`. |
 | `prompt()` | `Promise<void>` | Lazily loads Google Identity Services and triggers the One Tap / FedCM prompt. |
 

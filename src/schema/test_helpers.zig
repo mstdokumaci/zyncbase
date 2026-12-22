@@ -40,8 +40,8 @@ pub fn runTestMigrations(allocator: std.mem.Allocator, db: *sqlite.Db, schema: *
     };
 }
 
-// ─── Low-level Field and Table builders ──────────────────────────────────────
-// These hide name_quoted — tests should never need to know about SQL quoting.
+// Low-level Field and Table builders
+// These hide name_quoted: tests should never need to know about SQL quoting.
 
 fn initField(
     name: []const u8,
@@ -66,7 +66,7 @@ fn initField(
     };
 }
 
-/// Comptime field builder — auto-computes name_quoted at compile time.
+/// Comptime field builder: auto-computes name_quoted at compile time.
 /// For runtime names, use makeFieldAlloc.
 pub fn makeField(comptime name: []const u8, sql_type: schema_types.FieldType) schema_types.Field {
     return initField(name, "\"" ++ name ++ "\"", sql_type, null, false, false, null);
@@ -82,7 +82,7 @@ pub fn makeRequiredField(comptime name: []const u8, sql_type: schema_types.Field
     return initField(name, "\"" ++ name ++ "\"", sql_type, null, true, false, null);
 }
 
-/// Comptime table builder — auto-computes name_quoted at compile time.
+/// Comptime table builder: auto-computes name_quoted at compile time.
 pub fn makeTable(comptime name: []const u8, fields: []const schema_types.Field) schema_types.Table {
     return .{
         .name = name,

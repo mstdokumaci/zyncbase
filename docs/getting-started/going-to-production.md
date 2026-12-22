@@ -37,7 +37,7 @@ Add both static checks to your CI pipeline before building releases:
 bunx -p @zyncbase/client zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts --check
 
 # Fail if schema changes require a migration or migration SQL is invalid
-# (works with unresolved ${...} secret placeholders — no dummy secrets needed)
+# (works with unresolved ${...} secret placeholders; no dummy secrets needed)
 zyncbase migrate check --config zyncbase-config.json
 ```
 

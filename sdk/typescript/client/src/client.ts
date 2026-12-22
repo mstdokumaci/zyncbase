@@ -75,7 +75,7 @@ export class ZyncBaseClient<
 	private readonly errorCallbacks: Array<(err: ZyncBaseError) => void> = [];
 	/** Forwards restore failures to the error callbacks. */
 	private readonly emitError: (err: ZyncBaseError) => void;
-	/** Locally emitted events (`LocalEvent`) — no connection-layer source. */
+	/** Locally emitted events (`LocalEvent`): no connection-layer source. */
 	private readonly localListeners = new Map<
 		string,
 		Array<(...args: unknown[]) => void>
@@ -424,13 +424,13 @@ export class ZyncBaseClient<
 		try {
 			await this.conn.setStoreNamespace(namespace);
 		} catch (err) {
-			// The switch never happened — subscriptions were not invalidated,
+			// The switch never happened: subscriptions were not invalidated,
 			// so just release the gate; readiness itself was never touched.
 			this.storeImpl.rollbackNamespaceSwitch();
 			throw err;
 		}
 
-		// Spec: "Active store subscriptions are invalidated — the client must re-subscribe."
+		// Spec: "Active store subscriptions are invalidated: the client must re-subscribe."
 		// We replay all active subscriptions with the new namespace context.
 		this.storeImpl.commitNamespaceSwitch();
 		await this._restoreStore();
@@ -539,7 +539,7 @@ export class ZyncBaseClient<
 		this.conn.off(event, callback as unknown as (...args: unknown[]) => void);
 	}
 
-	// ─── Private ───────────────────────────────────────────────────────────────
+	// Private
 
 	private emitLocal(event: LocalEvent, ...args: unknown[]): void {
 		const handlers = this.localListeners.get(event);
@@ -608,7 +608,7 @@ export class ZyncBaseClient<
 	/**
 	 * Replay store subscriptions against the current connection, then release
 	 * the readiness queue. Runs on connect/reconnect and on a store namespace
-	 * switch — the flows that invalidate store subscriptions.
+	 * switch: the flows that invalidate store subscriptions.
 	 */
 	private async _restoreStore(): Promise<void> {
 		const generation = this.restoreGeneration;
@@ -733,7 +733,7 @@ export class ZyncBaseClient<
 
 /**
  * Create a new ZyncBaseClient instance.
- * Does not connect immediately — call `client.connect()` to establish the WebSocket.
+ * Does not connect immediately: call `client.connect()` to establish the WebSocket.
  */
 export function createClient<
 	S extends object = SchemaLike,

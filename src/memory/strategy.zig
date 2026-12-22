@@ -333,12 +333,12 @@ pub const MemoryStrategy = struct {
 /// Usage: `acquireArenaDeferred` (a `MemoryStrategy` method) returns a handle
 /// holding one reference (the "producer hold"). Call `retain()` before handing
 /// the handle to a consumer (e.g. before pushing to a queue). Call `release()`
-/// when done — the arena is released when the last reference is dropped.
+/// when done: the arena is released when the last reference is dropped.
 ///
 /// Memory ordering:
-///   `retain`  uses `.monotonic` — visibility of arena data to the consumer is
+///   `retain`  uses `.monotonic`: visibility of arena data to the consumer is
 ///   established by the queue's own release/acquire pair, not by the refcount.
-///   `release` uses `.acq_rel` — ensures every dropper's prior reads of arena
+///   `release` uses `.acq_rel`: ensures every dropper's prior reads of arena
 ///   data are visible to the dropper that performs the arena reset, so the arena
 ///   is never reset before all consumers have finished reading.
 pub const ArenaHandle = struct {

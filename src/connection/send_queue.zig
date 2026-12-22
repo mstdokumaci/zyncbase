@@ -44,7 +44,7 @@ pub const Entry = struct {
         self.arena.release();
     }
     /// The queue allocates its node from this owner, so the arena must
-    /// outlive the entry — the caller holds a reference across the push.
+    /// outlive the entry: the caller holds a reference across the push.
     pub fn owner(self: Entry) ArenaHandle {
         return self.arena;
     }

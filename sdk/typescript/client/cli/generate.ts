@@ -86,7 +86,7 @@ interface Args {
 	watch: boolean;
 }
 
-// ─── Argument parsing ─────────────────────────────────────────────────────────
+// Argument parsing
 
 /** Next argument, unless it is another option token. */
 function nextValue(argv: string[], index: number): string | undefined {
@@ -152,7 +152,7 @@ function parseArgs(argv: string[]): Args | null {
 	return { schema, out, react, solid, check, watch };
 }
 
-// ─── Validation ───────────────────────────────────────────────────────────────
+// Validation
 
 const TS_TYPE_MAP: Record<Exclude<SchemaField["type"], "object">, string> = {
 	string: "string",
@@ -493,7 +493,7 @@ function resolveFieldPath(
 	return false;
 }
 
-// ─── Yjs schema config ───────────────────────────────────────────────────────
+// Yjs schema config
 
 interface YjsConfig {
 	collections?: YjsStoreCollections;
@@ -763,7 +763,7 @@ function validateYjsPresence(
 	return null;
 }
 
-// ─── Type emitter ─────────────────────────────────────────────────────────────
+// Type emitter
 
 function emitFieldType(field: SchemaField, indent: string): string {
 	if (field.enum && field.enum.length > 0) {
@@ -1348,7 +1348,7 @@ export type {
 	SchemaPresence,
 };
 
-// ─── Main ─────────────────────────────────────────────────────────────────────
+// Main
 
 async function loadAndGenerate(
 	schemaPath: string,

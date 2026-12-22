@@ -13,7 +13,7 @@ const sth = @import("storage_engine_test_helpers.zig");
 // transient failure cannot crash a worker. The test passes if all threads
 // complete and a final flush succeeds.
 
-// ─── Tests ───────────────────────────────────────────────────────────────────
+// Tests
 
 test "storage: stability no crashes on concurrent errors" {
     const allocator = std.heap.smp_allocator;

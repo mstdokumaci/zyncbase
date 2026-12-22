@@ -33,7 +33,7 @@ import { ZyncBaseError } from "../../errors.js";
 import type { YjsDocumentState } from "../index.js";
 import { asClient, FakeClient } from "../test-helpers.js";
 
-// ─── Harness ─────────────────────────────────────────────────────────────────
+// Harness
 
 const mounted: Array<() => void> = [];
 
@@ -97,7 +97,7 @@ function mount(client: FakeClient | null, probe: () => void): () => void {
 	return unmount;
 }
 
-// ─── Tests ───────────────────────────────────────────────────────────────────
+// Tests
 
 describe("createYjsDocument", () => {
 	test("connects through <ZyncBaseProvider> and reports the synced document", async () => {

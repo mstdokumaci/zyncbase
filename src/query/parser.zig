@@ -589,7 +589,7 @@ fn parseSortDescriptors(
 
     for (arr) |item| {
         const descriptor = try parseSortDescriptor(table_metadata, item);
-        // Bounded O(n²) duplicate check — at most eight client clauses.
+        // Bounded O(n²) duplicate check: at most eight client clauses.
         for (result[0..count]) |prev| {
             if (prev.field_index == descriptor.field_index) return error.InvalidSortFormat;
         }

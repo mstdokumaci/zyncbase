@@ -206,7 +206,7 @@ pub const Jwks = struct {
         if (self.jwks_url) |url| self.allocator.free(url);
     }
 
-    /// Blocking JWKS fetch at startup. Returns error on failure — the server
+    /// Blocking JWKS fetch at startup. Returns error on failure: the server
     /// should not start without valid keys.
     pub fn loadJwks(self: *Jwks) !void {
         const url = self.jwks_url orelse return;

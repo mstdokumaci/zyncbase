@@ -14,7 +14,7 @@ const testing = std.testing;
 const ScalarValue = typed.ScalarValue;
 const EvalContext = authorization_evaluate.EvalContext;
 
-// ─── RAM Evaluator Tests ────────────────────────────────────────────────────
+// RAM Evaluator Tests
 
 test "evaluateCondition boolean true allows" {
     const result = authorization_evaluate.evaluateCondition(.{ .boolean = true }, .{ .allocator = std.testing.allocator });
@@ -119,7 +119,7 @@ test "evaluateCondition in works with array" {
         .op = .in,
         .rhs = .{ .literal = .{ .array = arr } },
     } };
-    // No defer deinit — all memory is arena-owned
+    // No defer deinit: all memory is arena-owned
 
     var captures = std.StringHashMapUnmanaged([]const u8){};
     defer captures.deinit(allocator);
@@ -133,7 +133,7 @@ test "evaluateCondition in works with array" {
     try testing.expect(result == .allow);
 }
 
-// ─── Namespace Rule Lookup Tests ────────────────────────────────────────────
+// Namespace Rule Lookup Tests
 
 test "authorizeNamespace enforces storeFilter" {
     const allocator = std.testing.allocator;
@@ -216,7 +216,7 @@ test "ResolvedAuthValue intoOwned moves owned value and makes deinit no-op" {
     resolved.deinit(allocator);
 }
 
-// ─── Create Auth Tests (evaluateConditionWithDoc) ───────────────────────────
+// Create Auth Tests (evaluateConditionWithDoc)
 
 test "evaluateConditionWithDoc allows $doc.owner_id == $session.userId when owner matches" {
     const allocator = std.testing.allocator;
@@ -447,7 +447,7 @@ test "duplicate field index in value pair-array resolves to last-wins" {
     try testing.expect(result);
 }
 
-// ─── New operator tests ───────────────────────────────────────────────────────
+// New operator tests
 
 test "evaluateCondition: isNull allows when session field is absent" {
     const allocator = std.testing.allocator;

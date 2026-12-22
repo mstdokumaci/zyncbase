@@ -366,7 +366,7 @@ fn userField(table: *const Table, name: []const u8) ?*const Field {
     return null;
 }
 
-// ─── Constraint comparison ───────────────────────────────────────────────────
+// Constraint comparison
 
 pub const ConstraintChange = enum { same, tightened, loosened };
 
@@ -507,7 +507,7 @@ fn compareUpperBound(from: ?Constraints.Bound, to: ?Constraints.Bound) Constrain
     };
 }
 
-// ─── Unique constraints ──────────────────────────────────────────────────────
+// Unique constraints
 
 /// A target constraint whose ordered field list does not exist in the source
 /// tightens; otherwise any difference (removal, reordering) loosens.
@@ -539,7 +539,7 @@ fn sameUniqueFields(a_table: *const Table, a: types.UniqueConstraint, b_table: *
     return true;
 }
 
-// ─── Non-physical sections ───────────────────────────────────────────────────
+// Non-physical sections
 
 fn metadataEqual(a: ?types.Metadata, b: ?types.Metadata) bool {
     if (a == null or b == null) return a == null and b == null;

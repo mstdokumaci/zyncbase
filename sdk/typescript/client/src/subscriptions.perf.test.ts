@@ -10,7 +10,7 @@ import type { JsonValue, StoreDelta, StoreSubscribe } from "./types";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
- * Pure unit benchmark for the materialized-view delta path — no network, no
+ * Pure unit benchmark for the materialized-view delta path: no network, no
  * schema, no client. Exercises the hot loop that was O(records) per delta:
  * 10000-record view with 100 pending local writes, 20000 deltas, one flush.
  */
@@ -85,7 +85,7 @@ describe("SubscriptionTracker delta fan-in performance", () => {
 			`Fan-in (10000 records / 100 pending / 20000 deltas) [ms]: ${elapsedMs.toFixed(2)}  callbacks=${callbackCount}`,
 		);
 
-		// Contract: exactly two flushes — seed dispatch, then the single-tick
+		// Contract: exactly two flushes: seed dispatch, then the single-tick
 		// 20000-delta burst. A per-delta callback (or an extra flush) fails here.
 		expect(callbackCount).toBe(2);
 		// Final state: all records present, last write wins per doc, pending
@@ -102,7 +102,7 @@ describe("SubscriptionTracker delta fan-in performance", () => {
 			n: 10100,
 			local: true,
 		});
-		// Loose threshold — headroom for CI variance.
+		// Loose threshold: headroom for CI variance.
 		expect(elapsedMs).toBeLessThan(1000);
 	});
 });

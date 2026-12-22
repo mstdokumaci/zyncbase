@@ -40,7 +40,7 @@ import type {
 
 export type { SyncStatus } from "../types.js";
 
-// ─── Public types ────────────────────────────────────────────────────────────
+// Public types
 
 /** State returned by `useQuery`. */
 export interface QueryState<R> {
@@ -86,7 +86,7 @@ type PresenceData<P> = Parameters<Presence<P>["set"]>[0];
 const EMPTY_ROWS: never[] = [];
 const NO_PENDING: ReadonlySet<string> = new Set();
 
-// ─── Shared provider context ────────────────────────────────────────────────
+// Shared provider context
 
 /** The loose client type every factory's provider stores. */
 type AnyClient = ZyncBaseClient<SchemaLike, unknown, unknown>;
@@ -105,7 +105,7 @@ export function useOptionalClient<
 	return use(SharedClientContext) as unknown as ZyncBaseClient<S, A, P> | null;
 }
 
-// ─── Factory ────────────────────────────────────────────────────────────────
+// Factory
 
 /**
  * Creates a typed set of React bindings. Apps with a generated schema call this
@@ -413,7 +413,7 @@ export function createZyncBaseReact<
 	};
 }
 
-// ─── Loose defaults (no generated schema) ───────────────────────────────────
+// Loose defaults (no generated schema)
 
 const defaultBindings = createZyncBaseReact();
 

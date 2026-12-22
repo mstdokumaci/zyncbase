@@ -13,9 +13,9 @@ Quorum is a live retrospective and voting room where participants join by link, 
 
 In production, Quorum deploys only three pieces:
 
-1. **Static React 19 SPA on a CDN** (Cloudflare Workers Static Assets) — zero backend rendering.
-2. **ZyncBase server** — handles anonymous `POST /auth/ticket` and `/ws` directly from the browser.
-3. **Headless action dispatcher (`examples/quorum/worker-main.ts`)** — no HTTP port, only an outbound `serviceAuth` WebSocket registering every room action against the namespace pattern `room:*`.
+1. **Static React 19 SPA on a CDN** (Cloudflare Workers Static Assets): zero backend rendering.
+2. **ZyncBase server**: handles anonymous `POST /auth/ticket` and `/ws` directly from the browser.
+3. **Headless action dispatcher (`examples/quorum/worker-main.ts`)**: no HTTP port, only an outbound `serviceAuth` WebSocket registering every room action against the namespace pattern `room:*`.
 
 When the first call for `room:<code>` arrives, `createActionDispatcher` starts a worker bound to that namespace. It validates the room code first, caps concurrent room workers with `maxWorkers` (100), and evicts closed or idle rooms every 10 seconds. Multiple dispatcher processes can run in parallel: ZyncBase hashes each namespace to one process so room calls stay colocated.
 

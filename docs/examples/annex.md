@@ -17,7 +17,7 @@ Every 50 ms tick:
 
 1. Advances all active human and bot movers using terrain costs (1 tick on own land, 2 on neutral, 4 on enemy, +6 entering/leaving water).
 2. Resolves eight-connected enclosures so closed walls capture enemy or neutral interiors.
-3. Flushes dirty chunks in a single committed `store.batch` — with **at most one commit in flight**. The simulation keeps ticking while storage commits, so slow disk I/O lags the published view by one flush instead of stalling the tick clock.
+3. Flushes dirty chunks in a single committed `store.batch` with **at most one commit in flight**. The simulation keeps ticking while storage commits, so slow disk I/O lags the published view by one flush instead of stalling the tick clock.
 
 Rounds align to UTC hour boundaries, archive the final standings and map PNG as static assets, and restart cleanly for the next round.
 

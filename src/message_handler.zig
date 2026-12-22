@@ -270,7 +270,7 @@ pub const MessageHandler = struct {
     ) !?[]const u8 {
         const msg_type = std.enums.fromInt(wire_message_type.MessageType, envelope.type) orelse return error.UnknownMessageType;
         return switch (msg_type) {
-            // Client request cases — exhaustive dispatch keeps newly added
+            // Client request cases: exhaustive dispatch keeps newly added
             // enum members a compile-time routing decision.
             .store_set_namespace => try wrap(&MessageHandler.handleStoreSetNamespace)(self, arena_allocator, conn, envelope.id, message),
             .store_set => try wrap(&MessageHandler.handleStoreSet)(self, arena_allocator, conn, envelope.id, message),

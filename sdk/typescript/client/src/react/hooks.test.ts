@@ -29,7 +29,7 @@ afterEach(() => {
 	cleanup();
 });
 
-// ─── Mocks ──────────────────────────────────────────────────────────────────
+// Mocks
 
 type QueryCallback = (
 	rows: unknown[],
@@ -216,7 +216,7 @@ function failure(code: string): ZyncBaseError {
 	});
 }
 
-// ─── Provider ───────────────────────────────────────────────────────────────
+// Provider
 
 describe("provider", () => {
 	test("hooks throw a descriptive error outside the provider", () => {
@@ -323,7 +323,7 @@ describe("provider", () => {
 	});
 });
 
-// ─── useQuery ───────────────────────────────────────────────────────────────
+// useQuery
 
 describe("useQuery", () => {
 	test("triad transitions from loading to snapshot", async () => {
@@ -546,7 +546,7 @@ describe("useQuery", () => {
 	});
 });
 
-// ─── useListen ──────────────────────────────────────────────────────────────
+// useListen
 
 describe("useListen", () => {
 	test("delivers the path value", async () => {
@@ -736,7 +736,7 @@ describe("useListen", () => {
 	});
 });
 
-// ─── useAction ──────────────────────────────────────────────────────────────
+// useAction
 
 describe("useAction", () => {
 	test("returns a stable bound caller (options from hook or call)", async () => {
@@ -818,7 +818,7 @@ describe("useAction", () => {
 	});
 });
 
-// ─── usePresence ────────────────────────────────────────────────────────────
+// usePresence
 
 describe("usePresence", () => {
 	test("delivers peers and reads mine", async () => {
@@ -942,7 +942,7 @@ describe("usePresence", () => {
 	});
 });
 
-// ─── useSyncStatus ──────────────────────────────────────────────────────────
+// useSyncStatus
 
 describe("useSyncStatus", () => {
 	test("follows the syncStatus event", async () => {

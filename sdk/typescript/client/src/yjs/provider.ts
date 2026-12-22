@@ -279,7 +279,7 @@ export class ZyncBaseYjsProvider<
 		}
 	}
 
-	// ─── Public lifecycle ────────────────────────────────────────────────────
+	// Public lifecycle
 
 	get synced(): boolean {
 		return this.syncedValue;
@@ -432,7 +432,7 @@ export class ZyncBaseYjsProvider<
 		return this.drain();
 	}
 
-	// ─── Connection / sync ───────────────────────────────────────────────────
+	// Connection / sync
 
 	private attachClientListeners(): void {
 		if (this.clientListenersAttached) return;
@@ -838,7 +838,7 @@ export class ZyncBaseYjsProvider<
 		}
 	}
 
-	// ─── Local writes ────────────────────────────────────────────────────────
+	// Local writes
 
 	private handleDocUpdate = (update: Uint8Array, origin: unknown): void => {
 		if (origin instanceof ZyncBaseYjsProvider) return;
@@ -1055,7 +1055,7 @@ export class ZyncBaseYjsProvider<
 		}
 	}
 
-	// ─── Helpers ─────────────────────────────────────────────────────────────
+	// Helpers
 
 	private clearSubscription(): void {
 		const subscription = this.subscription;

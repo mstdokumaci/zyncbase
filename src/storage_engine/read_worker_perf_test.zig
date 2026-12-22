@@ -393,7 +393,7 @@ test "ReadWorker: point lookup latency" {
     try testing.expect(median < limit);
 }
 
-test "ReadWorker: concurrent readers — no data race" {
+test "ReadWorker: concurrent readers: no data race" {
     const allocator = std.heap.smp_allocator;
     const reader_pool_size: usize = 4;
 
@@ -414,7 +414,7 @@ test "ReadWorker: concurrent readers — no data race" {
         try insertRow(allocator, &ctx, table_metadata, id, @intCast(i * 10));
     }
 
-    // Stop the pool — we want exclusive access to workers to drive them
+    // Stop the pool: we want exclusive access to workers to drive them
     // from our own threads (avoids the pool's SPMC queue + notifier).
     ctx.engine.stopReaderPool();
     const pool = ctx.engine.read_worker_pool.?; // zwanzig-disable-line: optional-unwrap

@@ -179,7 +179,7 @@ describe("ZyncBaseClient", () => {
 		expect(getOrCreateAnonymousSubject()).not.toBe(first);
 	});
 
-	test("on(event, cb) delegates to ConnectionManager — 'connected' fires", async () => {
+	test("on(event, cb) delegates to ConnectionManager: 'connected' fires", async () => {
 		installMockWebSocket();
 		const client = createClient(defaultOptions);
 		const events: string[] = [];
@@ -195,7 +195,7 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
-	/** Poll until `cond` holds — inbound processing is a chained async pipeline. */
+	/** Poll until `cond` holds: inbound processing is a chained async pipeline. */
 	async function waitFor(cond: () => boolean, timeoutMs = 500): Promise<void> {
 		const start = Date.now();
 		while (!cond()) {
@@ -249,7 +249,7 @@ describe("ZyncBaseClient", () => {
 		expect(client.status).toBe("connected");
 		expect(events).toEqual(["connected", "synced"]);
 
-		// Drop the socket — the SDK reconnects on the configured backoff.
+		// Drop the socket: the SDK reconnects on the configured backoff.
 		mockWs.triggerClose(1006, "Abnormal closure");
 		expect(client.status).not.toBe("connected");
 		// Wait for the reconnect to acquire its ticket and wire up the socket.
@@ -1465,7 +1465,7 @@ describe("ZyncBaseClient", () => {
 		mockWs.triggerOpen();
 		await handshakeNamespaces(mockWs);
 
-		// Schema not yet delivered — the registration must not dispatch.
+		// Schema not yet delivered: the registration must not dispatch.
 		const pending = client.store.listen(["users", "u1"], () => {});
 		await new Promise((r) => setTimeout(r, 10));
 		expect(subscribes()).toHaveLength(0);
@@ -3245,7 +3245,7 @@ describe("ZyncBaseClient", () => {
 			code: "NAMESPACE_SWITCH_REJECTED",
 		});
 		await new Promise((r) => setTimeout(r, 10));
-		// Exactly the gated listen goes out — no stale re-subscribe, no
+		// Exactly the gated listen goes out: no stale re-subscribe, no
 		// cleanup unsubscribe.
 		expect(mockWs.sentMessages.length).toBe(gated + 1);
 		const queuedMsg = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {

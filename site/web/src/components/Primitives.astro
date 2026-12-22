@@ -35,7 +35,7 @@ const client = createClient({
 });
 await client.connect();
 
-// Filtered live query — updates optimistically, then settles on commit
+// Filtered live query (updates optimistically, then settles on commit)
 await client.store.subscribe(
   "tasks",
   {

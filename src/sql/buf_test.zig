@@ -97,7 +97,7 @@ test "SqlList: structural appends after list do not get separator" {
 
     var list = SqlList.init(&b, ", ");
     try list.appendItemSlice(std.testing.allocator, "a");
-    // suffix outside the list context — just append to buf directly
+    // suffix outside the list context: just append to buf directly
     try b.appendSlice(std.testing.allocator, ")");
 
     try std.testing.expectEqualStrings("a)", b.items());

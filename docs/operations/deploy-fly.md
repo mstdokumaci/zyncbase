@@ -27,7 +27,7 @@ Fly Proxy (:443, TLS termination)
 ```
 
 - **Why `nginx-light`?** It is small, uses negligible memory per idle WebSocket, has zero GC pauses, and adds per-IP rate limiting (keyed on `Fly-Client-IP`, `CF-Connecting-IP`, or `X-Forwarded-For`) so one client cannot exhaust `POST /auth/google`, `POST /auth/ticket`, or WebSocket handshakes.
-- **No custom HTTP server required:** Most ZyncBase apps do not need a Bun HTTP server — use ZyncBase actions plus an external JWKS provider or anonymous auth. `deploy/nginx.conf` leaves a **commented-out template block** you can uncomment only if you genuinely need webhooks, OAuth callbacks, or custom HTTP routes on `127.0.0.1:4000`.
+- **No custom HTTP server required:** Most ZyncBase apps do not need a Bun HTTP server. Use ZyncBase actions plus an external JWKS provider or anonymous auth. `deploy/nginx.conf` leaves a **commented-out template block** you can uncomment only if you need webhooks, OAuth callbacks, or custom HTTP routes on `127.0.0.1:4000`.
 - **Day-1 static hosting:** Serving `/app/dist` from `nginx-light` keeps the initial deploy to one service and one origin. Once traffic grows, **strongly prefer moving static assets to a CDN** (see [Move Static Assets to a CDN](#move-static-assets-to-a-cdn-strongly-recommended)).
 
 ## Scaffold with `zyncbase deploy init --fly`
@@ -191,7 +191,7 @@ fly volumes snapshots list <vol_id>
 fly volumes snapshots create <vol_id>
 ```
 
-Creating a volume from a snapshot produces a new **unattached** volume — it does not attach to the existing Machine. To recover while keeping the old volume until verified:
+Creating a volume from a snapshot produces a new **unattached** volume; it does not attach to the existing Machine. To recover while keeping the old volume until verified:
 
 1. Create a new volume in `fly.toml`'s `primary_region` (`fra` in this example; pass `--size 3`, or the source volume's current size if it has been expanded) and note the returned `<restored_vol_id>`:
    ```sh

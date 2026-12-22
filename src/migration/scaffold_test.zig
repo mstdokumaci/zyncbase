@@ -242,7 +242,7 @@ test "scaffold: the qualified json_each example runs on the pinned SQLite" {
     try std.testing.expectEqual(@as(?i64, 2), count);
 }
 
-// ─── Scaffolds through startup ───────────────────────────────────────────────
+// Scaffolds through startup
 
 const Harness = struct {
     tmp: std.testing.TmpDir,

@@ -1,6 +1,6 @@
 <h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-client-card.svg" alt="ZyncBase - @zyncbase/client" height="72"></h1>
 
-Browser-safe TypeScript client for [ZyncBase](https://github.com/mstdokumaci/zyncbase) — the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node, `$0` per-message fees; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Connect to server-filtered live queries, optimistic store writes, 60fps presence, typed backend actions, and Yjs CRDT collaboration over one MessagePack WebSocket.
+Browser-safe TypeScript client for [ZyncBase](https://github.com/mstdokumaci/zyncbase), the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node, `$0` per-message fees; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Connect to server-filtered live queries, optimistic store writes, 60fps presence, typed backend actions, and Yjs CRDT collaboration over one MessagePack WebSocket.
 
 **Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Store](https://docs.zyncbase.dev/reference/store/) · [Query Language](https://docs.zyncbase.dev/reference/query-language/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [Auth & Google Login](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/))
 
@@ -125,7 +125,7 @@ Full schema, `ZyncBaseYjsProvider`, `watchYjsDocument`, awareness cursor rules, 
 
 ## Authentication & Token Refresh
 
-Use built-in Google Login (`authentication.google` + `createGoogleAuth`) so ZyncBase verifies Google OIDC `id_token`s and issues sessions directly — no separate auth server or IdP vendor required, with verified `$session.email` and `$session.hd` claims available in `authorization.json`:
+Use built-in Google Login (`authentication.google` + `createGoogleAuth`) so ZyncBase verifies Google OIDC `id_token`s and issues sessions directly, with no separate auth server or IdP vendor required, and verified `$session.email` and `$session.hd` claims available in `authorization.json`:
 
 ```ts
 import { createClient, createGoogleAuth } from "@zyncbase/client";
@@ -168,4 +168,4 @@ See [Connection → Google Auth](https://docs.zyncbase.dev/reference/connection/
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE).

@@ -172,13 +172,13 @@ test "writeJsonToBuf: buffer reuse retains capacity" {
     const capacity_after_first = buf.capacity;
     try testing.expect(capacity_after_first > 0);
 
-    // Reset and write a smaller value — capacity must not shrink
+    // Reset and write a smaller value: capacity must not shrink
     buf.clearRetainingCapacity();
     var one = [_]ScalarValue{.{ .text = "x" }};
     try typed.writeJsonToBuf(&buf, allocator, .{ .array = &one });
     try testing.expectEqual(capacity_after_first, buf.capacity);
 
-    // Reset and write a larger value — capacity must grow to fit
+    // Reset and write a larger value: capacity must grow to fit
     buf.clearRetainingCapacity();
     const long_string = "this is a much longer string that exceeds the previous capacity";
     var long = [_]ScalarValue{.{ .text = long_string }};
@@ -207,7 +207,7 @@ test "Value: payload -> json array -> payload roundtrip" {
         }
     }.do;
 
-    // 1. Integer array — sorted/deduped by fromPayload
+    // 1. Integer array: sorted/deduped by fromPayload
     {
         var arr = [_]msgpack.Payload{ .{ .int = 3 }, .{ .int = 1 }, .{ .int = 2 } };
         const tv = try typed.fromPayload(allocator, .array, .integer, .{ .arr = arr[0..] });
@@ -259,7 +259,7 @@ test "Value: payload -> json array -> payload roundtrip" {
         try testing.expectEqual(true, result.arr[1].bool);
     }
 
-    // 5. doc_id scalar — stringified as hex and parsed back
+    // 5. doc_id scalar: stringified as hex and parsed back
     {
         const original_id: u128 = 0x0123456789abcdef0123456789abcdef;
         const tv = Value{ .scalar = .{ .doc_id = original_id } };
@@ -270,7 +270,7 @@ test "Value: payload -> json array -> payload roundtrip" {
         try testing.expectEqualSlices(u8, &expected_bytes, result.bin.value());
     }
 
-    // 6. bytes scalar — stringified as hex and parsed back
+    // 6. bytes scalar: stringified as hex and parsed back
     {
         const raw_bytes = "\x00\x01\x02\xfe\xff\x42";
         const tv = Value{ .scalar = .{ .binary = raw_bytes } };

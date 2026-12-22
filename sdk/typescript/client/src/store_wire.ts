@@ -380,7 +380,7 @@ const MAX_SORT_CLAUSES = 8;
 /**
  * Encode public orderBy clauses into ordered wire tuples [[field, descFlag], ...].
  * Public dot paths are flattened to "__" schema paths. Throws a non-retryable
- * client error on malformed input — the server rejects it with INVALID_MESSAGE.
+ * client error on malformed input: the server rejects it with INVALID_MESSAGE.
  */
 export function encodeOrderBy(
 	orderBy: readonly SortClause[],

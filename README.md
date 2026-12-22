@@ -4,7 +4,7 @@
     <img alt="ZyncBase" src="assets/brand/lockup-on-light.svg" height="56">
   </picture>
 
-  <h3>One ~7 MB Zig server. One SQLite database. Realtime apps you can self-host.</h3>
+  <h3>Self-hosted realtime backend in one ~7 MB Zig binary backed by SQLite.</h3>
 
   <p>
 ZyncBase brings server-filtered live queries, 60fps presence, typed backend actions, and Yjs collaboration together in one Zig server. Its TypeScript SDK connects over one MessagePack WebSocket, with no per-message billing.
@@ -80,7 +80,7 @@ const client = createClient({
 
 await client.connect();
 
-// Filtered live subscription — updates optimistically, then settles on commit
+// Filtered live subscription (updates optimistically, then settles on commit)
 client.store.subscribe(
   "tasks",
   { where: { status: { eq: "active" } }, orderBy: [{ created_at: "desc" }], limit: 50 },

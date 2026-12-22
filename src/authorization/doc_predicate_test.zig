@@ -25,7 +25,7 @@ fn makeDocCond(allocator: std.mem.Allocator, field: []const u8, op: query_ast.Op
     } };
 }
 
-// ─── Doc Predicate Tests ────────────────────────────────────────────────────
+// Doc Predicate Tests
 
 test "buildDocPredicate produces filter predicate for $doc comparison" {
     const allocator = std.testing.allocator;
@@ -404,7 +404,7 @@ test "buildDocPredicate rejects multi-clause operands of logical_or" {
     try testing.expectError(error.UnsupportedAuthorizationPredicate, authorization_doc_predicate.buildDocPredicate(cond, eval_ctx, &table));
 }
 
-// ─── validateLiteralValue Tests ─────────────────────────────────────────────
+// validateLiteralValue Tests
 // These tests exercise validateLiteralValue indirectly via validateDocPredicate.
 // Each test constructs a doc-scoped comparison with a literal RHS and calls
 // validateDocPredicate, which routes through validateDocComparison →
@@ -516,7 +516,7 @@ test "validateLiteralValue generic eq operator with scalar value passes" {
     try authorization_doc_predicate.validateDocPredicate(condition, &table);
 }
 
-// ─── Create Auth Tests (authorizeWriteCondition) ───────────────────────────
+// Create Auth Tests (authorizeWriteCondition)
 
 test "authorizeWriteCondition denies create when $doc rule fails" {
     const allocator = std.testing.allocator;
@@ -577,7 +577,7 @@ test "authorizeWriteCondition allows create and returns predicate when $doc rule
     try testing.expect(predicate != null);
 }
 
-// ─── New operator tests (lower to query_ast) ────────────────────────────────
+// New operator tests (lower to query_ast)
 
 test "buildDocPredicate lowers isNull to query_ast.Condition with null value" {
     const allocator = std.testing.allocator;

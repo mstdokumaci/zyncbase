@@ -366,7 +366,7 @@ test "ddl_generator: DDL emits BLOB for array fields" {
     }
 }
 
-// ─── User-defined unique constraint indexes ──────────────────────────────────
+// User-defined unique constraint indexes
 
 fn makeUniqueTable(
     comptime name: []const u8,

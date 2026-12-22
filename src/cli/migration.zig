@@ -128,7 +128,7 @@ pub fn execute(ctx: Context, cmd: Command) !void {
     };
 }
 
-// ─── Shared helpers ──────────────────────────────────────────────────────────
+// Shared helpers
 
 /// The target schema and the migrations directory.
 const Project = struct {
@@ -276,7 +276,7 @@ fn describeDiff(ctx: Context, arena: Allocator, d: *const SchemaDiff) !void {
     try printLines(ctx.out, &lines, "");
 }
 
-// ─── migrate status ──────────────────────────────────────────────────────────
+// migrate status
 
 fn requireNoPendingRestore(ctx: Context, arena: Allocator, db_path: []const u8) !void {
     if (!try backup.restorePending(ctx.io, arena, db_path)) return;
@@ -358,7 +358,7 @@ fn status(ctx: Context, cmd: Command) !void {
     try printLines(out, &plan, "  ");
 }
 
-// ─── migrate apply ───────────────────────────────────────────────────────────
+// migrate apply
 
 fn apply(ctx: Context, cmd: Command) !void {
     const out = ctx.out;
@@ -440,7 +440,7 @@ fn apply(ctx: Context, cmd: Command) !void {
     }
 }
 
-// ─── migrate check ───────────────────────────────────────────────────────────
+// migrate check
 
 fn check(ctx: Context) !void {
     const out = ctx.out;
@@ -509,7 +509,7 @@ fn checkChain(ctx: Context, project: *const Project, diag: *Diagnostics) !void {
     report.deinit(ctx.allocator);
 }
 
-// ─── migrate new ─────────────────────────────────────────────────────────────
+// migrate new
 
 const BaseKind = enum { database, pending_migration, file };
 
@@ -809,7 +809,7 @@ fn reportScaffold(ctx: Context, arena: Allocator, d: *const SchemaDiff, sql: []c
     try ctx.out.print("Then run: zyncbase migrate check\n", .{});
 }
 
-// ─── migrate new --amend ─────────────────────────────────────────────────────
+// migrate new --amend
 
 fn amend(ctx: Context, cmd: Command) !void {
     const out = ctx.out;
@@ -988,7 +988,7 @@ fn snapshotPrecedes(
     return std.mem.eql(u8, applied.hash, &items[before_index].before.hash);
 }
 
-// ─── reset ───────────────────────────────────────────────────────────────────
+// reset
 
 fn reset(ctx: Context, cmd: Command) !void {
     const out = ctx.out;

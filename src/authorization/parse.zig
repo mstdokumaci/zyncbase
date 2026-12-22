@@ -473,7 +473,7 @@ fn parseComparison(allocator: Allocator, diag: ?*Diagnostics, lhs_str: []const u
     errdefer lhs.deinit(allocator);
 
     // Nullary operators: { "$doc.field": "isNull" }
-    // The RHS value is the operator name as a plain string — no operand.
+    // The RHS value is the operator name as a plain string: no operand.
     if (rhs_val == .string) {
         const op = try parseNullaryOp(diag, rhs_val.string);
         return .{ .comparison = .{ .lhs = lhs, .op = op, .rhs = null } };

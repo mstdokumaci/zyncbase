@@ -80,7 +80,7 @@ fn snapshot(ctx: *HttpContext) StatsSnapshot {
     };
 }
 
-// ── Authentication ────────────────────────────────────────────────
+// Authentication
 
 pub const StatsAuth = enum { not_found, unauthorized, authorized };
 
@@ -135,7 +135,7 @@ fn requireStatsAuth(ctx: *HttpContext, res: ?*c.uws_res_t, req: ?*c.uws_req_t) b
     return false;
 }
 
-// ── JSON ──────────────────────────────────────────────────────────
+// JSON
 
 pub fn renderStatsJson(buf: []u8, s: StatsSnapshot) ![]const u8 {
     return std.fmt.bufPrint(buf,
@@ -166,14 +166,14 @@ pub fn renderStatsJson(buf: []u8, s: StatsSnapshot) ![]const u8 {
     });
 }
 
-/// GET /stats — server diagnostics as JSON. Requires the configured bearer token.
+/// GET /stats: server diagnostics as JSON. Requires the configured bearer token.
 pub fn handleStats(res: ?*c.uws_res_t, req: ?*c.uws_req_t, user_data: ?*anyopaque) callconv(.c) void {
     const res_nn = res orelse return;
     const ctx: *HttpContext = @ptrCast(@alignCast(user_data orelse return));
     if (!requireStatsAuth(ctx, res, req)) return;
     const ssl: c_int = if (ctx.ssl) 1 else 0;
 
-    // Fixed-size stack buffer — no allocation.
+    // Fixed-size stack buffer: no allocation.
     var buf: [json_buffer_size]u8 = undefined;
     const body = renderStatsJson(&buf, snapshot(ctx)) catch {
         c.uws_res_write_status(ssl, res_nn, "500 Internal Server Error", "500 Internal Server Error".len);
@@ -187,7 +187,7 @@ pub fn handleStats(res: ?*c.uws_res_t, req: ?*c.uws_req_t, user_data: ?*anyopaqu
     c.uws_res_end(ssl, res_nn, body.ptr, body.len, 0);
 }
 
-// ── Prometheus ───────────────────────────────────────────────────
+// Prometheus
 
 const MetricKind = enum { counter, gauge };
 
@@ -223,7 +223,7 @@ pub fn renderPrometheus(w: *std.Io.Writer, s: StatsSnapshot) !void {
     try writeMetric(w, "zyncbase_last_checkpoint_duration_seconds", .gauge, "Duration of the last checkpoint.", @as(f64, @floatFromInt(s.last_checkpoint_duration_ms)) / 1000.0);
 }
 
-/// GET /metrics — Prometheus text exposition. Requires the configured bearer token.
+/// GET /metrics: Prometheus text exposition. Requires the configured bearer token.
 pub fn handleMetrics(res: ?*c.uws_res_t, req: ?*c.uws_req_t, user_data: ?*anyopaque) callconv(.c) void {
     const res_nn = res orelse return;
     const ctx: *HttpContext = @ptrCast(@alignCast(user_data orelse return));
@@ -246,7 +246,7 @@ pub fn handleMetrics(res: ?*c.uws_res_t, req: ?*c.uws_req_t, user_data: ?*anyopa
     c.uws_res_end(ssl, res_nn, body.ptr, body.len, 0);
 }
 
-/// GET /health — liveness probe, unauthenticated.
+/// GET /health: liveness probe, unauthenticated.
 /// Returns 200 with {"status":"ok"} if the event loop and storage writer are alive,
 /// 503 with {"status":"unhealthy"} once the write engine has degraded (no recovery).
 pub fn handleHealth(res: ?*c.uws_res_t, _: ?*c.uws_req_t, user_data: ?*anyopaque) callconv(.c) void {

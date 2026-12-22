@@ -1325,7 +1325,7 @@ async function runCommands(
 	});
 }
 
-// ─── Watching for config changes ─────────────────────────────────────────────
+// Watching for config changes
 
 /** Files and directories whose changes alter what the server does. */
 export interface WatchTargets {
