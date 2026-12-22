@@ -631,8 +631,100 @@ setInterval(() => {}, 1000);
 		]);
 	});
 
-	test("fails fast and tears down siblings when worker crashes", async () => {
-		const target = nextAppDir("supervisor-crash");
+	test("restarts worker with exponential backoff without tearing down zyncbase or nginx", async () => {
+		const target = nextAppDir("supervisor-worker-backoff");
+		deployInit({ target: "fly", dir: target, cwd: tempRoot });
+		const port = await freePort();
+		const fakes = setupFakeProcesses(target);
+		const counterFile = join(target, "worker-runs.txt");
+		const flakyWorker = join(target, "flaky-worker.ts");
+		writeFileSync(
+			flakyWorker,
+			`import { appendFileSync, readFileSync, existsSync } from "node:fs";
+const events = process.env.EVENTS_FILE!;
+const counter = process.env.COUNTER_FILE!;
+const runs = existsSync(counter) ? readFileSync(counter, "utf8").trim().split("\\n").filter(Boolean).length : 0;
+const attempt = runs + 1;
+appendFileSync(counter, String(attempt) + "\\n");
+appendFileSync(events, "start:worker:" + attempt + "\\n");
+if (attempt <= 2) {
+  process.exit(2);
+}
+process.on("SIGTERM", () => {
+  appendFileSync(events, "stop:worker:" + attempt + "\\n");
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`,
+			"utf8",
+		);
+
+		const child = spawn(
+			process.execPath,
+			["run", join(target, "deploy/start.ts")],
+			{
+				cwd: target,
+				env: {
+					...process.env,
+					EVENTS_FILE: fakes.eventsFile,
+					COUNTER_FILE: counterFile,
+					ZYNCBASE_BIN: fakes.fakeZync,
+					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
+					ZYNCBASE_PORT: String(port),
+					ZYNCBASE_URL: `ws://127.0.0.1:${port}/ws`,
+					ZYNCBASE_WORKER: flakyWorker,
+					NGINX_BIN: fakes.fakeNginx,
+					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					NGINX_METRICS_AUTH_PATH: join(target, "nginx-metrics-auth.conf"),
+					HEALTH_POLL_MS: "40",
+					RESTART_INITIAL_MS: "40",
+					RESTART_MAX_MS: "160",
+					RESTART_RESET_MS: "60000",
+				},
+				stdio: "pipe",
+			},
+		);
+
+		let stderr = "";
+		child.stderr?.on("data", (chunk) => {
+			stderr += chunk.toString();
+		});
+		const exitPromise = new Promise<number | null>((resolveExit) => {
+			child.once("exit", (code) => resolveExit(code));
+		});
+
+		await waitForFileLines(fakes.eventsFile, [
+			"start:nginx",
+			"start:worker:1",
+			"start:worker:2",
+			"start:worker:3",
+		]);
+		const beforeStop = readFileSync(fakes.eventsFile, "utf8")
+			.split("\n")
+			.filter(Boolean);
+		expect(beforeStop).not.toContain("stop:nginx");
+		expect(beforeStop).not.toContain("stop:zyncbase");
+
+		child.kill("SIGTERM");
+		expect(await exitPromise).toBe(0);
+
+		expect(stderr).toContain(
+			"worker exited unexpectedly (code 2); restarting in 40ms (attempt 1)",
+		);
+		expect(stderr).toContain(
+			"worker exited unexpectedly (code 2); restarting in 80ms (attempt 2)",
+		);
+
+		const events = readFileSync(fakes.eventsFile, "utf8")
+			.split("\n")
+			.filter(Boolean);
+		expect(events).toContain("stop:nginx");
+		expect(events).toContain("stop:worker:3");
+		expect(events).toContain("stop:zyncbase");
+	});
+
+	test("cancels pending worker restart timer cleanly on SIGTERM", async () => {
+		const target = nextAppDir("supervisor-cancel-restart");
 		deployInit({ target: "fly", dir: target, cwd: tempRoot });
 		const port = await freePort();
 		const fakes = setupFakeProcesses(target);
@@ -656,6 +748,168 @@ setInterval(() => {}, 1000);
 					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
 					NGINX_METRICS_AUTH_PATH: join(target, "nginx-metrics-auth.conf"),
 					HEALTH_POLL_MS: "40",
+					RESTART_INITIAL_MS: "5000",
+				},
+				stdio: "pipe",
+			},
+		);
+
+		let stderr = "";
+		const waitForRestartLog = new Promise<void>((resolveLog) => {
+			child.stderr?.on("data", (chunk) => {
+				stderr += chunk.toString();
+				if (stderr.includes("restarting in 5000ms (attempt 1)")) resolveLog();
+			});
+		});
+		const exitPromise = new Promise<number | null>((resolveExit) => {
+			child.once("exit", (code) => resolveExit(code));
+		});
+
+		await waitForFileLines(fakes.eventsFile, [
+			"start:nginx",
+			`start:worker:ws://127.0.0.1:${port}/ws`,
+		]);
+		writeFileSync(crashFile, "1\n", "utf8");
+		await waitForRestartLog;
+
+		const shutdownStart = Date.now();
+		child.kill("SIGTERM");
+		expect(await exitPromise).toBe(0);
+		expect(Date.now() - shutdownStart).toBeLessThan(2_000);
+
+		const events = readFileSync(fakes.eventsFile, "utf8")
+			.split("\n")
+			.filter(Boolean);
+		expect(events.filter((e) => e.startsWith("start:worker"))).toHaveLength(1);
+	});
+
+	test("restarts litestream on crash without tearing down zyncbase or nginx", async () => {
+		const target = nextAppDir("supervisor-litestream-restart");
+		deployInit({
+			target: "fly",
+			dir: target,
+			cwd: tempRoot,
+			litestream: true,
+		});
+		const port = await freePort();
+		const fakes = setupFakeProcesses(target);
+		const counterFile = join(target, "litestream-runs.txt");
+		const flakyLitestream = join(target, "flaky-litestream");
+		writeExecutable(
+			flakyLitestream,
+			`#!/usr/bin/env bun
+import { appendFileSync, readFileSync, existsSync } from "node:fs";
+const events = process.env.EVENTS_FILE!;
+const counter = process.env.COUNTER_FILE!;
+const runs = existsSync(counter) ? readFileSync(counter, "utf8").trim().split("\\n").filter(Boolean).length : 0;
+const attempt = runs + 1;
+appendFileSync(counter, String(attempt) + "\\n");
+appendFileSync(events, "start:litestream:" + attempt + "\\n");
+if (attempt === 1) {
+  process.exit(1);
+}
+process.on("SIGTERM", () => {
+  appendFileSync(events, "stop:litestream:" + attempt + "\\n");
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`,
+		);
+
+		const child = spawn(
+			process.execPath,
+			["run", join(target, "deploy/start.ts")],
+			{
+				cwd: target,
+				env: {
+					...process.env,
+					EVENTS_FILE: fakes.eventsFile,
+					COUNTER_FILE: counterFile,
+					ZYNCBASE_BIN: fakes.fakeZync,
+					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
+					ZYNCBASE_PORT: String(port),
+					NGINX_BIN: fakes.fakeNginx,
+					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					NGINX_METRICS_AUTH_PATH: join(target, "nginx-metrics-auth.conf"),
+					LITESTREAM_BIN: flakyLitestream,
+					LITESTREAM_CONFIG: join(target, "deploy/litestream.yml"),
+					LITESTREAM_REPLICA_URL: "s3://test-bucket/zyncbase",
+					HEALTH_POLL_MS: "40",
+					RESTART_INITIAL_MS: "40",
+					RESTART_MAX_MS: "160",
+				},
+				stdio: "pipe",
+			},
+		);
+
+		const exitPromise = new Promise<number | null>((resolveExit) => {
+			child.once("exit", (code) => resolveExit(code));
+		});
+		await waitForFileLines(fakes.eventsFile, [
+			"start:nginx",
+			"start:litestream:1",
+			"start:litestream:2",
+		]);
+		const beforeStop = readFileSync(fakes.eventsFile, "utf8")
+			.split("\n")
+			.filter(Boolean);
+		expect(beforeStop).not.toContain("stop:nginx");
+		expect(beforeStop).not.toContain("stop:zyncbase");
+
+		child.kill("SIGTERM");
+		expect(await exitPromise).toBe(0);
+		const events = readFileSync(fakes.eventsFile, "utf8")
+			.split("\n")
+			.filter(Boolean);
+		expect(events).toContain("stop:litestream:2");
+	});
+
+	test("fails fast and tears down siblings when critical nginx crashes", async () => {
+		const target = nextAppDir("supervisor-nginx-crash");
+		deployInit({ target: "fly", dir: target, cwd: tempRoot });
+		const port = await freePort();
+		const fakes = setupFakeProcesses(target);
+		const crashFile = join(target, "crash-nginx");
+		const crashingNginx = join(target, "crashing-nginx");
+		writeExecutable(
+			crashingNginx,
+			`#!/usr/bin/env bun
+import { appendFileSync, existsSync } from "node:fs";
+const events = process.env.EVENTS_FILE!;
+const crashFile = process.env.CRASH_NGINX_FILE!;
+process.on("SIGTERM", () => {
+  appendFileSync(events, "stop:nginx\\n");
+  process.exit(0);
+});
+appendFileSync(events, "start:nginx\\n");
+const timer = setInterval(() => {
+  if (existsSync(crashFile)) {
+    clearInterval(timer);
+    process.exit(2);
+  }
+}, 20);
+setInterval(() => {}, 1000);
+`,
+		);
+
+		const child = spawn(
+			process.execPath,
+			["run", join(target, "deploy/start.ts")],
+			{
+				cwd: target,
+				env: {
+					...process.env,
+					EVENTS_FILE: fakes.eventsFile,
+					ZYNCBASE_BIN: fakes.fakeZync,
+					ZYNCBASE_CONFIG: join(target, "zyncbase-config.json"),
+					ZYNCBASE_PORT: String(port),
+					ZYNCBASE_URL: `ws://127.0.0.1:${port}/ws`,
+					ZYNCBASE_WORKER: fakes.fakeWorker,
+					NGINX_BIN: crashingNginx,
+					CRASH_NGINX_FILE: crashFile,
+					NGINX_CONFIG: join(target, "deploy/nginx.conf"),
+					NGINX_METRICS_AUTH_PATH: join(target, "nginx-metrics-auth.conf"),
+					HEALTH_POLL_MS: "40",
 				},
 				stdio: "pipe",
 			},
@@ -674,7 +928,7 @@ setInterval(() => {}, 1000);
 		const events = readFileSync(fakes.eventsFile, "utf8")
 			.split("\n")
 			.filter(Boolean);
-		expect(events).toContain("stop:nginx");
+		expect(events).toContain("stop:worker");
 		expect(events).toContain("stop:zyncbase");
 	});
 

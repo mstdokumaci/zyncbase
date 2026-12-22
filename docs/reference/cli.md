@@ -34,6 +34,8 @@ Starts the ZyncBase server. When `--config` is omitted, the server loads `./zync
 | `zyncbase namespace delete <name> [--yes] [--config <path>] [--data-dir <dir>] [--db <file>]` | Offline delete of one namespace and every row owned by it. Previews row counts without `--yes`. Refuses `$global` and cross-namespace foreign-key references. |
 | `zyncbase help` / `zyncbase --help` | Print CLI usage. |
 
+Offline CLI subcommands (`migrate`, `backup`, `restore`, `reset`, `namespace delete`, and `healthcheck --config`) skip server-only runtime secret, origin, and authorization-file checks and do not create `dataDir` eagerly when validating config. Configs containing unresolved `${...}` placeholders work in CI and local scripts without exporting dummy secrets.
+
 See [Schema Migrations](./migrations.md) and [Backups and Restore](../operations/backups-and-restore.md) for workflows and locking rules.
 
 ### Namespace Delete
@@ -93,7 +95,7 @@ bunx zyncbase deploy init --fly [dir] [--app <name>] [--region <code>] [--worker
 - `Dockerfile`: Multi-stage image (`oven/bun:1-debian`) with `tini`, `nginx-light`, and `ghcr.io/mstdokumaci/zyncbase:<version>` (plus optional `litestream`).
 - `.dockerignore`: Excludes `.git`, `.env*`, `node_modules`, `data`, `dist`, tests, and local SQLite files.
 - `deploy/nginx.conf`: Non-root `nginx-light` config listening dual-stack on `:8080` (proxying `/auth/*`, `/ws*`, and HTTP/1.1 `/health` to `127.0.0.1:3000` with per-IP rate limiting, blocking public `/stats` and `/metrics`, serving `/app/dist` for Day-1 static hosting with a CDN recommendation, and leaving a commented template for optional custom HTTP routes) and dual-stack on internal `:8081` (proxying `GET /metrics` using `/tmp/nginx-metrics-auth.conf*`). Temp paths live under `/tmp`, errors log to `stderr`, and `access_log` is `off`.
-- `deploy/start.ts`: Zero-dependency supervisor that generates a per-boot `ZYNCBASE_STATS_TOKEN` if unset, waits for ZyncBase `/health`, launches optional Litestream and the optional Bun worker, writes the `0600` `/tmp/nginx-metrics-auth.conf` header snippet, launches Nginx (`-e stderr`), fails fast on crashes, and shuts down cleanly in reverse order (`nginx` → `worker` → `zyncbase` → `litestream`) before removing the snippet.
+- `deploy/start.ts`: Zero-dependency supervisor that generates a per-boot `ZYNCBASE_STATS_TOKEN` if unset, waits for ZyncBase `/health`, launches optional Litestream and the optional Bun worker, writes the `0600` `/tmp/nginx-metrics-auth.conf` header snippet, launches Nginx (`-e stderr`), fails fast if critical processes (`zyncbase`, `nginx`) crash, restarts non-critical processes (`worker`, `litestream`) with exponential backoff and loud `stderr` logging, and on shutdown cancels pending restart timers and stops cleanly in reverse order (`nginx` → `worker` → `zyncbase` → `litestream`) before removing the snippet.
 - `fly.toml`: Pre-hardened Fly.io configuration with `[metrics]` scraping on internal port `8081`.
 - `deploy/litestream.yml`: Created only when `--litestream` is passed.
 
