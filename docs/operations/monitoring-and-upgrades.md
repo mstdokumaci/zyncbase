@@ -31,6 +31,8 @@ This runbook covers liveness/metrics monitoring and safe production upgrades wit
         credentials_file: /etc/prometheus/zyncbase-stats-token
       static_configs:
         - targets: ["zyncbase:3000"]
+          labels:
+            app: my-app
   ```
 
 - Watch `zyncbase_checkpoint_failures_total` and a growing `zyncbase_wal_size_bytes`.

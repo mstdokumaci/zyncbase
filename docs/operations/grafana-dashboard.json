@@ -28,6 +28,7 @@
         },
         "includeAll": true,
         "allValue": ".*",
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
         "multi": true,
         "refresh": 2,
         "sort": 1
@@ -43,6 +44,7 @@
         },
         "includeAll": true,
         "allValue": ".*",
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
         "multi": true,
         "refresh": 2,
         "sort": 1
