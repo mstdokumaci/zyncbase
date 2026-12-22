@@ -183,7 +183,7 @@ function buildLlmsTxt(
 	const lines: string[] = [
 		"# ZyncBase",
 		"",
-		"> One ~7 MB Zig binary, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.",
+		"> One ~7 MB Zig server, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.",
 		"",
 		"ZyncBase is a self-hosted realtime database server compiled into a single ~7 MB Zig binary backed by one SQLite WAL file, with $0 per-message billing. Clients and trusted backend workers connect over a single MessagePack WebSocket for server-filtered live queries (Store), 60fps ephemeral Presence, schema-validated Action RPCs/streams, and Yjs CRDT collaboration. Schema, server config, and fail-closed authorization rules are declared in strict JSON. All four npm packages release in lockstep: `zyncbase` (server CLI, FSL-1.1-ALv2), `@zyncbase/client` (Apache-2.0), `@zyncbase/backend` (Apache-2.0), and `@zyncbase/testing` (Apache-2.0).",
 		"",

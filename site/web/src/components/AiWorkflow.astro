@@ -14,7 +14,7 @@ const advantages = [
 	},
 	{
 		title: "Mock-free real-server tests",
-		body: "@zyncbase/testing boots a real ephemeral binary inside bun test so agents verify permissions, actions, and reconnects without Docker or mocks.",
+		body: "@zyncbase/testing boots a real ephemeral server inside bun test so agents verify permissions, actions, and reconnects without Docker or mocks.",
 	},
 ];
 ---
@@ -83,7 +83,7 @@ const advantages = [
 <span class="t-prompt">$</span> bun run migrate:check
 <span class="t-ok">ok</span>  schema v0.1.0 valid · 0 drift
 
-<span class="t-comment"># 4. Boot real ephemeral binary &amp; test authz matrix</span>
+<span class="t-comment"># 4. Boot real ephemeral server &amp; test authz matrix</span>
 <span class="t-prompt">$</span> bun test
 <span class="t-ok">pass</span>  anonymous write denied (PERMISSION_DENIED)
 <span class="t-ok">pass</span>  atomic store.batch CAS prevents double-spend

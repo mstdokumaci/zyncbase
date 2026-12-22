@@ -7,11 +7,11 @@ description: Build ZyncBase apps with AI coding agents using version-locked AGEN
 
 Most AI coding-agent failures in realtime apps come from stale API knowledge, too many moving services to wire together, and slow feedback loops built on mocked databases. ZyncBase removes those failure modes directly:
 
-- **One binary, three strict JSON files:** Instead of wiring Postgres, Redis, a WebSocket relay, and a CRDT server, your agent edits `zyncbase-config.json`, `schema.json`, and `authorization.json`, and unknown keys fail immediately at startup.
-- **Version-locked offline docs (`node_modules/zyncbase/docs/`):** Every release of the `zyncbase` npm package ships the exact Markdown docs matching that binary and SDK version.
+- **One server, three strict JSON files:** Instead of wiring Postgres, Redis, a WebSocket relay, and a CRDT server, your agent edits `zyncbase-config.json`, `schema.json`, and `authorization.json`, and unknown keys fail immediately at startup.
+- **Version-locked offline docs (`node_modules/zyncbase/docs/`):** Every release of the `zyncbase` npm package ships the exact Markdown docs matching that server and SDK version.
 - **LLM-native web docs:** `https://docs.zyncbase.dev/llms.txt` indexes every page, and every URL on the docs site serves a verbatim `.md` mirror advertised via `<link rel="alternate" type="text/markdown">`.
 - **Hard compile-time & startup guardrails:** `authorization.json` fails closed, `zyncbase-generate --check` turns `schema.json` into strict TypeScript paths/enums/limits/hooks, and `zyncbase migrate check` validates migrations before anything runs.
-- **Fast real-server tests (`@zyncbase/testing`):** Agents verify queries, permissions, actions, and reconnects against a real ephemeral ZyncBase binary inside `bun test`, without mocks or Docker Compose.
+- **Fast real-server tests (`@zyncbase/testing`):** Agents verify queries, permissions, actions, and reconnects against a real ephemeral ZyncBase server inside `bun test`, without mocks or Docker Compose.
 
 ## New Projects (`zyncbase init`)
 
@@ -62,7 +62,7 @@ bun test               # real-server integration & authz matrix tests (@zyncbase
 In existing repos without `zyncbase init`'s scripts, run the equivalent direct commands (or add them to `package.json`): `bunx zyncbase-generate --schema schema.json --out src/zyncbase-schema.ts`, `bunx tsc --noEmit`, `bunx zyncbase migrate check --config zyncbase-config.json`, and `bun test`.
 
 - **Typecheck catches hallucinated APIs:** `createAppClient` rejects undeclared collection names, invalid dot/tuple paths, mismatched field types, bad `where` operators, wrong action params, and invalid presence enums.
-- **Real-server tests catch rule bugs:** `createTestRuntime` from `@zyncbase/testing` boots the real binary on a free port with an ephemeral data directory, so `expect(member.store.create(...)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })` tests actual server enforcement. See [Testing Applications](./testing.md).
+- **Real-server tests catch rule bugs:** `createTestRuntime` from `@zyncbase/testing` boots the real server on a free port with an ephemeral data directory, so `expect(member.store.create(...)).rejects.toMatchObject({ code: "PERMISSION_DENIED" })` tests actual server enforcement. See [Testing Applications](./testing.md).
 
 ## Point Agents at Reference Architectures
 

@@ -9,10 +9,10 @@ description: One ~7 MB Zig server and one SQLite database for server-filtered qu
 
 ZyncBase brings server-filtered live queries, 60fps presence, typed backend action workers, and Yjs collaboration together in one Zig server. Its TypeScript SDK connects over one MessagePack WebSocket, with no per-message billing. Define your schema and authorization rules in JSON.
 
-| Binary Size | Burst Scale | Resource Footprint | Per-message Fee |
+| Server Size | Burst Scale | Resource Footprint | Per-message Fee |
 | :---: | :---: | :---: | :---: |
 | **`~7 MB`** | **`50,000` clients** | **`~1.3 GB` RAM · ~3 cores** | **`$0`** |
-| Single Zig binary + SQLite WAL | Single-node run across five namespaces | Reference run on a 12-logical-CPU host | Self-hosted; infrastructure costs apply |
+| One Zig server + SQLite WAL | Single-node run across five namespaces | Reference run on a 12-logical-CPU host | Self-hosted; infrastructure costs apply |
 
 Measured on 10k, 50k, and 100k concurrent clients. See [Benchmarks & Sizing](./operations/benchmarks.md) for latency, memory, and reproduction steps.
 
@@ -39,7 +39,7 @@ bunx zyncbase init my-app --react   # or --solid
 | **Version-locked `AGENTS.md` & local docs** | `zyncbase init` generates `AGENTS.md` pointing straight to `node_modules/zyncbase/docs/`, bundled with the exact installed version. |
 | **LLM-native web docs** | `https://docs.zyncbase.dev/llms.txt` indexes every page, and every docs URL exposes a verbatim `.md` mirror. |
 | **Strict contracts & compile-time checks** | Three strict JSON files (`zyncbase-config.json`, `schema.json`, `authorization.json`), fail-closed rules, `zyncbase-generate --check`, and `zyncbase migrate check`. |
-| **Mock-free real-server tests** | `@zyncbase/testing` boots a real ephemeral binary inside `bun test` so agents verify permissions, actions, and reconnects without Docker or mocks. |
+| **Mock-free real-server tests** | `@zyncbase/testing` boots a real ephemeral server inside `bun test` so agents verify permissions, actions, and reconnects without Docker or mocks. |
 
 See the [AI-Assisted Development Guide](./guides/ai-assisted-development.md) for existing-repo `AGENTS.md` / `CLAUDE.md` snippets, the verification loop, and reference architecture prompts.
 
@@ -60,7 +60,7 @@ flowchart TD
     Workers["Your Backend Workers (@zyncbase/backend · Actions · Yjs Compactor)"]
     Wire["MessagePack Binary WebSocket (1 connection · JWT / service auth)"]
 
-    subgraph Server["ZyncBase Server (~7 MB Zig Binary)"]
+    subgraph Server["ZyncBase Server (~7 MB Zig)"]
         Gate["uWebSockets Reactors (up to 4) · Auth (Google/JWT/JWKS) · Schema & JSON Rules"]
         Store["Store (1 Writer + N Readers · Sharded Fanout)"]
         Presence["Presence Worker (In-Memory · ~60fps · User & Shared)"]
@@ -114,11 +114,11 @@ All four npm packages release at the exact same version. Install them with `--ex
 
 ### What is ZyncBase?
 
-ZyncBase is a self-hosted realtime database server shipped as a single ~7 MB Zig binary backed by one SQLite WAL file. It provides server-filtered live queries (`Store`), 60fps ephemeral `Presence`, typed backend `Action` workers, and `Yjs` CRDT collaboration over one MessagePack WebSocket, with declarative JSON schemas and fail-closed authorization rules.
+ZyncBase is a self-hosted realtime database shipped as one ~7 MB Zig server backed by one SQLite WAL file. It provides server-filtered live queries (`Store`), 60fps ephemeral `Presence`, typed backend `Action` workers, and `Yjs` CRDT collaboration over one MessagePack WebSocket, with declarative JSON schemas and fail-closed authorization rules.
 
 ### How does ZyncBase differ from hosted realtime platforms like Convex, Liveblocks, or Firebase?
 
-ZyncBase runs as a single self-hosted binary with SQLite WAL, `$0` per-message or MAU billing (only your own infrastructure costs apply), and all four realtime primitives (`Store`, `Presence`, `Actions`, and `Yjs`) over one WebSocket connection instead of separate hosted services.
+ZyncBase runs as one self-hosted server with SQLite WAL, `$0` per-message or MAU billing (only your own infrastructure costs apply), and all four realtime primitives (`Store`, `Presence`, `Actions`, and `Yjs`) over one WebSocket connection instead of separate hosted services.
 
 ### Which frameworks, languages, and platforms are supported?
 
