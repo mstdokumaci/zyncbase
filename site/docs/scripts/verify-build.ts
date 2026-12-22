@@ -44,6 +44,7 @@ const REQUIRED_ROOT_OUTPUTS = [
 	"social-preview.png",
 	"architecture-on-dark.svg",
 	"architecture-on-light.svg",
+	"operations/grafana-dashboard.json",
 	"pagefind/pagefind.js",
 ];
 

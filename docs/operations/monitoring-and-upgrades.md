@@ -31,12 +31,22 @@ This runbook covers liveness/metrics monitoring and safe production upgrades wit
         credentials_file: /etc/prometheus/zyncbase-stats-token
       static_configs:
         - targets: ["zyncbase:3000"]
+          labels:
+            app: my-app
   ```
 
 - Watch `zyncbase_checkpoint_failures_total` and a growing `zyncbase_wal_size_bytes`.
 - Alert when `zyncbase_write_queue_pending` stays near `16,384` or `zyncbase_read_queue_pending` near `65,536`. At those caps new writes and reads are refused with `RATE_LIMITED`, counted in `zyncbase_write_rejections_total` and `zyncbase_read_rejections_total`.
 - Alert on a rising `zyncbase_subscription_rejections_total`. It means a connection hit the per-connection cap (`4,096`) or the server hit `security.maxSubscriptions` (compare with `zyncbase_subscriptions_active`).
 - The JSON `/stats` endpoint keeps the original field names (`queues.write_pending`, `wal_size_bytes`, ...), while the Prometheus names are the ones in the `/metrics` text exposition.
+
+### Grafana Dashboard
+
+A ready-to-import dashboard covering all 22 `zyncbase_*` metrics is available at [grafana-dashboard.json](./grafana-dashboard.json) (also bundled offline at `node_modules/zyncbase/docs/operations/grafana-dashboard.json`). It works with any Grafana connected to Prometheus:
+
+1. In Grafana, open **Dashboards → New → Import**.
+2. Upload or paste [grafana-dashboard.json](./grafana-dashboard.json).
+3. Select your Prometheus datasource in the **Datasource** dropdown.
 
 ## Upgrades and Schema Migrations
 

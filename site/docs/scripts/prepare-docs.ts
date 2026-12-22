@@ -308,6 +308,11 @@ export function syncDocs(): void {
 		copyChecked(path.join(staticDir, file), path.join(publicDir, file));
 	}
 
+	copyChecked(
+		path.join(docsDir, "operations/grafana-dashboard.json"),
+		path.join(publicDir, "operations/grafana-dashboard.json"),
+	);
+
 	const staticHeaders = readFileSync(path.join(staticDir, "_headers"), "utf8");
 	writeFileSync(
 		path.join(publicDir, "_headers"),

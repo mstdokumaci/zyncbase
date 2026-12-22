@@ -17,11 +17,15 @@ function resolveMdHref(
 	const queryIdx = beforeHash.indexOf("?");
 	const rawPath = queryIdx === -1 ? beforeHash : beforeHash.slice(0, queryIdx);
 	const rawQuery = queryIdx === -1 ? "" : beforeHash.slice(queryIdx);
-	if (!rawPath.endsWith(".md")) return null;
+	if (!rawPath.endsWith(".md") && !rawPath.endsWith(".json")) return null;
 
 	const targetAbs = path.resolve(fileDir, decodeURIComponent(rawPath));
 	const relPosix = path.relative(docsRoot, targetAbs).split(path.sep).join("/");
 	if (relPosix.startsWith("..") || path.isAbsolute(relPosix)) return null;
+
+	if (rawPath.endsWith(".json")) {
+		return `/${relPosix}${rawQuery}${rawHash}`;
+	}
 
 	const withoutExt = relPosix.slice(0, -".md".length);
 	let route = `/${withoutExt}/`;
