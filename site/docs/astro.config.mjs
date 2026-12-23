@@ -79,7 +79,7 @@ export default defineConfig({
 		starlight({
 			title: "ZyncBase",
 			description:
-				"One ~7 MB Zig server, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.",
+				"The self-hosted backend for live, collaborative web apps: Convex-style reactive queries and typed backend RPCs, plus Liveblocks-grade 60fps presence and Hocuspocus-style Yjs documents on one ~7 MB Zig server and SQLite WAL.",
 			logo: {
 				dark: "./src/assets/lockup-on-dark.svg",
 				light: "./src/assets/lockup-on-light.svg",

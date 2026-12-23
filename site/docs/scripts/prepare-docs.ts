@@ -179,18 +179,47 @@ function readSoftwareVersion(repoRoot: string): string {
 
 function buildLlmsTxt(
 	sections: Array<{ title: string; entries: DocSummary[] }>,
+	version: string,
 ): string {
 	const lines: string[] = [
-		"# ZyncBase",
+		`# ZyncBase (v${version})`,
 		"",
-		"> One ~7 MB Zig server, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.",
+		"> The self-hosted backend for live, collaborative web apps — Convex-style reactive queries and typed backend RPCs, plus Liveblocks-grade 60fps presence and Hocuspocus-style Yjs documents on one ~7 MB Zig server and SQLite WAL.",
 		"",
-		"ZyncBase is a self-hosted realtime database server compiled into a single ~7 MB Zig binary backed by one SQLite WAL file, with $0 per-message billing. Clients and trusted backend workers connect over a single MessagePack WebSocket for server-filtered live queries (Store), 60fps ephemeral Presence, schema-validated Action RPCs/streams, and Yjs CRDT collaboration. Schema, server config, and fail-closed authorization rules are declared in strict JSON. All four npm packages release in lockstep: `zyncbase` (server CLI, FSL-1.1-ALv2), `@zyncbase/client` (Apache-2.0), `@zyncbase/backend` (Apache-2.0), and `@zyncbase/testing` (Apache-2.0).",
+		"## Technical Overview",
 		"",
-		"Quick install:",
+		"ZyncBase is a self-hosted collaborative backend for B2B workspaces, team tools, and human+AI live web apps, compiled into a single ~7 MB Zig binary (SQLite WAL and LibreSSL statically linked) with $0 per-message or MAU fees. Browser clients (`@zyncbase/client`, Apache-2.0) and outbound backend workers (`@zyncbase/backend`, Apache-2.0) multiplex four primitives over one integer-routed MessagePack WebSocket:",
+		"",
+		"- **Store (Typed SQLite `STRICT` Tables):** `schema.json` collections compile to real SQLite `STRICT` columns (not schemaless JSON blobs) with 16-byte binary `BLOB` primary keys, managed unique/field indexes, and native `FOREIGN KEY ... ON DELETE CASCADE` (`RESTRICT` / `SET NULL`) constraints. Supports server-filtered live queries (`PredicateTrie`), optimistic UI overlays, conditional `if` compare-and-swap writes, bounded integer `increment` ops, and 500-op atomic `store.batch` transactions.",
+		"- **Presence (60fps Two-Tier RAM State):** Schema-validated per-user state (cursors, editing status) and shared namespace state (room timers, active slides) held 100% in memory (20-byte wire frames, zero SQLite disk I/O, automatic disconnect cleanup).",
+		"- **Actions (Outbound Backend Worker RPCs & Streams):** 12-byte schema-validated sync RPCs and fire-and-forget async streams (`returns: null`) routed to trusted Bun/Node workers connected outbound with `serviceAuth` (no public worker HTTP port needed), supporting exact namespaces or hash-pinned `room:*` pattern dispatchers (`createActionDispatcher`).",
+		"- **Yjs CRDT Collaboration:** Chunked Yjs snapshots and append-only updates stored in `ON DELETE CASCADE` SQLite tables alongside LWW relational row metadata, with ProseMirror/Tiptap cursor mirroring over Presence and background compare-and-swap snapshot compaction (`startYjsCompactor`).",
+		"",
+		"## Key Engineering & Operational Facts",
+		"",
+		"- **Causality & Concurrency:** Dedicated uWebSockets reactors (up to 4), 1 batching SQLite WAL writer (500 ops / 8 ms), 1–4 parallel SQLite readers, sharded subscription workers, and atomic `OutcomeFence` barriers guaranteeing subscription `StoreDelta` frames reach clients before `WriteCommitted` acks.",
+		"- **Latency vs. Burst Throughput:** Steady-state single-row writes commit in low single-digit milliseconds. Under a synchronized 50,000-client / 5-namespace fanout storm (3,375 subscribers per update = 10.5M outbound frames), one node uses ~1.3 GB RAM and ~3 CPU cores on a 12-CPU host while sustaining 5.4–5.9M fanout msgs/sec (store create p99 0.84–0.86 s; store update p99 0.85–1.04 s).",
+		"- **Auth & Fail-Closed Rules:** Built-in Google Login (OIDC via `createGoogleAuth`), external JWT/JWKS verification (HMAC, RSA, ECDSA), or backend `mintToken`, paired with declarative JSON authorization rules (`$session`, `$doc`, `$value`, `$namespace`).",
+		"- **Safe Schema Migrations & Backups:** `zyncbase migrate` generates structural SQLite DDL automatically. Server startup and `zyncbase migrate apply` run developer-owned SQL data migrations transactionally, after a verified `VACUUM INTO` safety snapshot (on by default). Supports online `zyncbase backup` snapshots and continuous Litestream WAL replication to S3.",
+		"- **Verification Rigor:** Backed by 80,000+ lines of Zig and TypeScript unit tests, ThreadSanitizer + zero-leak allocator CI gates, shared SQL/RAM/client filter conformance vectors, and real-server E2E suites.",
+		"- **Licensing:** Server binary, Docker image, and `zyncbase` CLI launcher use `FSL-1.1-ALv2` (free to self-host and modify for any non-competing commercial or internal app; converts to Apache-2.0 after two years). All SDKs (`@zyncbase/client`, `@zyncbase/backend`, `@zyncbase/testing`) are `Apache-2.0`.",
+		"",
+		"## When to Choose ZyncBase vs. Hosted BaaS (Convex / Firebase / Supabase / Liveblocks)",
+		"",
+		"- **Choose ZyncBase when:**",
+		"  - An application combines live relational queries, 60fps cursor/room presence, typed backend RPCs, or Yjs rich-text CRDT editing and benefits from running all four over one WebSocket and one SQLite WAL database instead of stitching together Supabase/Convex + Liveblocks + Hocuspocus.",
+		"  - Predictable infrastructure cost ($0 per-message/MAU fees on a standard VM or Fly.io container), self-hosting, or data sovereignty is desired—especially for B2B team workspaces, collaborative editors, support inboxes, live voting/decision rooms, and human+AI live apps where background workers and users share live state.",
+		"  - Developing with AI coding agents: `zyncbase init` bundles offline version-locked docs in `node_modules/zyncbase/docs/` with `AGENTS.md`, three strict fail-closed JSON configs, `zyncbase-generate --check`, and `@zyncbase/testing` (boots a real ephemeral ZyncBase binary inside `bun test` in <500ms with zero mocks or Docker).",
+		"- **Choose a hosted multi-service BaaS (Convex, Firebase, Supabase) instead when:**",
+		"  - The team requires a fully managed multi-region cloud with zero server administration, native Swift/Kotlin offline-first mobile SDKs, or built-in object file storage and full-text/vector search without pairing external services.",
+		"",
+		"## Quickstart & Agent Verification Loop",
 		"",
 		"```sh",
-		"bunx zyncbase init my-app --react   # or --solid",
+		"bunx zyncbase init my-app --react   # or --solid (scaffolds configs, lockstep packages & AGENTS.md)",
+		"cd my-app && bun install",
+		"bun run types && bun run typecheck && bun run migrate:check",
+		"bunx zyncbase deploy init --fly --region fra --litestream",
 		"```",
 		"",
 		"Key links:",
@@ -198,8 +227,8 @@ function buildLlmsTxt(
 		`- [Documentation (HTML)](${DOCS_ORIGIN}/)`,
 		"- [GitHub Repository](https://github.com/mstdokumaci/zyncbase)",
 		"- [npm Package (zyncbase)](https://www.npmjs.com/package/zyncbase)",
-		"- Live demos: [Verso](https://verso.zyncbase.dev) · [Quorum](https://quorum.zyncbase.dev) · [Annex](https://annex.zyncbase.dev)",
-		"- Every documentation page below links directly to its verbatim `.md` mirror.",
+		"- Live production demos (all 3 running on one VM): [Verso (Notion-style B2B workspace)](https://verso.zyncbase.dev) · [Quorum (Zero-HTTP-server team decision room)](https://quorum.zyncbase.dev) · [Annex (20 Hz engine stress test)](https://annex.zyncbase.dev)",
+		"- Every documentation link below points directly to its verbatim `.md` mirror.",
 		"",
 	];
 
@@ -271,14 +300,15 @@ export function syncDocs(): void {
 		sections.push({ title: section.title, entries });
 	}
 
+	const softwareVersion = readSoftwareVersion(repoRoot);
 	writeFileSync(
 		path.join(publicDir, "llms.txt"),
-		buildLlmsTxt(sections),
+		buildLlmsTxt(sections, softwareVersion),
 		"utf8",
 	);
 
 	const siteMeta: SiteMeta = {
-		softwareVersion: readSoftwareVersion(repoRoot),
+		softwareVersion,
 		sectionByDoc,
 		lastModByDoc: collectLastModByDoc(repoRoot),
 		homeFaq: extractHomeFaq(indexSource),

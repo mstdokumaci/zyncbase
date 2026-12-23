@@ -49,7 +49,9 @@ CPU, RSS, and message counts are measured on the server. Latency is measured at 
 
 Store and presence counts report server fanout frames (`sent - write/set acks`), not client callback invocations. Presence is state-based and the server may coalesce updates, so measured totals can fall below the per-write multiplier. Presence fanout rate divides total fanout by the combined presence-phase durations; phase boundaries, coalescing, and convergence-window spillover make it an estimate.
 
-### Client-observed latency
+### Burst fanout drain latency
+
+Steady-state single-row writes without massive fanout commit in low single-digit milliseconds. The table below measures end-to-end subscriber delivery during a synchronized write storm—where every create emits 1,875 outbound messages and every update emits 3,375 outbound messages (draining 2.1M, 10.5M, and 21.0M total store frames across the four uWebSockets reactors):
 
 | | 10k | **50k** | 100k |
 |---|---:|---:|---:|
@@ -58,7 +60,7 @@ Store and presence counts report server fanout frames (`sent - write/set acks`),
 | store update p50 | 0.08–0.10 s | **0.48–0.59 s** | 1.22–1.38 s |
 | store update p99 | 0.15–0.17 s | **0.85–1.04 s** | 2.06–2.65 s |
 
-Client latency is the interval from the start of the write burst to delivery at a subscriber. It describes tail latency for this burst workload. All 100k p99 values were below 3 s; observed maxima were 2.06–2.77 s.
+Burst drain latency is measured from the start of the synchronized write wave until the matching delta arrives at loopback subscribers, including server fanout queueing across millions of frames. All 100k p99 values remained below 3 s (observed maxima: 2.06–2.77 s).
 
 ### 100k-client stress run
 

@@ -1,4 +1,13 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type DefaultTreeAdapterTypes, parse as parseHtml } from "parse5";
@@ -307,6 +316,195 @@ function checkLinksAndImages(
 	return externalCount;
 }
 
+const VALID_CLIENT_WIRE_OPCODES = new Set([0x11, 0x21, 0x30]);
+
+function checkWireFrames(siteDir: string, errors: string[]): void {
+	const inspectorPath = path.join(
+		siteDir,
+		"src/components/WireInspector.astro",
+	);
+	const source = readFileSync(inspectorPath, "utf8");
+	const frameRe =
+		/id:\s*"([^"]+)"[\s\S]*?bytes:\s*(\d+),\s*call:\s*'([^']+)',\s*hex:\s*"([^"]+)"/g;
+
+	let count = 0;
+	for (const match of source.matchAll(frameRe)) {
+		count += 1;
+		const [, id, bytesRaw, , hex] = match;
+		const declaredBytes = Number(bytesRaw);
+		const tokens = hex.trim().split(/\s+/).filter(Boolean);
+		if (tokens.some((tok) => !/^[0-9a-f]{2}$/i.test(tok))) {
+			errors.push(`WireInspector (${id}): invalid hex byte in "${hex}"`);
+			continue;
+		}
+		if (tokens.length !== declaredBytes) {
+			errors.push(
+				`WireInspector (${id}): declared ${declaredBytes} B, hex has ${tokens.length} B`,
+			);
+		}
+		const firstByte = Number.parseInt(tokens[0] ?? "0", 16);
+		const opcode = Number.parseInt(tokens[1] ?? "0", 16);
+		if (firstByte < 0x92 || firstByte > 0x9f) {
+			errors.push(
+				`WireInspector (${id}): expected MessagePack positional fixarray header (0x92..0x9f), got 0x${firstByte.toString(16)}`,
+			);
+		}
+		if (!VALID_CLIENT_WIRE_OPCODES.has(opcode)) {
+			errors.push(
+				`WireInspector (${id}): unexpected wire opcode 0x${opcode.toString(16)}`,
+			);
+		}
+	}
+
+	if (count !== 4) {
+		errors.push(`WireInspector: expected 4 wire frames, found ${count}`);
+	}
+}
+
+function checkCodeSnippets(siteDir: string, errors: string[]): void {
+	const repoRoot = path.resolve(siteDir, "../..");
+	const tscBin = path.join(repoRoot, "node_modules/typescript/bin/tsc");
+	if (!isFile(tscBin)) return;
+
+	const primitivesSource = readFileSync(
+		path.join(siteDir, "src/components/Primitives.astro"),
+		"utf8",
+	);
+	const inspectorSource = readFileSync(
+		path.join(siteDir, "src/components/WireInspector.astro"),
+		"utf8",
+	);
+
+	const tmpDir = mkdtempSync(path.join(os.tmpdir(), "zyncbase-web-snippets-"));
+	try {
+		writeFileSync(
+			path.join(tmpDir, "ambient.d.ts"),
+			[
+				'import type { ZyncBaseClient } from "@zyncbase/client";',
+				"declare global {",
+				"  const client: ZyncBaseClient;",
+				"  const serviceClient: ZyncBaseClient;",
+				"  const pageId: string;",
+				"  function renderSidebar(rows: unknown, pending: unknown): void;",
+				"  function renderCursor(userId: string, data: unknown): void;",
+				"  function renderEditor(doc: unknown): void;",
+				"}",
+				"",
+			].join("\n"),
+			"utf8",
+		);
+
+		writeFileSync(
+			path.join(tmpDir, "zyncbase-schema.ts"),
+			[
+				"export interface ZyncBaseSchema {",
+				"  rooms: { phase: string; vote_ends_at: number; votes_cast: number; votes_version: number };",
+				"  pages: { title: string; archived: boolean };",
+				"}",
+				"export interface ZyncBaseActions {",
+				"  extend_vote: {",
+				"    params: { room_id: string; duration_ms: number };",
+				"    returns: { vote_ends_at: number };",
+				"  };",
+				"}",
+				"",
+			].join("\n"),
+			"utf8",
+		);
+
+		const files = ["ambient.d.ts", "zyncbase-schema.ts"];
+		const snippetRe = /filename:\s*"([^"]+)",\s*code:\s*`((?:\\.|[^`\\])*)`/g;
+		let snippetCount = 0;
+		for (const match of primitivesSource.matchAll(snippetRe)) {
+			snippetCount += 1;
+			const [, filename, rawCode] = match;
+			const unescaped = rawCode
+				.replace(/\\`/g, "`")
+				.replace(/\\\$\{/g, "${")
+				.replace(/\\\\/g, "\\");
+			const outName = `prim_${snippetCount}_${filename}`;
+			writeFileSync(path.join(tmpDir, outName), `${unescaped}\n`, "utf8");
+			files.push(outName);
+		}
+		if (snippetCount !== 4) {
+			errors.push(
+				`Primitives.astro: expected 4 code snippets, found ${snippetCount}`,
+			);
+		}
+
+		const calls = [...inspectorSource.matchAll(/call:\s*'([^']+)'/g)].map(
+			(m) => m[1],
+		);
+		writeFileSync(
+			path.join(tmpDir, "wire_calls.ts"),
+			[
+				'import { watchYjsDocument } from "@zyncbase/client/yjs";',
+				"export async function verifyWireCalls() {",
+				...calls.map((call) => `  ${call}`),
+				"}",
+				"",
+			].join("\n"),
+			"utf8",
+		);
+		files.push("wire_calls.ts");
+
+		const sdkClient = path.join(repoRoot, "sdk/typescript/client/src");
+		const sdkBackend = path.join(repoRoot, "sdk/typescript/backend/src");
+		const tsconfig = {
+			compilerOptions: {
+				target: "ES2023",
+				module: "ESNext",
+				moduleResolution: "bundler",
+				jsx: "react-jsx",
+				strict: true,
+				noEmit: true,
+				skipLibCheck: true,
+				typeRoots: [
+					path.join(siteDir, "node_modules/@types"),
+					path.join(repoRoot, "node_modules/@types"),
+				],
+				types: ["node", "react"],
+				paths: {
+					"@zyncbase/client": [path.join(sdkClient, "index.ts")],
+					"@zyncbase/client/react": [path.join(sdkClient, "react/index.ts")],
+					"@zyncbase/client/solid": [path.join(sdkClient, "solid/index.ts")],
+					"@zyncbase/client/yjs": [path.join(sdkClient, "yjs/index.ts")],
+					"@zyncbase/backend": [path.join(sdkBackend, "index.ts")],
+					"@zyncbase/backend/yjs": [path.join(sdkBackend, "yjs/index.ts")],
+					react: [path.join(repoRoot, "node_modules/@types/react/index.d.ts")],
+					"react/jsx-runtime": [
+						path.join(repoRoot, "node_modules/@types/react/jsx-runtime.d.ts"),
+					],
+					yjs: [path.join(repoRoot, "node_modules/yjs/dist/src/index.d.ts")],
+				},
+			},
+			files,
+		};
+		const tsconfigPath = path.join(tmpDir, "tsconfig.json");
+		writeFileSync(tsconfigPath, JSON.stringify(tsconfig, null, 2), "utf8");
+
+		execFileSync(process.execPath, [tscBin, "-p", tsconfigPath, "--noEmit"], {
+			cwd: repoRoot,
+			encoding: "utf8",
+			stdio: "pipe",
+		});
+	} catch (err) {
+		const stdout =
+			err && typeof err === "object" && "stdout" in err
+				? String((err as { stdout?: unknown }).stdout ?? "")
+				: "";
+		const stderr =
+			err && typeof err === "object" && "stderr" in err
+				? String((err as { stderr?: unknown }).stderr ?? "")
+				: "";
+		errors.push(
+			`Landing-page TypeScript snippet check failed:\n${stdout}\n${stderr}`.trim(),
+		);
+	} finally {
+		rmSync(tmpDir, { recursive: true, force: true });
+	}
+}
+
 function check404Page(distDir: string, errors: string[]): void {
 	const notFoundPath = path.join(distDir, "404.html");
 	if (!isNonEmptyFile(notFoundPath)) return;
@@ -330,6 +528,8 @@ function main(): void {
 	checkRootOutputs(distDir, errors);
 	checkRobotsAndSitemap(distDir, errors);
 	check404Page(distDir, errors);
+	checkWireFrames(siteDir, errors);
+	checkCodeSnippets(siteDir, errors);
 
 	let externalCount = 0;
 	const indexPath = path.join(distDir, "index.html");

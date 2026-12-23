@@ -17,43 +17,44 @@ const primitives: PrimitiveItem[] = [
 	{
 		id: "store",
 		label: "Store",
-		replaces: "Database + pub/sub fanout",
-		headline: "Server-filtered live queries & atomic batches",
+		replaces: "Postgres + pub/sub relay",
+		headline: "Typed SQLite STRICT tables & filtered live queries",
 		summary:
-			"Subscribe directly to filtered collections with optimistic UI. Multi-row writes commit all-or-nothing with conditional `if` guards and atomic increments.",
+			"Collections compile to typed SQLite STRICT columns with 16-byte binary IDs and foreign keys. Clients subscribe to filtered views with optimistic UI; multi-row writes commit atomically.",
 		guarantees: [
-			"SQLite WAL persistence with 1 writer + N readers",
-			"Up to 500 guarded ops per `store.batch` transaction",
-			"Foreign keys (`cascade`, `restrict`, `set_null`) and unique indexes",
+			"SQLite WAL with 1 serialized writer + parallel reader pool",
+			"Up to 500 conditional `if` and `increment` ops per `store.batch`",
+			"Native foreign keys (`cascade`, `restrict`, `set_null`) and unique indexes",
 		],
-		filename: "tasks.ts",
+		filename: "workspace.ts",
 		code: `import { createClient } from "@zyncbase/client";
 
 const client = createClient({
   url: "ws://localhost:3000",
   auth: { anonymous: true },
+  storeNamespace: "org:acme",
 });
 await client.connect();
 
-// Filtered live query (updates optimistically, then settles on commit)
+// Filtered live query: delivers initial snapshot, then server-filtered deltas
 await client.store.subscribe(
-  "tasks",
+  "pages",
   {
-    where: { status: { eq: "active" } },
+    where: { archived: { eq: false } },
     orderBy: [{ created_at: "desc" }],
     limit: 50,
   },
-  (tasks, { pending }) => renderTaskList(tasks, pending),
+  (pages, { pending }) => renderSidebar(pages, pending),
 ).ready;
 
-// Atomic conditional batch commit (all-or-nothing)
+// Atomic multi-row batch with compare-and-swap precondition
 await client.store.batch([
-  { op: "increment", path: ["tasks", "t1", "votes"], by: 1 },
+  { op: "increment", path: ["rooms", "q4", "votes_cast"], by: 1 },
   {
     op: "set",
-    path: ["tasks", "t1", "status"],
-    value: "active",
-    if: { status: { eq: "queued" } },
+    path: ["rooms", "q4", "phase"],
+    value: "results",
+    if: { phase: { eq: "vote" }, votes_version: { eq: 12 } },
   },
 ]);`,
 		links: [
@@ -70,33 +71,35 @@ await client.store.batch([
 	{
 		id: "presence",
 		label: "Presence",
-		replaces: "Dedicated presence service",
+		replaces: "Liveblocks / presence vendor",
 		headline: "60fps ephemeral user & shared room state",
 		summary:
-			"Track live cursors, typing indicators, and active viewers in memory over the same WebSocket, with zero SQLite writes and automatic cleanup when a socket drops.",
+			"Broadcast live cursors, active editors, and shared room timers in RAM over the same WebSocket: 20 bytes on the wire via integer field IDs, zero SQLite disk I/O, instant teardown on disconnect.",
 		guarantees: [
-			"Schema-validated user and shared namespace fields",
-			"Client-side ~60fps throttling with server coalescing",
-			"First-class React 19 `usePresence` & Solid `createPresence` bindings",
+			"Schema-validated user state and shared namespace state",
+			"Client-side ~60fps throttling with server patch coalescing",
+			"Declarative `presence.layer()` composition in React & Solid",
 		],
 		filename: "presence.tsx",
-		code: `import { usePresence } from "@zyncbase/client/react";
+		code: `import { useState } from "react";
+import { usePresence } from "@zyncbase/client/react";
 
-// Vanilla SDK: publish & subscribe over the same connection
+// Vanilla SDK: 20-byte integer-routed frame over the same WebSocket
 await client.presence.set({ status: "editing", cursor: { x: 412, y: 188 } });
 await client.presence.subscribe((users) => {
   for (const user of users) {
-    renderAvatar(user.userId, user.data);
+    renderCursor(user.userId, user.data);
   }
 });
 
-// React 19 hook: auto-publishes & cleans up on unmount or disconnect
+// React hook: declarative presence layer, auto-clears on unmount or drop
 export function ActiveEditors() {
-  const { peers, update } = usePresence({ status: "viewing" });
+  const [status, setStatus] = useState<"viewing" | "editing">("viewing");
+  const { mine, peers } = usePresence({ status });
 
   return (
-    <button onClick={() => update({ status: "editing" })}>
-      {peers.length} collaborator{peers.length === 1 ? "" : "s"} online
+    <button type="button" onClick={() => setStatus("editing")}>
+      {peers.length} online ({String(mine?.data.status ?? status)})
     </button>
   );
 }`,
@@ -115,13 +118,13 @@ export function ActiveEditors() {
 		id: "actions",
 		label: "Actions",
 		replaces: "Custom REST API / worker queue",
-		headline: "Schema-typed RPCs to your backend workers",
+		headline: "12-byte typed RPCs to your Bun/Node workers",
 		summary:
-			"Keep privileged logic and cross-row invariants in headless workers connected with `serviceAuth`. Clients invoke typed sync RPCs or fire-and-forget async actions.",
+			"Run privileged business rules, third-party APIs, and background AI agent jobs in Bun or Node workers connected outbound with `serviceAuth` (no public worker HTTP port). Dispatch on exact namespaces or `room:*` patterns.",
 		guarantees: [
-			"Round-robin routing and `createActionDispatcher` for `room:*` patterns",
+			"Hash-pinned `createActionDispatcher` for on-demand `room:*` workspaces",
 			"Built-in `retryOnConflict` for optimistic `store.batch` contention",
-			"Async `returns: null` tier for 20 Hz game or telemetry input",
+			"Fire-and-forget `returns: null` stream tier for high-rate events",
 		],
 		filename: "worker.ts",
 		code: `import {
@@ -130,8 +133,9 @@ export function ActiveEditors() {
   retryOnConflict,
   serviceAuth,
 } from "@zyncbase/backend";
+import type { ZyncBaseActions, ZyncBaseSchema } from "./zyncbase-schema";
 
-const worker = await createActionWorker({
+const worker = await createActionWorker<ZyncBaseSchema, ZyncBaseActions>({
   url: process.env.ZYNCBASE_URL ?? "ws://localhost:3000",
   auth: serviceAuth({
     secret: process.env.ZYNCBASE_SERVICE_SECRET!,
@@ -146,8 +150,7 @@ await worker.register({
       const room = await worker.client.store.get(["rooms", params.room_id]);
       if (!room) throw new ActionError("ROOM_NOT_FOUND", "No such room");
 
-      const endsAt =
-        Math.max(Number(room.vote_ends_at), Date.now()) + params.duration_ms;
+      const endsAt = Math.max(room.vote_ends_at, Date.now()) + params.duration_ms;
 
       await worker.client.store.batch([
         {
@@ -174,35 +177,33 @@ await worker.register({
 	{
 		id: "yjs",
 		label: "Yjs CRDT",
-		replaces: "Hosted CRDT server",
-		headline: "Persisted rich-text docs & live editor carets",
+		replaces: "Hocuspocus / hosted CRDT server",
+		headline: "Yjs bodies & relational metadata on the same row",
 		summary:
-			"Store Yjs snapshots and incremental updates right next to relational metadata in SQLite. Mirror ProseMirror/Tiptap cursors over Presence and compact in the background.",
+			"Keep LWW titles, permissions, and parent trees on a typed SQLite row while storing chunked Yjs updates in `ON DELETE CASCADE` child tables, with live ProseMirror carets and background compaction.",
 		guarantees: [
-			"Domain-named chunk tables via `metadata.zyncbase.yjs`",
-			"`editorDocOf(phase, doc)` keeps editors mounted through reconnects",
-			"`startYjsCompactor` folds updates with compare-and-swap safety",
+			"Deleting a parent row cascades across subpages, updates, and snapshots",
+			"`editorDocOf(phase, doc)` keeps editors mounted across reconnects",
+			"`startYjsCompactor` folds updates with `compaction_version` CAS safety",
 		],
 		filename: "editor.ts",
 		code: `import { editorDocOf, watchYjsDocument } from "@zyncbase/client/yjs";
 import { startYjsCompactor } from "@zyncbase/backend/yjs";
 
-// Owns Y.Doc, chunked sync provider, and cursor awareness
+// Owns Y.Doc, chunked SQLite sync provider, and ProseMirror caret bridge
 const watch = watchYjsDocument(client, pageId, {
   awareness: {
-    namespace: \`page:\${pageId}\`,
+    namespace: \`doc:\${pageId}\`,
     preset: "prosemirror",
   },
 });
 
 watch.subscribe(({ phase, doc }) => {
-  // Stays mounted through transient reconnects
   renderEditor(editorDocOf(phase, doc));
 });
 
-// Background worker: compact chunks into snapshots
-const compactor = startYjsCompactor({
-  client: serviceClient,
+// Background service worker: fold append-only chunks into snapshots
+const compactor = startYjsCompactor(serviceClient, {
   updateRetentionMs: 7 * 24 * 60 * 60 * 1000,
 });`,
 		links: [
@@ -222,14 +223,13 @@ const compactor = startYjsCompactor({
 <section class="section" id="primitives">
 	<div class="container">
 		<div class="section-header">
-			<div class="eyebrow">
-				<span class="spark-dot" aria-hidden="true"></span>
-				<span>One SDK · Four primitives</span>
-			</div>
-			<h2 class="section-title">Four primitives, one connection.</h2>
+			<h2 class="section-title">
+				Four TypeScript primitives over one WebSocket.
+			</h2>
 			<p class="section-desc">
-				Every primitive shares the same WebSocket, built-in Google Login / JWT /
-				service session, schema contract, and fail-closed authorization rules.
+				Convex-style reactive queries and typed backend RPCs meet
+				Liveblocks-grade 60fps presence and Hocuspocus-style Yjs docs on one
+				connection, one auth session, and one generated schema contract.
 			</p>
 		</div>
 
@@ -282,7 +282,6 @@ const compactor = startYjsCompactor({
 					<div class="code-shell">
 						<div class="code-shell-head">
 							<span class="code-shell-title">
-								<span class="spark-dot" aria-hidden="true"></span>
 								<span>{item.filename}</span>
 							</span>
 							<button

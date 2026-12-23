@@ -7,44 +7,44 @@ const version = siteMeta.softwareVersion;
 const metrics = [
 	{
 		value: "~7 MB",
-		label: "One Zig server",
-		detail: "SQLite WAL storage, zero runtime deps",
+		label: "Single Zig binary",
+		detail: "Typed SQLite STRICT tables + LibreSSL compiled in",
 	},
 	{
 		value: "50,000",
 		label: "Concurrent clients",
-		detail: "Reference burst · 5 isolated namespaces",
+		detail: "5.4–5.9M fanout msgs/s on one node",
 	},
 	{
 		value: "~1.3 GB · ~3c",
 		label: "Server footprint",
-		detail: "50k burst · ~3 cores on 12-CPU host",
+		detail: "50k active clients on a 12-CPU host",
 	},
 	{
 		value: "$0",
-		label: "Per-message fee",
-		detail: "Self-hosted; pay only for your server",
+		label: "Per-message or MAU fee",
+		detail: "Self-hosted; pay only for your VM",
 	},
 ];
 ---
 
 <section class="hero">
-	<div class="hero-grid-bg" aria-hidden="true"></div>
 	<div class="container hero-inner">
 		<div class="hero-split">
 			<div class="hero-copy">
-				<div class="eyebrow">
-					<span class="spark-dot" aria-hidden="true"></span>
-					<span>v{version} · Zig + SQLite · Self-hosted</span>
-				</div>
+				<p class="hero-kicker mono">
+					v{version} · Zig + SQLite WAL · Self-hosted
+				</p>
 
-				<h1 class="hero-title">Realtime in one file.</h1>
+				<h1 class="hero-title">
+					The self-hosted backend for live, collaborative web apps.
+				</h1>
 
 				<p class="hero-subtitle">
-					One ~7 MB Zig server and one SQLite WAL database for server-filtered
-					live queries, 60fps presence, typed backend action workers, and Yjs
-					collaboration over a single MessagePack WebSocket with $0
-					per-message fees.
+					Build B2B workspaces, team tools, and human+AI apps with Convex-style
+					reactive queries and typed backend RPCs, plus Liveblocks-grade 60fps
+					presence and Hocuspocus-style Yjs documents, all on one ~7 MB Zig
+					server and SQLite.
 				</p>
 
 				<div class="cli-bar" data-cli-bar>
@@ -116,27 +116,14 @@ const metrics = [
 	.hero {
 		position: relative;
 		padding: 4.25rem 0 3.5rem;
-		overflow: hidden;
 	}
 
-	.hero-grid-bg {
-		position: absolute;
-		inset: 0;
-		background-image:
-			linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-			linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-		background-size: 48px 48px;
-		mask-image: radial-gradient(
-			ellipse 80% 65% at 50% 0%,
-			rgba(0, 0, 0, 0.9),
-			transparent 82%
-		);
-		-webkit-mask-image: radial-gradient(
-			ellipse 80% 65% at 50% 0%,
-			rgba(0, 0, 0, 0.9),
-			transparent 82%
-		);
-		pointer-events: none;
+	.hero-kicker {
+		margin: 0 0 0.85rem;
+		font-size: 0.78rem;
+		font-weight: 500;
+		letter-spacing: 0.02em;
+		color: var(--text-muted);
 	}
 
 	.hero-inner {
