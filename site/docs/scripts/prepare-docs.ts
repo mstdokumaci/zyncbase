@@ -218,7 +218,7 @@ function buildLlmsTxt(
 		"```sh",
 		"bunx zyncbase init my-app --react   # or --solid (scaffolds configs, lockstep packages & AGENTS.md)",
 		"cd my-app && bun install",
-		"bun run types && bun run typecheck && bun run migrate:check && bun test",
+		"bun run types && bun run typecheck && bun run migrate:check",
 		"bunx zyncbase deploy init --fly --region fra --litestream",
 		"```",
 		"",

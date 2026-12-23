@@ -14,7 +14,7 @@ const pillars = [
 	},
 	{
 		title: "Real SQLite STRICT tables & migrations",
-		body: "Collections compile to typed STRICT columns, 16-byte binary IDs, and foreign-key cascades. zyncbase migrate snapshots your DB via VACUUM INTO before applying schema changes.",
+		body: "Collections compile to typed STRICT columns, 16-byte binary IDs, and foreign-key cascades. Structural changes apply transactionally; server startup and zyncbase migrate apply write a VACUUM INTO snapshot by default before a pending developer SQL migration.",
 		tag: "zyncbase.db · WAL + STRICT",
 	},
 ];
