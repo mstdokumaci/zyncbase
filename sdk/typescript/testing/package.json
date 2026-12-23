@@ -1,7 +1,7 @@
 {
 	"name": "@zyncbase/testing",
 	"version": "0.5.4",
-	"description": "Integration testing helpers for ZyncBase apps: ephemeral real server runtime, auth minting, live-query/presence waiters, and WebSocket fault injection.",
+	"description": "Mock-free integration testing for ZyncBase collaborative web apps: ephemeral <500ms real server runtime, auth helpers, live waiters, and WebSocket fault injection.",
 	"homepage": "https://docs.zyncbase.dev/guides/testing/",
 	"license": "Apache-2.0",
 	"type": "module",

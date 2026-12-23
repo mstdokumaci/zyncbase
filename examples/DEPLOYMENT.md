@@ -253,24 +253,16 @@ Start all three services under FreeBSD's `daemon -r` (which auto-restarts them o
 cd /home/freebsd/zyncbase
 
 # 1. Annex (Bun :8101, ZyncBase :3101)
-daemon -f -r -R 2 -P /home/freebsd/run/annex-sup.pid -p /home/freebsd/run/annex.pid \
-  -o /home/freebsd/logs/annex.log \
-  /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://annex.zyncbase.dev PORT=8101 ZYNCBASE_PORT=3101 ZYNCBASE_DATA_DIR=/home/freebsd/data/annex exec bun examples/annex/server.ts'
+daemon -f -r -R 2 -P /home/freebsd/run/annex-sup.pid -p /home/freebsd/run/annex.pid -o /home/freebsd/logs/annex.log /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://annex.zyncbase.dev PORT=8101 ZYNCBASE_PORT=3101 ZYNCBASE_DATA_DIR=/home/freebsd/data/annex exec bun examples/annex/server.ts'
 
 # 2. Quorum ZyncBase (:3102)
-daemon -f -r -R 2 -P /home/freebsd/run/quorum-db-sup.pid -p /home/freebsd/run/quorum-db.pid \
-  -o /home/freebsd/logs/quorum.log \
-  /bin/sh -c '. /home/freebsd/env/quorum.env && exec zig-out/bin/zyncbase --config examples/quorum/zyncbase-config.json'
+daemon -f -r -R 2 -P /home/freebsd/run/quorum-db-sup.pid -p /home/freebsd/run/quorum-db.pid -o /home/freebsd/logs/quorum.log /bin/sh -c '. /home/freebsd/env/quorum.env && exec zig-out/bin/zyncbase --config examples/quorum/zyncbase-config.json'
 
 # Quorum action dispatcher (no HTTP listener; exits 1 if its connection ends for good)
-daemon -f -r -R 2 -P /home/freebsd/run/quorum-worker-sup.pid -p /home/freebsd/run/quorum-worker.pid \
-  -o /home/freebsd/logs/quorum-worker.log \
-  /bin/sh -c '. /home/freebsd/env/quorum.env && ZYNCBASE_URL=ws://127.0.0.1:3102/ws exec bun examples/quorum/worker-main.ts'
+daemon -f -r -R 2 -P /home/freebsd/run/quorum-worker-sup.pid -p /home/freebsd/run/quorum-worker.pid -o /home/freebsd/logs/quorum-worker.log /bin/sh -c '. /home/freebsd/env/quorum.env && ZYNCBASE_URL=ws://127.0.0.1:3102/ws exec bun examples/quorum/worker-main.ts'
 
 # 3. Verso (Bun :8103, ZyncBase :3103, daily reset at 04:00 UTC)
-daemon -f -r -R 2 -P /home/freebsd/run/verso-sup.pid -p /home/freebsd/run/verso.pid \
-  -o /home/freebsd/logs/verso.log \
-  /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://verso.zyncbase.dev VERSO_SAME_ORIGIN_WS=1 VERSO_DAILY_RESET_UTC_HOUR=4 PORT=8103 ZYNCBASE_PORT=3103 ZYNCBASE_DATA_DIR=/home/freebsd/data/verso exec bun examples/verso/server.ts'
+daemon -f -r -R 2 -P /home/freebsd/run/verso-sup.pid -p /home/freebsd/run/verso.pid -o /home/freebsd/logs/verso.log /bin/sh -c '. /home/freebsd/env/cloudflare.env && ORIGINS=https://verso.zyncbase.dev VERSO_SAME_ORIGIN_WS=1 VERSO_DAILY_RESET_UTC_HOUR=4 PORT=8103 ZYNCBASE_PORT=3103 ZYNCBASE_DATA_DIR=/home/freebsd/data/verso exec bun examples/verso/server.ts'
 ```
 
 Annex and Verso hash and publish their assets on boot. Quorum's `dist/` is

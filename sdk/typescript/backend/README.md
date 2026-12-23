@@ -1,10 +1,10 @@
 <h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-backend-card.svg" alt="ZyncBase - @zyncbase/backend" height="72"></h1>
 
-Server-side SDK for [ZyncBase](https://github.com/mstdokumaci/zyncbase), the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node, `$0` per-message fees; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Build trusted action workers, on-demand multi-namespace dispatchers, JWT/service authentication, Yjs document compaction, and HTTP origin helpers in Bun or Node 22+. Browser code imports `@zyncbase/client` instead.
+Server-side Bun/Node SDK for [ZyncBase](https://github.com/mstdokumaci/zyncbase), the self-hosted backend for live, collaborative web apps (~7 MB Zig server + typed SQLite WAL, 50,000 clients on one node, `$0` per-message fees; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Run privileged business rules, third-party API calls, background AI agent workers, on-demand `room:*` action dispatchers, JWT/service authentication, and Yjs snapshot compaction over outbound WebSockets in Bun or Node 22+. Browser code imports `@zyncbase/client` instead.
 
-**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Backend & Dev API](https://docs.zyncbase.dev/reference/backend/) · [Auth & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [Action Workers](https://docs.zyncbase.dev/guides/action-workers/) · [Yjs Compactor](https://docs.zyncbase.dev/guides/yjs-collaboration/#6-server-side-compaction-zyncbasebackendyjs))
+Docs: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Backend & Dev API](https://docs.zyncbase.dev/reference/backend/) · [Auth & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [Action Workers](https://docs.zyncbase.dev/guides/action-workers/) · [Yjs Compactor](https://docs.zyncbase.dev/guides/yjs-collaboration/#6-server-side-compaction-zyncbasebackendyjs))
 
-**Live examples:** [Quorum](https://quorum.zyncbase.dev) (`createActionDispatcher` + zero HTTP server · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Verso](https://verso.zyncbase.dev) (`startYjsCompactor` · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Annex](https://annex.zyncbase.dev) (authoritative 20 Hz simulation · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
+Live examples (all 3 running on one VM): [Quorum](https://quorum.zyncbase.dev) (`createActionDispatcher` + zero HTTP server · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Verso](https://verso.zyncbase.dev) (`startYjsCompactor` · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Annex](https://annex.zyncbase.dev) (20 Hz engine stress test · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
 
 ## Install
 
@@ -16,7 +16,7 @@ Keep all four ZyncBase packages on the exact same version.
 
 ## Service Tokens (`serviceAuth`)
 
-Backend processes (action workers, Yjs compactors, game simulations) connect alongside any user IdP using service tokens signed with `authentication.service.secret`. They receive `$session.isService: true`, which no user token can claim, and are the only sessions allowed to register action handlers.
+Backend processes (action workers, background AI agent workers, Yjs compactors) connect alongside any user IdP using service tokens signed with `authentication.service.secret`. They receive `$session.isService: true`, which no user token can claim, and are the only sessions allowed to register action handlers.
 
 ```ts
 import { serviceAuth } from "@zyncbase/backend";

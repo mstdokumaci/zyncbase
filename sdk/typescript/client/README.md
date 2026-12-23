@@ -1,10 +1,10 @@
 <h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-client-card.svg" alt="ZyncBase - @zyncbase/client" height="72"></h1>
 
-Browser-safe TypeScript client for [ZyncBase](https://github.com/mstdokumaci/zyncbase), the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node, `$0` per-message fees; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Connect to server-filtered live queries, optimistic store writes, 60fps presence, typed backend actions, and Yjs CRDT collaboration over one MessagePack WebSocket.
+Browser-safe TypeScript client for [ZyncBase](https://github.com/mstdokumaci/zyncbase), the self-hosted backend for live, collaborative web apps (~7 MB Zig server + typed SQLite WAL, 50,000 clients on one node, `$0` per-message fees; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Build B2B workspaces, team tools, and human+AI apps with Convex-style reactive queries and typed backend RPCs, plus Liveblocks-grade 60fps presence and Hocuspocus-style Yjs documents over one MessagePack WebSocket.
 
-**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Store](https://docs.zyncbase.dev/reference/store/) · [Query Language](https://docs.zyncbase.dev/reference/query-language/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [Auth & Google Login](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/))
+Docs: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Store](https://docs.zyncbase.dev/reference/store/) · [Query Language](https://docs.zyncbase.dev/reference/query-language/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [Auth & Google Login](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/))
 
-**Live examples:** [Verso](https://verso.zyncbase.dev) (Solid 2 + Yjs + carets · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Quorum](https://quorum.zyncbase.dev) (React 19 + actions · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Annex](https://annex.zyncbase.dev) (binary `bytes` chunks + async actions · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
+Live examples (all 3 running on one VM): [Verso](https://verso.zyncbase.dev) (Notion-style B2B workspace · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Quorum](https://quorum.zyncbase.dev) (zero-HTTP-server team decision room · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Annex](https://annex.zyncbase.dev) (20 Hz engine stress test · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
 
 ## Install
 
@@ -38,22 +38,22 @@ const client = createClient({
 
 await client.connect();
 
-// Server-filtered live query (updates optimistically, then settles on commit)
+// Server-filtered live query (updates optimistically, then settles on WAL commit)
 const sub = client.store.subscribe(
-  "tasks",
-  { where: { status: { eq: "active" } }, orderBy: [{ created_at: "desc" }], limit: 50 },
-  (tasks, { pending }) => console.log(tasks, pending),
+  "pages",
+  { where: { archived: { eq: false } }, orderBy: [{ created_at: "desc" }], limit: 50 },
+  (pages, { pending }) => console.log(pages, pending),
 );
 await sub.ready;
 
-// Store writes & atomic conditional batches
-await client.store.set("tasks.t1", { title: "Ship realtime app", status: "active" });
+// Typed SQLite STRICT row write
+await client.store.set(["pages", "roadmap"], { title: "Q1 Architecture", archived: false });
 
-// 60fps schema-validated presence over the same connection
-await client.presence.set({ status: "active" });
+// 60fps schema-validated presence over the same connection (100% RAM)
+await client.presence.set({ status: "editing" });
 await client.presence.subscribe((users) => console.log(users));
 
-// Typed RPC or fire-and-forget actions to backend workers
+// Typed RPC or fire-and-forget actions to Bun/Node backend workers
 const result = await client.actions.call("extend_vote", { room_id: "r1", duration_ms: 60_000 });
 ```
 
@@ -91,16 +91,16 @@ Both bindings are optional peer dependencies, so apps that do not install them p
 ```tsx
 import { ZyncBaseProvider, useListen, usePresence, useQuery } from "@zyncbase/client/react";
 
-function Tasks() {
-  const { data, isLoading, error } = useQuery("tasks", { where: { done: false } });
-  const { value: title } = useListen("projects.p1.name");
-  const { peers } = usePresence({ status: "viewing" });
+function Workspace() {
+  const { data, isLoading, error } = useQuery("pages", { where: { archived: { eq: false } } });
+  const { value: title } = useListen(["pages", "roadmap", "title"]);
+  const { mine, peers } = usePresence({ status: "viewing" });
   // ...
 }
 ```
 
-- **React 19:** [React API](https://docs.zyncbase.dev/reference/react/) · real app: [Quorum](https://docs.zyncbase.dev/examples/quorum/).
-- **Solid 2:** [Solid API](https://docs.zyncbase.dev/reference/solid/) (`createQuery`, `createListen`, `createAction`, `createPresence`, `createSyncStatus`, `createYjsDocument`) · real app: [Verso](https://docs.zyncbase.dev/examples/verso/).
+- React 19: [React API](https://docs.zyncbase.dev/reference/react/) · live app: [Quorum](https://docs.zyncbase.dev/examples/quorum/).
+- Solid 2: [Solid API](https://docs.zyncbase.dev/reference/solid/) (`createQuery`, `createListen`, `createAction`, `createPresence`, `createSyncStatus`, `createYjsDocument`) · live app: [Verso](https://docs.zyncbase.dev/examples/verso/).
 
 ## Yjs Collaboration (`/yjs`)
 

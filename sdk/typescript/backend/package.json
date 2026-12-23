@@ -1,7 +1,7 @@
 {
 	"name": "@zyncbase/backend",
 	"version": "0.5.4",
-	"description": "Server-side ZyncBase SDK for Bun and Node: JWT/service auth, action workers, namespace dispatchers, conflict retry, and Yjs compaction.",
+	"description": "Server-side Bun/Node SDK for ZyncBase collaborative web apps: JWT/service auth, action workers and room:* dispatchers, conflict retry, and Yjs compaction.",
 	"homepage": "https://docs.zyncbase.dev/reference/backend/",
 	"license": "Apache-2.0",
 	"type": "module",

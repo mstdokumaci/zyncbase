@@ -1,14 +1,14 @@
 <h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-card.svg" alt="ZyncBase - zyncbase" height="72"></h1>
 
-**One ~7 MB Zig server. One SQLite database. Realtime apps you can self-host.**
+**The self-hosted backend for live, collaborative web apps.**
 
-[ZyncBase](https://github.com/mstdokumaci/zyncbase) packs server-filtered live queries, 60fps presence, typed backend action workers, and Yjs CRDT collaboration into a single native binary over one MessagePack WebSocket, with no per-message billing. On a single 12-logical-CPU host, it sustains **50,000 concurrent clients** in ~1.3 GB RAM ([Benchmarks & Sizing](https://docs.zyncbase.dev/operations/benchmarks/)).
+[ZyncBase](https://github.com/mstdokumaci/zyncbase) brings Convex-style reactive queries and typed backend RPCs together with Liveblocks-grade 60fps presence and Hocuspocus-style Yjs documents in one ~7 MB Zig server and one SQLite WAL database, with `$0` per-message or MAU fees. Collections compile to typed SQLite `STRICT` tables (not JSON blobs), and one node sustains 50,000 concurrent clients in ~1.3 GB RAM ([Benchmarks & Sizing](https://docs.zyncbase.dev/operations/benchmarks/)).
 
 The `zyncbase` npm package is the CLI launcher (`zyncbase`, `zyncbase dev`, `zyncbase deploy`) and programmatic dev runtime (`zyncbase/dev`). On first run it downloads the native binary matching this package's version, verifies its checksum, caches it, and runs it without a `postinstall` script or build step. It also bundles version-locked docs under `node_modules/zyncbase/docs/`.
 
-**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [AI-Assisted Dev](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) · [CLI Reference](https://docs.zyncbase.dev/reference/cli/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) · [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/))
+Docs: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [AI-Assisted Dev](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) · [CLI Reference](https://docs.zyncbase.dev/reference/cli/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) · [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/))
 
-**Live examples:** [Verso](https://verso.zyncbase.dev) (collaborative workspace · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Quorum](https://quorum.zyncbase.dev) (zero-HTTP-server decision room · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Annex](https://annex.zyncbase.dev) (20 Hz territory game · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
+Live examples (all 3 running on one VM): [Verso](https://verso.zyncbase.dev) (Notion-style B2B workspace · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Quorum](https://quorum.zyncbase.dev) (zero-HTTP-server team decision room · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Annex](https://annex.zyncbase.dev) (20 Hz engine stress test · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
 
 ## Install & Scaffold
 
@@ -19,7 +19,7 @@ bun add --exact @zyncbase/client @zyncbase/backend
 bun add -D --exact zyncbase @zyncbase/testing
 ```
 
-Scaffold a new project with `zyncbase-config.json`, bare `schema.json` and `authorization.json`, lockstep dependencies, `.env.example`, `.gitignore`, and a **version-locked `AGENTS.md`** pointing AI coding agents (Claude Code, Cursor, Codex, Copilot, Antigravity) straight to `node_modules/zyncbase/docs/`:
+Scaffold a new project with `zyncbase-config.json`, bare `schema.json` and `authorization.json`, lockstep dependencies, `.env.example`, `.gitignore`, and a version-locked `AGENTS.md` pointing AI coding agents (Claude Code, Cursor, Codex, Copilot, Antigravity) straight to `node_modules/zyncbase/docs/`:
 
 ```sh
 bunx zyncbase init my-app
@@ -78,9 +78,9 @@ bunx zyncbase deploy init --fly
 
 Or use the official distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, requires `>= 2` vCPUs): [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Going to Production](https://docs.zyncbase.dev/getting-started/going-to-production/) · [Backups and Restore](https://docs.zyncbase.dev/operations/backups-and-restore/) · [Monitoring and Upgrades](https://docs.zyncbase.dev/operations/monitoring-and-upgrades/).
 
-- **Binary overrides & cache:** `ZYNCBASE_BINARY` (air-gapped/CI/Docker), `ZYNCBASE_CACHE_DIR`, and `ZYNCBASE_RELEASE_BASE_URL` (see [CLI → Binary & Cache Environment Variables](https://docs.zyncbase.dev/reference/cli/#binary--cache-environment-variables)).
-- **Platforms:** macOS (`arm64`, `x64`) and Linux (`arm64`, `x64`, glibc 2.28+; Alpine/musl unsupported). On Windows, run the server in **WSL 2** or **Docker**; the TypeScript SDKs work natively on Windows.
-- **Runtimes:** Bun 1.3.13+ or Node 22+.
+- Binary overrides & cache: `ZYNCBASE_BINARY` (air-gapped/CI/Docker), `ZYNCBASE_CACHE_DIR`, and `ZYNCBASE_RELEASE_BASE_URL` (see [CLI → Binary & Cache Environment Variables](https://docs.zyncbase.dev/reference/cli/#binary--cache-environment-variables)).
+- Platforms: macOS (`arm64`, `x64`) and Linux (`arm64`, `x64`, glibc 2.28+; Alpine/musl unsupported). On Windows, run the server in WSL 2 or Docker; the TypeScript SDKs work natively on Windows.
+- Runtimes: Bun 1.3.13+ or Node 22+.
 
 ## ZyncBase Packages
 

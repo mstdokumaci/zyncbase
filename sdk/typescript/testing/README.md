@@ -1,10 +1,10 @@
 <h1><img src="https://raw.githubusercontent.com/mstdokumaci/zyncbase/main/assets/brand/lockup-testing-card.svg" alt="ZyncBase - @zyncbase/testing" height="72"></h1>
 
-Mock-free integration testing helpers for [ZyncBase](https://github.com/mstdokumaci/zyncbase), the ~7 MB self-hosted Zig + SQLite realtime database server (50,000 clients on one node; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Boot a real ephemeral server on a free port, mint user and service credentials, await live queries and presence, and inject WebSocket disconnects in your test suite.
+Mock-free integration testing helpers for [ZyncBase](https://github.com/mstdokumaci/zyncbase), the self-hosted backend for live, collaborative web apps (~7 MB Zig server + typed SQLite WAL, 50,000 clients on one node; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Boot a real ephemeral server in `<500ms` inside `bun test` (zero mocks or Docker), mint user and service credentials, verify `authorization.json` rules, await live queries and presence, and inject WebSocket disconnects, giving both developers and AI coding agents a fast, deterministic verification loop.
 
-**Docs:** [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Testing Guide](https://docs.zyncbase.dev/guides/testing/) · [Testing API Reference](https://docs.zyncbase.dev/reference/testing/) · [Authorization](https://docs.zyncbase.dev/reference/authorization/))
+Docs: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Testing Guide](https://docs.zyncbase.dev/guides/testing/) · [Testing API Reference](https://docs.zyncbase.dev/reference/testing/) · [AI-Assisted Dev](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [Authorization](https://docs.zyncbase.dev/reference/authorization/))
 
-**Live examples:** [Quorum](https://quorum.zyncbase.dev) (authz matrix & race tests · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Verso](https://verso.zyncbase.dev) (Yjs convergence & history · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Annex](https://annex.zyncbase.dev) (simulation & reconnects · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
+Live examples (all 3 running on one VM): [Quorum](https://quorum.zyncbase.dev) (authz matrix & race tests · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Verso](https://verso.zyncbase.dev) (Yjs convergence & history · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Annex](https://annex.zyncbase.dev) (20 Hz stress test & reconnects · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
 
 ## Install
 
@@ -29,13 +29,13 @@ test("a write reaches the subscriber", async () => {
   const writer = await rt.connect({ auth: rt.anonymousAuth() });
   const reader = await rt.connect({ auth: rt.anonymousAuth() });
 
-  const rows = await subscribeRows(reader, "tasks", {
-    where: { status: { eq: "active" } },
+  const rows = await subscribeRows(reader, "pages", {
+    where: { archived: { eq: false } },
   });
-  await writer.store.create("tasks", { status: "active" });
+  await writer.store.create("pages", { title: "Launch Plan", archived: false });
 
   const active = await rows.next((current) => current.length === 1);
-  expect(active[0]).toMatchObject({ status: "active" });
+  expect(active[0]).toMatchObject({ title: "Launch Plan", archived: false });
   rows.unsubscribe();
 });
 ```

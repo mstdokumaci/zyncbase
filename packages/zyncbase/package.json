@@ -1,7 +1,7 @@
 {
 	"name": "zyncbase",
 	"version": "0.5.4",
-	"description": "Self-hosted realtime database server in Zig + SQLite (live queries, presence, actions, Yjs) — CLI launcher and dev runtime.",
+	"description": "The self-hosted backend for live, collaborative web apps (~7 MB Zig server + typed SQLite WAL): CLI launcher, dev supervisor, and Fly.io deploy scaffolding.",
 	"homepage": "https://zyncbase.dev/",
 	"license": "SEE LICENSE IN LICENSE",
 	"type": "module",
