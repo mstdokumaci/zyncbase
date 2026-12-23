@@ -1,6 +1,6 @@
 {
 	"name": "zyncbase",
-	"version": "0.5.4",
+	"version": "0.5.5",
 	"description": "The self-hosted backend for live, collaborative web apps (~7 MB Zig server + typed SQLite WAL): CLI launcher, dev supervisor, and Fly.io deploy scaffolding.",
 	"homepage": "https://zyncbase.dev/",
 	"license": "SEE LICENSE IN LICENSE",
