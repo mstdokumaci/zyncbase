@@ -93,4 +93,4 @@ Or use the official distroless Docker image (`ghcr.io/mstdokumaci/zyncbase`, req
 
 ## License
 
-This launcher and the ZyncBase server binary it downloads are licensed under the [Functional Source License, Version 1.1, ALv2 Future License](https://fsl.software/) (FSL-1.1-ALv2). Every release becomes Apache 2.0 two years after publication. See [LICENSE](LICENSE).
+This launcher and the ZyncBase server binary it downloads are licensed under the [Functional Source License, Version 1.1, ALv2 Future License](https://fsl.software/) (FSL-1.1-ALv2). It is free to use, modify, and self-host for commercial SaaS, client work, and internal apps; the only restriction is reselling ZyncBase itself as a competing managed database or backend service. Every release becomes Apache 2.0 two years after publication. See [LICENSE](LICENSE).

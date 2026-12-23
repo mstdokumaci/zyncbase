@@ -131,7 +131,7 @@ ZyncBase scales vertically on a single node, benchmarked at 50,000 concurrent cl
 
 ### What license does ZyncBase use?
 
-The server (`zyncbase` binary and Docker image) is licensed under FSL-1.1-ALv2 (converting automatically to Apache-2.0 two years after each release), and all client, backend, and testing SDKs (`@zyncbase/*`) are licensed under Apache-2.0.
+The server (`zyncbase` binary, CLI launcher, and Docker image) is licensed under FSL-1.1-ALv2: free to use, modify, and self-host for commercial SaaS, client work, and internal apps. The only restriction is reselling ZyncBase itself as a competing managed database or backend service, and every release converts automatically to Apache-2.0 two years after publication. All client, backend, and testing SDKs (`@zyncbase/*`) are licensed under Apache-2.0 from day one.
 
 ## Full Documentation Index
 

@@ -202,7 +202,7 @@ function buildLlmsTxt(
 		"- **Auth & Fail-Closed Rules:** Built-in Google Login (OIDC via `createGoogleAuth`), external JWT/JWKS verification (HMAC, RSA, ECDSA), or backend `mintToken`, paired with declarative JSON authorization rules (`$session`, `$doc`, `$value`, `$namespace`).",
 		"- **Safe Schema Migrations & Backups:** `zyncbase migrate` generates structural SQLite DDL automatically. Server startup and `zyncbase migrate apply` run developer-owned SQL data migrations transactionally, after a verified `VACUUM INTO` safety snapshot (on by default). Supports online `zyncbase backup` snapshots and continuous Litestream WAL replication to S3.",
 		"- **Verification Rigor:** Backed by 80,000+ lines of Zig and TypeScript unit tests, ThreadSanitizer + zero-leak allocator CI gates, shared SQL/RAM/client filter conformance vectors, and real-server E2E suites.",
-		"- **Licensing:** Server binary, Docker image, and `zyncbase` CLI launcher use `FSL-1.1-ALv2` (free to self-host and modify for any non-competing commercial or internal app; converts to Apache-2.0 after two years). All SDKs (`@zyncbase/client`, `@zyncbase/backend`, `@zyncbase/testing`) are `Apache-2.0`.",
+		"- **Licensing:** Server binary, Docker image, and `zyncbase` CLI launcher use `FSL-1.1-ALv2` (free to use, modify, and self-host for commercial SaaS, client work, and internal apps; only reselling ZyncBase itself as a competing managed database or backend service is restricted; converts to Apache-2.0 after two years). All SDKs (`@zyncbase/client`, `@zyncbase/backend`, `@zyncbase/testing`) are `Apache-2.0`.",
 		"",
 		"## When to Choose ZyncBase vs. Hosted BaaS (Convex / Firebase / Supabase / Liveblocks)",
 		"",

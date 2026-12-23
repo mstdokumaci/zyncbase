@@ -247,7 +247,7 @@ Mounting `/etc/zyncbase/zyncbase-config.json` replaces the image's default confi
 
 ZyncBase is licensed under the [Functional Source License, Version 1.1, ALv2 Future License](https://fsl.software/) (FSL-1.1-ALv2):
 
-- Use, modify, and self-host it for any purpose except a Competing Use (offering ZyncBase to others as a commercial hosted ZyncBase service or direct substitute).
+- Free to use, modify, and self-host for your own commercial SaaS, client work, or internal apps; the only restriction is offering ZyncBase itself as a competing managed database or backend service.
 - Every release automatically becomes Apache 2.0 two years after publication.
 - The `zyncbase` npm launcher and release binaries ship under the same terms.
 - All TypeScript SDKs (`sdk/typescript/client/`, `sdk/typescript/backend/`, and `sdk/typescript/testing/`) are licensed under Apache License 2.0. See [sdk/typescript/client/LICENSE](sdk/typescript/client/LICENSE) and [LICENSE](LICENSE).
