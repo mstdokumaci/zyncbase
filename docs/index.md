@@ -115,7 +115,7 @@ ZyncBase is a self-hosted collaborative and realtime backend shipped as one ~7 M
 
 ### Does ZyncBase store JSON blobs or typed SQLite columns?
 
-ZyncBase compiles every `schema.json` collection into a typed SQLite `STRICT` table with 16-byte `BLOB` primary keys, managed unique and field indexes, and native `FOREIGN KEY ... ON DELETE CASCADE` (or `RESTRICT` / `SET NULL`) constraints. Structural changes and developer-owned SQL data transformations run transactionally at startup via `zyncbase migrate` with automatic pre-migration `VACUUM INTO` safety snapshots (see [Schema Migrations](./reference/migrations.md)).
+ZyncBase compiles every `schema.json` collection into a typed SQLite `STRICT` table with 16-byte `BLOB` primary keys, managed unique and field indexes, and native `FOREIGN KEY ... ON DELETE CASCADE` (or `RESTRICT` / `SET NULL`) constraints. Structural changes and developer-owned SQL data transformations run transactionally at server startup or via `zyncbase migrate apply`, with a pre-migration `VACUUM INTO` safety snapshot written by default (see [Schema Migrations](./reference/migrations.md)).
 
 ### How does ZyncBase differ from Convex, Liveblocks, Hocuspocus, or Firebase?
 

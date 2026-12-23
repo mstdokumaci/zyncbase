@@ -178,8 +178,8 @@ Steady-state single-row writes commit in low single-digit milliseconds. Under sy
 
 | Scenario | Server CPU | Peak RSS | Store fanout rate | Burst drain p99 (3,375x fanout) |
 |---|---|---|---|---|
-| 50k clients, 5 namespaces | ~3.0–3.1 cores | ~1.24–1.33 GB | ~5.4–5.9M msg/s | 0.84–0.86 s (10.5M frames) |
-| 100k clients, 10 namespaces | ~3.35–3.44 cores | ~2.23–2.45 GB | ~4.3–4.5M msg/s | 1.99–2.12 s (21.0M frames) |
+| 50k clients, 5 namespaces | ~3.0–3.1 cores | ~1.24–1.33 GB | ~5.4–5.9M msg/s | 0.85–1.04 s (10.5M frames) |
+| 100k clients, 10 namespaces | ~3.35–3.44 cores | ~2.23–2.45 GB | ~4.3–4.5M msg/s | 2.06–2.65 s (21.0M frames) |
 
 Methodology, sizing formulas, and reproduction steps: [Benchmarks & Sizing](https://docs.zyncbase.dev/operations/benchmarks/) (harness in [benchmark/](benchmark/)).
 

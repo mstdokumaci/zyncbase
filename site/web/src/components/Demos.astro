@@ -38,7 +38,7 @@ const demos: DemoApp[] = [
 		sourceHref:
 			"https://github.com/mstdokumaci/zyncbase/tree/main/examples/quorum",
 		category: "Zero-HTTP-server live decision room",
-		desc: "Static React SPA on a CDN talking straight to ZyncBase. An outbound action dispatcher spawns per-room workers on `room:*`, enforces private ballots, and commits a CAS reveal.",
+		desc: "Static React SPA on a CDN talking straight to ZyncBase. An outbound action dispatcher spawns per-room workers on room:* patterns, enforces private ballots, and commits a CAS reveal.",
 		contractLabel: "Atomic 4-row vote batch",
 		contractLines: [
 			"ballots.count      +1  if count < room.max_per_card",

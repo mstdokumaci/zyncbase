@@ -12,18 +12,18 @@ interface FrameSpec {
 	outcome: string;
 }
 
-// Authentic frames encoded by ConnectionWireCodec against SchemaSync:
+// Frames encoded by ConnectionWireCodec against SchemaSync:
 // tables: ["pages", "page_changes"], presenceUserFields: ["status", "cursor__x", "cursor__y"],
-// actions: ["cast_vote"] (params: ["card_id", "votes"]). Verified at build time.
+// actions: ["cast_vote"] (params: ["card_id", "votes"]).
 export const WIRE_FRAMES: FrameSpec[] = [
 	{
 		id: "store",
 		label: "SQLite Row",
 		op: "StoreSet · 0x11",
-		bytes: 41,
+		bytes: 42,
 		call: 'await client.store.set(["pages", "arch", "title"], "Q1 Architecture");',
-		hex: "95 11 01 93 00 c4 10 28 bf c3 3a ea 9c 19 8a 5d d7 46 fb 83 0b bf 26 04 af 51 31 20 41 72 63 68 69 74 65 63 74 75 72 65 c0",
-		tuple: '[0x11, 1, [0, bin16("arch"), 4], "Q1 Architecture", null]',
+		hex: "95 11 01 92 00 c4 10 28 bf c3 3a ea 9c 19 8a 5d d7 46 fb 83 0b bf 26 92 04 af 51 31 20 41 72 63 68 69 74 65 63 74 75 72 65 c0",
+		tuple: '[0x11, 1, [0, bin16("arch")], [4, "Q1 Architecture"], null]',
 		targetLane: "store",
 		routeText: 'uWS Reactor -> WriteWorker -> STRICT table "pages" col #4',
 		outcome: "Typed WAL commit -> PredicateTrie fanout -> OutcomeFence settle",
@@ -56,10 +56,10 @@ export const WIRE_FRAMES: FrameSpec[] = [
 		id: "yjs",
 		label: "Yjs CRDT",
 		op: "StoreSet · 0x11",
-		bytes: 54,
+		bytes: 67,
 		call: 'watchYjsDocument(client, "arch", { awareness: { namespace: "doc:arch", preset: "prosemirror" } });',
-		hex: "95 11 04 92 01 c4 10 62 6c 49 44 09 e2 de e1 6a 6a 62 90 de f1 ea b2 9a 04 a4 61 72 63 68 05 a2 75 39 06 00 07 01 08 c4 0c 01 02 0d 04 00 01 05 48 65 6c 6c 6f c0",
-		tuple: '[0x11, 4, [1, bin16("u9")], [4, "arch", 5, "u9", 6, 0, 7, 1, 8, bin12], null]',
+		hex: "95 11 04 92 01 c4 10 62 6c 49 44 09 e2 de e1 6a 6a 62 90 de f1 ea b2 9a 03 c4 10 28 bf c3 3a ea 9c 19 8a 5d d7 46 fb 83 0b bf 26 04 a2 75 39 05 00 06 01 08 c4 0c 01 02 0d 04 00 01 05 48 65 6c 6c 6f c0",
+		tuple: '[0x11, 4, [1, bin16("u9")], [3, bin16("arch"), 4, "u9", 5, 0, 6, 1, 8, bin12], null]',
 		targetLane: "yjs",
 		routeText: 'uWS Reactor -> STRICT table "page_changes" (ON DELETE CASCADE)',
 		outcome: "Append-only Yjs chunk in SQLite + ProseMirror caret over Presence",
