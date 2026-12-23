@@ -3,66 +3,70 @@ interface FrameSpec {
 	id: string;
 	label: string;
 	op: string;
-	bytes: string;
+	bytes: number;
 	call: string;
 	hex: string;
-	payload: string;
+	tuple: string;
 	targetLane: "store" | "presence" | "actions" | "yjs";
 	routeText: string;
 	outcome: string;
 }
 
-const frames: FrameSpec[] = [
+// Authentic frames encoded by ConnectionWireCodec against SchemaSync:
+// tables: ["pages", "page_changes"], presenceUserFields: ["status", "cursor__x", "cursor__y"],
+// actions: ["cast_vote"] (params: ["card_id", "votes"]). Verified at build time.
+export const WIRE_FRAMES: FrameSpec[] = [
 	{
 		id: "store",
-		label: "Store",
-		op: "STORE_SET",
-		bytes: "37 B",
-		call: 'await client.store.set("tasks.t1.status", "active");',
-		hex: "83 a2 6f 70 01 a4 70 61 74 68 af 74 61 73 6b 73 2e 74 31 2e 73 74 61 74 75 73 a3 76 61 6c a6 61 63 74 69 76 65",
-		payload: '{ path: "tasks.t1.status", value: "active" }',
+		label: "SQLite Row",
+		op: "StoreSet · 0x11",
+		bytes: 41,
+		call: 'await client.store.set(["pages", "arch", "title"], "Q1 Architecture");',
+		hex: "95 11 01 93 00 c4 10 28 bf c3 3a ea 9c 19 8a 5d d7 46 fb 83 0b bf 26 04 af 51 31 20 41 72 63 68 69 74 65 63 74 75 72 65 c0",
+		tuple: '[0x11, 1, [0, bin16("arch"), 4], "Q1 Architecture", null]',
 		targetLane: "store",
-		routeText: "uWS Reactor -> Store (1 Writer) -> SQLite WAL",
-		outcome: "WAL commit -> filtered fanout -> optimistic settle",
+		routeText: 'uWS Reactor -> WriteWorker -> STRICT table "pages" col #4',
+		outcome: "Typed WAL commit -> PredicateTrie fanout -> OutcomeFence settle",
 	},
 	{
 		id: "presence",
-		label: "Presence",
-		op: "PRESENCE_SET",
-		bytes: "31 B",
-		call: "await client.presence.set({ cursor: { x: 412, y: 188 } });",
-		hex: "82 a2 6f 70 04 a4 64 61 74 61 81 a6 63 75 72 73 6f 72 82 a1 78 cd 01 9c a1 79 cc bc",
-		payload: "{ cursor: { x: 412, y: 188 } }",
+		label: "60fps Cursor",
+		op: "PresenceSet · 0x21",
+		bytes: 20,
+		call: 'await client.presence.set({ status: "editing", cursor: { x: 412, y: 188 } });',
+		hex: "93 21 02 96 00 a7 65 64 69 74 69 6e 67 01 cd 01 9c 02 cc bc",
+		tuple: '[0x21, 2, [0, "editing", 1, 412, 2, 188]]',
 		targetLane: "presence",
-		routeText: "uWS Reactor -> Presence Worker (RAM only)",
-		outcome: "~60fps coalesced broadcast · 0 disk writes · auto-cleanup",
+		routeText: "uWS Reactor -> PresenceWorker (100% RAM · integer field IDs)",
+		outcome: "Coalesced broadcast · 0 SQLite writes · auto-clears on close",
 	},
 	{
 		id: "actions",
-		label: "Actions",
-		op: "ACTION_CALL",
-		bytes: "54 B",
-		call: 'await client.actions.call("extend_vote", { room_id: "q4", duration_ms: 30000 });',
-		hex: "83 a2 6f 70 07 a4 6e 61 6d 65 ab 65 78 74 65 6e 64 5f 76 6f 74 65 a6 70 61 72 61 6d 73",
-		payload:
-			'{ name: "extend_vote", params: { room_id: "q4", duration_ms: 30000 } }',
+		label: "Worker RPC",
+		op: "ActionCall · 0x30",
+		bytes: 12,
+		call: 'await client.actions.call("cast_vote", { card_id: "c7", votes: 2 });',
+		hex: "95 30 03 00 c0 94 00 a2 63 37 01 02",
+		tuple: '[0x30, 3, 0, null, [0, "c7", 1, 2]]',
 		targetLane: "actions",
-		routeText: "uWS Reactor -> Actions Router (RAM) -> Worker",
-		outcome: "Schema-validated RPC -> worker runs guarded store.batch",
+		routeText: "uWS Reactor -> ActionsService (RAM) -> Service Worker",
+		outcome: "12-byte typed RPC -> worker commits guarded 4-row store.batch",
 	},
 	{
 		id: "yjs",
 		label: "Yjs CRDT",
-		op: "STORE_SET + AWARENESS",
-		bytes: "88 B",
-		call: 'watchYjsDocument(client, pageId, { awareness: { preset: "prosemirror" } });',
-		hex: "84 a2 6f 70 01 a4 74 61 62 6c 65 ac 70 61 67 65 5f 63 68 61 6e 67 65 73 a4 64 61 74 61 c4",
-		payload: '{ table: "page_changes", data: Uint8Array(64) } + caret',
+		op: "StoreSet · 0x11",
+		bytes: 54,
+		call: 'watchYjsDocument(client, "arch", { awareness: { namespace: "doc:arch", preset: "prosemirror" } });',
+		hex: "95 11 04 92 01 c4 10 62 6c 49 44 09 e2 de e1 6a 6a 62 90 de f1 ea b2 9a 04 a4 61 72 63 68 05 a2 75 39 06 00 07 01 08 c4 0c 01 02 0d 04 00 01 05 48 65 6c 6c 6f c0",
+		tuple: '[0x11, 4, [1, bin16("u9")], [4, "arch", 5, "u9", 6, 0, 7, 1, 8, bin12], null]',
 		targetLane: "yjs",
-		routeText: "uWS Reactor -> Store (SQLite chunks) + Presence (carets)",
-		outcome: "Persisted CRDT delta + live ProseMirror awareness cursor",
+		routeText: 'uWS Reactor -> STRICT table "page_changes" (ON DELETE CASCADE)',
+		outcome: "Append-only Yjs chunk in SQLite + ProseMirror caret over Presence",
 	},
 ];
+
+const frames = WIRE_FRAMES;
 ---
 
 <div
@@ -111,14 +115,13 @@ const frames: FrameSpec[] = [
 
 			<div class="inspector-block">
 				<div class="inspector-row">
-					<span class="inspector-kicker mono">BINARY FRAME · {frame.op}</span>
-					<span class="bytes-pill mono tabular">{frame.bytes}</span>
+					<span class="inspector-kicker mono">WIRE TUPLE · {frame.op}</span>
+					<span class="bytes-pill mono tabular">{frame.bytes} B</span>
 				</div>
-				<div class="hex-strip mono" aria-label="MessagePack hex preview">
-					<span class="hex-dot" aria-hidden="true"></span>
+				<div class="hex-strip mono" aria-label="MessagePack hex frame">
 					<span class="hex-text">{frame.hex}</span>
 				</div>
-				<div class="decoded-line mono">{frame.payload}</div>
+				<div class="decoded-line mono">{frame.tuple}</div>
 			</div>
 
 			<div class="lane-box">

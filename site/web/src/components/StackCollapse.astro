@@ -1,35 +1,70 @@
 ---
+import { Code } from "astro:components";
+
 const pillars = [
 	{
-		title: "One server to ship",
-		body: "Self-contained native binaries for Linux (x64/arm64) and macOS (x64/arm64), or a multi-arch distroless Docker image with built-in HEALTHCHECK.",
-		tag: "Zig 0.17.1 · ~7 MB",
+		title: "One ~7 MB Zig binary",
+		body: "Self-contained native servers for Linux (x64/arm64) and macOS (x64/arm64) with SQLite and LibreSSL statically linked, plus a distroless Docker image.",
+		tag: "Zig 0.17.1 · zero runtime deps",
 	},
 	{
 		title: "One WebSocket per client",
-		body: "Store queries, Presence updates, Action RPCs, and Yjs CRDT frames multiplex over a single binary MessagePack connection with built-in Google Login, JWT/JWKS, or service auth.",
-		tag: "uWebSockets · Reactors",
+		body: "Live queries, 60fps cursors, typed worker RPCs, and Yjs CRDT chunks multiplex over one integer-routed MessagePack connection with Google OIDC, JWT/JWKS, or service auth.",
+		tag: "uWebSockets · integer routing",
 	},
 	{
-		title: "One SQLite file to back up",
-		body: "Durable state and Yjs chunks live in one WAL database with online backup/verify/restore and first-class Litestream replication. Presence stays in RAM.",
-		tag: "zyncbase.db · WAL",
+		title: "Real SQLite STRICT tables & migrations",
+		body: "Collections compile to typed STRICT columns, 16-byte binary IDs, and foreign-key cascades. zyncbase migrate snapshots your DB via VACUUM INTO before applying schema changes.",
+		tag: "zyncbase.db · WAL + STRICT",
 	},
 ];
+
+const schemaSnippet = `{
+  "store": {
+    "pages": {
+      "required": ["title", "compaction_version"],
+      "unique": [["slug"]],
+      "fields": {
+        "slug": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 120 },
+        "compaction_version": { "type": "integer", "minimum": 0 },
+        "parent_id": {
+          "type": "string",
+          "references": "pages",
+          "onDelete": "cascade"
+        }
+      }
+    }
+  }
+}`;
+
+const ddlSnippet = `CREATE TABLE "pages" (
+  "id" BLOB NOT NULL CHECK(length("id") = 16),
+  "namespace_id" INTEGER NOT NULL,
+  "owner_id" BLOB NOT NULL CHECK(length("owner_id") = 16),
+  "slug" TEXT,
+  "title" TEXT NOT NULL,
+  "compaction_version" INTEGER NOT NULL,
+  "parent_id" BLOB CHECK(length("parent_id") = 16),
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  PRIMARY KEY ("id"),
+  FOREIGN KEY ("parent_id") REFERENCES "pages"("id") ON DELETE CASCADE
+) STRICT;
+
+CREATE UNIQUE INDEX "uidx__pages__constraint__0" ON "pages"("namespace_id", "slug");`;
 ---
 
 <section class="section section-subtle" id="architecture-overview">
 	<div class="container">
 		<div class="section-header">
-			<div class="eyebrow">
-				<span class="spark-dot" aria-hidden="true"></span>
-				<span>Architecture collapse</span>
-			</div>
-			<h2 class="section-title">Four realtime services, collapsed into one.</h2>
+			<h2 class="section-title">
+				One server instead of four. Real typed SQLite under the hood.
+			</h2>
 			<p class="section-desc">
-				Stop stitching together Postgres, a Redis pub/sub relay, a hosted
-				presence vendor, and a separate CRDT server. ZyncBase puts every
-				primitive behind one config, one WebSocket, and one database file.
+				Replace Postgres, a Redis pub/sub relay, Liveblocks, and Hocuspocus with
+				one binary and one SQLite WAL file. Every collection compiles to a typed
+				STRICT table, never a schemaless JSON blob.
 			</p>
 		</div>
 
@@ -61,6 +96,40 @@ const pillars = [
 				</article>
 			))}
 		</div>
+
+		<div class="ddl-grid">
+			<div class="code-shell">
+				<div class="code-shell-head">
+					<span class="code-shell-title">schema.json (what you declare)</span>
+				</div>
+				<Code
+					code={schemaSnippet}
+					lang="json"
+					themes={{
+						dark: "github-dark-default",
+						light: "github-light-default",
+					}}
+					defaultColor={false}
+				/>
+			</div>
+
+			<div class="code-shell">
+				<div class="code-shell-head">
+					<span class="code-shell-title">
+						Compiled SQLite DDL (typed columns, not JSON blobs)
+					</span>
+				</div>
+				<Code
+					code={ddlSnippet}
+					lang="sql"
+					themes={{
+						dark: "github-dark-default",
+						light: "github-light-default",
+					}}
+					defaultColor={false}
+				/>
+			</div>
+		</div>
 	</div>
 </section>
 
@@ -70,6 +139,23 @@ const pillars = [
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 1rem;
 		margin-top: 1.5rem;
+	}
+
+	.ddl-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+		gap: 1rem;
+		margin-top: 1rem;
+		align-items: stretch;
+	}
+
+	.ddl-grid .code-shell {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.ddl-grid :global(.astro-code) {
+		flex: 1;
 	}
 
 	.pillar-card {
@@ -101,8 +187,9 @@ const pillars = [
 		color: var(--text-muted);
 	}
 
-	@media (max-width: 860px) {
-		.pillars-grid {
+	@media (max-width: 920px) {
+		.pillars-grid,
+		.ddl-grid {
 			grid-template-columns: 1fr;
 		}
 	}

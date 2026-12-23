@@ -75,14 +75,13 @@ const tiers: BenchTier[] = [
 <section class="section" id="benchmarks">
 	<div class="container">
 		<div class="section-header">
-			<div class="eyebrow">
-				<span class="spark-dot" aria-hidden="true"></span>
-				<span>3-lane architecture · Single-node scale</span>
-			</div>
-			<h2 class="section-title">Architecture &amp; measured scale.</h2>
+			<h2 class="section-title">
+				How far does one node go? 50,000 live clients on ~3 cores.
+			</h2>
 			<p class="section-desc">
-				Store writes flow through SQLite WAL. Presence and Actions stay 100% in
-				RAM so ephemeral traffic never stalls durable commits.
+				High-frequency cursors and Action RPCs stay 100% in RAM with zero SQLite
+				writes, while committed Store updates match subscribers in memory
+				through a PredicateTrie instead of re-querying disk.
 			</p>
 		</div>
 
@@ -189,11 +188,12 @@ const tiers: BenchTier[] = [
 
 			<div class="bench-note">
 				<p>
-					<strong>Single-node tradeoff:</strong> ZyncBase is pre-release and runs
-					vertically on one node with no automatic multi-node failover. Back it
-					with online SQLite WAL snapshots and Litestream replication. Burst
-					latency above is loopback-measured during synchronized fanout storms
-					(1,875 msgs/create, 3,375 msgs/update).
+					<strong>Methodology:</strong> Steady-state single-row writes commit in
+					low single-digit milliseconds. The burst p99 figures above measure
+					end-to-end subscriber drain time during synchronized fanout storms
+					(1,875 outbound frames per create, 3,375 per update; 10.5M frames at
+					50k clients), backed by online SQLite WAL snapshots and Litestream
+					replication.
 				</p>
 				<div class="bench-note-links">
 					<a
