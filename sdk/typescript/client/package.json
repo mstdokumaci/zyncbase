@@ -1,6 +1,6 @@
 {
 	"name": "@zyncbase/client",
-	"version": "0.5.5",
+	"version": "0.5.6",
 	"description": "TypeScript client for ZyncBase, the self-hosted backend for live, collaborative web apps: reactive queries, 60fps presence, typed RPCs, React, Solid, and Yjs CRDT.",
 	"homepage": "https://docs.zyncbase.dev/reference/store/",
 	"license": "Apache-2.0",
