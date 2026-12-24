@@ -1675,6 +1675,7 @@ pub const WriteWorker = struct {
 
         var tx_started = false;
         var begin_err: ?anyerror = null;
+        var abort_err: ?anyerror = null;
         execTransactionControlChecked(&self.conn, "BEGIN TRANSACTION", "resolveSessionsIndividuallyTx BEGIN") catch |err| {
             begin_err = err;
         };
@@ -1717,8 +1718,9 @@ pub const WriteWorker = struct {
 
                 execTransactionControlChecked(&self.conn, "SAVEPOINT resolve_op", "resolveSessionsIndividuallyTx SAVEPOINT") catch |err| {
                     result.err = err;
+                    abort_err = err;
                     results.appendAssumeCapacity(result);
-                    continue;
+                    break;
                 };
                 result.err = self.resolveSessionInTx(sop, users_table, &op_local, &result.namespace_id, &result.user_doc_id);
                 if (result.err == null) {
@@ -1735,12 +1737,28 @@ pub const WriteWorker = struct {
                     };
                 }
                 if (result.err != null) {
+                    // Recovery failure means the savepoint (and possibly
+                    // the outer transaction) is gone: continuing would let
+                    // a later op's RELEASE commit on its own. Abort the
+                    // batch; the post-loop handling rolls back if a
+                    // transaction is still active and errors every op
+                    // whose work did not commit.
+                    var recovery_err: ?anyerror = null;
                     execTransactionControl(&self.conn, "ROLLBACK TO resolve_op") catch |rollback_err| {
                         errors.logDatabaseError("resolveSessionsIndividuallyTx ROLLBACK TO", errors.classifyError(rollback_err), "");
+                        recovery_err = rollback_err;
                     };
-                    execTransactionControl(&self.conn, "RELEASE resolve_op") catch |release_err| {
-                        errors.logDatabaseError("resolveSessionsIndividuallyTx RELEASE", errors.classifyError(release_err), "");
-                    };
+                    if (recovery_err == null) {
+                        execTransactionControl(&self.conn, "RELEASE resolve_op") catch |release_err| {
+                            errors.logDatabaseError("resolveSessionsIndividuallyTx RELEASE", errors.classifyError(release_err), "");
+                            recovery_err = release_err;
+                        };
+                    }
+                    if (recovery_err) |rerr| {
+                        abort_err = rerr;
+                        results.appendAssumeCapacity(result);
+                        break;
+                    }
                 } else {
                     var ns_it = op_local.namespaces.iterator();
                     while (ns_it.next()) |entry| {
@@ -1757,10 +1775,39 @@ pub const WriteWorker = struct {
                 }
                 results.appendAssumeCapacity(result);
             }
+            if (abort_err) |aerr| {
+                if (sqlite.c.sqlite3_get_autocommit(self.conn.db) == 0) {
+                    execTransactionControl(&self.conn, "ROLLBACK") catch |rollback_err| {
+                        errors.logDatabaseError("resolveSessionsIndividuallyTx ROLLBACK", errors.classifyError(rollback_err), "");
+                    };
+                    tx_started = false;
+                }
+                for (results.items) |*result| {
+                    if (result.err == null) result.err = aerr;
+                }
+                while (results.items.len < resolves.items.len) {
+                    const idx = results.items.len;
+                    if (denied.len == resolves.items.len and denied[idx].auth_failed) {
+                        results.appendAssumeCapacity(denied[idx]);
+                    } else {
+                        const sop = resolves.items[idx].resolve_session;
+                        results.appendAssumeCapacity(.{
+                            .conn_id = sop.conn_id,
+                            .loop_id = sop.loop_id,
+                            .msg_id = sop.msg_id,
+                            .scope_seq = sop.scope_seq,
+                            .namespace_id = 0,
+                            .user_doc_id = typed_doc_id.zero,
+                            .err = aerr,
+                            .is_presence = sop.is_presence,
+                        });
+                    }
+                }
+            }
         }
 
         var commit_err: ?anyerror = null;
-        if (begin_err == null) {
+        if (begin_err == null and abort_err == null) {
             execTransactionControlChecked(&self.conn, "COMMIT", "resolveSessionsIndividuallyTx COMMIT") catch |err| {
                 commit_err = err;
             };
