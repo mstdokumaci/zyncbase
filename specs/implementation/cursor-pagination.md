@@ -71,8 +71,8 @@ SQLite row-value comparison cannot express independent per-key directions, so th
 
 ```sql
 AND (
-  "priority" < ?2
-  OR ("priority" = ?2 AND "created_at" > ?3)
+  (?2 IS NOT NULL AND ("priority" IS NULL OR "priority" < ?2))
+  OR ("priority" IS ?2 AND "created_at" > ?3)
 )
 ```
 
@@ -85,7 +85,7 @@ For an optional key with `NULLS LAST`, prefix equality becomes `"col" IS ?N` and
 (?N IS NOT NULL AND ("col" IS NULL OR "col" < ?N))   -- DESC
 ```
 
-The `?N IS NOT NULL` guard makes the current-key branch false when the cursor value is null; a later branch still advances within the equal-null group via subsequent keys, ultimately reaching the unique non-null `created_at` tie-breaker.
+The `?N IS NOT NULL` guard makes the current-key branch false when the cursor value is null; a later branch still advances within the equal-null group via subsequent keys, ultimately reaching the unique non-null final tie-breaker (`created_at`, or explicit `id`).
 
 ### Parameter Bind Array Order
 
