@@ -65,31 +65,31 @@ ORDER BY
   "created_at" ASC
 ```
 
-SQLite row-value comparison cannot express independent per-key directions, so the cursor predicate compiles to a **lexicographic disjunction**: branch `i` requires equality on `k0..k(i-1)` and an after-comparison on `ki`. SQL fragment generation and bind-list generation live in the same loop to prevent positional drift.
+SQLite row-value comparison cannot express independent per-key directions, so the cursor predicate compiles to a **lexicographic disjunction**: branch `i` requires equality on `k0..k(i-1)` and an after-comparison on `ki`. Cursor values are appended once in descriptor order and cited by numbered slot derived from the same index, so they cannot drift from the bind list.
 
 ### Example: `priority DESC, created_at ASC`
 
 ```sql
 AND (
-  "priority" < ?
-  OR ("priority" = ? AND "created_at" > ?)
+  (?2 IS NOT NULL AND ("priority" IS NULL OR "priority" < ?2))
+  OR ("priority" IS ?2 AND "created_at" > ?3)
 )
 ```
 
 ### Null-Safe Forms for Optional Fields
 
-For an optional key with `NULLS LAST`, prefix equality becomes `"col" IS ?` and the comparison branch gains a null guard:
+For an optional key with `NULLS LAST`, prefix equality becomes `"col" IS ?N` and the comparison branch gains a null guard:
 
 ```sql
-(? IS NOT NULL AND ("col" IS NULL OR "col" > ?))   -- ASC
-(? IS NOT NULL AND ("col" IS NULL OR "col" < ?))   -- DESC
+(?N IS NOT NULL AND ("col" IS NULL OR "col" > ?N))   -- ASC
+(?N IS NOT NULL AND ("col" IS NULL OR "col" < ?N))   -- DESC
 ```
 
-The `? IS NOT NULL` guard makes the current-key branch false when the cursor value is null; a later branch still advances within the equal-null group via subsequent keys, ultimately reaching the unique non-null `created_at` tie-breaker.
+The `?N IS NOT NULL` guard makes the current-key branch false when the cursor value is null; a later branch still advances within the equal-null group via subsequent keys, ultimately reaching the unique non-null final tie-breaker (`created_at`, or explicit `id`).
 
 ### Parameter Bind Array Order
 
-Binds follow SQL placeholder order: namespace id first, filter predicate values in SQL-generation order next, then cursor values in lexicographic branch order. Cursor prefix values repeat in each later branch. A required-field cursor comparison adds one bind; an optional-field comparison adds two, the null guard followed by the comparison. The reader inlines `limit + 1` (or `max_query_limit + 1` when no limit is supplied) for `hasMore` detection, so the page limit has no bind slot. The disjunction and repeated prefix binds are O(n²) in clause count, bounded by at most nine canonical keys.
+Binds follow SQL placeholder order: namespace id first, filter predicate values in SQL-generation order next, then each cursor value once, in canonical descriptor order. Branches cite cursor value `j` by numbered slot `?base+j+1`, where `base` is the number of preceding binds, so bind count is one per canonical key (at most nine) however often branches cite them; the SQL text still repeats prefix column names per branch. The reader inlines `limit + 1` (or `max_query_limit + 1` when no limit is supplied) for `hasMore` detection, so the page limit has no bind slot.
 
 ### Statement Cache Stability
 
