@@ -49,14 +49,11 @@ pub fn appendNamespaceFilterSql(allocator: Allocator, buf: *SqlBuf) !void {
     try buf.appendSlice(allocator, " = ?");
 }
 
-/// Appends the multi-key lexicographic cursor disjunction and appends the bound
-/// value clones to `values` in matching positional order. Fragment generation
-/// and bind generation live in one loop to prevent positional drift.
-///
-/// For canonical keys k0..kn, branch i requires equality on k0..k(i-1) and an
-/// after-comparison on ki. Optional (non-required) keys use null-safe forms:
-/// prefix equality is `column IS ?` and the comparison branch becomes
-/// `(? IS NOT NULL AND (column IS NULL OR column <op> ?))`.
+/// Appends the multi-key lexicographic cursor disjunction. Each cursor value
+/// is cloned into `values` once and referenced by numbered slot (`?NNN`),
+/// starting after any preceding binds. Branch i requires equality on
+/// k0..k(i-1) and an after-comparison on ki; optional keys use null-safe
+/// `IS ?NNN` / `?NNN IS NOT NULL` forms.
 pub fn appendCursorPredicateSql(
     allocator: Allocator,
     buf: *SqlBuf,
@@ -68,6 +65,9 @@ pub fn appendCursorPredicateSql(
     std.debug.assert(descriptors.len == cursor_values.len);
     if (descriptors.len == 0) return;
 
+    const base = values.items.len;
+    for (cursor_values) |cursor_value| try appendBoundValueClone(allocator, values, cursor_value);
+
     try buf.appendSlice(allocator, "(");
     for (descriptors, 0..) |d, i| {
         if (i > 0) try buf.appendSlice(allocator, " OR ");
@@ -77,32 +77,37 @@ pub fn appendCursorPredicateSql(
         for (descriptors[0..i], 0..) |p, j| {
             const pf = table.fields[p.field_index];
             try buf.appendSlice(allocator, pf.name_quoted);
-            // repeated prefix binds are O(n²), bounded by max_sort_clauses+1;
-            // numbered params/CTEs only if profiling shows bind cost matters.
-            try buf.appendSlice(allocator, if (pf.required) " = ? AND " else " IS ? AND ");
-            try appendBoundValueClone(allocator, values, cursor_values[j]);
+            try buf.appendSlice(allocator, if (pf.required) " = " else " IS ");
+            try appendNumberedParam(allocator, buf, base + j + 1);
+            try buf.appendSlice(allocator, " AND ");
         }
 
         const f = table.fields[d.field_index];
-        const op = if (d.desc) " < ?" else " > ?";
+        const op = if (d.desc) " < " else " > ";
         if (f.required) {
             try buf.appendSlice(allocator, f.name_quoted);
             try buf.appendSlice(allocator, op);
-            try appendBoundValueClone(allocator, values, cursor_values[i]);
+            try appendNumberedParam(allocator, buf, base + i + 1);
         } else {
-            try buf.appendSlice(allocator, "? IS NOT NULL AND (");
+            try appendNumberedParam(allocator, buf, base + i + 1);
+            try buf.appendSlice(allocator, " IS NOT NULL AND (");
             try buf.appendSlice(allocator, f.name_quoted);
             try buf.appendSlice(allocator, " IS NULL OR ");
             try buf.appendSlice(allocator, f.name_quoted);
             try buf.appendSlice(allocator, op);
+            try appendNumberedParam(allocator, buf, base + i + 1);
             try buf.appendSlice(allocator, ")");
-            try appendBoundValueClone(allocator, values, cursor_values[i]); // null guard
-            try appendBoundValueClone(allocator, values, cursor_values[i]); // comparison
         }
 
         try buf.appendSlice(allocator, ")");
     }
     try buf.appendSlice(allocator, ")");
+}
+
+fn appendNumberedParam(allocator: Allocator, buf: *SqlBuf, slot: usize) !void {
+    var slot_buf: [24]u8 = undefined;
+    const text = try std.fmt.bufPrint(&slot_buf, "?{d}", .{slot});
+    try buf.appendSlice(allocator, text);
 }
 
 fn appendBoundValueClone(

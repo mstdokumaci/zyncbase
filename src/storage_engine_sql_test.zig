@@ -9,6 +9,7 @@ const schema_system = @import("schema/system.zig");
 const schema_helpers = @import("schema/test_helpers.zig");
 const schema_types = @import("schema/types.zig");
 const filter_sql = @import("storage_engine/filter_sql.zig");
+const reader_mod = @import("storage_engine/reader.zig");
 const sql = @import("storage_engine/sql.zig");
 const typed_codec = @import("typed/codec.zig");
 const typed_doc_id = @import("typed/doc_id.zig");
@@ -192,4 +193,136 @@ test "Value: payload -> sqlite column -> payload roundtrip" {
     try testing.expect(final_doc_id_payload == .bin);
     const expected_doc_id_bytes = typed_doc_id.toBytes(doc_id_value);
     try testing.expectEqualSlices(u8, &expected_doc_id_bytes, final_doc_id_payload.bin.value());
+}
+
+fn makePriorityCursorFilter(
+    allocator: std.mem.Allocator,
+    priority_index: usize,
+    created_at_index: usize,
+    priority_value: i64,
+    created_at_value: i64,
+) !query_ast.QueryFilter {
+    const order_by = try allocator.alloc(query_ast.SortDescriptor, 2);
+    errdefer allocator.free(order_by);
+    order_by[0] = .{ .field_index = priority_index, .desc = true };
+    order_by[1] = .{ .field_index = created_at_index, .desc = false };
+
+    const cursor_values = try allocator.alloc(Value, 2);
+    errdefer allocator.free(cursor_values);
+    cursor_values[0] = .{ .scalar = .{ .integer = priority_value } };
+    cursor_values[1] = .{ .scalar = .{ .integer = created_at_value } };
+
+    return .{
+        .order_by = order_by,
+        .limit = 2,
+        .after = .{ .values = cursor_values },
+    };
+}
+
+// Control for the REPREPARE guard below: a bound LIMIT does reprepare.
+test "bound LIMIT reprepares a reused statement (reprepare counter control)" {
+    var db = try sqlite.Db.init(.{
+        .mode = sqlite.Db.Mode{ .Memory = {} },
+        .open_flags = .{ .write = true },
+        .threading_mode = .MultiThread,
+    });
+    defer db.deinit();
+
+    try db.exec("CREATE TABLE t (a INTEGER NOT NULL)", .{}, .{});
+    try db.exec("INSERT INTO t VALUES (1), (2), (3)", .{}, .{});
+
+    var stmt_opt: ?*sqlite.c.sqlite3_stmt = null;
+    try testing.expectEqual(@as(c_int, sqlite.c.SQLITE_OK), sqlite.c.sqlite3_prepare_v2(db.db, "SELECT a FROM t ORDER BY a LIMIT ?", -1, &stmt_opt, null));
+    const stmt = stmt_opt orelse return error.TestUnexpectedResult;
+    defer _ = sqlite.c.sqlite3_finalize(stmt);
+
+    _ = sqlite.c.sqlite3_stmt_status(stmt, sqlite.c.SQLITE_STMTSTATUS_REPREPARE, 1);
+    for ([_]i64{ 2, 3 }) |limit| {
+        _ = sqlite.c.sqlite3_reset(stmt);
+        _ = sqlite.c.sqlite3_clear_bindings(stmt);
+        try testing.expectEqual(@as(c_int, sqlite.c.SQLITE_OK), sqlite.c.sqlite3_bind_int64(stmt, 1, limit));
+        while (sqlite.c.sqlite3_step(stmt) == sqlite.c.SQLITE_ROW) {}
+    }
+    try testing.expect(sqlite.c.sqlite3_stmt_status(stmt, sqlite.c.SQLITE_STMTSTATUS_REPREPARE, 0) > 0);
+}
+
+// Rebinding different cursor values must not reprepare a cached statement.
+test "cursor query binds do not reprepare a reused statement" {
+    const allocator = std.testing.allocator;
+
+    var priority_field = schema_helpers.makeField("priority", .integer);
+    priority_field.required = false;
+    const fields = [_]schema_types.Field{priority_field};
+    const table = schema_helpers.makeTable("items", &fields);
+    var tables = [_]schema_types.Table{table};
+    var schema = try schema_helpers.initSchemaFromTables(allocator, "1.0.0", &tables);
+    defer schema.deinit();
+    const table_metadata = schema.table("items") orelse return error.TestExpectedValue;
+
+    var db = try sqlite.Db.init(.{
+        .mode = sqlite.Db.Mode{ .Memory = {} },
+        .open_flags = .{ .write = true },
+        .threading_mode = .MultiThread,
+    });
+    defer db.deinit();
+
+    try db.exec(
+        \\CREATE TABLE "items" ("id" BLOB NOT NULL CHECK(length("id") = 16), "namespace_id" INTEGER NOT NULL, "owner_id" BLOB NOT NULL CHECK(length("owner_id") = 16), "priority" INTEGER, "created_at" INTEGER NOT NULL, "updated_at" INTEGER NOT NULL, PRIMARY KEY ("id")) STRICT
+    , .{}, .{});
+    try db.exec(
+        \\INSERT INTO "items" VALUES
+        \\ (x'00000000000000000000000000000001', 7, zeroblob(16), 10, 1000, 1000),
+        \\ (x'00000000000000000000000000000002', 7, zeroblob(16), 20, 2000, 2000),
+        \\ (x'00000000000000000000000000000003', 7, zeroblob(16), NULL, 3000, 3000),
+        \\ (x'00000000000000000000000000000004', 7, zeroblob(16), 5, 4000, 4000)
+    , .{}, .{});
+
+    const priority_index = table_metadata.fieldIndex("priority") orelse return error.TestExpectedValue;
+    const created_at_index = table_metadata.fieldIndex("created_at") orelse return error.TestExpectedValue;
+
+    var filter_a = try makePriorityCursorFilter(allocator, priority_index, created_at_index, 51, 1000);
+    defer filter_a.deinit(allocator);
+    var filter_b = try makePriorityCursorFilter(allocator, priority_index, created_at_index, 9, 500);
+    defer filter_b.deinit(allocator);
+
+    const query_a = try reader_mod.buildSelectQuery(allocator, table_metadata, 7, &filter_a);
+    defer query_a.deinit(allocator);
+    const query_b = try reader_mod.buildSelectQuery(allocator, table_metadata, 7, &filter_b);
+    defer query_b.deinit(allocator);
+    try testing.expectEqualStrings(query_a.sql, query_b.sql);
+
+    var dynamic = try db.prepareDynamic(query_a.sql);
+    defer dynamic.deinit();
+    const stmt = dynamic.stmt;
+
+    var json_buf = sql.JsonBuf.init(allocator);
+    defer json_buf.deinit();
+
+    _ = sqlite.c.sqlite3_stmt_status(stmt, sqlite.c.SQLITE_STMTSTATUS_REPREPARE, 1);
+
+    {
+        const res = try reader_mod.execQuery(allocator, &db, stmt, query_a.values, table_metadata.index, table_metadata, filter_a.limit, filter_a.order_by, &json_buf, 0);
+        defer {
+            for (res.records) |record| record.deinit(allocator);
+            allocator.free(res.records);
+            if (res.next_cursor_str) |cursor| allocator.free(cursor);
+        }
+        try testing.expectEqual(@as(usize, 2), res.records.len);
+    }
+
+    // Mirror ManagedStmt.release between cached-statement runs.
+    _ = sqlite.c.sqlite3_reset(stmt);
+    _ = sqlite.c.sqlite3_clear_bindings(stmt);
+
+    {
+        const res = try reader_mod.execQuery(allocator, &db, stmt, query_b.values, table_metadata.index, table_metadata, filter_b.limit, filter_b.order_by, &json_buf, 0);
+        defer {
+            for (res.records) |record| record.deinit(allocator);
+            allocator.free(res.records);
+            if (res.next_cursor_str) |cursor| allocator.free(cursor);
+        }
+        try testing.expectEqual(@as(usize, 2), res.records.len);
+    }
+
+    try testing.expectEqual(@as(c_int, 0), sqlite.c.sqlite3_stmt_status(stmt, sqlite.c.SQLITE_STMTSTATUS_REPREPARE, 0));
 }
