@@ -41,10 +41,9 @@ pub const SessionResolver = struct {
         return true;
     }
 
-    /// Runs on the write worker, inside the resolution transaction and
-    /// before COMMIT (see `authorizeResolved`), so a denial rolls back the
-    /// namespace/user inserts instead of leaving rows and cache entries
-    /// behind. The connection is only read (claims, under `claims_lock`).
+    /// Runs on the write worker inside the resolution transaction, before
+    /// COMMIT. A denial leaves no namespace/user rows or cache entries.
+    /// The connection is only read (claims, under `claims_lock`).
     pub fn authorizeResolved(
         self: *SessionResolver,
         allocator: Allocator,
@@ -56,8 +55,7 @@ pub const SessionResolver = struct {
     ) !void {
         const conn = self.connection_manager.acquireConnection(conn_id) catch |err| {
             std.log.debug("Failed to acquire connection {} for session authorization: {}", .{ conn_id, err });
-            // No connection to authorize against: refuse so the caller
-            // rolls back instead of persisting an unauthenticated scope.
+            // A missing connection is unauthorized.
             return error.NamespaceUnauthorized;
         };
         defer if (conn.release()) self.memory_strategy.releaseConnection(conn);
@@ -87,6 +85,7 @@ pub const SessionResolver = struct {
         namespace_id: i64,
         user_doc_id: DocId,
         resolution_err: ?anyerror,
+        reset_on_error: bool,
         is_presence: bool,
     ) ?ResolutionOutcome {
         const handle = self.memory_strategy.acquireArenaDeferred() catch |arena_err| {
@@ -98,13 +97,9 @@ pub const SessionResolver = struct {
         // Net: consumer holds refcount=1; entry.deinit() drops it to 0 → arena returned to pool.
         defer handle.release();
 
+        // `reset_on_error` is true for authorization failures and false
+        // for resolution errors.
         const outcome_err = resolution_err;
-        // Only authorization produces NamespaceUnauthorized; DB errors keep
-        // the pending scope for the next attempt, as before.
-        var reset_on_error = false;
-        if (resolution_err) |err| {
-            if (err == error.NamespaceUnauthorized) reset_on_error = true;
-        }
 
         const apply = handle.allocator().create(ResolutionApply) catch |alloc_err| {
             std.log.err("SessionResolver failed to allocate resolution outcome: {}", .{alloc_err});

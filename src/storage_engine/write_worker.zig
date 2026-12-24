@@ -1315,6 +1315,9 @@ pub const WriteWorker = struct {
         namespace_id: i64,
         user_doc_id: DocId,
         err: ?anyerror,
+        /// True when authorization failed; the pending scope clears on
+        /// the connection.
+        auth_failed: bool = false,
         is_presence: bool,
     };
 
@@ -1580,24 +1583,24 @@ pub const WriteWorker = struct {
         defer local.deinit(self.batch_arena.allocator());
 
         const users_table = self.schema.table("users") orelse {
-            self.dispatchResolution(sop, namespace_id, user_doc_id, error.UnknownTable);
+            self.dispatchResolution(sop, namespace_id, user_doc_id, error.UnknownTable, false);
             return;
         };
 
-        // Already-gone connections can never be authorized: refuse without
-        // touching the DB instead of resolving and rolling back.
+        // Connections that no longer exist are refused before resolution.
         if (self.session_resolver) |sr| {
             if (!sr.hasConnection(sop.conn_id)) {
-                self.dispatchResolution(sop, namespace_id, user_doc_id, error.NamespaceUnauthorized);
+                self.dispatchResolution(sop, namespace_id, user_doc_id, error.NamespaceUnauthorized, true);
                 return;
             }
         }
 
-        // Resolve and authorize inside one transaction: a denial (or a
-        // missing connection) rolls back the namespace/user inserts, and
-        // the local caches publish only after a successful COMMIT.
+        // Resolve and authorize inside one transaction. A denial rolls
+        // back the namespace/user inserts; local caches publish only
+        // after a successful COMMIT.
         var tx_started = false;
         var final_err: ?anyerror = null;
+        var auth_failed = false;
         execTransactionControlChecked(&self.conn, "BEGIN TRANSACTION", "executeResolveSessionOp BEGIN") catch |err| {
             final_err = err;
         };
@@ -1609,6 +1612,7 @@ pub const WriteWorker = struct {
             if (self.session_resolver) |sr| {
                 sr.authorizeResolved(self.batch_arena.allocator(), sop.conn_id, sop.namespace, user_doc_id, sop.external_user_id, sop.is_presence) catch |err| {
                     final_err = err;
+                    auth_failed = true;
                 };
             }
         }
@@ -1626,15 +1630,158 @@ pub const WriteWorker = struct {
         }
 
         if (final_err == null) self.publishLocalCaches(&local);
-        self.dispatchResolution(sop, namespace_id, user_doc_id, final_err);
+        self.dispatchResolution(sop, namespace_id, user_doc_id, final_err, auth_failed);
     }
 
-    fn resolveSessionsIndividually(self: *WriteWorker, resolves: *std.ArrayList(WriteOp)) void {
+    /// Resolves a batch in one transaction with one savepoint per op.
+    /// Per-op failures roll back to their savepoint; allowed ops commit
+    /// together. `denied`, when aligned with `resolves`, holds results
+    /// for ops whose authorization failed in the batch attempt; those
+    /// dispatch as recorded. Caller owns `resolves`; each op is
+    /// deinitialized here.
+    fn resolveSessionsIndividuallyTx(
+        self: *WriteWorker,
+        resolves: *std.ArrayList(WriteOp),
+        denied: []const ResolutionResult,
+    ) void {
         self.individual_resolution_batches += 1;
-        for (resolves.items) |op| {
-            self.executeResolveSessionOp(op.resolve_session);
-            op.deinit(self.allocator);
+        const arena_alloc = self.batch_arena.allocator();
+
+        var results = std.ArrayList(ResolutionResult).empty;
+        defer results.deinit(self.allocator);
+        results.ensureTotalCapacity(self.allocator, resolves.items.len) catch {
+            // If the results buffer cannot be allocated, resolve each op
+            // in its own transaction.
+            for (resolves.items) |op| {
+                self.executeResolveSessionOp(op.resolve_session);
+                op.deinit(self.allocator);
+            }
+            self.notifyChanges();
+            return;
+        };
+
+        const users_table = self.schema.table("users") orelse {
+            for (resolves.items) |op| {
+                const sop = op.resolve_session;
+                self.dispatchResolution(sop, 0, typed_doc_id.zero, error.UnknownTable, false);
+            }
+            for (resolves.items) |op| op.deinit(self.allocator);
+            self.notifyChanges();
+            return;
+        };
+
+        var aggregate = LocalCaches{};
+        defer aggregate.deinit(arena_alloc);
+
+        var tx_started = false;
+        var begin_err: ?anyerror = null;
+        execTransactionControlChecked(&self.conn, "BEGIN TRANSACTION", "resolveSessionsIndividuallyTx BEGIN") catch |err| {
+            begin_err = err;
+        };
+
+        if (begin_err) |err| {
+            for (resolves.items) |op| {
+                const sop = op.resolve_session;
+                results.appendAssumeCapacity(.{
+                    .conn_id = sop.conn_id,
+                    .loop_id = sop.loop_id,
+                    .msg_id = sop.msg_id,
+                    .scope_seq = sop.scope_seq,
+                    .namespace_id = 0,
+                    .user_doc_id = typed_doc_id.zero,
+                    .err = err,
+                    .is_presence = sop.is_presence,
+                });
+            }
+        } else {
+            tx_started = true;
+            for (resolves.items, 0..) |op, i| {
+                const sop = op.resolve_session;
+                if (denied.len == resolves.items.len and denied[i].auth_failed) {
+                    results.appendAssumeCapacity(denied[i]);
+                    continue;
+                }
+
+                var result = ResolutionResult{
+                    .conn_id = sop.conn_id,
+                    .loop_id = sop.loop_id,
+                    .msg_id = sop.msg_id,
+                    .scope_seq = sop.scope_seq,
+                    .namespace_id = 0,
+                    .user_doc_id = typed_doc_id.zero,
+                    .err = null,
+                    .is_presence = sop.is_presence,
+                };
+                var op_local = LocalCaches{};
+                defer op_local.deinit(arena_alloc);
+
+                execTransactionControlChecked(&self.conn, "SAVEPOINT resolve_op", "resolveSessionsIndividuallyTx SAVEPOINT") catch |err| {
+                    result.err = err;
+                    results.appendAssumeCapacity(result);
+                    continue;
+                };
+                result.err = self.resolveSessionInTx(sop, users_table, &op_local, &result.namespace_id, &result.user_doc_id);
+                if (result.err == null) {
+                    if (self.session_resolver) |sr| {
+                        sr.authorizeResolved(arena_alloc, sop.conn_id, sop.namespace, result.user_doc_id, sop.external_user_id, sop.is_presence) catch |err| {
+                            result.err = err;
+                            result.auth_failed = true;
+                        };
+                    }
+                }
+                if (result.err == null) {
+                    execTransactionControlChecked(&self.conn, "RELEASE resolve_op", "resolveSessionsIndividuallyTx RELEASE") catch |err| {
+                        result.err = err;
+                    };
+                }
+                if (result.err != null) {
+                    execTransactionControl(&self.conn, "ROLLBACK TO resolve_op") catch |rollback_err| {
+                        errors.logDatabaseError("resolveSessionsIndividuallyTx ROLLBACK TO", errors.classifyError(rollback_err), "");
+                    };
+                    execTransactionControl(&self.conn, "RELEASE resolve_op") catch |release_err| {
+                        errors.logDatabaseError("resolveSessionsIndividuallyTx RELEASE", errors.classifyError(release_err), "");
+                    };
+                } else {
+                    var ns_it = op_local.namespaces.iterator();
+                    while (ns_it.next()) |entry| {
+                        aggregate.namespaces.put(arena_alloc, entry.key_ptr.*, entry.value_ptr.*) catch |err| {
+                            std.log.warn("Failed to buffer namespace cache update during session resolution: {}", .{err});
+                        };
+                    }
+                    var id_it = op_local.identities.iterator();
+                    while (id_it.next()) |entry| {
+                        aggregate.identities.put(arena_alloc, entry.key_ptr.*, entry.value_ptr.*) catch |err| {
+                            std.log.warn("Failed to buffer identity cache update during session resolution: {}", .{err});
+                        };
+                    }
+                }
+                results.appendAssumeCapacity(result);
+            }
         }
+
+        var commit_err: ?anyerror = null;
+        if (begin_err == null) {
+            execTransactionControlChecked(&self.conn, "COMMIT", "resolveSessionsIndividuallyTx COMMIT") catch |err| {
+                commit_err = err;
+            };
+            if (commit_err != null) {
+                if (tx_started) {
+                    execTransactionControl(&self.conn, "ROLLBACK") catch |rollback_err| {
+                        errors.logDatabaseError("resolveSessionsIndividuallyTx ROLLBACK", errors.classifyError(rollback_err), "");
+                    };
+                }
+                for (results.items) |*result| {
+                    if (result.err == null) result.err = commit_err;
+                }
+            } else {
+                self.publishLocalCaches(&aggregate);
+            }
+        }
+
+        for (results.items, resolves.items) |result, op| {
+            self.dispatchResolution(op.resolve_session, result.namespace_id, result.user_doc_id, result.err, result.auth_failed);
+        }
+        for (resolves.items) |op| op.deinit(self.allocator);
         self.notifyChanges();
     }
 
@@ -1649,11 +1796,8 @@ pub const WriteWorker = struct {
         // until the deferred cache/result cleanup below has finished.
         defer self.endOp(submitted);
 
-        // Connections that are already gone can never be authorized; take
-        // them out of the batch so one dead client cannot roll back (and
-        // force a per-op redo of) every other client's resolution. Their
-        // outcomes are dropped for the dead connection either way, and
-        // the missing-connection shortcut persists nothing for them.
+        // Ops for connections that no longer exist are handled before
+        // batching and persist no rows.
         if (self.session_resolver) |sr| {
             var i: usize = resolves.items.len;
             while (i > 0) {
@@ -1677,7 +1821,7 @@ pub const WriteWorker = struct {
         var results = std.ArrayList(ResolutionResult).empty;
         defer results.deinit(self.allocator);
         results.ensureTotalCapacity(self.allocator, count) catch {
-            self.resolveSessionsIndividually(resolves);
+            self.resolveSessionsIndividuallyTx(resolves, &.{});
             resolves.clearRetainingCapacity();
             return;
         };
@@ -1685,13 +1829,14 @@ pub const WriteWorker = struct {
         const users_table = self.schema.table("users") orelse {
             for (resolves.items) |op| {
                 const sop = op.resolve_session;
-                self.dispatchResolution(sop, 0, typed_doc_id.zero, error.UnknownTable);
+                self.dispatchResolution(sop, 0, typed_doc_id.zero, error.UnknownTable, false);
             }
             self.finishResolutions(resolves);
             return;
         };
 
         var tx_started = false;
+        var any_auth_failed = false;
         const outcome: ?anyerror = blk: {
             execTransactionControlChecked(&self.conn, "BEGIN TRANSACTION", "flushResolutions BEGIN") catch |err| {
                 break :blk err;
@@ -1718,16 +1863,23 @@ pub const WriteWorker = struct {
                     if (resolution_err) |err| break :blk err;
                 }
             }
-            // Authorize every resolved scope before COMMIT so a denial
-            // rolls the whole batch back into the per-op fallback below
-            // instead of persisting rows and cache entries for a scope the
-            // connection may not use. No resolver (bare engine/tests) keeps
-            // the previous commit-and-publish behavior.
+            // Authorize every resolved scope before COMMIT, recording
+            // per-op outcomes. Any authorization failure rolls the batch
+            // back to the savepoint fallback, which redoes only the
+            // allowed ops. Without a resolver, scopes commit without
+            // authorization.
             if (self.session_resolver) |sr| {
-                for (results.items, resolves.items) |result, op| {
-                    const sop = op.resolve_session;
-                    sr.authorizeResolved(arena_alloc, result.conn_id, sop.namespace, result.user_doc_id, sop.external_user_id, result.is_presence) catch |err| break :blk err;
+                var first_auth_err: ?anyerror = null;
+                for (results.items, 0..) |*result, idx| {
+                    const sop = resolves.items[idx].resolve_session;
+                    sr.authorizeResolved(arena_alloc, result.conn_id, sop.namespace, result.user_doc_id, sop.external_user_id, result.is_presence) catch |err| {
+                        if (first_auth_err == null) first_auth_err = err;
+                        result.err = err;
+                        result.auth_failed = true;
+                        any_auth_failed = true;
+                    };
                 }
+                if (any_auth_failed) break :blk first_auth_err.?;
             }
             execTransactionControlChecked(&self.conn, "COMMIT", "flushResolutions COMMIT") catch |err| {
                 break :blk err;
@@ -1742,7 +1894,7 @@ pub const WriteWorker = struct {
                     errors.logDatabaseError("flushResolutions ROLLBACK", errors.classifyError(rollback_err), "");
                 };
             }
-            self.resolveSessionsIndividually(resolves);
+            self.resolveSessionsIndividuallyTx(resolves, if (any_auth_failed) results.items else &.{});
             resolves.clearRetainingCapacity();
             return;
         }
@@ -1750,7 +1902,7 @@ pub const WriteWorker = struct {
         self.publishLocalCaches(&local);
         // Results are appended in resolves order on both paths.
         for (results.items, resolves.items) |result, op| {
-            self.dispatchResolution(op.resolve_session, result.namespace_id, result.user_doc_id, result.err);
+            self.dispatchResolution(op.resolve_session, result.namespace_id, result.user_doc_id, result.err, result.auth_failed);
         }
         self.finishResolutions(resolves);
     }
@@ -1767,6 +1919,7 @@ pub const WriteWorker = struct {
         namespace_id: i64,
         user_doc_id: typed_doc_id.DocId,
         resolution_err: ?anyerror,
+        reset_on_error: bool,
     ) void {
         const sr = self.session_resolver orelse {
             std.log.warn("WriteWorker: session_resolver not set, dropping resolution for conn_id={d}", .{sop.conn_id});
@@ -1784,6 +1937,7 @@ pub const WriteWorker = struct {
             namespace_id,
             user_doc_id,
             resolution_err,
+            reset_on_error,
             sop.is_presence,
         ) orelse return;
         sq.push(outcome.loop_id, .{ .conn_id = outcome.conn_id, .data = &.{}, .arena = outcome.arena, .resolution = outcome.apply }) catch |err| {

@@ -5,6 +5,7 @@ const sqlite = @import("sqlite");
 const helpers = @import("app_test_helpers.zig");
 const jwt_test_helpers = @import("authentication/jwt_test_helpers.zig");
 const auth_test_helpers = @import("authorization/test_helpers.zig");
+const connection_state = @import("connection/state.zig");
 const message_handler = @import("message_handler.zig");
 const msgpack_helpers = @import("msgpack_test_helpers.zig");
 const msgpack = @import("msgpack_utils.zig");
@@ -642,10 +643,175 @@ test "NamespaceAuth: resolution for a missing connection leaves no rows or cache
     try app.store_service.enqueueResolveScope(999_999, 1, 0, 1, "ghost-ns", helpers.test_external_user_id, false);
     try app.storage_engine.flushPendingWrites();
 
-    // The outcome is dropped for the unknown connection, but nothing may persist.
+    // Nothing persists for the unknown connection.
     while (app.test_context.send_queue.?.popFrom(0)) |entry| entry.deinit();
     try expectNamespaceAndUserCounts(&app, "ghost-ns", 0, 0);
     try testing.expect(app.storage_engine.cachedNamespaceId("ghost-ns") == null);
+}
+
+test "ResolutionOutcome: explicit auth failure flag clears pending scope for any auth error" {
+    const allocator = std.testing.allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "ns-auth-flag",
+        \\{
+        \\  "version": "1.0.0",
+        \\  "store": { "users": { "fields": {} } }
+        \\}
+    );
+    defer app.deinit();
+
+    // Non-NamespaceUnauthorized authorization failures (e.g. OutOfMemory
+    // inside rule evaluation) must still clear the pending scope.
+    const auth_fail = app.session_resolver.processResolution(999_999, 7, 0, 3, 0, typed_doc_id.zero, error.OutOfMemory, true, false) orelse return error.MissingAsyncResponse;
+    defer auth_fail.arena.release();
+    try testing.expect(auth_fail.apply.reset_on_error);
+    try testing.expectEqual(error.OutOfMemory, auth_fail.apply.err.?);
+
+    const db_fail = app.session_resolver.processResolution(999_999, 8, 0, 3, 0, typed_doc_id.zero, error.OutOfMemory, false, false) orelse return error.MissingAsyncResponse;
+    defer db_fail.arena.release();
+    try testing.expect(!db_fail.apply.reset_on_error);
+}
+
+test "NamespaceAuth: mixed bulk batch commits allowed, denies one, drops dead connection" {
+    const allocator = std.testing.allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "ns-auth-mixed-batch",
+        \\{
+        \\  "version": "1.0.0",
+        \\  "store": {
+        \\    "users": { "namespaced": true, "fields": {} },
+        \\    "tasks": { "fields": { "title": { "type": "string" } } }
+        \\  },
+        \\  "presence": { "user": { "status": { "type": "string" } } }
+        \\}
+    );
+    defer app.deinit();
+
+    const gpa = app.memory_strategy.generalAllocator();
+    app.auth_config.deinit();
+    app.auth_config = try auth_test_helpers.initTestConfig(gpa,
+        \\{"namespaces":[{"pattern":"tenant:{tenant_id}","storeFilter":{"$namespace.tenant_id":{"eq":"acme"}},"presenceRead":true,"presenceWrite":true}],"store":[]}
+    );
+
+    const allowed_count = 16;
+    var conns: [allowed_count + 1]*connection_state.Connection = undefined;
+    var sockets: [allowed_count + 1]*WebSocket = undefined;
+    var created: usize = 0;
+    defer {
+        for (0..created) |i| {
+            app.connection_manager.onClose(sockets[i], 1000, "");
+            if (conns[i].release()) app.memory_strategy.releaseConnection(conns[i]);
+            gpa.destroy(sockets[i]);
+        }
+    }
+    for (0..allowed_count + 1) |i| {
+        const ws = try gpa.create(WebSocket);
+        errdefer gpa.destroy(ws);
+        ws.* = helpers.createMockWebSocket(gpa);
+        try app.connection_manager.onOpen(ws);
+        conns[i] = try app.connection_manager.acquireConnection(ws.getConnId());
+        sockets[i] = ws;
+        created = i + 1;
+    }
+    const denied_conn = conns[allowed_count];
+    const dead_conn_id: u64 = 999_999;
+
+    const bulk_before = app.storage_engine.write_worker.bulk_resolution_batches;
+    const individual_before = app.storage_engine.write_worker.individual_resolution_batches;
+
+    // Stop the writer so every resolution lands in one batch.
+    app.storage_engine.write_worker.stop();
+    for (conns[0..allowed_count], 0..) |conn, i| {
+        try app.store_service.enqueueResolveScope(conn.id, @intCast(i + 1), 0, 0, "tenant:acme", helpers.test_external_user_id, false);
+    }
+    try app.store_service.enqueueResolveScope(denied_conn.id, 100, 0, 0, "tenant:globex", helpers.test_external_user_id, false);
+    try app.store_service.enqueueResolveScope(dead_conn_id, 101, 0, 0, "tenant:dead", helpers.test_external_user_id, false);
+    try app.storage_engine.write_worker.spawn();
+    app.storage_engine.write_worker.stop();
+    try app.storage_engine.flushPendingWrites();
+
+    // One bulk attempt and one fallback pass.
+    try testing.expectEqual(bulk_before + 1, app.storage_engine.write_worker.bulk_resolution_batches);
+    try testing.expectEqual(individual_before + 1, app.storage_engine.write_worker.individual_resolution_batches);
+
+    var allowed_ok: usize = 0;
+    var denied_seen = false;
+    var dead_seen = false;
+    while (app.test_context.send_queue.?.popFrom(0)) |entry| {
+        defer entry.deinit();
+        const apply = entry.resolution orelse continue;
+        if (entry.conn_id == denied_conn.id) {
+            denied_seen = true;
+            try testing.expectEqual(error.NamespaceUnauthorized, apply.err.?);
+            try testing.expect(apply.reset_on_error);
+        } else if (entry.conn_id == dead_conn_id) {
+            dead_seen = true;
+            try testing.expectEqual(error.NamespaceUnauthorized, apply.err.?);
+            try testing.expect(apply.reset_on_error);
+        } else {
+            try testing.expect(apply.err == null);
+            allowed_ok += 1;
+        }
+    }
+    try testing.expectEqual(@as(usize, allowed_count), allowed_ok);
+    try testing.expect(denied_seen);
+    try testing.expect(dead_seen);
+
+    // Only the authorized namespace/user were committed and cached.
+    try expectNamespaceAndUserCounts(&app, "tenant:acme", 1, 1);
+    try expectNamespaceAndUserCounts(&app, "tenant:globex", 0, 1);
+    try expectNamespaceAndUserCounts(&app, "tenant:dead", 0, 1);
+    const acme_id = app.storage_engine.cachedNamespaceId("tenant:acme") orelse return error.TestExpectedValue;
+    try testing.expect(app.storage_engine.cachedUserId(acme_id, helpers.test_external_user_id) != null);
+    try testing.expect(app.storage_engine.cachedNamespaceId("tenant:globex") == null);
+    try testing.expect(app.storage_engine.cachedNamespaceId("tenant:dead") == null);
+}
+
+test "NamespaceAuth: full write budget refuses resolution with RATE_LIMITED and counts rejection" {
+    const allocator = std.testing.allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "ns-auth-queue-full",
+        \\{
+        \\  "version": "1.0.0",
+        \\  "store": { "users": { "fields": {} } }
+        \\}
+    );
+    defer app.deinit();
+
+    var metrics = ServerMetrics.init(0);
+    app.handler.setMetrics(&metrics);
+
+    const gpa = app.memory_strategy.generalAllocator();
+    const ws = try gpa.create(WebSocket);
+    defer gpa.destroy(ws);
+    ws.* = helpers.createMockWebSocket(gpa);
+    try app.connection_manager.onOpen(ws);
+    const conn = try app.connection_manager.acquireConnection(ws.getConnId());
+    defer {
+        app.connection_manager.onClose(ws, 1000, "");
+        if (conn.release()) app.memory_strategy.releaseConnection(conn);
+    }
+
+    const max_pending = @TypeOf(app.storage_engine).max_pending_writes;
+    const worker = &app.storage_engine.write_worker;
+    for (0..max_pending) |_| worker.beginOp();
+    defer worker.endOp(max_pending);
+
+    var captured: [512]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&captured);
+    conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    conn.ws.test_send_observer_ctx = &recorder;
+
+    const msg = try createStoreSetNamespaceMessageBytes(allocator, 1, "public");
+    defer allocator.free(msg);
+    // handleMessage records the rejection metric on routing errors.
+    try app.handler.handleMessage(conn, msg);
+    const result = try parseResponse(allocator, recorder.bytes());
+    defer if (result.code) |code| allocator.free(code);
+    try testing.expectEqual(MessageType.@"error", result.resp_type);
+    try testing.expectEqualStrings("RATE_LIMITED", result.code orelse return error.TestExpectedValue);
+    try testing.expect(conn.pending_store_namespace == null);
+    try testing.expectEqual(@as(u64, 1), metrics.write_rejections_total.load(.monotonic));
 }
 
 test "NamespaceSwitch: a store switch keeps the connection's user id for the ready presence scope" {
