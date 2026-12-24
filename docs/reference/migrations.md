@@ -46,7 +46,7 @@ CREATE TABLE "tasks" (
   "updated_at" INTEGER NOT NULL,
   PRIMARY KEY ("id")
 ) STRICT;
-CREATE INDEX "idx__tasks__namespace" ON "tasks"("namespace_id");
+CREATE INDEX "idx__tasks__namespace" ON "tasks"("namespace_id", "created_at");
 CREATE INDEX "idx__tasks__owner" ON "tasks"("owner_id");
 CREATE UNIQUE INDEX "uidx__tasks__created_at" ON "tasks"("created_at");
 CREATE INDEX "idx__tasks__field__status" ON "tasks"("status");

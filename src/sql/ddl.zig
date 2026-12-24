@@ -46,8 +46,8 @@ pub const ManagedIndex = union(enum) {
     /// Number of indexed columns in declaration order.
     pub fn columnCount(self: ManagedIndex, table: *const schema_types.Table) usize {
         return switch (self) {
-            .namespace, .owner, .created_at, .field => 1,
-            .users_identity => 2,
+            .owner, .created_at, .field => 1,
+            .namespace, .users_identity => 2,
             .unique => |ui| 1 + table.unique_constraints[ui].field_indexes.len,
         };
     }
@@ -56,7 +56,10 @@ pub const ManagedIndex = union(enum) {
     /// (`out.len >= columnCount(table)`).
     pub fn columns(self: ManagedIndex, table: *const schema_types.Table, out: [][]const u8) void {
         switch (self) {
-            .namespace => out[0] = "namespace_id",
+            .namespace => {
+                out[0] = "namespace_id";
+                out[1] = "created_at";
+            },
             .owner => out[0] = "owner_id",
             .created_at => out[0] = "created_at",
             .users_identity => {
@@ -77,7 +80,10 @@ pub const ManagedIndex = union(enum) {
     pub fn appendColumnList(self: ManagedIndex, allocator: std.mem.Allocator, buf: *SqlBuf, table: *const schema_types.Table) !void {
         var list = SqlList.init(buf, ", ");
         switch (self) {
-            .namespace => try list.appendItemSlice(allocator, schema_system.quoted_namespace_id),
+            .namespace => {
+                try list.appendItemSlice(allocator, schema_system.quoted_namespace_id);
+                try list.appendItemSlice(allocator, schema_system.quoted_created_at);
+            },
             .owner => try list.appendItemSlice(allocator, schema_system.quoted_owner_id),
             .created_at => try list.appendItemSlice(allocator, schema_system.quoted_created_at),
             .users_identity => {

@@ -37,7 +37,7 @@ test "ddl_generator: generate DDL for a known table" {
         \\  "updated_at" INTEGER NOT NULL,
         \\  PRIMARY KEY ("id")
         \\) STRICT;
-        \\CREATE INDEX "idx__tasks__namespace" ON "tasks"("namespace_id");
+        \\CREATE INDEX "idx__tasks__namespace" ON "tasks"("namespace_id", "created_at");
         \\CREATE INDEX "idx__tasks__owner" ON "tasks"("owner_id");
         \\CREATE UNIQUE INDEX "uidx__tasks__created_at" ON "tasks"("created_at");
         \\CREATE INDEX "idx__tasks__field__status" ON "tasks"("status");
@@ -136,7 +136,7 @@ test "ddl_generator: quoted identifiers allow SQLite keywords" {
 // owner_id BLOB NOT NULL CHECK(length(owner_id) = 16),
 // one correctly-typed column per field in t.fields
 // (with NOT NULL for required fields, FOREIGN KEY for referenced fields),
-// created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, and a CREATE INDEX on namespace_id.
+// created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, and a CREATE INDEX on (namespace_id, created_at).
 test "ddl_generator: DDL contains required columns and constraints" {
     const allocator = std.testing.allocator;
 
@@ -187,8 +187,8 @@ test "ddl_generator: DDL contains required columns and constraints" {
         try std.testing.expect(std.mem.indexOf(u8, ddl, "\"updated_at\" INTEGER NOT NULL") != null);
         try std.testing.expect(std.mem.indexOf(u8, ddl, "PRIMARY KEY (\"id\")") != null);
 
-        // Assert CREATE INDEX on namespace_id
-        const ns_idx = try std.fmt.allocPrint(allocator, "CREATE INDEX \"idx__{s}__namespace\" ON \"{s}\"(\"namespace_id\")", .{ "test_table", "test_table" });
+        // Assert CREATE INDEX on (namespace_id, created_at)
+        const ns_idx = try std.fmt.allocPrint(allocator, "CREATE INDEX \"idx__{s}__namespace\" ON \"{s}\"(\"namespace_id\", \"created_at\")", .{ "test_table", "test_table" });
         defer allocator.free(ns_idx);
         try std.testing.expect(std.mem.indexOf(u8, ddl, ns_idx) != null);
 
@@ -550,7 +550,7 @@ test "ddl_generator: fullDDL contains exactly the managed-index definitions" {
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, full, "CREATE UNIQUE INDEX"));
 
     const expected_indexes = [_][]const u8{
-        "CREATE INDEX \"idx__posts__namespace\" ON \"posts\"(\"namespace_id\")",
+        "CREATE INDEX \"idx__posts__namespace\" ON \"posts\"(\"namespace_id\", \"created_at\")",
         "CREATE INDEX \"idx__posts__owner\" ON \"posts\"(\"owner_id\")",
         "CREATE UNIQUE INDEX \"uidx__posts__created_at\" ON \"posts\"(\"created_at\")",
         "CREATE INDEX \"idx__posts__field__status\" ON \"posts\"(\"status\")",
