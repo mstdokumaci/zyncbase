@@ -35,22 +35,57 @@ pub const SessionResolver = struct {
         };
     }
 
-    /// Runs on the write worker. DB resolution already happened; namespace
-    /// authorization also runs here so the event loop never blocks on it.
-    /// The connection is only read (claims, under `claims_lock`); scope
-    /// mutation and response encoding are deferred to the owning loop via
-    /// the returned outcome.
+    pub fn hasConnection(self: *SessionResolver, conn_id: u64) bool {
+        const conn = self.connection_manager.acquireConnection(conn_id) catch return false;
+        if (conn.release()) self.memory_strategy.releaseConnection(conn);
+        return true;
+    }
+
+    /// Runs on the write worker inside the resolution transaction, before
+    /// COMMIT. A denial leaves no namespace/user rows or cache entries.
+    /// The connection is only read (claims, under `claims_lock`).
+    pub fn authorizeResolved(
+        self: *SessionResolver,
+        allocator: Allocator,
+        conn_id: u64,
+        namespace: []const u8,
+        user_doc_id: DocId,
+        external_user_id: []const u8,
+        is_presence: bool,
+    ) !void {
+        const conn = self.connection_manager.acquireConnection(conn_id) catch |err| {
+            std.log.debug("Failed to acquire connection {} for session authorization: {}", .{ conn_id, err });
+            // A missing connection is unauthorized.
+            return error.NamespaceUnauthorized;
+        };
+        defer if (conn.release()) self.memory_strategy.releaseConnection(conn);
+
+        conn.lockClaims();
+        defer conn.unlockClaims();
+        try authorization_evaluate.authorizeNamespace(
+            allocator,
+            self.connection_manager.message_handler.auth_config,
+            namespace,
+            user_doc_id,
+            external_user_id,
+            conn.getSessionClaimsPtr(),
+            is_presence,
+        );
+    }
+
+    /// Runs on the write worker after DB resolution and authorization.
+    /// Only packages the outcome; scope mutation and response encoding are
+    /// deferred to the owning loop via the returned outcome.
     pub fn processResolution(
         self: *SessionResolver,
         conn_id: u64,
         msg_id: u64,
         loop_id: u8,
         scope_seq: u64,
-        namespace: []const u8,
-        external_user_id: []const u8,
         namespace_id: i64,
         user_doc_id: DocId,
         resolution_err: ?anyerror,
+        reset_on_error: bool,
         is_presence: bool,
     ) ?ResolutionOutcome {
         const handle = self.memory_strategy.acquireArenaDeferred() catch |arena_err| {
@@ -62,31 +97,9 @@ pub const SessionResolver = struct {
         // Net: consumer holds refcount=1; entry.deinit() drops it to 0 → arena returned to pool.
         defer handle.release();
 
-        var outcome_err = resolution_err;
-        var reset_on_error = false;
-        if (resolution_err == null) {
-            const conn = self.connection_manager.acquireConnection(conn_id) catch |err| {
-                std.log.debug("Failed to acquire connection {} for session resolution: {}", .{ conn_id, err });
-                return null;
-            };
-            defer if (conn.release()) self.memory_strategy.releaseConnection(conn);
-
-            conn.lockClaims();
-            const auth_result = authorization_evaluate.authorizeNamespace(
-                handle.allocator(),
-                self.connection_manager.message_handler.auth_config,
-                namespace,
-                user_doc_id,
-                external_user_id,
-                conn.getSessionClaimsPtr(),
-                is_presence,
-            );
-            conn.unlockClaims();
-            if (auth_result) |_| {} else |err| {
-                outcome_err = err;
-                reset_on_error = true;
-            }
-        }
+        // `reset_on_error` is true for authorization failures and false
+        // for resolution errors.
+        const outcome_err = resolution_err;
 
         const apply = handle.allocator().create(ResolutionApply) catch |alloc_err| {
             std.log.err("SessionResolver failed to allocate resolution outcome: {}", .{alloc_err});

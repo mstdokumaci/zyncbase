@@ -500,7 +500,8 @@ pub const StorageEngine = struct {
         external_user_id: []const u8,
         is_presence: bool,
     ) !void {
-        try self.ensureRunning();
+        try self.ensureMutationAllowed();
+        if (self.write_worker.pendingOpCount() >= max_pending_writes) return StorageError.WriteQueueFull;
 
         const namespace_owned = try self.allocator.dupe(u8, namespace);
         errdefer self.allocator.free(namespace_owned);
@@ -531,7 +532,7 @@ pub const StorageEngine = struct {
 
     /// shortcut: counts ops, not bytes (worst case ops × maxMessageSize); switch to byte accounting if large-payload workloads appear
     /// Checked outside the work lock, so it may overshoot by one per concurrent producer; an exact bound is not required.
-    /// Session resolutions and checkpoints count toward it but are never refused.
+    /// Session resolutions count toward it and are refused when full; checkpoints (direct enqueue) are never refused.
     pub const max_pending_writes: usize = 16_384;
 
     /// The caller keeps ownership of `op` on failure.
