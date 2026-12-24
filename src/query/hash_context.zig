@@ -12,6 +12,7 @@ pub fn hashValue(hasher: *std.hash.Wyhash, v: Value) void {
     switch (v) {
         .scalar => |s| hashScalarValue(hasher, s),
         .array => |arr| {
+            std.hash.autoHash(hasher, arr.len);
             for (arr) |item| hashScalarValue(hasher, item);
         },
         .nil => {},
@@ -21,12 +22,18 @@ pub fn hashValue(hasher: *std.hash.Wyhash, v: Value) void {
 pub fn hashScalarValue(hasher: *std.hash.Wyhash, s: ScalarValue) void {
     std.hash.autoHash(hasher, std.meta.activeTag(s));
     switch (s) {
-        .text => |t| hasher.update(t),
+        .text => |t| {
+            std.hash.autoHash(hasher, t.len);
+            hasher.update(t);
+        },
         .doc_id => |id| std.hash.autoHash(hasher, id),
         .integer => |i| std.hash.autoHash(hasher, i),
         .real => |r| std.hash.autoHash(hasher, @as(u64, @bitCast(if (r == 0.0) 0.0 else r))),
         .boolean => |b| std.hash.autoHash(hasher, b),
-        .binary => |b| hasher.update(b),
+        .binary => |b| {
+            std.hash.autoHash(hasher, b.len);
+            hasher.update(b);
+        },
     }
 }
 
