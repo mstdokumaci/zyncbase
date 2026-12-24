@@ -59,6 +59,7 @@ test {
     _ = @import("query/parser_test.zig");
     _ = @import("query/ast_test.zig");
     _ = @import("query/eval_test.zig");
+    _ = @import("query/hash_context_test.zig");
     _ = @import("authentication/jwt_validator_test.zig");
     _ = @import("authentication/google_exchange_test.zig");
     _ = @import("authentication/ticket_exchange_test.zig");
