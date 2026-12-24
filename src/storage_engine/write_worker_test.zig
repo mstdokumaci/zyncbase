@@ -264,6 +264,31 @@ test "WriteWorker: bulk session resolution preserves unique identities" {
     try testing.expectEqual(individual_batches_before, ctx.engine.write_worker.individual_resolution_batches);
 }
 
+test "WriteWorker: session resolutions are refused when the pending budget is full" {
+    const allocator = std.heap.smp_allocator;
+    const users_fields = [_]sth.Field{};
+    const users = schema_helpers.makeTable("users", &users_fields);
+    var fields_arr = [_]sth.Field{schema_helpers.makeField("val", .text)};
+    const table = schema_helpers.makeTable("items", &fields_arr);
+
+    var ctx: sth.EngineTestContext = undefined;
+    try ctx.initWithPerformance(
+        allocator,
+        "resolution-cap",
+        &[_]sth.Table{ users, table },
+        .{},
+        .{ .in_memory = true, .reader_pool_size = 1 },
+    );
+    defer ctx.deinit();
+
+    const worker = &ctx.engine.write_worker;
+    for (0..storage_mod.StorageEngine.max_pending_writes) |_| worker.beginOp();
+    defer worker.endOp(storage_mod.StorageEngine.max_pending_writes);
+    try testing.expectEqual(storage_mod.StorageEngine.max_pending_writes, worker.pendingOpCount());
+
+    try testing.expectError(error.WriteQueueFull, ctx.engine.enqueueSessionResolution(1, 1, 0, 0, "capped-ns", "user", false));
+}
+
 test "WriteWorker: resolution queued after a write waits for that write" {
     const allocator = std.heap.smp_allocator;
     const users_fields = [_]sth.Field{};

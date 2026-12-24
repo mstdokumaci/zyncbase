@@ -36,7 +36,7 @@ This runbook covers liveness/metrics monitoring and safe production upgrades wit
   ```
 
 - Watch `zyncbase_checkpoint_failures_total` and a growing `zyncbase_wal_size_bytes`.
-- Alert when `zyncbase_write_queue_pending` stays near `16,384` or `zyncbase_read_queue_pending` near `65,536`. At those caps new writes and reads are refused with `RATE_LIMITED`, counted in `zyncbase_write_rejections_total` and `zyncbase_read_rejections_total`.
+- Alert when `zyncbase_write_queue_pending` stays near `16,384` or `zyncbase_read_queue_pending` near `65,536`. At those caps new writes, reads, and namespace resolutions are refused with `RATE_LIMITED`, counted in `zyncbase_write_rejections_total` and `zyncbase_read_rejections_total`.
 - Alert on a rising `zyncbase_subscription_rejections_total`. It means a connection hit the per-connection cap (`4,096`) or the server hit `security.maxSubscriptions` (compare with `zyncbase_subscriptions_active`).
 - The JSON `/stats` endpoint keeps the original field names (`queues.write_pending`, `wal_size_bytes`, ...), while the Prometheus names are the ones in the `/metrics` text exposition.
 

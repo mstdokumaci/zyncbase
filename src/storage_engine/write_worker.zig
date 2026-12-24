@@ -1583,9 +1583,50 @@ pub const WriteWorker = struct {
             self.dispatchResolution(sop, namespace_id, user_doc_id, error.UnknownTable);
             return;
         };
-        const resolution_err = self.resolveSessionInTx(sop, users_table, &local, &namespace_id, &user_doc_id);
-        if (resolution_err == null) self.publishLocalCaches(&local);
-        self.dispatchResolution(sop, namespace_id, user_doc_id, resolution_err);
+
+        // Already-gone connections can never be authorized: refuse without
+        // touching the DB instead of resolving and rolling back.
+        if (self.session_resolver) |sr| {
+            if (!sr.hasConnection(sop.conn_id)) {
+                self.dispatchResolution(sop, namespace_id, user_doc_id, error.NamespaceUnauthorized);
+                return;
+            }
+        }
+
+        // Resolve and authorize inside one transaction: a denial (or a
+        // missing connection) rolls back the namespace/user inserts, and
+        // the local caches publish only after a successful COMMIT.
+        var tx_started = false;
+        var final_err: ?anyerror = null;
+        execTransactionControlChecked(&self.conn, "BEGIN TRANSACTION", "executeResolveSessionOp BEGIN") catch |err| {
+            final_err = err;
+        };
+        if (final_err == null) {
+            tx_started = true;
+            final_err = self.resolveSessionInTx(sop, users_table, &local, &namespace_id, &user_doc_id);
+        }
+        if (final_err == null) {
+            if (self.session_resolver) |sr| {
+                sr.authorizeResolved(self.batch_arena.allocator(), sop.conn_id, sop.namespace, user_doc_id, sop.external_user_id, sop.is_presence) catch |err| {
+                    final_err = err;
+                };
+            }
+        }
+        if (final_err == null) {
+            execTransactionControlChecked(&self.conn, "COMMIT", "executeResolveSessionOp COMMIT") catch |err| {
+                final_err = err;
+            };
+            if (final_err == null) tx_started = false;
+        }
+        if (final_err != null and tx_started) {
+            execTransactionControl(&self.conn, "ROLLBACK") catch |rollback_err| {
+                errors.logDatabaseError("executeResolveSessionOp ROLLBACK", errors.classifyError(rollback_err), "");
+            };
+            tx_started = false;
+        }
+
+        if (final_err == null) self.publishLocalCaches(&local);
+        self.dispatchResolution(sop, namespace_id, user_doc_id, final_err);
     }
 
     fn resolveSessionsIndividually(self: *WriteWorker, resolves: *std.ArrayList(WriteOp)) void {
@@ -1601,12 +1642,31 @@ pub const WriteWorker = struct {
     /// resolution used to commit on its own, so connecting N clients paid N
     /// namespace commits and N user commits.
     fn flushResolutions(self: *WriteWorker, resolves: *std.ArrayList(WriteOp)) void {
-        const count = resolves.items.len;
-        if (count == 0) return;
-        std.log.debug("flushResolutions: flushing {} ops", .{count});
+        const submitted = resolves.items.len;
+        if (submitted == 0) return;
+        std.log.debug("flushResolutions: flushing {} ops", .{submitted});
         // Registered first so it runs last: flush waiters must not resume
         // until the deferred cache/result cleanup below has finished.
-        defer self.endOp(count);
+        defer self.endOp(submitted);
+
+        // Connections that are already gone can never be authorized; take
+        // them out of the batch so one dead client cannot roll back (and
+        // force a per-op redo of) every other client's resolution. Their
+        // outcomes are dropped for the dead connection either way, and
+        // the missing-connection shortcut persists nothing for them.
+        if (self.session_resolver) |sr| {
+            var i: usize = resolves.items.len;
+            while (i > 0) {
+                i -= 1;
+                if (!sr.hasConnection(resolves.items[i].resolve_session.conn_id)) {
+                    const op = resolves.orderedRemove(i);
+                    self.executeResolveSessionOp(op.resolve_session);
+                    op.deinit(self.allocator);
+                }
+            }
+            if (resolves.items.len == 0) return;
+        }
+        const count = resolves.items.len;
 
         const arena_alloc = self.batch_arena.allocator();
         _ = self.batch_arena.reset(.{ .retain_with_limit = MemoryStrategy.arena_retain_limit });
@@ -1656,6 +1716,17 @@ pub const WriteWorker = struct {
                         .is_presence = sop.is_presence,
                     });
                     if (resolution_err) |err| break :blk err;
+                }
+            }
+            // Authorize every resolved scope before COMMIT so a denial
+            // rolls the whole batch back into the per-op fallback below
+            // instead of persisting rows and cache entries for a scope the
+            // connection may not use. No resolver (bare engine/tests) keeps
+            // the previous commit-and-publish behavior.
+            if (self.session_resolver) |sr| {
+                for (results.items, resolves.items) |result, op| {
+                    const sop = op.resolve_session;
+                    sr.authorizeResolved(arena_alloc, result.conn_id, sop.namespace, result.user_doc_id, sop.external_user_id, result.is_presence) catch |err| break :blk err;
                 }
             }
             execTransactionControlChecked(&self.conn, "COMMIT", "flushResolutions COMMIT") catch |err| {
@@ -1710,8 +1781,6 @@ pub const WriteWorker = struct {
             sop.msg_id,
             sop.loop_id,
             sop.scope_seq,
-            sop.namespace,
-            sop.external_user_id,
             namespace_id,
             user_doc_id,
             resolution_err,

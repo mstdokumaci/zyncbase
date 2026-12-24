@@ -1,12 +1,16 @@
 const std = @import("std");
 
+const sqlite = @import("sqlite");
+
 const helpers = @import("app_test_helpers.zig");
 const jwt_test_helpers = @import("authentication/jwt_test_helpers.zig");
+const auth_test_helpers = @import("authorization/test_helpers.zig");
 const message_handler = @import("message_handler.zig");
 const msgpack_helpers = @import("msgpack_test_helpers.zig");
 const msgpack = @import("msgpack_utils.zig");
 const schema_system = @import("schema/system.zig");
 const schema_types = @import("schema/types.zig");
+const storage_sql = @import("storage_engine/sql.zig");
 const sth = @import("storage_engine_test_helpers.zig");
 const store_helpers = @import("store_test_helpers.zig");
 const typed_doc_id = @import("typed/doc_id.zig");
@@ -483,6 +487,165 @@ test "Namespace success: cached and asynchronous scope responses return the inte
         defer allocator.free(response);
         try expectScopeSuccess(response, 4, cached_scope.user_doc_id);
     }
+}
+
+fn countRowsByText(db: *sqlite.Db, sql_text: []const u8, value: []const u8) !i64 {
+    var dynamic = try db.prepareDynamic(sql_text);
+    defer dynamic.deinit();
+    const stmt = dynamic.stmt;
+    if (storage_sql.bindTextTransient(stmt, 1, value) != sqlite.c.SQLITE_OK) return error.TestExpectedValue;
+    if (sqlite.c.sqlite3_step(stmt) != sqlite.c.SQLITE_ROW) return error.TestExpectedValue;
+    return sqlite.c.sqlite3_column_int64(stmt, 0);
+}
+
+fn expectNamespaceAndUserCounts(app: *AppTestContext, namespace: []const u8, namespace_count: i64, user_count: i64) !void {
+    const db = &app.storage_engine.write_worker.conn;
+    try testing.expectEqual(namespace_count, try countRowsByText(db, "SELECT COUNT(*) FROM _zync_namespaces WHERE name = ?", namespace));
+    try testing.expectEqual(user_count, try countRowsByText(db, "SELECT COUNT(*) FROM users WHERE external_id = ?", helpers.test_external_user_id));
+}
+
+test "NamespaceAuth: denied async resolution leaves no rows or cache entries" {
+    const allocator = std.testing.allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "ns-auth-denied-rows",
+        \\{
+        \\  "version": "1.0.0",
+        \\  "store": {
+        \\    "users": { "namespaced": true, "fields": {} },
+        \\    "tasks": { "fields": { "title": { "type": "string" } } }
+        \\  }
+        \\}
+    );
+    defer app.deinit();
+
+    const gpa = app.memory_strategy.generalAllocator();
+    app.auth_config.deinit();
+    app.auth_config = try auth_test_helpers.initTestConfig(gpa,
+        \\{"namespaces":[{"pattern":"tenant:{tenant_id}","storeFilter":{"$namespace.tenant_id":{"eq":"acme"}},"presenceRead":true,"presenceWrite":true}],"store":[]}
+    );
+
+    const ws = try gpa.create(WebSocket);
+    defer gpa.destroy(ws);
+    ws.* = helpers.createMockWebSocket(gpa);
+    try app.connection_manager.onOpen(ws);
+    const conn = try app.connection_manager.acquireConnection(ws.getConnId());
+    defer {
+        app.connection_manager.onClose(ws, 1000, "");
+        if (conn.release()) app.memory_strategy.releaseConnection(conn);
+    }
+
+    try expectNamespaceAndUserCounts(&app, "tenant:globex", 0, 0);
+
+    {
+        const msg = try createStoreSetNamespaceMessageBytes(allocator, 1, "tenant:globex");
+        defer allocator.free(msg);
+        try testing.expect((try routeWithArenaOptional(&app.handler, allocator, conn, msg)) == null);
+        try app.storage_engine.flushPendingWrites();
+
+        const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
+        defer entry.deinit();
+        try testing.expectEqual(conn.id, entry.conn_id);
+        const apply = entry.resolution orelse return error.MissingAsyncResponse;
+        const response = app.handler.applyResolutionOutcome(conn, apply, allocator) orelse return error.MissingAsyncResponse;
+        defer allocator.free(response);
+        const result = try parseResponse(allocator, response);
+        defer if (result.code) |code| allocator.free(code);
+        try testing.expectEqual(MessageType.@"error", result.resp_type);
+        try testing.expectEqualStrings("NAMESPACE_UNAUTHORIZED", result.code orelse return error.TestExpectedValue);
+        try testing.expect(!conn.store_ready);
+        try testing.expect(conn.pending_store_namespace == null);
+    }
+
+    try expectNamespaceAndUserCounts(&app, "tenant:globex", 0, 0);
+    try testing.expect(app.storage_engine.cachedNamespaceId("tenant:globex") == null);
+
+    // Allowed control: the same connection can still resolve an authorized namespace.
+    {
+        const msg = try createStoreSetNamespaceMessageBytes(allocator, 2, "tenant:acme");
+        defer allocator.free(msg);
+        try testing.expect((try routeWithArenaOptional(&app.handler, allocator, conn, msg)) == null);
+        try app.storage_engine.flushPendingWrites();
+
+        const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
+        defer entry.deinit();
+        const apply = entry.resolution orelse return error.MissingAsyncResponse;
+        const response = app.handler.applyResolutionOutcome(conn, apply, allocator) orelse return error.MissingAsyncResponse;
+        defer allocator.free(response);
+        try expectScopeSuccess(response, 2, conn.user_doc_id);
+    }
+
+    try expectNamespaceAndUserCounts(&app, "tenant:acme", 1, 1);
+    const acme_id = app.storage_engine.cachedNamespaceId("tenant:acme") orelse return error.TestExpectedValue;
+    try testing.expect(app.storage_engine.cachedUserId(acme_id, helpers.test_external_user_id) != null);
+}
+
+test "NamespaceAuth: denied presence resolution leaves no rows or cache entries" {
+    const allocator = std.testing.allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "ns-auth-denied-presence",
+        \\{
+        \\  "version": "1.0.0",
+        \\  "store": { "users": { "namespaced": true, "fields": {} } },
+        \\  "presence": { "user": { "status": { "type": "string" } } }
+        \\}
+    );
+    defer app.deinit();
+
+    const gpa = app.memory_strategy.generalAllocator();
+    app.auth_config.deinit();
+    app.auth_config = try auth_test_helpers.initTestConfig(gpa,
+        \\{"namespaces":[{"pattern":"tenant:{tenant_id}","storeFilter":{"$namespace.tenant_id":{"eq":"acme"}},"presenceRead":true,"presenceWrite":true}],"store":[]}
+    );
+
+    const ws = try gpa.create(WebSocket);
+    defer gpa.destroy(ws);
+    ws.* = helpers.createMockWebSocket(gpa);
+    try app.connection_manager.onOpen(ws);
+    const conn = try app.connection_manager.acquireConnection(ws.getConnId());
+    defer {
+        app.connection_manager.onClose(ws, 1000, "");
+        if (conn.release()) app.memory_strategy.releaseConnection(conn);
+    }
+
+    const msg = try createPresenceSetNamespaceMessageBytes(allocator, 1, "nowhere:x");
+    defer allocator.free(msg);
+    try testing.expect((try routeWithArenaOptional(&app.handler, allocator, conn, msg)) == null);
+    try app.storage_engine.flushPendingWrites();
+
+    const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
+    defer entry.deinit();
+    const apply = entry.resolution orelse return error.MissingAsyncResponse;
+    const response = app.handler.applyResolutionOutcome(conn, apply, allocator) orelse return error.MissingAsyncResponse;
+    defer allocator.free(response);
+    const result = try parseResponse(allocator, response);
+    defer if (result.code) |code| allocator.free(code);
+    try testing.expectEqual(MessageType.@"error", result.resp_type);
+    try testing.expectEqualStrings("NAMESPACE_UNAUTHORIZED", result.code orelse return error.TestExpectedValue);
+    try testing.expect(!conn.presence_ready);
+    try testing.expect(conn.pending_presence_namespace == null);
+
+    try expectNamespaceAndUserCounts(&app, "nowhere:x", 0, 0);
+    try testing.expect(app.storage_engine.cachedNamespaceId("nowhere:x") == null);
+}
+
+test "NamespaceAuth: resolution for a missing connection leaves no rows or cache entries" {
+    const allocator = std.testing.allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "ns-auth-ghost-conn",
+        \\{
+        \\  "version": "1.0.0",
+        \\  "store": { "users": { "fields": {} } }
+        \\}
+    );
+    defer app.deinit();
+
+    try app.store_service.enqueueResolveScope(999_999, 1, 0, 1, "ghost-ns", helpers.test_external_user_id, false);
+    try app.storage_engine.flushPendingWrites();
+
+    // The outcome is dropped for the unknown connection, but nothing may persist.
+    while (app.test_context.send_queue.?.popFrom(0)) |entry| entry.deinit();
+    try expectNamespaceAndUserCounts(&app, "ghost-ns", 0, 0);
+    try testing.expect(app.storage_engine.cachedNamespaceId("ghost-ns") == null);
 }
 
 test "NamespaceSwitch: a store switch keeps the connection's user id for the ready presence scope" {
