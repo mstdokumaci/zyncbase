@@ -289,8 +289,6 @@ export class ConnectionWireCodec {
 			case "StoreSubscribe":
 				return this.tupleStoreRead(msg, wireType);
 			case "StoreUnsubscribe":
-			case "PresenceUnsubscribe":
-			case "PresenceUnsubscribeShared":
 				return [wireType, msg.id, msg.subId];
 			case "StoreLoadMore":
 				return [wireType, msg.id, msg.subId, msg.nextCursor];
@@ -311,7 +309,9 @@ export class ConnectionWireCodec {
 					),
 				];
 			case "PresenceSubscribe":
+			case "PresenceUnsubscribe":
 			case "PresenceSubscribeShared":
+			case "PresenceUnsubscribeShared":
 			case "PresenceRemove":
 				return [wireType, msg.id];
 			case "ActionCall":
@@ -897,22 +897,21 @@ export class ConnectionWireCodec {
 
 	private decodePresenceBroadcast(raw: unknown[]): PresenceBroadcast | null {
 		if (
-			raw.length !== 3 ||
+			raw.length !== 2 ||
 			raw[0] !== WireMessageType.PresenceBroadcast ||
-			!isNonNegativeSafeInteger(raw[1]) ||
-			!Array.isArray(raw[2])
+			!Array.isArray(raw[1])
 		) {
 			return null;
 		}
 
 		try {
 			const users: PresenceBroadcast["users"] = [];
-			for (const entry of raw[2]) {
+			for (const entry of raw[1]) {
 				const decoded = this.decodePresenceEntry(entry);
 				if (!decoded) return null;
 				users.push(decoded);
 			}
-			return { type: "PresenceBroadcast", subId: raw[1], users };
+			return { type: "PresenceBroadcast", users };
 		} catch {
 			return null;
 		}
@@ -942,21 +941,20 @@ export class ConnectionWireCodec {
 		raw: unknown[],
 	): SharedStateBroadcast | null {
 		if (
-			raw.length !== 3 ||
+			raw.length !== 2 ||
 			raw[0] !== WireMessageType.SharedStateBroadcast ||
-			!isNonNegativeSafeInteger(raw[1]) ||
-			!Array.isArray(raw[2])
+			!Array.isArray(raw[1])
 		) {
 			return null;
 		}
 
 		try {
 			const data: SharedStateBroadcast["data"] = [];
-			for (const patch of raw[2]) {
+			for (const patch of raw[1]) {
 				if (!isSparseFieldArray(patch)) return null;
 				data.push(this.schema.decodePresenceSharedValue(patch));
 			}
-			return { type: "SharedStateBroadcast", subId: raw[1], data };
+			return { type: "SharedStateBroadcast", data };
 		} catch {
 			return null;
 		}

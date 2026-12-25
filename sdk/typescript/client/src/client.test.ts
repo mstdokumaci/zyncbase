@@ -1755,7 +1755,6 @@ describe("ZyncBaseClient", () => {
 			encodeToBuffer({
 				type: "ok",
 				id: presenceSub.id,
-				subId: 30,
 				users: [],
 			}),
 		);
@@ -2127,7 +2126,6 @@ describe("ZyncBaseClient", () => {
 			encodeToBuffer({
 				type: "ok",
 				id: presenceSub.id,
-				subId: 30,
 				users: [],
 			}),
 		);
@@ -2152,7 +2150,6 @@ describe("ZyncBaseClient", () => {
 		mockWs.triggerMessage(
 			encodeToBuffer([
 				WireMessageType.PresenceBroadcast,
-				30,
 				[[packDocId("019c1e50-7d11-7000-8000-000000000002"), 0, [], 1]],
 			]),
 		);
@@ -2212,7 +2209,7 @@ describe("ZyncBaseClient", () => {
 				} else if (msg.type === WireMessageType.PresenceSubscribe) {
 					answered.add(msg.id);
 					mockWs.triggerMessage(
-						encodeToBuffer({ type: "ok", id: msg.id, subId: 5, users: [] }),
+						encodeToBuffer({ type: "ok", id: msg.id, users: [] }),
 					);
 				}
 			}
@@ -2254,7 +2251,7 @@ describe("ZyncBaseClient", () => {
 				return { type: "ok", id: msg.id, userId: packDocId(TEST_USER_ID) };
 			}
 			if (msg.type !== WireMessageType.PresenceSubscribe || !serve) return null;
-			return { type: "ok", id: msg.id, subId: 7, users: [] };
+			return { type: "ok", id: msg.id, users: [] };
 		};
 		const pump = (until: () => boolean) =>
 			waitFor(() => {
@@ -2440,14 +2437,12 @@ describe("ZyncBaseClient", () => {
 			encodeToBuffer({
 				type: "ok",
 				id: presenceSub.id,
-				subId: 30,
 				users: [],
 			}),
 		);
 		mockWs.triggerMessage(
 			encodeToBuffer([
 				WireMessageType.PresenceBroadcast,
-				30,
 				[[packDocId("019c1e50-7d11-7000-8000-000000000002"), 0, [], 1]],
 			]),
 		);
@@ -2795,14 +2790,12 @@ describe("ZyncBaseClient", () => {
 				encodeToBuffer({
 					type: "ok",
 					id: presenceSub.id,
-					subId: 30,
 					users: [],
 				}),
 			);
 			mockWs.triggerMessage(
 				encodeToBuffer([
 					WireMessageType.PresenceBroadcast,
-					30,
 					[[packDocId("019c1e50-7d11-7000-8000-000000000002"), 0, [], 1]],
 				]),
 			);
@@ -2873,14 +2866,12 @@ describe("ZyncBaseClient", () => {
 				encodeToBuffer({
 					type: "ok",
 					id: presenceSub.id,
-					subId: 30,
 					users: [],
 				}),
 			);
 			mockWs.triggerMessage(
 				encodeToBuffer([
 					WireMessageType.PresenceBroadcast,
-					30,
 					[[packDocId("019c1e50-7d11-7000-8000-000000000002"), 0, [], 1]],
 				]),
 			);
@@ -2946,7 +2937,6 @@ describe("ZyncBaseClient", () => {
 			encodeToBuffer({
 				type: "ok",
 				id: presenceSubscribe.id,
-				subId: 30,
 				users: [],
 			}),
 		);
@@ -3129,7 +3119,6 @@ describe("ZyncBaseClient", () => {
 				encodeToBuffer({
 					type: "ok",
 					id: presenceSub.id,
-					subId: 30,
 					users: [],
 				}),
 			);
@@ -3184,7 +3173,6 @@ describe("ZyncBaseClient", () => {
 				encodeToBuffer({
 					type: "ok",
 					id: replays[0].id,
-					subId: 31,
 					users: [],
 				}),
 			);

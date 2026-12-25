@@ -106,14 +106,12 @@ fn runIteration(
 
     const pushed_user = worker.dispatchBatches(
         user_batches.items,
-        &wire_encode.presence_broadcast_header,
-        wire_encode.encodePresenceBroadcastSuffix,
+        wire_encode.encodePresenceBroadcast,
         "user",
     );
     const pushed_shared = worker.dispatchBatches(
         shared_batches.items,
-        &wire_encode.shared_state_broadcast_header,
-        wire_encode.encodeSharedStateBroadcastSuffix,
+        wire_encode.encodeSharedStateBroadcast,
         "shared",
     );
     if (pushed_user or pushed_shared) worker.notifier.notify();
@@ -183,7 +181,7 @@ test "PresenceWorker: batched user update fanout throughput" {
     defer worker.deinit();
 
     for (0..subscriber_count) |i| {
-        var snapshot = try manager.onSubscribeUser(namespace_id, @intCast(i + 1), @intCast(i + 1), 0);
+        var snapshot = try manager.onSubscribeUser(namespace_id, @intCast(i + 1), 0);
         snapshot.deinit(allocator);
     }
 
@@ -271,7 +269,7 @@ test "PresenceWorker: sparse update latency" {
         send_queue.deinit();
     }
 
-    var snapshot = try manager.onSubscribeUser(namespace_id, 1, 1, 0);
+    var snapshot = try manager.onSubscribeUser(namespace_id, 1, 0);
     defer snapshot.deinit(allocator);
 
     // Sparse updates flush at the age-window boundary: the window (not the

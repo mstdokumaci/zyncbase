@@ -9,9 +9,8 @@ Presence is an in-memory, typed, two-tier system. User presence is keyed by reso
 | File | Responsibility |
 |------|----------------|
 | `src/presence/service.zig` | Event-loop facade that validates/enqueues presence operations and cleanup requests. |
-| `src/presence/manager.zig` | Presence state, user/shared snapshots, writes, removals, and subscriber tables. |
+| `src/presence/manager.zig` | Per-namespace presence state, user/shared snapshots, writes, removals, and connection-keyed subscriber sets. |
 | `src/presence/record.zig` | Typed presence record encoding/decoding and field validation. |
-| `src/presence/subscriber.zig` | Presence subscriber ids and subscriber tables. |
 | `src/presence/worker.zig` | Dedicated `PresenceWorker` OS thread; SPSC input queue of `PresenceOp`; drains ops, mutates `PresenceManager`, encodes snapshots and broadcasts, pushes owned bytes to per-loop send queue. |
 | `src/message_handler.zig` | Presence route handling and scoped presence session gates. |
 | `src/wire/decode.zig` | Presence request extractors. |
@@ -28,8 +27,7 @@ Presence is an in-memory, typed, two-tier system. User presence is keyed by reso
 | `PresenceWorker` | `managedThread(PresenceWorker)`, `spscQueue(PresenceOp, AllocPool)`, `PresenceManager`, per-loop send queue, `Notifier` | Dedicated OS thread; drains `PresenceOp` queue, mutates `PresenceManager`, encodes snapshots/broadcasts, pushes owned bytes to per-loop send queue. |
 | `PresenceOp` | `Allocator` | Typed union of presence operations: `set_user`, `set_shared`, `remove_user`, `subscribe_user`, `subscribe_shared`, `unsubscribe_user`, `unsubscribe_shared`, `remove_all_for_connection`. Each op carries an allocator for correct teardown. |
 | `PresenceRecord` | `Schema.PresenceField`, `typed.Value` | Validates and stores typed presence field values. |
-| `Subscriber` | connection id, subscription id | Identifies one presence subscription target. |
-| `SubscriberTable` | allocator | Stores subscribers for user/shared presence channels. |
+| `Subscriber` | connection id, loop id | Identifies one presence subscription target (at most one user and one shared subscription per connection). |
 | `PresenceField` | schema parser | Defines allowed presence fields and field ids. |
 | `PresenceSetRequest` / `PresenceSetSharedRequest` | wire decoder | Carries user/shared presence patches from clients. |
 
@@ -101,7 +99,6 @@ New arrivals wake the worker so their state is applied immediately, but they nev
 - `PresenceWorker` waits indefinitely when idle. The worker uses a timed wait only for the remainder of an active batch window (default 8 ms). Enqueue signals wake either wait. Enqueue signals do not extend the batch deadline.
 - The active deadline is checked after every operation so sustained input cannot starve broadcasts; queued work after a flush begins a new window.
 - Presence broadcasts and snapshots are encoded by the `PresenceWorker` thread and delivered through the subscriber's owning-loop send queue; reactors do not directly call presence sends.
-- `SubscriberTable` is not thread-safe; `PresenceManager` provides synchronization via `data_mutex`.
 - Presence cleanup on disconnect must be idempotent and handled through `PresenceOp.remove_all_for_connection` enqueued by the owning reactor.
 
 ## Related Specifications

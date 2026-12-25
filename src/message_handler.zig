@@ -805,16 +805,14 @@ pub const MessageHandler = struct {
         msg_id: u64,
         message: []const u8,
     ) !?[]const u8 {
-        _ = wire_decode.extractPresenceSubscribeFast(message) catch {
+        wire_decode.extractPresenceSubscribeFast(message) catch {
             return error.InvalidMessageFormat;
         };
 
         const ctx = try requirePresenceCtx(conn);
-        const sub_id = try conn.allocateSubscriptionId();
 
         self.presence_service.subscribeUser(
             .{ .request = ctx, .arena = self.allocator },
-            sub_id,
             msg_id,
         );
         return null;
@@ -827,12 +825,11 @@ pub const MessageHandler = struct {
         msg_id: u64,
         message: []const u8,
     ) !?[]const u8 {
-        const req = wire_decode.extractPresenceUnsubscribeFast(message) catch {
+        wire_decode.extractPresenceUnsubscribeFast(message) catch {
             return error.InvalidMessageFormat;
         };
 
         const ctx = try requirePresenceCtx(conn);
-        _ = req;
 
         self.presence_service.unsubscribeUser(
             .{ .request = ctx, .arena = arena_allocator },
@@ -847,16 +844,14 @@ pub const MessageHandler = struct {
         msg_id: u64,
         message: []const u8,
     ) !?[]const u8 {
-        _ = wire_decode.extractPresenceSubscribeSharedFast(message) catch {
+        wire_decode.extractPresenceSubscribeSharedFast(message) catch {
             return error.InvalidMessageFormat;
         };
 
         const ctx = try requirePresenceCtx(conn);
-        const sub_id = try conn.allocateSubscriptionId();
 
         self.presence_service.subscribeShared(
             .{ .request = ctx, .arena = self.allocator },
-            sub_id,
             msg_id,
         );
         return null;
@@ -869,12 +864,11 @@ pub const MessageHandler = struct {
         msg_id: u64,
         message: []const u8,
     ) !?[]const u8 {
-        const req = wire_decode.extractPresenceUnsubscribeSharedFast(message) catch {
+        wire_decode.extractPresenceUnsubscribeSharedFast(message) catch {
             return error.InvalidMessageFormat;
         };
 
         const ctx = try requirePresenceCtx(conn);
-        _ = req;
 
         self.presence_service.unsubscribeShared(
             .{ .request = ctx, .arena = arena_allocator },
@@ -889,7 +883,7 @@ pub const MessageHandler = struct {
         msg_id: u64,
         message: []const u8,
     ) !?[]const u8 {
-        _ = wire_decode.extractPresenceRemoveFast(message) catch {
+        wire_decode.extractPresenceRemoveFast(message) catch {
             return error.InvalidMessageFormat;
         };
 

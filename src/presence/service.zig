@@ -82,24 +82,22 @@ pub const PresenceService = struct {
         } });
     }
 
-    /// Enqueue subscribe_user with client-provided sub_id and msg_id.
-    pub fn subscribeUser(self: *PresenceService, ctx: Context, sub_id: u64, msg_id: u64) void {
+    /// Enqueue subscribe_user with request msg_id.
+    pub fn subscribeUser(self: *PresenceService, ctx: Context, msg_id: u64) void {
         self.enqueue(.{ .subscribe_user = .{
             .namespace_id = ctx.request.presence_namespace_id,
             .conn_id = ctx.request.conn_id,
             .loop_id = ctx.request.loop_id,
-            .sub_id = sub_id,
             .msg_id = msg_id,
         } });
     }
 
-    /// Enqueue subscribe_shared with client-provided sub_id and msg_id.
-    pub fn subscribeShared(self: *PresenceService, ctx: Context, sub_id: u64, msg_id: u64) void {
+    /// Enqueue subscribe_shared with request msg_id.
+    pub fn subscribeShared(self: *PresenceService, ctx: Context, msg_id: u64) void {
         self.enqueue(.{ .subscribe_shared = .{
             .namespace_id = ctx.request.presence_namespace_id,
             .conn_id = ctx.request.conn_id,
             .loop_id = ctx.request.loop_id,
-            .sub_id = sub_id,
             .msg_id = msg_id,
         } });
     }

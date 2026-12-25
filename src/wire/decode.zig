@@ -306,42 +306,29 @@ pub fn extractPresenceSetSharedFast(bytes: []const u8, allocator: std.mem.Alloca
     return .{ .data = try readSubtree(bytes, &pos, allocator) };
 }
 
-pub const PresenceUnsubscribeRequest = struct {
-    subId: u64,
-};
-
-pub fn extractPresenceUnsubscribeFast(bytes: []const u8) !PresenceUnsubscribeRequest {
-    var pos: usize = 0;
-    try readRequestPrefix(bytes, &pos, 3);
-    return .{ .subId = try readU64(bytes, &pos) };
-}
-
-pub fn extractPresenceUnsubscribeSharedFast(bytes: []const u8) !PresenceUnsubscribeRequest {
-    var pos: usize = 0;
-    try readRequestPrefix(bytes, &pos, 3);
-    return .{ .subId = try readU64(bytes, &pos) };
-}
-
-pub const PresenceSubscribeRequest = struct {};
-
-pub fn extractPresenceSubscribeFast(bytes: []const u8) !PresenceSubscribeRequest {
+fn extractEmptyPresenceRequest(bytes: []const u8) !void {
     var pos: usize = 0;
     try readRequestPrefix(bytes, &pos, 2);
-    return .{};
 }
 
-pub fn extractPresenceSubscribeSharedFast(bytes: []const u8) !PresenceSubscribeRequest {
-    var pos: usize = 0;
-    try readRequestPrefix(bytes, &pos, 2);
-    return .{};
+pub fn extractPresenceUnsubscribeFast(bytes: []const u8) !void {
+    return extractEmptyPresenceRequest(bytes);
 }
 
-pub const PresenceRemoveRequest = struct {};
+pub fn extractPresenceUnsubscribeSharedFast(bytes: []const u8) !void {
+    return extractEmptyPresenceRequest(bytes);
+}
 
-pub fn extractPresenceRemoveFast(bytes: []const u8) !PresenceRemoveRequest {
-    var pos: usize = 0;
-    try readRequestPrefix(bytes, &pos, 2);
-    return .{};
+pub fn extractPresenceSubscribeFast(bytes: []const u8) !void {
+    return extractEmptyPresenceRequest(bytes);
+}
+
+pub fn extractPresenceSubscribeSharedFast(bytes: []const u8) !void {
+    return extractEmptyPresenceRequest(bytes);
+}
+
+pub fn extractPresenceRemoveFast(bytes: []const u8) !void {
+    return extractEmptyPresenceRequest(bytes);
 }
 
 // === Action Message Extractors ===

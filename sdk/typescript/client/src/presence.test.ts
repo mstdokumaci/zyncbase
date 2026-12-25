@@ -233,7 +233,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [
 						{
 							userId: packDocId("user_1"),
@@ -279,7 +278,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [],
 				} as OkResponse);
 			}
@@ -306,7 +304,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [
 						{
 							userId: packDocId("user_1"),
@@ -339,7 +336,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [
 						{
 							userId: packDocId("user_1"),
@@ -372,7 +368,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [],
 				} as OkResponse);
 			}
@@ -387,7 +382,6 @@ describe("PresenceImpl", () => {
 
 		conn.fireBroadcast({
 			type: "PresenceBroadcast",
-			subId: 100,
 			users: [
 				{
 					userId: packDocId("user_2"),
@@ -415,7 +409,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [],
 				} as OkResponse);
 			}
@@ -431,7 +424,6 @@ describe("PresenceImpl", () => {
 
 		conn.fireBroadcast({
 			type: "PresenceBroadcast",
-			subId: 100,
 			users: [
 				{
 					userId: packDocId("user_1"),
@@ -455,7 +447,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [],
 				} as OkResponse);
 			}
@@ -469,7 +460,6 @@ describe("PresenceImpl", () => {
 		const packedUserId = packDocId("user_5");
 		conn.fireBroadcast({
 			type: "PresenceBroadcast",
-			subId: 100,
 			users: [
 				{
 					userId: packedUserId,
@@ -482,7 +472,6 @@ describe("PresenceImpl", () => {
 
 		conn.fireBroadcast({
 			type: "PresenceBroadcast",
-			subId: 100,
 			users: [
 				{
 					userId: packedUserId,
@@ -508,7 +497,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [
 						{
 							userId: packDocId("user_3"),
@@ -533,7 +521,6 @@ describe("PresenceImpl", () => {
 
 		conn.fireBroadcast({
 			type: "PresenceBroadcast",
-			subId: 100,
 			users: [
 				{
 					userId: packDocId("user_3"),
@@ -557,7 +544,6 @@ describe("PresenceImpl", () => {
 
 		conn.fireBroadcast({
 			type: "PresenceBroadcast",
-			subId: 100,
 			users: [
 				{
 					userId: packDocId("user_4"),
@@ -581,7 +567,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [],
 				} as OkResponse);
 			}
@@ -593,7 +578,6 @@ describe("PresenceImpl", () => {
 
 		conn.fireBroadcast({
 			type: "PresenceBroadcast",
-			subId: 100,
 			users: [
 				{
 					userId: packDocId("user_5"),
@@ -621,7 +605,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 200,
 					shared: conn.schema.decodePresenceSharedValue([0, 5, 1, true]),
 				} as OkResponse);
 			}
@@ -649,7 +632,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 200,
 					shared: conn.schema.decodePresenceSharedValue([0, 10]),
 				} as OkResponse);
 			}
@@ -672,7 +654,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 200,
 					shared: conn.schema.decodePresenceSharedValue([0, 1]),
 				} as OkResponse);
 			}
@@ -687,14 +668,13 @@ describe("PresenceImpl", () => {
 
 		conn.fireBroadcast({
 			type: "SharedStateBroadcast",
-			subId: 200,
 			data: [conn.schema.decodePresenceSharedValue([1, false])],
 		} as SharedStateBroadcast);
 
 		expect(receivedShared).toEqual({ slide: 1, playing: false });
 	});
 
-	test("invalidate() clears caches and subIds but preserves callbacks", async () => {
+	test("invalidate() clears caches and subscriptions but preserves callbacks", async () => {
 		const conn = createMockConnection();
 		await setupSchema(conn.schema);
 		const presence = new PresenceImpl(conn);
@@ -706,7 +686,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [
 						{
 							userId: packDocId("user_1"),
@@ -751,7 +730,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [],
 				} as OkResponse);
 			}
@@ -788,7 +766,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 200,
 					users: [
 						{
 							userId: packDocId("user_2"),
@@ -816,7 +793,6 @@ describe("PresenceImpl", () => {
 		resolveStale({
 			type: "ok",
 			id: 0,
-			subId: 100,
 			users: [
 				{
 					userId: packDocId("user_1"),
@@ -856,7 +832,6 @@ describe("PresenceImpl", () => {
 					return Promise.resolve({
 						type: "ok",
 						id: 0,
-						subId: 100,
 						users: [],
 					} as OkResponse);
 				}
@@ -864,7 +839,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 300,
 					users: [],
 				} as OkResponse);
 			}
@@ -883,7 +857,6 @@ describe("PresenceImpl", () => {
 		resolveReplay({
 			type: "ok",
 			id: 0,
-			subId: 200,
 			users: [],
 		} as OkResponse);
 		await new Promise((resolve) => setTimeout(resolve, 10));
@@ -919,14 +892,12 @@ describe("PresenceImpl", () => {
 					return Promise.resolve({
 						type: "ok",
 						id: 0,
-						subId: 100,
 					} as OkResponse);
 				}
 				if (subscribeCalls === 2) return replayPromise;
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 300,
 				} as OkResponse);
 			}
 			if (msg.type === "PresenceUnsubscribeShared") {
@@ -941,7 +912,7 @@ describe("PresenceImpl", () => {
 		const replaying = presence.replaySubscriptions();
 		const closing = unsubscribe();
 		closing.catch(() => {});
-		resolveReplay({ type: "ok", id: 0, subId: 200 } as OkResponse);
+		resolveReplay({ type: "ok", id: 0 } as OkResponse);
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(unsubscribeCalls).toBe(1);
 
@@ -975,7 +946,6 @@ describe("PresenceImpl", () => {
 					return Promise.resolve({
 						type: "ok",
 						id: 0,
-						subId: 100,
 						users: [],
 					} as OkResponse);
 				}
@@ -983,7 +953,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 300,
 					users: [],
 				} as OkResponse);
 			}
@@ -1009,7 +978,6 @@ describe("PresenceImpl", () => {
 		resolveReplay({
 			type: "ok",
 			id: 0,
-			subId: 200,
 			users: [],
 		} as OkResponse);
 		await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1049,14 +1017,12 @@ describe("PresenceImpl", () => {
 					return Promise.resolve({
 						type: "ok",
 						id: 0,
-						subId: 100,
 					} as OkResponse);
 				}
 				if (subscribeCalls === 2) return replayPromise;
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 300,
 				} as OkResponse);
 			}
 			if (msg.type === "PresenceUnsubscribeShared") {
@@ -1078,7 +1044,7 @@ describe("PresenceImpl", () => {
 			() => null,
 			(err: unknown) => err,
 		);
-		resolveReplay({ type: "ok", id: 0, subId: 200 } as OkResponse);
+		resolveReplay({ type: "ok", id: 0 } as OkResponse);
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(unsubscribeCalls).toBe(1);
 
@@ -1112,7 +1078,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 200,
 					users: [],
 				} as OkResponse);
 			}
@@ -1130,7 +1095,6 @@ describe("PresenceImpl", () => {
 		resolveStale({
 			type: "ok",
 			id: 0,
-			subId: 100,
 			users: [],
 		} as OkResponse);
 		await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1153,7 +1117,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 200,
 				} as OkResponse);
 			}
 			if (msg.type === "PresenceUnsubscribeShared") {
@@ -1170,7 +1133,6 @@ describe("PresenceImpl", () => {
 		resolveStale({
 			type: "ok",
 			id: 0,
-			subId: 100,
 		} as OkResponse);
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(unsubscribes).toBe(0);
@@ -1210,7 +1172,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [],
 				} as OkResponse);
 			}
@@ -1242,7 +1203,6 @@ describe("PresenceImpl", () => {
 		resolveReplay({
 			type: "ok",
 			id: 0,
-			subId: 200,
 			users: [],
 		} as OkResponse);
 		await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1252,7 +1212,7 @@ describe("PresenceImpl", () => {
 			(m) => m.type === "PresenceUnsubscribe",
 		);
 		expect(unsubMsgs.length).toBe(1);
-		expect(unsubMsgs[0].subId).toBe(200);
+		expect(unsubMsgs[0]).toEqual({ type: "PresenceUnsubscribe" });
 	});
 
 	test("replaySubscriptions unsubscribes shared if client unsubscribed before promise resolves", async () => {
@@ -1273,7 +1233,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 				} as OkResponse);
 			}
 			if (subscribeCall === 2) return replayPromise;
@@ -1305,7 +1264,6 @@ describe("PresenceImpl", () => {
 		resolveReplay({
 			type: "ok",
 			id: 0,
-			subId: 200,
 		} as OkResponse);
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		await closing;
@@ -1314,7 +1272,7 @@ describe("PresenceImpl", () => {
 			(m) => m.type === "PresenceUnsubscribeShared",
 		);
 		expect(unsubMsgs.length).toBe(1);
-		expect(unsubMsgs[0].subId).toBe(200);
+		expect(unsubMsgs[0]).toEqual({ type: "PresenceUnsubscribeShared" });
 	});
 
 	test("subscribe() fires for every change and excludes self from the payload", async () => {
@@ -1329,7 +1287,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [
 						{
 							userId: packDocId("user_self"),
@@ -1361,7 +1318,6 @@ describe("PresenceImpl", () => {
 		// Self-only broadcast updates the cache and notifies, without adding self
 		conn.fireBroadcast({
 			type: "PresenceBroadcast",
-			subId: 100,
 			users: [
 				{
 					userId: packDocId("user_self"),
@@ -1376,7 +1332,6 @@ describe("PresenceImpl", () => {
 		// Mixed batch fires once with only the other user's entry
 		conn.fireBroadcast({
 			type: "PresenceBroadcast",
-			subId: 100,
 			users: [
 				{
 					userId: packDocId("user_self"),
@@ -1408,7 +1363,6 @@ describe("PresenceImpl", () => {
 				return Promise.resolve({
 					type: "ok",
 					id: 0,
-					subId: 100,
 					users: [
 						{
 							userId: packDocId("user_1"),

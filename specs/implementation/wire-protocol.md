@@ -171,9 +171,9 @@ as MessagePack `nil`; a short array is invalid.
 | `PresenceSet` | `data` | Ready presence scope. | Merge user presence fields. |
 | `PresenceSetShared` | `data` | Ready presence scope and shared-write authorization. | Merge namespace shared presence fields. |
 | `PresenceSubscribe` | none | Ready presence scope. | Subscribe to user presence and receive snapshot. |
-| `PresenceUnsubscribe` | `subId` | Connection-local subscription id. | Stop user-presence updates. |
+| `PresenceUnsubscribe` | none | Ready presence scope. | Stop user-presence updates. |
 | `PresenceSubscribeShared` | none | Ready presence scope. | Subscribe to shared presence and receive snapshot. |
-| `PresenceUnsubscribeShared` | `subId` | Connection-local subscription id. | Stop shared-presence updates. |
+| `PresenceUnsubscribeShared` | none | Ready presence scope. | Stop shared-presence updates. |
 | `PresenceRemove` | none | Ready presence scope. | Remove the connection's user presence. |
 
 Query fields for `StoreQuery` and `StoreSubscribe` are owned by [Query Grammar](./query-grammar.md). `orderBy` is an ordered array of positional sort tuples, `[[field_index, desc_flag], ...]`; array order defines precedence. Cursor behavior is owned by [Cursor Pagination](./cursor-pagination.md).
@@ -223,8 +223,8 @@ each row.
 | `ok` scope | `id`, `userId` | Successful `StoreSetNamespace` or `PresenceSetNamespace`; `userId` is the connection's mandatory bin16 internal `users.id` (one per connection, ADR-015), used by `owner_id`, presence snapshots and broadcasts. |
 | `ok` with `session` | `id`, `session` | Namespace or auth refresh resolved session claims. |
 | `ok` query response | `id`, `value`, `nextCursor`; optional `subId`, `hasMore` | One-shot query or store subscription snapshot/page. |
-| `ok` presence user snapshot | `id`, `subId`, `users` | Initial user presence snapshot. Each `users` entry is the tuple `[userId, data, joinedAt]`. |
-| `ok` presence shared snapshot | `id`, `subId`, `shared` | Initial shared presence snapshot. |
+| `ok` presence user snapshot | `id`, `users` | Initial user presence snapshot. Each `users` entry is the tuple `[userId, data, joinedAt]`. |
+| `ok` presence shared snapshot | `id`, `shared` | Initial shared presence snapshot. |
 | `ok` sync action response | `id`, `value` | Synchronous `ActionCall` result; `value` is the validated returns sparse field array. |
 | `error` | `id` (omitted only when the request envelope did not parse, or for a proactive notification), `code`, `message`; optional `retryAfter` | Request failed (for a store write: refused before it reached the writer), or a proactive uncorrelated server notification (see [Token Expiry Notification](#token-expiry-notification)). |
 
@@ -245,11 +245,11 @@ Public error codes and retry categories are owned by [Error Taxonomy](./error-ta
 ## Push Payload Notes
 
 - `StoreDelta` uses the fixed five-element tuple `[0x18, subId, opTag, tableIndex, payload]`. `opTag` is `0` for `set` and `1` for `remove`. A `set` payload is a complete positional record whose document ID is at position zero; a `remove` payload is the typed document ID. Each push carries exactly one record operation. The SDK expands the tuple to the public `{ type: "StoreDelta", subId, ops: [...] }` shape. Map-form messages, old six-element tuples, partial records, and records with the wrong field count are invalid.
-- `PresenceBroadcast` uses the exact three-element tuple `[0x28, subId, entries]`. Each entry is one exact variable-arity tuple: join `[userId, 0, data, joinedAt]`, update `[userId, 1, data]`, or leave `[userId, 2]`. Event tags `0`, `1`, and `2` are permanent protocol values. `userId` is MessagePack `bin16`; `data` is a sparse field array; join `joinedAt` is a non-negative JavaScript-safe integer. Map-form presence broadcasts, string event names, extra fields, and tag/arity mismatches are invalid.
-- `SharedStateBroadcast` uses the exact three-element tuple `[0x29, subId, patches]`. Every element of `patches` is a sparse field array patch, including when only one update is flushed. Map-form shared-state broadcasts are invalid.
-- Presence snapshot entries are the exact three-element tuple `[userId, data, joinedAt]`, matching the broadcast entry layout. `PresenceSubscribe` ok responses are therefore `{type: 0x00, id, subId, users: [[userId, data, joinedAt], ...]}`; map-form entries are invalid.
+- `PresenceBroadcast` uses the exact two-element tuple `[0x28, entries]`. Each entry is one exact variable-arity tuple: join `[userId, 0, data, joinedAt]`, update `[userId, 1, data]`, or leave `[userId, 2]`. Event tags `0`, `1`, and `2` are permanent protocol values. `userId` is MessagePack `bin16`; `data` is a sparse field array; join `joinedAt` is a non-negative JavaScript-safe integer. Map-form presence broadcasts, string event names, extra fields, and tag/arity mismatches are invalid.
+- `SharedStateBroadcast` uses the exact two-element tuple `[0x29, patches]`. Every element of `patches` is a sparse field array patch, including when only one update is flushed. Map-form shared-state broadcasts are invalid.
+- Presence snapshot entries are the exact three-element tuple `[userId, data, joinedAt]`, matching the broadcast entry layout. `PresenceSubscribe` ok responses are therefore `{type: 0x00, id, users: [[userId, data, joinedAt], ...]}`; map-form entries are invalid.
 - `WriteCommitted` is exactly `[0x19, id]`. `WriteError` is exactly `[0x1a, id, code, message, batchIndexOrNil]`; the writer phase is implicit in the message type, so no `phase` field is carried. Map-form write outcomes are invalid.
-- Presence push `subId` values are non-negative JavaScript-safe integers. Empty `entries` and `patches` arrays are structurally valid.
+- Empty `entries` and `patches` arrays are structurally valid.
 - `SchemaSync` dictionaries are the only source for table/field integer ids. Specs should not repeat generated dictionary contents.
 
 ## Action Messages

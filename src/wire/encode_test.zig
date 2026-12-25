@@ -376,9 +376,7 @@ test "encodePresenceBroadcast - compact tuples preserve mixed entry order" {
         .{ .namespace_id = 1, .user_id = user_ids[2], .patch = .nil, .is_new_user = false, .joined_at = 0, .is_leave = true },
     };
 
-    const suffix = try wire_encode.encodePresenceBroadcastSuffix(allocator, &updates);
-    defer allocator.free(suffix);
-    const bytes = try assembleBroadcast(allocator, &wire_encode.presence_broadcast_header, 42, suffix);
+    const bytes = try wire_encode.encodePresenceBroadcast(allocator, &updates);
     defer allocator.free(bytes);
 
     var reader: std.Io.Reader = .fixed(bytes);
@@ -386,10 +384,9 @@ test "encodePresenceBroadcast - compact tuples preserve mixed entry order" {
     defer decoded.free(allocator);
 
     try testing.expect(decoded == .arr);
-    try testing.expectEqual(@as(usize, 3), decoded.arr.len);
+    try testing.expectEqual(@as(usize, 2), decoded.arr.len);
     try testing.expectEqual(@as(u64, @backingInt(MessageType.presence_broadcast)), decoded.arr[0].uint);
-    try testing.expectEqual(@as(u64, 42), decoded.arr[1].uint);
-    const entries = decoded.arr[2];
+    const entries = decoded.arr[1];
     try testing.expect(entries == .arr);
     try testing.expectEqual(@as(usize, 3), entries.arr.len);
 
@@ -441,13 +438,11 @@ test "encodeSharedStateBroadcast - compact tuple preserves patch order" {
     second_patch.arr[1] = msgpack.Payload.uintToPayload(9);
 
     const updates = [_]PendingSharedUpdate{
-        .{ .namespace_id = 1, .patch = first_patch, .source_conn = 999 },
-        .{ .namespace_id = 1, .patch = second_patch, .source_conn = 999 },
+        .{ .namespace_id = 1, .patch = first_patch },
+        .{ .namespace_id = 1, .patch = second_patch },
     };
 
-    const suffix = try wire_encode.encodeSharedStateBroadcastSuffix(allocator, &updates);
-    defer allocator.free(suffix);
-    const bytes = try assembleBroadcast(allocator, &wire_encode.shared_state_broadcast_header, 13, suffix);
+    const bytes = try wire_encode.encodeSharedStateBroadcast(allocator, &updates);
     defer allocator.free(bytes);
 
     var reader: std.Io.Reader = .fixed(bytes);
@@ -455,10 +450,9 @@ test "encodeSharedStateBroadcast - compact tuple preserves patch order" {
     defer decoded.free(allocator);
 
     try testing.expect(decoded == .arr);
-    try testing.expectEqual(@as(usize, 3), decoded.arr.len);
+    try testing.expectEqual(@as(usize, 2), decoded.arr.len);
     try testing.expectEqual(@as(u64, @backingInt(MessageType.shared_state_broadcast)), decoded.arr[0].uint);
-    try testing.expectEqual(@as(u64, 13), decoded.arr[1].uint);
-    const patches = decoded.arr[2];
+    const patches = decoded.arr[1];
     try testing.expect(patches == .arr);
     try testing.expectEqual(@as(usize, 2), patches.arr.len);
     try testing.expectEqual(@as(u64, 0), patches.arr[0].arr[0].uint);

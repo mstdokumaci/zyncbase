@@ -889,7 +889,6 @@ export interface PresenceSubscribe {
 export interface PresenceUnsubscribe {
 	type: "PresenceUnsubscribe";
 	id: number;
-	subId: number;
 }
 
 export interface PresenceSubscribeShared {
@@ -900,7 +899,6 @@ export interface PresenceSubscribeShared {
 export interface PresenceUnsubscribeShared {
 	type: "PresenceUnsubscribeShared";
 	id: number;
-	subId: number;
 }
 
 export interface PresenceRemove {
@@ -1059,7 +1057,6 @@ export interface WriteError {
 /** Server push: batched user presence changes. No request id. */
 export interface PresenceBroadcast {
 	type: "PresenceBroadcast";
-	subId: number;
 	users: PresenceBroadcastEntry[];
 }
 
@@ -1074,7 +1071,6 @@ export interface PresenceBroadcastEntry {
 /** Server push: shared state changes. No request id. */
 export interface SharedStateBroadcast {
 	type: "SharedStateBroadcast";
-	subId: number;
 	data: Record<string, unknown>[]; // Array of decoded patches
 }
 

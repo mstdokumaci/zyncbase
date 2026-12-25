@@ -87,18 +87,14 @@ test "PresenceWorker: set_user op produces broadcast to send_queue" {
 
     var notifier: TestNotifier = .{};
 
-    // Two subscribers on different connections whose subIds have different
-    // MessagePack widths (fixint vs uint16) to catch scratch-buffer aliasing.
     const conn_a: u64 = 100;
-    const sub_a: u64 = 1;
     const conn_b: u64 = 200;
-    const sub_b: u64 = 256;
     const namespace_id: i64 = 1;
 
     // Subscribe synchronously so the worker has subscribers to broadcast to
-    var snapshot_a = try presence_manager.onSubscribeUser(namespace_id, conn_a, sub_a, 0);
+    var snapshot_a = try presence_manager.onSubscribeUser(namespace_id, conn_a, 0);
     defer snapshot_a.deinit(allocator);
-    var snapshot_b = try presence_manager.onSubscribeUser(namespace_id, conn_b, sub_b, 0);
+    var snapshot_b = try presence_manager.onSubscribeUser(namespace_id, conn_b, 0);
     defer snapshot_b.deinit(allocator);
 
     const worker = try setupWorker(allocator, &memory_strategy, &presence_manager, &send_queue, &notifier);
@@ -141,17 +137,15 @@ test "PresenceWorker: set_user op produces broadcast to send_queue" {
         const decoded = try msgpack.decode(allocator, &reader);
         defer decoded.free(allocator);
 
-        const expected_sub: u64 = switch (entry.conn_id) {
-            conn_a => sub_a,
-            conn_b => sub_b,
+        switch (entry.conn_id) {
+            conn_a, conn_b => {},
             else => return error.UnexpectedConnId,
-        };
+        }
         try testing.expect(decoded == .arr);
-        try testing.expectEqual(@as(usize, 3), decoded.arr.len);
+        try testing.expectEqual(@as(usize, 2), decoded.arr.len);
         try testing.expectEqual(@as(u64, @backingInt(MessageType.presence_broadcast)), decoded.arr[0].uint);
-        try testing.expectEqual(expected_sub, decoded.arr[1].uint);
 
-        const users_val = decoded.arr[2];
+        const users_val = decoded.arr[1];
         try testing.expect(users_val == .arr);
         try testing.expectEqual(@as(usize, 1), users_val.arr.len);
         const user = users_val.arr[0];
@@ -190,12 +184,8 @@ test "PresenceWorker: no ops enqueued does not push to send_queue" {
 
     var notifier: TestNotifier = .{};
 
-    const conn_id: u64 = 100;
-    const sub_id: u64 = 200;
-    const namespace_id: i64 = 1;
-
     // Add a subscriber but enqueue no ops
-    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, sub_id, 0);
+    var snapshot = try presence_manager.onSubscribeUser(1, 100, 0);
     defer snapshot.deinit(allocator);
 
     const worker = try setupWorker(allocator, &memory_strategy, &presence_manager, &send_queue, &notifier);
@@ -247,7 +237,6 @@ test "PresenceWorker: subscribe_user op sends snapshot via send_queue" {
 
     // Enqueue a subscribe_user op
     const conn_id: u64 = 100;
-    const sub_id: u64 = 200;
     const namespace_id: i64 = 1;
     const msg_id: u64 = 42;
 
@@ -256,7 +245,6 @@ test "PresenceWorker: subscribe_user op sends snapshot via send_queue" {
             .namespace_id = namespace_id,
             .conn_id = conn_id,
             .loop_id = 0,
-            .sub_id = sub_id,
             .msg_id = msg_id,
         } },
         .allocator = allocator,
@@ -297,12 +285,11 @@ test "PresenceWorker: multiple ops batched into single flush" {
     var notifier: TestNotifier = .{};
 
     const conn_id: u64 = 100;
-    const sub_id: u64 = 200;
     const namespace_id: i64 = 1;
     const user_id: typed.DocId = 42;
 
     // Subscribe synchronously
-    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, sub_id, 0);
+    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, 0);
     defer snapshot.deinit(allocator);
 
     const worker = try allocator.create(PresenceWorker);
@@ -350,7 +337,7 @@ test "PresenceWorker: multiple ops batched into single flush" {
         var reader: std.Io.Reader = .fixed(entry.data);
         const decoded = try msgpack.decode(allocator, &reader);
         defer decoded.free(allocator);
-        try testing.expectEqual(@as(f64, 4.0), decoded.arr[2].arr[0].arr[2].arr[1].float);
+        try testing.expectEqual(@as(f64, 4.0), decoded.arr[1].arr[0].arr[2].arr[1].float);
         broadcast_count += 1;
     }
     try testing.expectEqual(@as(usize, 1), broadcast_count);
@@ -377,7 +364,7 @@ test "PresenceWorker: multiple ops batched into single flush" {
     var final_reader: std.Io.Reader = .fixed(final_entry.data);
     const final_decoded = try msgpack.decode(allocator, &final_reader);
     defer final_decoded.free(allocator);
-    try testing.expectEqual(@as(f64, 5.0), final_decoded.arr[2].arr[0].arr[2].arr[1].float);
+    try testing.expectEqual(@as(f64, 5.0), final_decoded.arr[1].arr[0].arr[2].arr[1].float);
     try testing.expect(send_queue.popFrom(0) == null);
 }
 
@@ -404,10 +391,9 @@ test "PresenceWorker: pending-update cap splits broadcasts" {
 
     var notifier: TestNotifier = .{};
     const conn_id: u64 = 100;
-    const sub_id: u64 = 200;
     const namespace_id: i64 = 1;
 
-    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, sub_id, 0);
+    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, 0);
     defer snapshot.deinit(allocator);
 
     // Only the count cap and age window can flush; every op targets a distinct
@@ -457,9 +443,8 @@ test "PresenceWorker: pending-update cap splits broadcasts" {
         var reader: std.Io.Reader = .fixed(entry.data);
         const decoded = try msgpack.decode(allocator, &reader);
         defer decoded.free(allocator);
-        try testing.expectEqual(@as(u64, sub_id), decoded.arr[1].uint);
         try testing.expect(broadcast_count < broadcasts.len);
-        broadcasts[broadcast_count] = decoded.arr[2].arr.len;
+        broadcasts[broadcast_count] = decoded.arr[1].arr.len;
         broadcast_count += 1;
     }
 
@@ -492,10 +477,9 @@ test "PresenceWorker: window absorbs ops that arrive across producer gaps" {
 
     var notifier: TestNotifier = .{};
     const conn_id: u64 = 100;
-    const sub_id: u64 = 200;
     const namespace_id: i64 = 1;
 
-    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, sub_id, 0);
+    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, 0);
     defer snapshot.deinit(allocator);
 
     // A generous window makes the 5 ms producer gaps land well inside it.
@@ -536,7 +520,7 @@ test "PresenceWorker: window absorbs ops that arrive across producer gaps" {
         var reader: std.Io.Reader = .fixed(entry.data);
         const decoded = try msgpack.decode(allocator, &reader);
         defer decoded.free(allocator);
-        try testing.expectEqual(@as(usize, 3), decoded.arr[2].arr.len);
+        try testing.expectEqual(@as(usize, 3), decoded.arr[1].arr.len);
         broadcast_count += 1;
     }
     try testing.expectEqual(@as(usize, 1), broadcast_count);
@@ -566,7 +550,7 @@ test "PresenceWorker: zero timeout flushes after every op" {
     var notifier: TestNotifier = .{};
     const namespace_id: i64 = 1;
 
-    var snapshot = try presence_manager.onSubscribeUser(namespace_id, 100, 200, 0);
+    var snapshot = try presence_manager.onSubscribeUser(namespace_id, 100, 0);
     defer snapshot.deinit(allocator);
 
     const worker = try allocator.create(PresenceWorker);
@@ -611,13 +595,13 @@ test "PresenceWorker: zero timeout flushes after every op" {
         var reader: std.Io.Reader = .fixed(entry.data);
         const decoded = try msgpack.decode(allocator, &reader);
         defer decoded.free(allocator);
-        try testing.expectEqual(@as(usize, 1), decoded.arr[2].arr.len);
+        try testing.expectEqual(@as(usize, 1), decoded.arr[1].arr.len);
         broadcast_count += 1;
     }
     try testing.expectEqual(@as(usize, 3), broadcast_count);
 }
 
-test "PresenceWorker: dispatchBatches shares message buffer for same sub_id" {
+test "PresenceWorker: dispatchBatches shares one encoded buffer across all subscribers" {
     var memory_strategy: MemoryStrategy = undefined;
     try memory_strategy.init();
     defer memory_strategy.deinit();
@@ -648,12 +632,11 @@ test "PresenceWorker: dispatchBatches shares message buffer for same sub_id" {
 
     const namespace_id: i64 = 1;
 
-    // 3 subscribers: two share sub_id=1, one has sub_id=2
-    var s1 = try presence_manager.onSubscribeUser(namespace_id, 10, 1, 0);
+    var s1 = try presence_manager.onSubscribeUser(namespace_id, 10, 0);
     defer s1.deinit(allocator);
-    var s2 = try presence_manager.onSubscribeUser(namespace_id, 20, 1, 0);
+    var s2 = try presence_manager.onSubscribeUser(namespace_id, 20, 0);
     defer s2.deinit(allocator);
-    var s3 = try presence_manager.onSubscribeUser(namespace_id, 30, 2, 0);
+    var s3 = try presence_manager.onSubscribeUser(namespace_id, 30, 0);
     defer s3.deinit(allocator);
 
     const patch = try makePresencePatch(allocator, &.{
@@ -694,29 +677,12 @@ test "PresenceWorker: dispatchBatches shares message buffer for same sub_id" {
     defer if (entry_2) |e| e.deinit();
     defer if (entry_3) |e| e.deinit();
 
-    try testing.expect(entry_1 != null);
-    try testing.expect(entry_2 != null);
-    try testing.expect(entry_3 != null);
+    const e1 = entry_1 orelse return error.MissingEntry;
+    const e2 = entry_2 orelse return error.MissingEntry;
+    const e3 = entry_3 orelse return error.MissingEntry;
 
-    const e1 = entry_1.?;
-    const e2 = entry_2.?;
-    const e3 = entry_3.?;
-
-    // Conn 10 and 20 share sub_id=1, so their data slices must point to the EXACT same memory!
     try testing.expectEqual(@intFromPtr(e1.data.ptr), @intFromPtr(e2.data.ptr));
+    try testing.expectEqual(@intFromPtr(e1.data.ptr), @intFromPtr(e3.data.ptr));
     try testing.expectEqual(e1.data.len, e2.data.len);
-
-    // Conn 30 has sub_id=2, so its data slice must be a different allocation.
-    try testing.expect(@intFromPtr(e1.data.ptr) != @intFromPtr(e3.data.ptr));
-
-    // Verify wire payloads
-    var r1: std.Io.Reader = .fixed(e1.data);
-    const d1 = try msgpack.decode(allocator, &r1);
-    defer d1.free(allocator);
-    try testing.expectEqual(@as(u64, 1), d1.arr[1].uint);
-
-    var r3: std.Io.Reader = .fixed(e3.data);
-    const d3 = try msgpack.decode(allocator, &r3);
-    defer d3.free(allocator);
-    try testing.expectEqual(@as(u64, 2), d3.arr[1].uint);
+    try testing.expectEqual(e1.data.len, e3.data.len);
 }

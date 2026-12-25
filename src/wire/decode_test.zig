@@ -293,24 +293,28 @@ test "extractPresenceSetFast: data payload" {
     try testing.expect(result.data == .arr);
 }
 
-test "presence requests: empty bodies and subscription ids" {
+test "presence requests: empty bodies" {
     const allocator = std.heap.smp_allocator;
 
     const subscribe = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_subscribe)), u(1) });
     defer allocator.free(subscribe);
-    _ = try decode.extractPresenceSubscribeFast(subscribe);
+    try decode.extractPresenceSubscribeFast(subscribe);
 
-    const remove = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_remove)), u(2) });
+    const subscribe_shared = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_subscribe_shared)), u(2) });
+    defer allocator.free(subscribe_shared);
+    try decode.extractPresenceSubscribeSharedFast(subscribe_shared);
+
+    const remove = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_remove)), u(3) });
     defer allocator.free(remove);
-    _ = try decode.extractPresenceRemoveFast(remove);
+    try decode.extractPresenceRemoveFast(remove);
 
-    const unsubscribe = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_unsubscribe)), u(3), u(77) });
+    const unsubscribe = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_unsubscribe)), u(4) });
     defer allocator.free(unsubscribe);
-    try testing.expectEqual(@as(u64, 77), (try decode.extractPresenceUnsubscribeFast(unsubscribe)).subId);
+    try decode.extractPresenceUnsubscribeFast(unsubscribe);
 
-    const unsubscribe_shared = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_unsubscribe_shared)), u(4), u(88) });
+    const unsubscribe_shared = try tuple(allocator, &.{ u(@backingInt(MessageType.presence_unsubscribe_shared)), u(5) });
     defer allocator.free(unsubscribe_shared);
-    try testing.expectEqual(@as(u64, 88), (try decode.extractPresenceUnsubscribeSharedFast(unsubscribe_shared)).subId);
+    try decode.extractPresenceUnsubscribeSharedFast(unsubscribe_shared);
 }
 
 // === Actions ===
