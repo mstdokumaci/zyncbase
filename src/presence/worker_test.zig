@@ -185,7 +185,7 @@ test "PresenceWorker: no ops enqueued does not push to send_queue" {
     var notifier: TestNotifier = .{};
 
     // Add a subscriber but enqueue no ops
-    var snapshot = try presence_manager.onSubscribeUser(namespace_id, 100, 0);
+    var snapshot = try presence_manager.onSubscribeUser(1, 100, 0);
     defer snapshot.deinit(allocator);
 
     const worker = try setupWorker(allocator, &memory_strategy, &presence_manager, &send_queue, &notifier);
