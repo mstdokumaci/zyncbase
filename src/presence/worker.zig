@@ -54,14 +54,12 @@ pub const PresenceOp = struct {
             namespace_id: i64,
             conn_id: u64,
             loop_id: u8,
-            sub_id: u64,
             msg_id: u64,
         },
         subscribe_shared: struct {
             namespace_id: i64,
             conn_id: u64,
             loop_id: u8,
-            sub_id: u64,
             msg_id: u64,
         },
         unsubscribe_user: struct {
@@ -245,7 +243,7 @@ pub const PresenceWorker = struct {
     }
 
     fn processSubscribeUser(self: *PresenceWorker, sub: anytype) void {
-        var snapshot = self.presence_manager.onSubscribeUser(sub.namespace_id, sub.conn_id, sub.sub_id, sub.loop_id) catch |err| {
+        var snapshot = self.presence_manager.onSubscribeUser(sub.namespace_id, sub.conn_id, sub.loop_id) catch |err| {
             std.log.err("PresenceWorker onSubscribeUser failed: {}", .{err});
             self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, "PRESENCE_SUBSCRIBE", "subscribe failed");
             return;
@@ -258,7 +256,7 @@ pub const PresenceWorker = struct {
         };
         defer handle.release();
 
-        const msg = wire_encode.encodePresenceUserSnapshot(handle.allocator(), sub.msg_id, sub.sub_id, snapshot.users.items) catch |err| {
+        const msg = wire_encode.encodePresenceUserSnapshot(handle.allocator(), sub.msg_id, snapshot.users.items) catch |err| {
             std.log.err("PresenceWorker encodePresenceUserSnapshot failed: {}", .{err});
             self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, "PRESENCE_SUBSCRIBE", "encode failed");
             return;
@@ -267,7 +265,7 @@ pub const PresenceWorker = struct {
     }
 
     fn processSubscribeShared(self: *PresenceWorker, sub: anytype) void {
-        var shared = self.presence_manager.onSubscribeShared(sub.namespace_id, sub.conn_id, sub.sub_id, sub.loop_id) catch |err| {
+        var shared = self.presence_manager.onSubscribeShared(sub.namespace_id, sub.conn_id, sub.loop_id) catch |err| {
             std.log.err("PresenceWorker onSubscribeShared failed: {}", .{err});
             self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, "PRESENCE_SUBSCRIBE_SHARED", "subscribe failed");
             return;
@@ -283,7 +281,6 @@ pub const PresenceWorker = struct {
         const msg = wire_encode.encodePresenceSharedSnapshot(
             handle.allocator(),
             sub.msg_id,
-            sub.sub_id,
             if (shared) |*s| s else null,
         ) catch |err| {
             std.log.err("PresenceWorker encodePresenceSharedSnapshot failed: {}", .{err});
@@ -320,8 +317,6 @@ pub const PresenceWorker = struct {
     fn flush(self: *PresenceWorker) void {
         const pm = self.presence_manager;
 
-        pm.evictExpiredGracePeriods();
-
         var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
         defer deinitBatches(PresenceManager.UserUpdateBatch, &user_batches, pm.allocator);
 
@@ -330,21 +325,22 @@ pub const PresenceWorker = struct {
 
         pm.drainPendingBatches(&user_batches, &shared_batches) catch |err| {
             std.log.err("PresenceWorker drain failed: {}", .{err});
+            pm.evictExpiredGracePeriods();
             return;
         };
+
+        pm.evictExpiredGracePeriods();
 
         if (user_batches.items.len == 0 and shared_batches.items.len == 0) return;
 
         const pushed_user = self.dispatchBatches(
             user_batches.items,
-            &wire_encode.presence_broadcast_header,
-            wire_encode.encodePresenceBroadcastSuffix,
+            wire_encode.encodePresenceBroadcast,
             "user",
         );
         const pushed_shared = self.dispatchBatches(
             shared_batches.items,
-            &wire_encode.shared_state_broadcast_header,
-            wire_encode.encodeSharedStateBroadcastSuffix,
+            wire_encode.encodeSharedStateBroadcast,
             "shared",
         );
 
@@ -362,19 +358,10 @@ pub const PresenceWorker = struct {
         batches.deinit(allocator);
     }
 
-    inline fn encodedUintSize(v: u64) usize {
-        if (v <= 0x7F) return 1;
-        if (v <= 0xFF) return 2;
-        if (v <= 0xFFFF) return 3;
-        if (v <= 0xFFFFFFFF) return 5;
-        return 9;
-    }
-
     pub fn dispatchBatches(
         self: *PresenceWorker,
         batches: anytype,
-        comptime header: []const u8,
-        comptime encode_suffix_fn: anytype,
+        comptime encode_fn: anytype,
         comptime log_label: []const u8,
     ) bool {
         var pushed_any = false;
@@ -390,65 +377,16 @@ pub const PresenceWorker = struct {
         for (batches) |batch| {
             if (batch.subscribers.items.len == 0) continue;
 
-            // The suffix is identical for every recipient of this batch, so a
-            // failure here is batch-wide: retrying per subscriber cannot recover
-            // identical data.
-            const suffix = encode_suffix_fn(alloc, batch.updates.items) catch |err| {
-                std.log.err("PresenceWorker encode {s} broadcast suffix failed: {}", .{ log_label, err });
+            const msg = encode_fn(alloc, batch.updates.items) catch |err| {
+                std.log.err("PresenceWorker encode {s} broadcast failed: {}", .{ log_label, err });
                 continue;
             };
 
-            var message_cache: std.AutoHashMapUnmanaged(u64, []const u8) = .empty;
-            defer message_cache.deinit(alloc);
-
-            var last_sub_id: ?u64 = null;
-            var last_msg: []const u8 = &.{};
-
             for (batch.subscribers.items) |subscriber| {
-                const maybe_cached = if (last_sub_id != null and last_sub_id.? == subscriber.sub_id)
-                    last_msg
-                else
-                    message_cache.get(subscriber.sub_id);
-
-                const owned_msg = if (maybe_cached) |cached| blk: {
-                    last_sub_id = subscriber.sub_id;
-                    last_msg = cached;
-                    break :blk cached;
-                } else blk: {
-                    const total = header.len + encodedUintSize(subscriber.sub_id) + suffix.len;
-                    const buf = alloc.alloc(u8, total) catch |err| {
-                        std.log.err("PresenceWorker alloc {s} broadcast failed: {}", .{ log_label, err });
-                        continue;
-                    };
-                    var fixed: std.Io.Writer = .fixed(buf);
-                    fixed.writeAll(header) catch |err| {
-                        std.log.err("PresenceWorker write {s} broadcast header failed: {}", .{ log_label, err });
-                        continue;
-                    };
-                    msgpack.encode(msgpack.Payload.uintToPayload(subscriber.sub_id), &fixed) catch |err| {
-                        std.log.err("PresenceWorker encode {s} broadcast subId {} failed: {}", .{ log_label, subscriber.sub_id, err });
-                        continue;
-                    };
-                    fixed.writeAll(suffix) catch |err| {
-                        std.log.err("PresenceWorker append {s} broadcast suffix failed: {}", .{ log_label, err });
-                        continue;
-                    };
-                    std.debug.assert(fixed.end == total);
-                    const msg: []const u8 = buf[0..fixed.end];
-
-                    message_cache.put(alloc, subscriber.sub_id, msg) catch |err| {
-                        std.log.warn("PresenceWorker failed to cache {s} broadcast: {}", .{ log_label, err });
-                    };
-
-                    last_sub_id = subscriber.sub_id;
-                    last_msg = msg;
-                    break :blk msg;
-                };
-
                 // Reserve a ref for this entry BEFORE pushing so the consumer can never
                 // observe the refcount dropping to zero before the entry is visible.
                 handle.retain();
-                self.send_queue.push(subscriber.loop_id, .{ .conn_id = subscriber.conn_id, .data = owned_msg, .arena = handle }) catch |err| {
+                self.send_queue.push(subscriber.loop_id, .{ .conn_id = subscriber.conn_id, .data = msg, .arena = handle }) catch |err| {
                     std.log.err("PresenceWorker push {s} broadcast failed: {}", .{ log_label, err });
                     handle.release();
                     continue;

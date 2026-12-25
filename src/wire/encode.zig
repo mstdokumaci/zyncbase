@@ -116,10 +116,6 @@ pub const store_delta_header = blk: {
     break :blk buf[0..w.end].*;
 };
 
-pub const presence_broadcast_header = [2]u8{ 0x93, @backingInt(MessageType.presence_broadcast) };
-
-pub const shared_state_broadcast_header = [2]u8{ 0x93, @backingInt(MessageType.shared_state_broadcast) };
-
 const write_committed_header = [2]u8{ 0x92, @backingInt(MessageType.write_committed) };
 
 // === Response builders ===
@@ -661,10 +657,8 @@ fn encodeUserUpdate(writer: anytype, update: PresenceManager.PendingUserUpdate) 
     }
 }
 
-/// Encode the recipient-independent suffix of a PresenceBroadcast message:
-/// the array of encoded user updates. Assemble per recipient as
-/// `presence_broadcast_header` + encoded subId + this suffix.
-pub fn encodePresenceBroadcastSuffix(
+/// Encode a PresenceBroadcast tuple `[0x28, entries]`.
+pub fn encodePresenceBroadcast(
     allocator: Allocator,
     updates: []const PresenceManager.PendingUserUpdate,
 ) ![]const u8 {
@@ -672,6 +666,8 @@ pub fn encodePresenceBroadcastSuffix(
     errdefer output.deinit();
     const writer = &output.writer;
 
+    try msgpack.encodeArrayHeader(writer, 2);
+    try writer.writeByte(@backingInt(MessageType.presence_broadcast));
     try msgpack.encodeArrayHeader(writer, updates.len);
 
     for (updates) |update| {
@@ -681,10 +677,8 @@ pub fn encodePresenceBroadcastSuffix(
     return output.toOwnedSlice();
 }
 
-/// Encode the recipient-independent suffix of a SharedStateBroadcast message:
-/// the array of encoded shared patches. Assemble per recipient as
-/// `shared_state_broadcast_header` + encoded subId + this suffix.
-pub fn encodeSharedStateBroadcastSuffix(
+/// Encode a SharedStateBroadcast tuple `[0x29, patches]`.
+pub fn encodeSharedStateBroadcast(
     allocator: Allocator,
     updates: []const PresenceManager.PendingSharedUpdate,
 ) ![]const u8 {
@@ -692,6 +686,8 @@ pub fn encodeSharedStateBroadcastSuffix(
     errdefer output.deinit();
     const writer = &output.writer;
 
+    try msgpack.encodeArrayHeader(writer, 2);
+    try writer.writeByte(@backingInt(MessageType.shared_state_broadcast));
     try msgpack.encodeArrayHeader(writer, updates.len);
     for (updates) |update| {
         try msgpack.encode(update.patch, writer);
@@ -704,19 +700,15 @@ pub fn encodeSharedStateBroadcastSuffix(
 pub fn encodePresenceUserSnapshot(
     allocator: Allocator,
     msg_id: u64,
-    sub_id: u64,
     users: []const UserEntry,
 ) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     errdefer output.deinit();
     const writer = &output.writer;
 
-    try msgpack.encodeMapHeader(writer, 4);
+    try msgpack.encodeMapHeader(writer, 3);
 
     try writeOkResponseHeader(writer, msg_id);
-
-    try writer.writeAll(Keys.sub_id);
-    try msgpack.encode(msgpack.Payload.uintToPayload(sub_id), writer);
 
     try writer.writeAll(Keys.users);
     try msgpack.encodeArrayHeader(writer, users.len);
@@ -740,19 +732,15 @@ pub fn encodePresenceUserSnapshot(
 pub fn encodePresenceSharedSnapshot(
     allocator: Allocator,
     msg_id: u64,
-    sub_id: u64,
     shared: ?*const PresenceRecord,
 ) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     errdefer output.deinit();
     const writer = &output.writer;
 
-    try msgpack.encodeMapHeader(writer, 4);
+    try msgpack.encodeMapHeader(writer, 3);
 
     try writeOkResponseHeader(writer, msg_id);
-
-    try writer.writeAll(Keys.sub_id);
-    try msgpack.encode(msgpack.Payload.uintToPayload(sub_id), writer);
 
     try writeOptional(writer, Keys.shared, shared, struct {
         fn encode(w: anytype, record: *const PresenceRecord) !void {

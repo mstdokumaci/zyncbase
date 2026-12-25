@@ -184,7 +184,7 @@ test "PresenceService: subscribeUser with null worker (no crash)" {
     const claims = std.StringHashMapUnmanaged(typed.Value){};
     const session = makePermissiveSession(&claims, allocator);
 
-    svc.subscribeUser(session, 200, 42);
+    svc.subscribeUser(session, 42);
 }
 
 test "PresenceService: subscribeShared with null worker (no crash)" {
@@ -198,7 +198,7 @@ test "PresenceService: subscribeShared with null worker (no crash)" {
     const claims = std.StringHashMapUnmanaged(typed.Value){};
     const session = makePermissiveSession(&claims, allocator);
 
-    svc.subscribeShared(session, 200, 42);
+    svc.subscribeShared(session, 42);
 }
 
 test "PresenceService: unsubscribeUser with null worker (no crash)" {

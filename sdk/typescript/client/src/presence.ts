@@ -140,8 +140,8 @@ export class PresenceImpl implements Presence {
 	private userEntries: PresenceEntry[] = [];
 	private userIndexes = new Map<string, number>();
 	private sharedCache: Record<string, unknown> | null = null;
-	private userSubId: number | null = null;
-	private sharedSubId: number | null = null;
+	private userSubscribed = false;
+	private sharedSubscribed = false;
 	private userSubPromise: Promise<void> | null = null;
 	private userCleanupPromise: Promise<void> | null = null;
 	private sharedSubPromise: Promise<void> | null = null;
@@ -269,10 +269,10 @@ export class PresenceImpl implements Presence {
 	}
 
 	private ensureUserSubscription(): Promise<void> {
-		if (this.userSubId !== null) return Promise.resolve();
+		if (this.userSubscribed) return Promise.resolve();
 		if (this.userSubPromise !== null) {
 			const retryIfNeeded = () => {
-				if (this.userSubId === null && this.hasUserSubscribers()) {
+				if (!this.userSubscribed && this.hasUserSubscribers()) {
 					return this.ensureUserSubscription();
 				}
 			};
@@ -307,19 +307,12 @@ export class PresenceImpl implements Presence {
 	private async establishUserSubscription(gen: number): Promise<void> {
 		while (gen === this.userSubGen) {
 			const ok = await this.conn.dispatch({ type: "PresenceSubscribe" });
-			if (ok.subId === undefined) {
-				throw new ZyncBaseError("PresenceSubscribe response missing subId", {
-					code: ErrorCodes.INVALID_MESSAGE,
-					category: "client",
-					retryable: false,
-				});
-			}
 			if (gen !== this.userSubGen) {
 				return;
 			}
 			if (!this.hasUserSubscribers()) {
 				const unsub = this.dispatchAccepted(
-					{ type: "PresenceUnsubscribe", subId: ok.subId },
+					{ type: "PresenceUnsubscribe" },
 					"Presence unsubscribe failed",
 				);
 				this.userCleanupPromise = unsub;
@@ -330,7 +323,7 @@ export class PresenceImpl implements Presence {
 				await unsub;
 				return;
 			}
-			this.userSubId = ok.subId;
+			this.userSubscribed = true;
 			this.populateUserCacheFromSnapshot(ok);
 			this.fireUserSubscribersOnInitialSnapshot();
 			return;
@@ -345,14 +338,14 @@ export class PresenceImpl implements Presence {
 	private cleanupUserSubscription(): Promise<void> {
 		if (
 			!this.hasUserSubscribers() &&
-			(this.userSubId !== null || this.userSubPromise !== null)
+			(this.userSubscribed || this.userSubPromise !== null)
 		) {
-			const subId = this.userSubId;
-			this.userSubId = null;
+			const wasSubscribed = this.userSubscribed;
+			this.userSubscribed = false;
 			this.clearUserCache();
-			if (subId !== null) {
+			if (wasSubscribed) {
 				const unsub = this.dispatchAccepted(
-					{ type: "PresenceUnsubscribe", subId },
+					{ type: "PresenceUnsubscribe" },
 					"Presence unsubscribe failed",
 				);
 				this.userCleanupPromise = unsub;
@@ -368,10 +361,10 @@ export class PresenceImpl implements Presence {
 	}
 
 	private ensureSharedSubscription(): Promise<void> {
-		if (this.sharedSubId !== null) return Promise.resolve();
+		if (this.sharedSubscribed) return Promise.resolve();
 		if (this.sharedSubPromise !== null) {
 			const retryIfNeeded = () => {
-				if (this.sharedSubId === null && this.sharedCallbacks.size > 0) {
+				if (!this.sharedSubscribed && this.sharedCallbacks.size > 0) {
 					return this.ensureSharedSubscription();
 				}
 			};
@@ -406,22 +399,12 @@ export class PresenceImpl implements Presence {
 	private async establishSharedSubscription(gen: number): Promise<void> {
 		while (gen === this.sharedSubGen) {
 			const ok = await this.conn.dispatch({ type: "PresenceSubscribeShared" });
-			if (ok.subId === undefined) {
-				throw new ZyncBaseError(
-					"PresenceSubscribeShared response missing subId",
-					{
-						code: ErrorCodes.INVALID_MESSAGE,
-						category: "client",
-						retryable: false,
-					},
-				);
-			}
 			if (gen !== this.sharedSubGen) {
 				return;
 			}
 			if (this.sharedCallbacks.size === 0) {
 				const unsub = this.dispatchAccepted(
-					{ type: "PresenceUnsubscribeShared", subId: ok.subId },
+					{ type: "PresenceUnsubscribeShared" },
 					"Presence unsubscribeShared failed",
 				);
 				this.sharedCleanupPromise = unsub;
@@ -434,7 +417,7 @@ export class PresenceImpl implements Presence {
 				await unsub;
 				return;
 			}
-			this.sharedSubId = ok.subId;
+			this.sharedSubscribed = true;
 			this.sharedCache =
 				ok.shared != null ? (ok.shared as Record<string, unknown>) : null;
 			this.fireSharedCallbacks();
@@ -450,14 +433,14 @@ export class PresenceImpl implements Presence {
 	private cleanupSharedSubscription(): Promise<void> {
 		if (
 			this.sharedCallbacks.size === 0 &&
-			(this.sharedSubId !== null || this.sharedSubPromise !== null)
+			(this.sharedSubscribed || this.sharedSubPromise !== null)
 		) {
-			const subId = this.sharedSubId;
-			this.sharedSubId = null;
+			const wasSubscribed = this.sharedSubscribed;
+			this.sharedSubscribed = false;
 			this.sharedCache = null;
-			if (subId !== null) {
+			if (wasSubscribed) {
 				const unsub = this.dispatchAccepted(
-					{ type: "PresenceUnsubscribeShared", subId },
+					{ type: "PresenceUnsubscribeShared" },
 					"Presence unsubscribeShared failed",
 				);
 				this.sharedCleanupPromise = unsub;
@@ -482,7 +465,7 @@ export class PresenceImpl implements Presence {
 			callback,
 			() => this.ensureUserSubscription(),
 			() => this.cleanupUserSubscription(),
-			() => (this.userSubId === null ? undefined : this.getAll()),
+			() => (this.userSubscribed ? this.getAll() : undefined),
 		);
 	}
 
@@ -567,7 +550,7 @@ export class PresenceImpl implements Presence {
 			callback,
 			() => this.ensureSharedSubscription(),
 			() => this.cleanupSharedSubscription(),
-			() => (this.sharedSubId === null ? undefined : this.sharedCache),
+			() => (this.sharedSubscribed ? this.sharedCache : undefined),
 		);
 	}
 
@@ -621,8 +604,8 @@ export class PresenceImpl implements Presence {
 		this.sharedSubGen++;
 		this.clearUserCache();
 		this.sharedCache = null;
-		this.userSubId = null;
-		this.sharedSubId = null;
+		this.userSubscribed = false;
+		this.sharedSubscribed = false;
 		this.userSubPromise = null;
 		this.sharedSubPromise = null;
 		// Not flushed here: the client reapplies once the new scope is usable,
@@ -709,11 +692,11 @@ export class PresenceImpl implements Presence {
 	async replaySubscriptions(): Promise<void> {
 		// Only replays what the current connection is missing: a retry after a
 		// partial restore must not re-subscribe an already-established scope.
-		if (this.hasUserSubscribers() && this.userSubId === null) {
+		if (this.hasUserSubscribers() && !this.userSubscribed) {
 			await this.ensureUserSubscription();
 		}
 
-		if (this.sharedCallbacks.size > 0 && this.sharedSubId === null) {
+		if (this.sharedCallbacks.size > 0 && !this.sharedSubscribed) {
 			await this.ensureSharedSubscription();
 		}
 	}
@@ -763,7 +746,7 @@ export class PresenceImpl implements Presence {
 	}
 
 	private handlePresenceBroadcast(msg: PresenceBroadcast): void {
-		if (msg.subId !== this.userSubId) return;
+		if (!this.userSubscribed) return;
 
 		let changed = false;
 		let selfChanged = false;
@@ -834,7 +817,7 @@ export class PresenceImpl implements Presence {
 	}
 
 	private handleSharedStateBroadcast(msg: SharedStateBroadcast): void {
-		if (msg.subId !== this.sharedSubId) return;
+		if (!this.sharedSubscribed) return;
 
 		for (const patch of msg.data) {
 			this.sharedCache = mergePresenceData(this.sharedCache ?? {}, patch);
