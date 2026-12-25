@@ -235,7 +235,8 @@ test "PresenceManager - onSubscribeUser returns snapshot" {
     try testing.expectEqual(@as(usize, 1), snapshot.users.items.len);
     try testing.expectEqual(zeroDocId, snapshot.users.items[0].user_id);
 
-    const subs = manager.namespaces.get(1).?.user_subs.values();
+    const ns = manager.namespaces.getPtr(1) orelse return error.TestExpectedValue;
+    const subs = ns.user_subs.values();
     try testing.expectEqual(@as(usize, 1), subs.len);
     try testing.expectEqual(@as(u64, 100), subs[0].conn_id);
 }
@@ -302,7 +303,8 @@ test "PresenceManager - onUnsubscribeUser removes subscriber and frees empty nam
 
     manager.onUnsubscribeUser(1, 100);
     {
-        const subs = manager.namespaces.get(1).?.user_subs.values();
+        const ns = manager.namespaces.getPtr(1) orelse return error.TestExpectedValue;
+        const subs = ns.user_subs.values();
         try testing.expectEqual(@as(usize, 1), subs.len);
         try testing.expectEqual(@as(u64, 200), subs[0].conn_id);
     }
@@ -396,7 +398,9 @@ test "PresenceManager - setUser tracks joined_at timestamp" {
     defer patch.free(allocator);
     try manager.setUser(1, zeroDocId, 1, patch);
 
-    const original_joined_at = manager.namespaces.get(1).?.users.get(zeroDocId).?.joined_at;
+    const ns = manager.namespaces.getPtr(1) orelse return error.TestExpectedValue;
+    const user = ns.users.get(zeroDocId) orelse return error.TestExpectedValue;
+    const original_joined_at = user.joined_at;
     try testing.expect(original_joined_at > 0);
 
     var patch2 = try makePresencePatch(allocator, &.{
