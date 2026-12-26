@@ -5,7 +5,7 @@ import {
 	createCreatedAtComparator,
 	SubscriptionTracker,
 } from "./subscriptions";
-import type { JsonValue, StoreDelta, StoreSubscribe } from "./types";
+import type { JsonValue, StoreDelta } from "./types";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -21,12 +21,7 @@ describe("SubscriptionTracker delta fan-in performance", () => {
 		let callbackCount = 0;
 		let lastSnapshot: unknown = null;
 
-		const params: Omit<StoreSubscribe, "id"> = {
-			type: "StoreSubscribe",
-			table_index: "items",
-		};
 		tracker.register(101, {
-			params,
 			collection: "items",
 			callbacks: [
 				(value) => {

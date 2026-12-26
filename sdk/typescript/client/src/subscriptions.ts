@@ -1,7 +1,7 @@
 import type { RecordMatcher } from "./filter_eval.js";
 import { type OverlayKeys, PendingWrites } from "./optimistic.js";
 import { fieldPathToFlat, getDeepProperty, unflatten } from "./path.js";
-import type { JsonValue, StoreDelta, StoreSubscribe } from "./types.js";
+import type { JsonValue, StoreDelta } from "./types.js";
 
 // Types
 
@@ -31,8 +31,6 @@ export type DeliveryCallback = (value: JsonValue, meta: DeliveryMeta) => void;
 
 /** A single registered subscription entry. */
 export interface SubscriptionEntry {
-	/** Original StoreSubscribe params: used for replay on reconnect. */
-	params: Omit<StoreSubscribe, "id">;
 	/** Collection the entry reads. */
 	collection: string;
 	/** Registered callbacks to invoke when a delta arrives. */
@@ -45,8 +43,6 @@ export interface SubscriptionEntry {
 	docId?: string;
 	/** Listen only: the latest server record; null when the document is absent. */
 	serverRecord?: JsonValue;
-	/** Updates the caller's handle when a reconnect remaps the server subId. */
-	onRemap?: (newSubId: number) => void;
 	/** Private suppression baseline: an isolated copy of the last value. */
 	lastValue?: JsonValue;
 	/** Last value delivered to callbacks: what `getSnapshot()` returns. */
@@ -65,16 +61,12 @@ export class SubscriptionTracker {
 	/** Local writes shown before they commit. */
 	readonly pending = new PendingWrites();
 	private readonly subscriptions = new Map<number, SubscriptionEntry>();
-	// shortcut: both queues are only bounded by deltas in flight; a hard cap
-	// needs a resync (drop + resubscribe or snapshot) policy, not a shift().
-	private readonly deltaQueue: StoreDelta[] = [];
 	private pendingDeltas: StoreDelta[] = [];
 	/** Subscribes awaiting their ack; their subIds are not known yet. */
 	private establishing = 0;
 	/** Deltas for unknown subIds that arrived while a subscribe was in flight. */
 	private earlyDeltas: StoreDelta[] = [];
 	private flushScheduled = false;
-	private connected = true;
 	private debug = false;
 	/** Latest `updated_at` seen or issued, in microseconds. */
 	private clock = 0;
@@ -105,24 +97,13 @@ export class SubscriptionTracker {
 	}
 
 	/**
-	 * Whether there are any active subscriptions.
+	 * Drop all active registrations and queued deltas at a scope boundary.
+	 * In-flight establishment attempts keep their `establishing` count.
 	 */
-	hasSubscriptions(): boolean {
-		return this.subscriptions.size > 0;
-	}
-
-	/**
-	 * Returns all active subIds (for replay / unsubscribe on disconnect).
-	 */
-	allSubIds(): number[] {
-		return Array.from(this.subscriptions.keys());
-	}
-
-	/**
-	 * Mark the tracker as disconnected: incoming deltas will be queued.
-	 */
-	setDisconnected(): void {
-		this.connected = false;
+	clearSubscriptions(): void {
+		this.subscriptions.clear();
+		this.pendingDeltas = [];
+		this.earlyDeltas = [];
 	}
 
 	/**
@@ -143,10 +124,6 @@ export class SubscriptionTracker {
 	 * snapshot. Projection (store.listen) deltas dispatch synchronously.
 	 */
 	dispatch(delta: StoreDelta): void {
-		if (!this.connected) {
-			this.deltaQueue.push(delta);
-			return;
-		}
 		const entry = this.subscriptions.get(delta.subId);
 		if (!entry && this.establishing > 0) {
 			// The server registers a subscription before acking it, so its
@@ -280,11 +257,7 @@ export class SubscriptionTracker {
 			// A view's first snapshot (initial or replay) applies now, inside the
 			// ack, so subscribers see it before `ready` resolves and before queued
 			// deltas drain. Later pages keep the per-tick batching.
-			if (
-				entry?.materializedView &&
-				this.connected &&
-				entry.deliveredValue === undefined
-			) {
+			if (entry?.materializedView && entry.deliveredValue === undefined) {
 				this._applyToSubscription(entry, [delta]);
 			} else {
 				this.dispatch(delta);
@@ -303,87 +276,6 @@ export class SubscriptionTracker {
 		// deliveredValue guard keeps an empty loadMore page from re-delivering
 		// an existing view.
 		if (entry.deliveredValue === undefined) this._deliverSnapshot(entry);
-	}
-
-	/**
-	 * Re-send all active StoreSubscribe messages via the provided send function.
-	 * Called on reconnect. The send function receives the params (without id -
-	 * the caller is responsible for assigning a fresh msg_id).
-	 */
-	async replayAll(
-		send: (params: Omit<StoreSubscribe, "id">, subId: number) => Promise<void>,
-	): Promise<void> {
-		const promises: Promise<void>[] = [];
-		for (const [subId, entry] of this.subscriptions.entries()) {
-			promises.push(send(entry.params, subId));
-		}
-		await Promise.all(promises);
-	}
-
-	/**
-	 * Mark the tracker as reconnected, update subId mappings from the replay
-	 * responses, then drain any queued deltas in order.
-	 *
-	 * @param oldToNew - Map from old subId → new server-assigned subId after replay.
-	 * @param beforeDrain - Optional callback to run after remapping but before draining deltas.
-	 */
-	reconnect(
-		oldToNew: Map<number, number>,
-		beforeDrain?: (oldToNew: Map<number, number>) => void,
-	): void {
-		// Remap entries to new subIds. An entry with no mapping was dropped on
-		// the server (for example a replay rejected after a claims change);
-		// keeping the old id would collide with a future server id.
-		const remapped = new Map<number, SubscriptionEntry>();
-		for (const [oldId, entry] of this.subscriptions.entries()) {
-			const newId = oldToNew.get(oldId);
-			if (newId !== undefined) {
-				// Keep each caller's handle pointing at the live server subId.
-				entry.onRemap?.(newId);
-				remapped.set(newId, entry);
-			}
-		}
-		this.subscriptions.clear();
-		for (const [id, entry] of remapped.entries()) {
-			this.subscriptions.set(id, entry);
-		}
-
-		// Drop pre-reconnect deltas still in the pending buffer: an already
-		// armed flush timer would otherwise apply them after the view clear.
-		this.pendingDeltas = [];
-		// Clear materialized views: they'll be re-populated from fresh snapshots
-		this.clearMaterializedViews();
-
-		this.connected = true;
-
-		if (beforeDrain) {
-			beforeDrain(oldToNew);
-		}
-
-		// Drain queued deltas: routed through dispatch so materialized views
-		// batch them under the same per-tick flush semantics.
-		const queued = this.deltaQueue.splice(0);
-		for (const delta of queued) {
-			this.dispatch(delta);
-		}
-	}
-
-	/**
-	 * Clear all materialized view records.
-	 * Called before reconnect to prevent stale data.
-	 */
-	private clearMaterializedViews(): void {
-		for (const entry of this.subscriptions.values()) {
-			if (entry.materializedView) {
-				entry.materializedView.records.clear();
-				// The replay that follows is a fresh snapshot: clear the delivered
-				// baseline so an empty replay reaches subscribers instead of being
-				// suppressed like a duplicate empty loadMore page.
-				entry.lastValue = undefined;
-				entry.deliveredValue = undefined;
-				entry.deliveredPending = undefined;
-			}
-		}
 	}
 
 	// Private helpers

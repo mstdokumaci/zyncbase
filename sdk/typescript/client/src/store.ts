@@ -56,6 +56,17 @@ import { compareScalars } from "./value_order.js";
 /** How long a keyed subscription outlives its last consumer before teardown. */
 const GRACE_TEARDOWN_MS = 300;
 
+/** Delay between retries of a retryable subscription establishment failure. */
+const REPLAY_RETRY_MS = 100;
+
+function isRetryableError(err: unknown): boolean {
+	return (
+		typeof err === "object" &&
+		err !== null &&
+		(err as { retryable?: unknown }).retryable === true
+	);
+}
+
 /** Builds the invalid-message error for an ack without a subscription id. */
 function missingSubIdError(kind: RegistrationKey["kind"]): ZyncBaseError {
 	return new ZyncBaseError(
@@ -113,6 +124,8 @@ interface RegistrationKey {
 	consumers: Map<DeliveryCallback, ConsumerState>;
 	/** Server subId once accepted; null while queued or establishing. */
 	subId: number | null;
+	/** Latest accepted entry; retained across scope invalidation for snapshots. */
+	entry: SubscriptionEntry | null;
 	/** Establishment promise; null once settled (accepted or dropped). */
 	establishing: Promise<void> | null;
 	/** Shared pagination cursor (subscribe only). */
@@ -442,6 +455,7 @@ export class StoreImpl {
 			callbacks: [],
 			consumers: new Map(),
 			subId: null,
+			entry: null,
 			establishing: null,
 			nextCursor: null,
 			hasMore: false,
@@ -493,8 +507,7 @@ export class StoreImpl {
 			consumer.signal.addEventListener("abort", onAbort, { once: true });
 		}
 
-		const entry =
-			state.subId !== null ? this.tracker.get(state.subId) : undefined;
+		const entry = state.entry;
 		if (entry) {
 			consumer.settled = true;
 			resolve();
@@ -503,20 +516,14 @@ export class StoreImpl {
 				const pending =
 					entry.deliveredPending ??
 					(state.kind === "listen" ? false : NO_PENDING);
-				const revision = entry.deliveryRevision;
-				// Fire on a microtask: a caller's synchronous tail (storing the
-				// handle) must run first, and an immediate detach suppresses it.
-				// A delivery in between (e.g. a same-tick optimistic write)
-				// already reached this consumer with newer data.
-				queueMicrotask(() => {
-					if (!state.callbacks.includes(deliver)) return;
-					if (entry.deliveryRevision !== revision) return;
-					try {
-						deliver(value, { pending });
-					} catch (err) {
-						console.error("[SDK] Subscription callback threw:", err);
-					}
-				});
+				this.deliverRetained(
+					state,
+					entry,
+					deliver,
+					value,
+					pending,
+					entry.deliveryRevision,
+				);
 			}
 			return consumer;
 		}
@@ -535,6 +542,34 @@ export class StoreImpl {
 			},
 		);
 		return consumer;
+	}
+
+	/**
+	 * Delivers a retained snapshot after the caller's synchronous tail runs.
+	 * Detach, a newer delivery, or a replaced entry suppresses it.
+	 */
+	private deliverRetained(
+		state: RegistrationKey,
+		entry: SubscriptionEntry,
+		deliver: DeliveryCallback,
+		value: JsonValue,
+		pending: ReadonlySet<string> | boolean,
+		revision: number | undefined,
+	): void {
+		queueMicrotask(() => {
+			if (
+				state.entry !== entry ||
+				!state.callbacks.includes(deliver) ||
+				entry.deliveryRevision !== revision
+			) {
+				return;
+			}
+			try {
+				deliver(value, { pending });
+			} catch (err) {
+				console.error("[SDK] Subscription callback threw:", err);
+			}
+		});
 	}
 
 	/** Resolves a consumer's `ready` once; detached or failed consumers are already settled. */
@@ -596,7 +631,10 @@ export class StoreImpl {
 		this.retireConsumer(consumer);
 		this.settleConsumer(consumer);
 		const state = consumer.state;
-		if (state.closed || state.callbacks.length > 0 || state.subId === null) {
+		if (state.closed || state.callbacks.length > 0) return;
+		if (state.subId === null) {
+			// No server registration to hold. Drop unless an establishment owns it.
+			if (state.establishing === null) this.dropKey(state);
 			return;
 		}
 		// Last consumer left: hold the server subscription briefly so an
@@ -636,17 +674,21 @@ export class StoreImpl {
 				const retry = await this.attemptEstablish(state, gen);
 				if (!retry) return;
 			} catch (err) {
-				if (!this.afterEstablishFailure(err, state, gen)) return;
+				if (!(await this.afterEstablishFailure(err, state, gen))) return;
 			}
 		}
 	}
 
-	/** Retries when the failure can outlive a scope switch; false gives up. */
-	private afterEstablishFailure(
+	/**
+	 * Retries when the failure can outlive a scope switch or is retryable;
+	 * disposes an established key on a replay drop, and rethrows a definitive
+	 * initial-establishment failure for `attach` to reject its consumers.
+	 */
+	private async afterEstablishFailure(
 		err: unknown,
 		state: RegistrationKey,
 		gen: number,
-	): boolean {
+	): Promise<boolean> {
 		if (state.closed) return false;
 		if (state.callbacks.length === 0) {
 			this.dropKey(state);
@@ -654,6 +696,28 @@ export class StoreImpl {
 		}
 		if (gen !== this.scopeGen || !this.sessionReady || this.switchPending > 0) {
 			return true;
+		}
+		if (isRetryableError(err)) {
+			await new Promise((resolve) => setTimeout(resolve, REPLAY_RETRY_MS));
+			if (state.closed) return false;
+			if (state.callbacks.length === 0) {
+				this.dropKey(state);
+				return false;
+			}
+			return true;
+		}
+		if (state.entry !== null) {
+			// Previously established: this is a rejected replay. Drop the key,
+			// dispose its handles with the same error, and report it once.
+			const error = toZyncError(err, "Subscription replay failed", false);
+			const consumers = [...state.consumers.values()];
+			state.subId = null;
+			this.dropKey(state);
+			for (const consumer of consumers) {
+				this.failConsumer(consumer, error, false);
+			}
+			this.emitError(error);
+			return false;
 		}
 		this.dropKey(state);
 		throw err;
@@ -708,12 +772,14 @@ export class StoreImpl {
 		ok: OkResponse,
 		subId: number,
 	): void {
+		const entry = this.entryFor(state);
 		state.subId = subId;
+		state.entry = entry;
 		if (state.kind === "subscribe") {
 			state.nextCursor = ok.nextCursor ?? null;
 			state.hasMore = ok.hasMore ?? false;
 		}
-		this.tracker.register(subId, this.entryFor(state));
+		this.tracker.register(subId, entry);
 		if (ok.value !== undefined) {
 			this.tracker.dispatchInitialSnapshot(
 				subId,
@@ -727,24 +793,18 @@ export class StoreImpl {
 	}
 
 	private entryFor(state: RegistrationKey): SubscriptionEntry {
-		const onRemap = (newId: number): void => {
-			state.subId = newId;
-		};
 		if (state.kind === "listen") {
 			const segments = state.segments as string[];
 			return {
-				params: state.message,
 				collection: segments[0],
 				docId: segments[1],
 				callbacks: state.callbacks,
 				projection: createListenProjection(segments),
-				onRemap,
 			};
 		}
 		const collection = state.collection as string;
 		const schema = this.conn.schemaDictionary;
 		return {
-			params: state.message,
 			collection,
 			callbacks: state.callbacks,
 			projection: null,
@@ -762,12 +822,12 @@ export class StoreImpl {
 					);
 				}),
 			},
-			onRemap,
 		};
 	}
 
 	private dropKey(state: RegistrationKey): void {
 		state.closed = true;
+		state.entry = null;
 		if (this.keys.get(state.key) === state) this.keys.delete(state.key);
 		if (state.graceTimer) {
 			clearTimeout(state.graceTimer);
@@ -775,29 +835,10 @@ export class StoreImpl {
 		}
 	}
 
-	/**
-	 * Drop the registration whose server subId is dead (a replay that failed
-	 * non-retryably on reconnect) and dispose its live handles with `error`.
-	 * No unsubscribe is sent: the server already discarded the subscription
-	 * with the old connection. The client reports `error` to `on("error")`.
-	 */
-	dropRegistration(subId: number, error: ZyncBaseError): void {
-		for (const state of this.keys.values()) {
-			if (state.subId !== subId) continue;
-			const consumers = [...state.consumers.values()];
-			state.subId = null;
-			this.dropKey(state);
-			for (const consumer of consumers) {
-				this.failConsumer(consumer, error, false);
-			}
-			return;
-		}
-	}
-
 	private teardown(state: RegistrationKey): void {
-		this.dropKey(state);
 		const subId = state.subId;
 		state.subId = null;
+		this.dropKey(state);
 		if (subId !== null) {
 			this.tracker.unregister(subId);
 			if (this.sessionReady) {
@@ -844,22 +885,31 @@ export class StoreImpl {
 	}
 
 	private snapshotOf(state: RegistrationKey): JsonValue | undefined {
-		if (state.subId === null) return undefined;
-		return this.tracker.get(state.subId)?.deliveredValue;
+		return state.entry?.deliveredValue;
 	}
 
 	private pendingOf(
 		state: RegistrationKey,
 	): ReadonlySet<string> | boolean | undefined {
-		if (state.subId === null) return undefined;
-		return this.tracker.get(state.subId)?.deliveredPending;
+		return state.entry?.deliveredPending;
 	}
 
 	/**
 	 * Internal: the client calls this once the session (schema + replay) is
-	 * ready: it wakes queued establishments and waits for their acks.
+	 * ready: it re-establishes invalidated keys, wakes queued establishments,
+	 * and waits for their acks.
 	 */
 	markSessionReady(): Promise<void> {
+		for (const state of this.keys.values()) {
+			if (
+				state.subId !== null ||
+				state.callbacks.length === 0 ||
+				state.establishing !== null
+			) {
+				continue;
+			}
+			void this.ensureEstablishing(state).catch(() => {});
+		}
 		this.sessionReady = true;
 		this.wakeReady();
 		const inFlight: Array<Promise<void>> = [];
@@ -874,6 +924,11 @@ export class StoreImpl {
 		this.sessionReady = false;
 		this.scopeGen++;
 		this.tracker.refresh(this.tracker.pending.clear());
+		this.tracker.clearSubscriptions();
+		for (const state of [...this.keys.values()]) {
+			state.subId = null;
+			if (state.callbacks.length === 0) this.dropKey(state);
+		}
 	}
 
 	/** Internal: a namespace switch is in flight: pause new establishments. */

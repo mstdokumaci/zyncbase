@@ -3043,6 +3043,663 @@ describe("ZyncBaseClient", () => {
 		restoreWebSocket();
 	});
 
+	test("overlapping same-target store switches issue one switch and one replay", async () => {
+		const userId = "019c1e50-7d11-7000-8000-000000000001";
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		try {
+			const connected = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await connected;
+
+			const values: JsonValue[] = [];
+			const handle = client.store.listen(["users", userId], (value) =>
+				values.push(value),
+			);
+			await waitFor(() => {
+				const msg = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
+					type: number;
+				};
+				return msg.type === WireMessageType.StoreSubscribe;
+			});
+			const initial = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
+				id: number;
+			};
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: initial.id, subId: 7, value: [] }),
+			);
+			await handle.ready;
+
+			const marker = mockWs.sentMessages.length;
+			const first = client.setStoreNamespace("other");
+			const second = client.setStoreNamespace("other");
+			await waitFor(() =>
+				mockWs.sentMessages
+					.slice(marker)
+					.some(
+						(message) =>
+							(decodeSent(message) as { type: number }).type ===
+							WireMessageType.StoreSetNamespace,
+					),
+			);
+			await new Promise((r) => setTimeout(r, 10));
+			const beforeAck = mockWs.sentMessages
+				.slice(marker)
+				.map((message) => decodeSent(message) as { id: number; type: number });
+			expect(
+				beforeAck.filter(
+					(msg) => msg.type === WireMessageType.StoreSetNamespace,
+				),
+			).toHaveLength(1);
+			expect(
+				beforeAck.filter((msg) => msg.type === WireMessageType.StoreSubscribe),
+			).toHaveLength(0);
+			const namespace = beforeAck.find(
+				(msg) => msg.type === WireMessageType.StoreSetNamespace,
+			) as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: namespace.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await waitFor(() =>
+				mockWs.sentMessages
+					.slice(marker)
+					.some(
+						(message) =>
+							(decodeSent(message) as { type: number }).type ===
+							WireMessageType.StoreSubscribe,
+					),
+			);
+			const replayed = mockWs.sentMessages
+				.slice(marker)
+				.map((message) => decodeSent(message) as { id: number; type: number })
+				.find((msg) => msg.type === WireMessageType.StoreSubscribe) as {
+				id: number;
+			};
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: replayed.id, subId: 11, value: [] }),
+			);
+			await Promise.all([first, second]);
+
+			const afterRestore = mockWs.sentMessages
+				.slice(marker)
+				.map((message) => decodeSent(message) as { type: number });
+			expect(
+				afterRestore.filter(
+					(msg) => msg.type === WireMessageType.StoreSetNamespace,
+				),
+			).toHaveLength(1);
+			expect(
+				afterRestore.filter(
+					(msg) => msg.type === WireMessageType.StoreSubscribe,
+				),
+			).toHaveLength(1);
+			expect(handle.disposed).toBe(false);
+
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "StoreDelta",
+					subId: 11,
+					ops: [
+						{
+							op: "set",
+							path: [0, userId],
+							value: [packDocId(userId), 1, "Ada", 0, 0],
+						},
+					],
+				}),
+			);
+			await waitFor(() =>
+				values.some(
+					(value) => (value as { name?: JsonValue } | null)?.name === "Ada",
+				),
+			);
+			handle.unlisten();
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
+	test("overlapping different-target store switches are serialized", async () => {
+		const userId = "019c1e50-7d11-7000-8000-000000000001";
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		try {
+			const connected = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await connected;
+
+			const values: JsonValue[] = [];
+			const handle = client.store.listen(["users", userId], (value) =>
+				values.push(value),
+			);
+			await waitFor(() => {
+				const msg = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
+					type: number;
+				};
+				return msg.type === WireMessageType.StoreSubscribe;
+			});
+			const initial = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
+				id: number;
+			};
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: initial.id, subId: 7, value: [] }),
+			);
+			await handle.ready;
+
+			const marker = mockWs.sentMessages.length;
+			const first = client.setStoreNamespace("first");
+			const second = client.setStoreNamespace("second");
+			const sent = () =>
+				mockWs.sentMessages
+					.slice(marker)
+					.map(
+						(message) => decodeSent(message) as { id: number; type: number },
+					);
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSetNamespace)
+						.length === 1,
+			);
+			const firstNamespace = sent().find(
+				(m) => m.type === WireMessageType.StoreSetNamespace,
+			) as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: firstNamespace.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSetNamespace)
+						.length === 2 &&
+					sent().filter((m) => m.type === WireMessageType.StoreSubscribe)
+						.length === 1,
+			);
+			const namespaces = sent().filter(
+				(m) => m.type === WireMessageType.StoreSetNamespace,
+			);
+			expect((namespaces[1] as { id: number }).id).toBeGreaterThan(
+				(namespaces[0] as { id: number }).id,
+			);
+			const secondNamespace = namespaces[1] as { id: number };
+			const firstReplay = sent().find(
+				(m) => m.type === WireMessageType.StoreSubscribe,
+			) as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: firstReplay.id,
+					subId: 11,
+					value: [],
+				}),
+			);
+			await first;
+
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: secondNamespace.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSubscribe)
+						.length === 2,
+			);
+			const secondReplay = sent().filter(
+				(m) => m.type === WireMessageType.StoreSubscribe,
+			)[1] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: secondReplay.id,
+					subId: 12,
+					value: [],
+				}),
+			);
+			await second;
+
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "StoreDelta",
+					subId: 12,
+					ops: [
+						{
+							op: "set",
+							path: [0, userId],
+							value: [packDocId(userId), 1, "Ada", 0, 0],
+						},
+					],
+				}),
+			);
+			await waitFor(() =>
+				values.some(
+					(value) => (value as { name?: JsonValue } | null)?.name === "Ada",
+				),
+			);
+			handle.unlisten();
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
+	test("a switch during a reconnect replay keeps the registration", async () => {
+		const userId = "019c1e50-7d11-7000-8000-000000000001";
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		try {
+			const errors: unknown[] = [];
+			client.on("error", (err) => errors.push(err));
+			const connected = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await connected;
+
+			const values: JsonValue[] = [];
+			const handle = client.store.listen(["users", userId], (value) =>
+				values.push(value),
+			);
+			const subscribes = () =>
+				mockWs.sentMessages
+					.map((message) => decodeSent(message) as { id: number; type: number })
+					.filter((message) => message.type === WireMessageType.StoreSubscribe);
+			await waitFor(() => subscribes().length === 1);
+			const initial = subscribes()[0] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: initial.id, subId: 7, value: [] }),
+			);
+			await handle.ready;
+
+			client.disconnect();
+			const reconnecting = client.connect();
+			reconnecting.catch(() => {});
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			await handshakeNamespaces(mockWs);
+			triggerSchemaSync(mockWs);
+			await waitFor(() => subscribes().length === 2);
+
+			const marker = mockWs.sentMessages.length;
+			const switching = client.setStoreNamespace("other");
+			await waitFor(() =>
+				mockWs.sentMessages
+					.slice(marker)
+					.some(
+						(message) =>
+							(decodeSent(message) as { type: number }).type ===
+							WireMessageType.StoreSetNamespace,
+					),
+			);
+			const switchingMsg = mockWs.sentMessages
+				.slice(marker)
+				.map((message) => decodeSent(message) as { id: number; type: number })
+				.find((m) => m.type === WireMessageType.StoreSetNamespace) as {
+				id: number;
+			};
+			const replay = subscribes()[1] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "error",
+					id: replay.id,
+					code: "SESSION_NOT_READY",
+					message: "scope switching",
+				}),
+			);
+			await new Promise((r) => setTimeout(r, 10));
+			expect(errors).toHaveLength(0);
+			expect(handle.disposed).toBe(false);
+
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: switchingMsg.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await waitFor(() => subscribes().length === 3);
+			const restored = subscribes()[2] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: restored.id, subId: 9, value: [] }),
+			);
+			await Promise.all([switching, reconnecting]);
+			expect(errors).toEqual([]);
+
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "StoreDelta",
+					subId: 9,
+					ops: [
+						{
+							op: "set",
+							path: [0, userId],
+							value: [packDocId(userId), 1, "Ada", 0, 0],
+						},
+					],
+				}),
+			);
+			await waitFor(() =>
+				values.some(
+					(value) => (value as { name?: JsonValue } | null)?.name === "Ada",
+				),
+			);
+			handle.unlisten();
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
+	test("a newer store switch supersedes an endlessly retrying restore", async () => {
+		const userId = "019c1e50-7d11-7000-8000-000000000001";
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		try {
+			const errors: unknown[] = [];
+			client.on("error", (err) => errors.push(err));
+			const connected = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await connected;
+
+			const values: JsonValue[] = [];
+			const handle = client.store.listen(["users", userId], (value) =>
+				values.push(value),
+			);
+			await waitFor(() => {
+				const msg = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
+					type: number;
+				};
+				return msg.type === WireMessageType.StoreSubscribe;
+			});
+			const initial = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
+				id: number;
+			};
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: initial.id, subId: 7, value: [] }),
+			);
+			await handle.ready;
+
+			const marker = mockWs.sentMessages.length;
+			const sent = () =>
+				mockWs.sentMessages
+					.slice(marker)
+					.map(
+						(message) => decodeSent(message) as { id: number; type: number },
+					);
+			const first = client.setStoreNamespace("first");
+			const firstResult = first.then(
+				() => "resolved",
+				(err: unknown) => err as { code?: string },
+			);
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSetNamespace)
+						.length === 1,
+			);
+			const firstSwitch = sent().find(
+				(m) => m.type === WireMessageType.StoreSetNamespace,
+			) as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: firstSwitch.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSubscribe)
+						.length === 1,
+			);
+			const firstReplay = sent().find(
+				(m) => m.type === WireMessageType.StoreSubscribe,
+			) as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "error",
+					id: firstReplay.id,
+					code: "BACKPRESSURE_LIMIT",
+					message: "retry me",
+				}),
+			);
+
+			const second = client.setStoreNamespace("second");
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSetNamespace)
+						.length === 2,
+			);
+			const secondSwitch = sent().filter(
+				(m) => m.type === WireMessageType.StoreSetNamespace,
+			)[1] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: secondSwitch.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSubscribe)
+						.length === 2,
+				2_000,
+			);
+			const secondReplay = sent().filter(
+				(m) => m.type === WireMessageType.StoreSubscribe,
+			)[1] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: secondReplay.id,
+					subId: 9,
+					value: [],
+				}),
+			);
+			await second;
+			expect(await firstResult).toMatchObject({ code: "REQUEST_SUPERSEDED" });
+			expect(handle.disposed).toBe(false);
+			expect(errors).toEqual([]);
+
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "StoreDelta",
+					subId: 9,
+					ops: [
+						{
+							op: "set",
+							path: [0, userId],
+							value: [packDocId(userId), 1, "Ada", 0, 0],
+						},
+					],
+				}),
+			);
+			await waitFor(() =>
+				values.some(
+					(value) => (value as { name?: JsonValue } | null)?.name === "Ada",
+				),
+			);
+			handle.unlisten();
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
+	test("a disconnect settles in-flight store namespace and same-target restores", async () => {
+		const userId = "019c1e50-7d11-7000-8000-000000000001";
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		try {
+			const connected = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await connected;
+
+			const values: JsonValue[] = [];
+			const handle = client.store.listen(["users", userId], (value) =>
+				values.push(value),
+			);
+			const subscribes = () =>
+				mockWs.sentMessages
+					.map((message) => decodeSent(message) as { id: number; type: number })
+					.filter((message) => message.type === WireMessageType.StoreSubscribe);
+			await waitFor(() => subscribes().length === 1);
+			const initial = subscribes()[0] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: initial.id, subId: 7, value: [] }),
+			);
+			await handle.ready;
+
+			const marker = mockWs.sentMessages.length;
+			const first = client.setStoreNamespace("other");
+			await waitFor(() =>
+				mockWs.sentMessages
+					.slice(marker)
+					.some(
+						(message) =>
+							(decodeSent(message) as { type: number }).type ===
+							WireMessageType.StoreSetNamespace,
+					),
+			);
+			const switching = mockWs.sentMessages
+				.slice(marker)
+				.map((message) => decodeSent(message) as { id: number; type: number })
+				.find((m) => m.type === WireMessageType.StoreSetNamespace) as {
+				id: number;
+			};
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: switching.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await waitFor(() => subscribes().length === 2);
+
+			const same = client.setStoreNamespace("other");
+			await new Promise((r) => setTimeout(r, 0));
+			const firstResult = first.then(
+				() => "resolved",
+				(err: unknown) => err as { code?: string },
+			);
+			const sameResult = same.then(
+				() => "resolved",
+				(err: unknown) => err as { code?: string },
+			);
+
+			client.disconnect();
+			const settled = await Promise.race([
+				Promise.all([firstResult, sameResult]).then(() => true),
+				new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 50)),
+			]);
+			expect(settled).toBe(true);
+			expect(await firstResult).toMatchObject({
+				code: ErrorCodes.CLIENT_DISCONNECT,
+			});
+			expect(await sameResult).toMatchObject({
+				code: ErrorCodes.CLIENT_DISCONNECT,
+			});
+
+			const reconnecting = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			await handshakeNamespaces(mockWs);
+			triggerSchemaSync(mockWs);
+			await waitFor(() => subscribes().length === 3);
+			const restored = subscribes()[2] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: restored.id, subId: 8, value: [] }),
+			);
+			await reconnecting;
+
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "StoreDelta",
+					subId: 8,
+					ops: [
+						{
+							op: "set",
+							path: [0, userId],
+							value: [packDocId(userId), 1, "Ada", 0, 0],
+						},
+					],
+				}),
+			);
+			await waitFor(() =>
+				values.some(
+					(value) => (value as { name?: JsonValue } | null)?.name === "Ada",
+				),
+			);
+			handle.unlisten();
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
+	test("a disconnect before the schema continuation skips markSessionReady", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		try {
+			const connected = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await connected;
+
+			const internals = client as unknown as {
+				_restoreStore: () => Promise<void>;
+				storeImpl: { markSessionReady: () => Promise<void> };
+			};
+			const original = internals.storeImpl.markSessionReady.bind(
+				internals.storeImpl,
+			);
+			let calls = 0;
+			internals.storeImpl.markSessionReady = () => {
+				calls++;
+				return original();
+			};
+
+			const restoring = internals._restoreStore();
+			const outcome = restoring.then(
+				() => "resolved",
+				(err: unknown) => err as { code?: string },
+			);
+			client.disconnect();
+			expect(await outcome).toMatchObject({
+				code: ErrorCodes.CLIENT_DISCONNECT,
+			});
+			await new Promise((r) => setTimeout(r, 0));
+			expect(calls).toBe(0);
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
 	test("setPresenceNamespace establishes a same-namespace scope once and waits for it", async () => {
 		installMockWebSocket();
 		const client = createClient({
