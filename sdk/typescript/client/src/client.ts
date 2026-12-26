@@ -19,6 +19,7 @@ import type {
 	ClientOptions,
 	ConnectionStatus,
 	ConnectOptions,
+	DisconnectDetail,
 	LifecycleEvent,
 	Presence,
 	SchemaLike,
@@ -93,11 +94,6 @@ export class ZyncBaseClient<
 	private storeSwitchTail: Promise<void> | null = null;
 	/** Latest store namespace switch generation committed. */
 	private storeSwitchGeneration = 0;
-	/** Restore in flight for the current store namespace switch, if any. */
-	private storeRestoreInFlight: {
-		generation: number;
-		promise: Promise<void>;
-	} | null = null;
 	/** Last `syncStatus` emitted; transitions that change neither field are dropped. */
 	private lastSyncStatus: SyncStatus = {
 		status: "disconnected",
@@ -438,7 +434,9 @@ export class ZyncBaseClient<
 		namespace: string,
 	): Promise<{ restore: Promise<void> | null }> {
 		if (this.conn.getStoreNamespace() === namespace) {
-			return { restore: this.storeRestoreInFlight?.promise ?? null };
+			if (this.conn.status !== "connected") return { restore: null };
+			const generation = this.storeSwitchGeneration;
+			return { restore: this.awaitStoreRestore(generation) };
 		}
 
 		// Gate establishments without invalidating scope: until the outcome is
@@ -461,26 +459,21 @@ export class ZyncBaseClient<
 	}
 
 	private startStoreRestore(generation: number): Promise<void> {
-		const promise = (async () => {
-			await this._restoreStore();
-			if (this.storeSwitchGeneration !== generation) {
-				throw new ZyncBaseError("Store namespace switch was superseded", {
-					code: ErrorCodes.REQUEST_SUPERSEDED,
-					category: "state",
-					retryable: false,
-				});
-			}
+		return this.awaitStoreRestore(generation).then(() => {
 			const replay = this.actionsImpl.replayRegistrations("store");
 			replay.store.catch(() => {});
-		})();
-		const record = { generation, promise };
-		this.storeRestoreInFlight = record;
-		const clear = () => {
-			if (this.storeRestoreInFlight === record)
-				this.storeRestoreInFlight = null;
-		};
-		promise.then(clear, clear);
-		return promise;
+		});
+	}
+
+	private async awaitStoreRestore(generation: number): Promise<void> {
+		await this._restoreStore();
+		if (this.storeSwitchGeneration !== generation) {
+			throw new ZyncBaseError("Store namespace switch was superseded", {
+				code: ErrorCodes.REQUEST_SUPERSEDED,
+				category: "state",
+				retryable: false,
+			});
+		}
 	}
 
 	/** Switch the active presence namespace. */
@@ -653,11 +646,46 @@ export class ZyncBaseClient<
 	/**
 	 * Re-establish invalidated store subscriptions against the current
 	 * connection, then release the readiness queue. Runs on connect/reconnect
-	 * and on a store namespace switch.
+	 * and on a store namespace switch. Settles if the connection ends while
+	 * waiting, leaving established loops parked for the next reconnect.
 	 */
-	private async _restoreStore(): Promise<void> {
-		await this.conn.awaitSchemaSync();
-		await this.storeImpl.markSessionReady();
+	private _restoreStore(): Promise<void> {
+		if (this.conn.status !== "connected") {
+			return Promise.reject(
+				new ZyncBaseError("Store restore requires a connected session", {
+					code: ErrorCodes.CONNECTION_FAILED,
+					category: "network",
+					retryable: false,
+				}),
+			);
+		}
+
+		let stop = () => {};
+		const disconnected = new Promise<never>((_, reject) => {
+			const onDisconnect = (detail: unknown) => {
+				stop();
+				const info = detail as DisconnectDetail;
+				reject(
+					new ZyncBaseError(
+						info.reason || "Connection closed during store restore",
+						{
+							code: info.code,
+							category: info.category,
+							retryable: info.retryable,
+						},
+					),
+				);
+			};
+			stop = () => this.conn.off("disconnected", onDisconnect);
+			this.conn.on("disconnected", onDisconnect);
+		});
+
+		const restore = (async () => {
+			await this.conn.awaitSchemaSync();
+			await this.storeImpl.markSessionReady();
+		})();
+
+		return Promise.race([restore, disconnected]).finally(stop);
 	}
 }
 

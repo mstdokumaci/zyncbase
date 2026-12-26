@@ -3545,6 +3545,120 @@ describe("ZyncBaseClient", () => {
 		}
 	});
 
+	test("a disconnect settles in-flight store namespace and same-target restores", async () => {
+		const userId = "019c1e50-7d11-7000-8000-000000000001";
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		try {
+			const connected = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await connected;
+
+			const values: JsonValue[] = [];
+			const handle = client.store.listen(["users", userId], (value) =>
+				values.push(value),
+			);
+			const subscribes = () =>
+				mockWs.sentMessages
+					.map((message) => decodeSent(message) as { id: number; type: number })
+					.filter((message) => message.type === WireMessageType.StoreSubscribe);
+			await waitFor(() => subscribes().length === 1);
+			const initial = subscribes()[0] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: initial.id, subId: 7, value: [] }),
+			);
+			await handle.ready;
+
+			const marker = mockWs.sentMessages.length;
+			const first = client.setStoreNamespace("other");
+			await waitFor(() =>
+				mockWs.sentMessages
+					.slice(marker)
+					.some(
+						(message) =>
+							(decodeSent(message) as { type: number }).type ===
+							WireMessageType.StoreSetNamespace,
+					),
+			);
+			const switching = mockWs.sentMessages
+				.slice(marker)
+				.map((message) => decodeSent(message) as { id: number; type: number })
+				.find((m) => m.type === WireMessageType.StoreSetNamespace) as {
+				id: number;
+			};
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: switching.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await waitFor(() => subscribes().length === 2);
+
+			const same = client.setStoreNamespace("other");
+			await new Promise((r) => setTimeout(r, 0));
+			const firstResult = first.then(
+				() => "resolved",
+				(err: unknown) => err as { code?: string },
+			);
+			const sameResult = same.then(
+				() => "resolved",
+				(err: unknown) => err as { code?: string },
+			);
+
+			client.disconnect();
+			const settled = await Promise.race([
+				Promise.all([firstResult, sameResult]).then(() => true),
+				new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 50)),
+			]);
+			expect(settled).toBe(true);
+			expect(await firstResult).toMatchObject({
+				code: ErrorCodes.CLIENT_DISCONNECT,
+			});
+			expect(await sameResult).toMatchObject({
+				code: ErrorCodes.CLIENT_DISCONNECT,
+			});
+
+			const reconnecting = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			await handshakeNamespaces(mockWs);
+			triggerSchemaSync(mockWs);
+			await waitFor(() => subscribes().length === 3);
+			const restored = subscribes()[2] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: restored.id, subId: 8, value: [] }),
+			);
+			await reconnecting;
+
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "StoreDelta",
+					subId: 8,
+					ops: [
+						{
+							op: "set",
+							path: [0, userId],
+							value: [packDocId(userId), 1, "Ada", 0, 0],
+						},
+					],
+				}),
+			);
+			await waitFor(() =>
+				values.some(
+					(value) => (value as { name?: JsonValue } | null)?.name === "Ada",
+				),
+			);
+			handle.unlisten();
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
 	test("setPresenceNamespace establishes a same-namespace scope once and waits for it", async () => {
 		installMockWebSocket();
 		const client = createClient({
