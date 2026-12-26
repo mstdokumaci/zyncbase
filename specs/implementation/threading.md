@@ -13,7 +13,7 @@ owning reactor.
 | `src/uwebsockets_wrapper.zig` | App/listen/run/destroy per reactor; loop id on sockets. |
 | `src/connection/send_queue.zig` | One send queue per active reactor; one consumer each. |
 | `src/connection/wake_registry.zig` | Cross-thread reactor wake handles with an in-flight count so `clear` waits out wakes before the loop is freed. |
-| `src/connection/manager.zig` | Connection registry, per-loop drains, token sweeps, queued cross-loop control sends, owning-loop drain. |
+| `src/connection/manager.zig` | Per-loop sharded connection registry, per-loop drains, token sweeps, queued cross-loop control sends, owning-loop drain. |
 | `src/connection/state.zig` | Connection-local state and immutable owning loop id. |
 | `src/storage_engine/read_buffer.zig` | Read request/response with target loop. |
 | `src/storage_engine/write_queue.zig` | `WriteAck` with target loop. |
@@ -29,7 +29,7 @@ owning reactor.
 | Type | Fields / role |
 |---|---|
 | `EventLoopContext` | Reactor id, `WebSocketServer`, thread handle, ready/closed state, shutdown timer. |
-| `SendQueue` | One MPSC queue per active reactor; one consumer per queue; per-loop arena drain. |
+| `SendQueue` | One MPSC queue per active reactor; one consumer per queue; per-loop arena drain and wake-pending flag. |
 | `Entry` | `conn_id`, encoded bytes, arena handle, optional batched `Delivery` items, owning loop. |
 | `Delivery` | One subscriber delivery inside a batched fanout entry: `conn_id`, bytes, loop id. |
 | `Connection` | Immutable owning loop, connection-local scope/subscription state. |
@@ -66,7 +66,7 @@ all of them before final checkpoint/deinit.
 | `read_request_queue` | all active reactors | reader pool | SPMC blocking queue; push is mutex-guarded; requests carry target loop |
 | `ChangeQueue` | writer | subscription workers | Sharded SPMC; one worker per shard |
 | Presence input queue | all active reactors | presence worker | Producers serialized by the worker's work mutex |
-| Actions state | all active reactors | shared | One mutex around external entry points; deliveries go through target send queues |
+| Actions state | all active reactors | shared | One mutex around external entry points, an atomic staged guard for post-handler flushes; deliveries go through target send queues |
 
 Subscription fanout:
 
@@ -99,6 +99,10 @@ Subscription fanout:
 - A producer passes the target loop explicitly; there is no global
   connection-to-loop lookup on the push path.
 - Batched fanout remains batched and is split only at the loop boundary.
+- `ConnectionManager` maps are sharded by owning loop; the top two `conn_id` bits route cross-thread lookups. Admission limits remain guarded by one admission mutex.
+- `SocketUserData` holds a direct `Connection` pointer on the owning reactor, cleared before close releases the map's ownership.
+- `SendQueue` marks a loop wake-pending after a successful push and clears it at the start of that loop's drain; background notifiers wake only pending loops.
+- `ServerMetrics` counters are sharded per reactor and summed on scrape.
 - `drainSendQueue(loop_id)` uses only that loop's queue and drain arena.
 - Per-loop token/action sweeps only inspect and send to their own shard.
 - Write outcomes and session-resolution outcomes route to the origin loop.

@@ -50,23 +50,24 @@ pub const StatsSnapshot = struct {
 
 fn snapshot(ctx: *HttpContext) StatsSnapshot {
     const metrics = ctx.metrics;
+    const s = metrics.snapshot();
     const now = std.Io.Clock.real.now(ctx.io).toSeconds();
     const ckpt = ctx.checkpoint_worker.getMetrics();
     return .{
         .uptime_seconds = @max(0, now - metrics.started_at),
         .connections_active = ctx.active_connection_count.load(.acquire),
-        .connections_total = metrics.connections_total.load(.monotonic),
-        .messages_received_total = metrics.messages_received_total.load(.monotonic),
-        .messages_sent_total = metrics.messages_sent_total.load(.monotonic),
-        .send_drains_total = metrics.send_drains_total.load(.monotonic),
-        .drain_groups_total = metrics.drain_groups_total.load(.monotonic),
-        .ws_frames_sent_total = metrics.ws_frames_sent_total.load(.monotonic),
-        .ws_frame_bytes_total = metrics.ws_frame_bytes_total.load(.monotonic),
-        .errors_sent_total = metrics.errors_sent_total.load(.monotonic),
-        .rate_limit_rejections_total = metrics.rate_limit_rejections_total.load(.monotonic),
-        .write_rejections_total = metrics.write_rejections_total.load(.monotonic),
-        .read_rejections_total = metrics.read_rejections_total.load(.monotonic),
-        .subscription_rejections_total = metrics.subscription_rejections_total.load(.monotonic),
+        .connections_total = s.connections_total,
+        .messages_received_total = s.messages_received_total,
+        .messages_sent_total = s.messages_sent_total,
+        .send_drains_total = s.send_drains_total,
+        .drain_groups_total = s.drain_groups_total,
+        .ws_frames_sent_total = s.ws_frames_sent_total,
+        .ws_frame_bytes_total = s.ws_frame_bytes_total,
+        .errors_sent_total = s.errors_sent_total,
+        .rate_limit_rejections_total = s.rate_limit_rejections_total,
+        .write_rejections_total = s.write_rejections_total,
+        .read_rejections_total = s.read_rejections_total,
+        .subscription_rejections_total = s.subscription_rejections_total,
         .write_pending = ctx.storage_engine.write_worker.pendingOpCount(),
         .read_pending = ctx.storage_engine.read_request_queue.len(),
         .subscriptions_active = ctx.active_subscriptions.load(.monotonic),

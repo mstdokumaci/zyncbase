@@ -64,23 +64,31 @@ fn appendToGroup(
 /// ConnectionManager handles the lifecycle of client sessions and acts as a relay
 /// between the raw network events and the application logic (MessageHandler).
 pub const ConnectionManager = struct {
+    const Map = std.AutoHashMapUnmanaged(u64, *Connection);
+    const LoopShard = struct {
+        map: Map = .empty,
+        mutex: std.Io.Mutex = .init,
+    };
     const TokenSweepCtx = struct {
         manager: *ConnectionManager,
         loop_id: u8,
     };
+    /// Top two bits of a connection id carry the owning loop.
+    const loop_id_shift: u6 = 62;
+
     io: std.Io,
     allocator: Allocator,
     memory_strategy: *MemoryStrategy,
     message_handler: *MessageHandler,
 
-    /// Map of connection IDs to Connection objects
-    map: std.AutoHashMapUnmanaged(u64, *Connection),
+    /// Per-reactor maps; reactors never contend on another loop's mutex.
+    shards: [max_event_loop_count]LoopShard,
 
-    /// Source of process-unique connection ids; 0 means unassigned.
+    /// Source of the low 62 bits of process-unique connection ids.
     next_conn_id: std.atomic.Value(u64) = .init(1),
 
-    /// Mutex for protecting the map during concurrent access
-    mutex: std.Io.Mutex,
+    /// Guards admission limits and subject counts, not per-loop maps.
+    admission_mutex: std.Io.Mutex = .init,
 
     max_connections: usize,
     max_connections_per_subject: usize,
@@ -107,8 +115,9 @@ pub const ConnectionManager = struct {
     /// Notifier fired when the last connection closes during shutdown.
     last_conn_notifier: Notifier = .{},
 
-    /// Arena for temporary allocations during drainSendQueue grouping.
+    /// Reusable scratch for drainSendQueue grouping and frame concatenation.
     drain_arenas: [max_event_loop_count]std.heap.ArenaAllocator,
+    drain_concat_buffers: [max_event_loop_count]std.ArrayList(u8),
 
     /// Queue used by sendToConnection to reach a connection owned by another
     /// reactor. Null only before the server wires it.
@@ -127,6 +136,22 @@ pub const ConnectionManager = struct {
     }
     fn wakeLoop(self: *ConnectionManager, loop_id: u8) void {
         if (self.wake_registry) |registry| registry.wake(loop_id);
+    }
+
+    fn loopOf(conn_id: u64) u8 {
+        return @intCast(conn_id >> loop_id_shift);
+    }
+
+    fn makeConnId(self: *ConnectionManager, loop_id: u8) u64 {
+        std.debug.assert(loop_id < max_event_loop_count);
+        const seq = self.next_conn_id.fetchAdd(1, .monotonic);
+        std.debug.assert(seq < (@as(u64, 1) << loop_id_shift));
+        return seq | (@as(u64, loop_id) << loop_id_shift);
+    }
+
+    fn shardForLoop(self: *ConnectionManager, loop_id: u8) *LoopShard {
+        std.debug.assert(loop_id < max_event_loop_count);
+        return &self.shards[loop_id];
     }
 
     pub fn init(
@@ -148,14 +173,14 @@ pub const ConnectionManager = struct {
             .allocator = allocator,
             .memory_strategy = memory_strategy,
             .message_handler = message_handler,
-            .map = .empty,
-            .mutex = .init,
+            .shards = std.mem.zeroes([max_event_loop_count]LoopShard),
             .max_connections = max_connections,
             .max_connections_per_subject = max_connections_per_subject,
             .schema_sync_msg = schema_sync_msg,
             .token_grace_period_seconds = token_grace_period_seconds,
             // SAFETY: populated for every loop in the loop below before any drain runs.
             .drain_arenas = undefined,
+            .drain_concat_buffers = std.mem.zeroes([max_event_loop_count]std.ArrayList(u8)),
             .metrics = null,
             // SAFETY: populated for every loop in the loop below before any timer uses it.
             .token_sweep_ctx = undefined,
@@ -169,25 +194,32 @@ pub const ConnectionManager = struct {
     pub fn deinit(self: *ConnectionManager) void {
         self.stopTokenSweepTimer();
         for (&self.drain_arenas) |*arena| arena.deinit();
+        for (&self.drain_concat_buffers) |*buffer| buffer.deinit(self.allocator);
 
-        // Take the whole registry in one lock; teardown re-enters the registry
-        // (sendToConnection) and the actions service, so it runs unlocked. A map
-        // swap allocates nothing, so no connection can be skipped.
-        self.mutex.lockUncancelable(self.io);
-        var drained = self.map;
-        self.map = .empty;
-        self.mutex.unlock(self.io);
-
-        var it = drained.iterator();
-        while (it.next()) |entry| {
-            const conn = entry.value_ptr.*;
-            // Ensure all logical cleanup (unsubscriptions) is performed before manager shuts down
-            self.message_handler.teardownSession(conn);
-            if (conn.release()) {
-                self.memory_strategy.releaseConnection(conn);
-            }
+        // Swap every shard without allocating; teardown can re-enter the
+        // registry (sendToConnection) and the actions service, so run it unlocked.
+        var drained: [max_event_loop_count]Map = @splat(.empty);
+        self.admission_mutex.lockUncancelable(self.io);
+        for (&self.shards, &drained) |*shard, *dst| {
+            shard.mutex.lockUncancelable(self.io);
+            defer shard.mutex.unlock(self.io);
+            dst.* = shard.map;
+            shard.map = .empty;
         }
-        drained.deinit(self.allocator);
+        self.admission_mutex.unlock(self.io);
+
+        for (&drained) |*map| {
+            var it = map.iterator();
+            while (it.next()) |entry| {
+                const conn = entry.value_ptr.*;
+                // Ensure all logical cleanup (unsubscriptions) is performed before manager shuts down
+                self.message_handler.teardownSession(conn);
+                if (conn.release()) {
+                    self.memory_strategy.releaseConnection(conn);
+                }
+            }
+            map.deinit(self.allocator);
+        }
 
         var counts_it = self.subject_connection_counts.iterator();
         while (counts_it.next()) |entry| self.allocator.free(entry.key_ptr.*);
@@ -204,7 +236,7 @@ pub const ConnectionManager = struct {
         return sess.external_id;
     }
 
-    /// Caller holds `mutex`. Returns false when the subject is at its cap.
+    /// Caller holds `admission_mutex`. Returns false when the subject is at its cap.
     fn admitSubjectLocked(self: *ConnectionManager, subject: []const u8) !bool {
         const gop = try self.subject_connection_counts.getOrPut(self.allocator, subject);
         if (gop.found_existing) {
@@ -221,7 +253,7 @@ pub const ConnectionManager = struct {
         return true;
     }
 
-    /// Caller holds `mutex`. Missing counts are a no-op.
+    /// Caller holds `admission_mutex`. Missing counts are a no-op.
     fn releaseSubjectLocked(self: *ConnectionManager, subject: []const u8) void {
         const count_ptr = self.subject_connection_counts.getPtr(subject) orelse return;
         if (count_ptr.* > 1) {
@@ -234,7 +266,7 @@ pub const ConnectionManager = struct {
     pub fn onOpen(self: *ConnectionManager, ws: *WebSocket) !void {
         // Assigned before anything else: rejected opens burn an id, and onClose
         // reads it back. Never reused, so a stale queued delivery cannot match.
-        const conn_id = self.next_conn_id.fetchAdd(1, .monotonic);
+        const conn_id = self.makeConnId(ws.loop_id);
         ws.setConnId(conn_id);
 
         var sess = ws.takeSession() orelse {
@@ -250,20 +282,21 @@ pub const ConnectionManager = struct {
             return error.MissingSession;
         }
 
-        // The mutex covers only the map check/insert below. It must be
+        // The locks cover only admission and the shard map insert. They must be
         // released before any socket send/end: µWS fires the close handler
-        // synchronously from end(), and onClose re-locks this mutex, so
-        // sending under it self-deadlocks the event loop thread.
+        // synchronously from end(), and onClose re-locks them, so sending under
+        // them self-deadlocks the event loop thread.
         const OpenOutcome = union(enum) {
             conn: *Connection,
             global_limit,
             subject_limit,
         };
+        const shard = self.shardForLoop(ws.loop_id);
         const outcome: OpenOutcome = blk: {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
+            self.admission_mutex.lockUncancelable(self.io);
+            defer self.admission_mutex.unlock(self.io);
 
-            if (self.map.count() >= self.max_connections) break :blk .global_limit;
+            if (self.active_connection_count.load(.acquire) >= self.max_connections) break :blk .global_limit;
 
             var admitted_subject: ?[]const u8 = null;
             if (self.max_connections_per_subject != 0) {
@@ -291,7 +324,9 @@ pub const ConnectionManager = struct {
             acquired.setSession(sess);
             sess_transferred = true;
 
-            try self.map.put(self.allocator, conn_id, acquired);
+            shard.mutex.lockUncancelable(self.io);
+            defer shard.mutex.unlock(self.io);
+            try shard.map.put(self.allocator, conn_id, acquired);
             _ = self.active_connection_count.fetchAdd(1, .acq_rel);
             break :blk .{ .conn = acquired };
         };
@@ -311,22 +346,25 @@ pub const ConnectionManager = struct {
                 return;
             },
         };
-        if (self.metrics) |m| m.recordConnectionOpen();
+        if (self.metrics) |m| m.recordConnectionOpen(ws.loop_id);
         std.log.info("Client connected: id={}", .{conn_id});
 
+        // Give the owning socket direct access before any send that can close it.
+        ws.setConnection(live_conn);
+        live_conn.ws.setConnection(live_conn);
         live_conn.send(self.schema_sync_msg) catch {
             std.log.warn("Connection {}: dropped on schema_sync message, closing", .{conn_id});
             self.message_handler.sendServerDisconnectAndClose(live_conn, "BACKPRESSURE_LIMIT", "Outbound buffer limit exceeded.", 4004);
             return;
         };
-        if (self.metrics) |m| m.recordMessageSent();
+        if (self.metrics) |m| m.recordMessageSent(ws.loop_id);
     }
 
     /// Entry point for WebSocket message events
     pub fn onMessage(self: *ConnectionManager, ws: *WebSocket, data: []const u8, msg_type: MessageType) void {
         const conn_id = ws.getConnId();
 
-        if (self.metrics) |m| m.recordMessageReceived();
+        if (self.metrics) |m| m.recordMessageReceived(ws.loop_id);
 
         // 1. Explicitly reject non-binary frames at the entry point.
         // ZyncBase uses binary MessagePack for all communications.
@@ -337,8 +375,8 @@ pub const ConnectionManager = struct {
                 switch (ws.send(error_msg, .binary)) {
                     .success, .backpressure => {
                         if (self.metrics) |m| {
-                            m.recordErrorSent();
-                            m.recordMessageSent();
+                            m.recordErrorSent(ws.loop_id);
+                            m.recordMessageSent(ws.loop_id);
                         }
                     },
                     .dropped => sendDisconnectAndEnd(ws, self.allocator, "BACKPRESSURE_LIMIT", "Outbound buffer limit exceeded.", 4004, self.metrics),
@@ -350,10 +388,15 @@ pub const ConnectionManager = struct {
         }
 
         // 2. Thread-safe lookup with reference counting
-        const conn = blk: {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
-            const existing = self.map.get(conn_id) orelse return;
+        const conn = if (ws.conn) |existing| blk: {
+            std.debug.assert(existing.id == conn_id and existing.loop_id == ws.loop_id);
+            existing.acquire();
+            break :blk existing;
+        } else blk: {
+            const shard = self.shardForLoop(ws.loop_id);
+            shard.mutex.lockUncancelable(self.io);
+            defer shard.mutex.unlock(self.io);
+            const existing = shard.map.get(conn_id) orelse return;
             existing.acquire();
             break :blk existing;
         };
@@ -369,25 +412,37 @@ pub const ConnectionManager = struct {
     /// Entry point for WebSocket close events
     pub fn onClose(self: *ConnectionManager, ws: *WebSocket, code: i32, reason: []const u8) void {
         const conn_id = ws.getConnId();
+        // Clear before releasing the map's last reference: no later callback
+        // on this socket may dereference the connection.
+        ws.setConnection(null);
 
-        const maybe_conn = blk: {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
-            const removed = self.map.fetchRemove(conn_id);
-            if (removed) |entry| {
-                // Read the subject under the claims lock before teardown frees it.
-                const conn = entry.value;
-                conn.lockClaims();
-                defer conn.unlockClaims();
-                if (conn.session) |sess| {
-                    if (countableSubject(sess)) |subject| self.releaseSubjectLocked(subject);
-                }
+        const shard = self.shardForLoop(ws.loop_id);
+        const Removal = struct {
+            conn: *Connection,
+            was_last: bool,
+        };
+        const maybe_removed: ?Removal = blk: {
+            self.admission_mutex.lockUncancelable(self.io);
+            defer self.admission_mutex.unlock(self.io);
+            shard.mutex.lockUncancelable(self.io);
+            defer shard.mutex.unlock(self.io);
+            const removed = shard.map.fetchRemove(conn_id) orelse break :blk null;
+            // Read the subject under the claims lock before teardown frees it.
+            const conn = removed.value;
+            conn.lockClaims();
+            defer conn.unlockClaims();
+            if (conn.session) |sess| {
+                if (countableSubject(sess)) |subject| self.releaseSubjectLocked(subject);
             }
-            break :blk removed;
+            break :blk .{
+                .conn = conn,
+                .was_last = self.active_connection_count.fetchSub(1, .acq_rel) == 1,
+            };
         };
 
-        if (maybe_conn) |entry| {
-            const conn = entry.value;
+        if (maybe_removed) |removed| {
+            const conn = removed.conn;
+            conn.ws.setConnection(null);
 
             // Perform full session teardown (unsubscriptions and metadata clearing)
             self.message_handler.teardownSession(conn);
@@ -395,7 +450,7 @@ pub const ConnectionManager = struct {
             if (conn.release()) {
                 self.memory_strategy.releaseConnection(conn);
             }
-            if (self.active_connection_count.fetchSub(1, .acq_rel) == 1) {
+            if (removed.was_last) {
                 self.last_conn_notifier.notify();
             }
             std.log.info("Client disconnected: id={} code={} reason={f}", .{ conn_id, code, std.zig.fmtString(reason) });
@@ -404,9 +459,10 @@ pub const ConnectionManager = struct {
 
     /// Helper to get a stable reference to a connection (increments refcount)
     pub fn acquireConnection(self: *ConnectionManager, id: u64) !*Connection {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        const conn = self.map.get(id) orelse return error.ConnectionNotFound;
+        const shard = &self.shards[loopOf(id)];
+        shard.mutex.lockUncancelable(self.io);
+        defer shard.mutex.unlock(self.io);
+        const conn = shard.map.get(id) orelse return error.ConnectionNotFound;
         conn.acquire();
         return conn;
     }
@@ -418,8 +474,8 @@ pub const ConnectionManager = struct {
             return;
         };
         if (metrics) |m| {
-            m.recordMessagesSent(count);
-            m.recordWsFrame(data.len);
+            m.recordMessagesSent(conn.loop_id, count);
+            m.recordWsFrame(conn.loop_id, data.len);
         }
     }
 
@@ -449,7 +505,7 @@ pub const ConnectionManager = struct {
             handle.release();
             return;
         };
-        self.wakeLoop(loop_id);
+        if (send_queue.wakePending(loop_id)) self.wakeLoop(loop_id);
     }
 
     /// Deliver everything already queued for the connection's reactor. Must be
@@ -473,7 +529,8 @@ pub const ConnectionManager = struct {
     /// pass is dropped and closed with BACKPRESSURE_LIMIT.
     pub fn drainSendQueue(self: *ConnectionManager, send_queue: *SendQueueType, loop_id: usize) void {
         std.debug.assert(loop_id < self.drain_arenas.len);
-        _ = self.drain_arenas[loop_id].reset(.retain_capacity);
+        send_queue.clearWakePending(@intCast(loop_id));
+        _ = self.drain_arenas[loop_id].reset(.{ .retain_with_limit = max_pending_group_bytes });
         const alloc = self.drain_arenas[loop_id].allocator();
 
         // Phase 1: pop all entries, group deliveries by conn_id, capped per connection.
@@ -514,9 +571,11 @@ pub const ConnectionManager = struct {
             }
         }
 
-        if (popped > 0) if (self.metrics) |m| m.recordSendDrain();
+        if (popped > 0) if (self.metrics) |m| m.recordSendDrain(@intCast(loop_id));
 
         // Phase 2: per connection, concatenate the group into one frame and send.
+        const concat = &self.drain_concat_buffers[loop_id];
+        concat.clearRetainingCapacity();
         var it = groups.iterator();
         while (it.next()) |kv| {
             const conn_id = kv.key_ptr.*;
@@ -547,8 +606,8 @@ pub const ConnectionManager = struct {
                 continue;
             }
 
-            if (self.metrics) |m| m.recordDrainGroup();
-            sendConcatenatedOrClose(conn, group.entries.items, alloc, self.message_handler, self.metrics);
+            if (self.metrics) |m| m.recordDrainGroup(@intCast(loop_id));
+            sendConcatenatedOrClose(conn, group.entries.items, self.allocator, concat, self.message_handler, self.metrics);
         }
     }
 
@@ -566,15 +625,15 @@ pub const ConnectionManager = struct {
         var connections = std.ArrayList(*Connection).empty;
         defer connections.deinit(self.allocator);
 
-        {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
-            var it = self.map.valueIterator();
+        const start: usize = if (filter) |loop_id| loop_id else 0;
+        const end: usize = if (filter) |loop_id| loop_id + 1 else max_event_loop_count;
+        for (start..end) |loop_index| {
+            const shard = &self.shards[loop_index];
+            shard.mutex.lockUncancelable(self.io);
+            defer shard.mutex.unlock(self.io);
+            var it = shard.map.valueIterator();
             while (it.next()) |state| {
                 const conn = state.*;
-                if (filter) |loop_id| {
-                    if (conn.loop_id != loop_id) continue;
-                }
                 conn.acquire();
                 connections.append(self.allocator, conn) catch |err| {
                     std.log.err("Failed to add connection to disconnect list: {}", .{err});
@@ -588,7 +647,7 @@ pub const ConnectionManager = struct {
         for (connections.items) |conn| {
             if (msg) |bytes| {
                 if (conn.send(bytes)) {
-                    if (self.metrics) |m| m.recordMessageSent();
+                    if (self.metrics) |m| m.recordMessageSent(conn.loop_id);
                 } else |err| {
                     std.log.warn("Failed to send ServerDisconnect to connection {}: {}", .{ conn.id, err });
                 }
@@ -601,14 +660,10 @@ pub const ConnectionManager = struct {
     }
 
     pub fn countForLoop(self: *ConnectionManager, loop_id: u8) usize {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        var count: usize = 0;
-        var it = self.map.valueIterator();
-        while (it.next()) |state| {
-            if (state.*.loop_id == loop_id) count += 1;
-        }
-        return count;
+        const shard = self.shardForLoop(loop_id);
+        shard.mutex.lockUncancelable(self.io);
+        defer shard.mutex.unlock(self.io);
+        return shard.map.count();
     }
     pub fn sweepExpiredTokens(self: *ConnectionManager, loop_id: u8) void {
         const now = std.Io.Clock.real.now(self.io).toSeconds();
@@ -623,12 +678,12 @@ pub const ConnectionManager = struct {
         var should_notify = false;
         var should_close = false;
 
-        self.mutex.lockUncancelable(self.io);
+        const shard = self.shardForLoop(loop_id);
+        shard.mutex.lockUncancelable(self.io);
 
-        var it = self.map.valueIterator();
+        var it = shard.map.valueIterator();
         while (it.next()) |state| {
             const conn = state.*;
-            if (conn.loop_id != loop_id) continue;
             if (conn.session) |sess| {
                 if (!sess.is_anonymous and now >= sess.token_expires_at) {
                     const close = now >= sess.token_expires_at + @as(i64, @intCast(grace_period_seconds));
@@ -649,7 +704,7 @@ pub const ConnectionManager = struct {
             }
         }
 
-        self.mutex.unlock(self.io);
+        shard.mutex.unlock(self.io);
 
         var notify_msg: ?[]const u8 = null;
         var disconnect_msg: ?[]const u8 = null;
@@ -675,8 +730,8 @@ pub const ConnectionManager = struct {
                 if (notify_msg) |bytes| {
                     if (conn.send(bytes)) {
                         if (self.metrics) |m| {
-                            m.recordErrorSent();
-                            m.recordMessageSent();
+                            m.recordErrorSent(conn.loop_id);
+                            m.recordMessageSent(conn.loop_id);
                         }
                     } else |err| {
                         std.log.warn("Failed to notify connection {} about token expiry: {}", .{ conn.id, err });
@@ -684,15 +739,15 @@ pub const ConnectionManager = struct {
                         backpressure_close = true;
                     }
                 } else if (!action.close) {
-                    self.mutex.lockUncancelable(self.io);
+                    shard.mutex.lockUncancelable(self.io);
                     conn.token_expiry_notified = false;
-                    self.mutex.unlock(self.io);
+                    shard.mutex.unlock(self.io);
                 }
             }
             if (action.close and !backpressure_close) {
                 if (disconnect_msg) |bytes| {
                     if (conn.send(bytes)) {
-                        if (self.metrics) |m| m.recordMessageSent();
+                        if (self.metrics) |m| m.recordMessageSent(conn.loop_id);
                     } else |err| {
                         std.log.warn("Failed to send TOKEN_EXPIRED to connection {}: {}", .{ conn.id, err });
                     }
@@ -734,7 +789,7 @@ fn sendDisconnectAndEnd(ws: *WebSocket, allocator: Allocator, code: []const u8, 
     defer allocator.free(payload);
     switch (ws.send(payload, .binary)) {
         .success, .backpressure => {
-            if (metrics) |m| m.recordMessageSent();
+            if (metrics) |m| m.recordMessageSent(ws.loop_id);
         },
         .dropped => {},
     }
@@ -746,7 +801,7 @@ fn sendDisconnectAndEnd(ws: *WebSocket, allocator: Allocator, code: []const u8, 
 /// allocated (graceful degradation). Deinits every entry after sending -
 /// uWS copies the payload into its send buffer synchronously, so the concat
 /// buffer (drain arena) may be reset on the next drain pass.
-fn sendConcatenatedOrClose(conn: *Connection, entries: []const []const u8, alloc: Allocator, message_handler: *MessageHandler, metrics: ?*ServerMetrics) void {
+fn sendConcatenatedOrClose(conn: *Connection, entries: []const []const u8, owner_alloc: Allocator, concat: *std.ArrayList(u8), message_handler: *MessageHandler, metrics: ?*ServerMetrics) void {
     if (entries.len == 1) {
         ConnectionManager.sendOrClose(conn, entries[0], message_handler, metrics, 1);
         return;
@@ -755,18 +810,24 @@ fn sendConcatenatedOrClose(conn: *Connection, entries: []const []const u8, alloc
     var total: usize = 0;
     for (entries) |e| total += e.len;
 
-    const buf = alloc.alloc(u8, total) catch {
+    concat.clearRetainingCapacity();
+    concat.ensureTotalCapacity(owner_alloc, total) catch {
         for (entries) |e| {
             ConnectionManager.sendOrClose(conn, e, message_handler, metrics, 1);
         }
         return;
     };
-
+    // Capacity was ensured above, so fill the reserved slice in place.
+    concat.items.len = total;
     var offset: usize = 0;
     for (entries) |e| {
-        @memcpy(buf[offset .. offset + e.len], e);
+        @memcpy(concat.items[offset..][0..e.len], e);
         offset += e.len;
     }
 
-    ConnectionManager.sendOrClose(conn, buf, message_handler, metrics, @intCast(entries.len));
+    ConnectionManager.sendOrClose(conn, concat.items, message_handler, metrics, @intCast(entries.len));
+    if (concat.capacity > max_pending_group_bytes) {
+        concat.deinit(owner_alloc);
+        concat.* = .empty;
+    }
 }

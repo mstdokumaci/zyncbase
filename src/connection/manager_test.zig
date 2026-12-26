@@ -18,7 +18,7 @@ test "ConnectionManager - init and deinit" {
     try app.init(allocator, "conn-mgr-init", &.{});
     defer app.deinit();
 
-    try testing.expectEqual(@as(usize, 0), app.connection_manager.map.count());
+    try testing.expectEqual(@as(usize, 0), app.connection_manager.active_connection_count.load(.acquire));
 }
 
 test "ConnectionManager - onOpen and onClose" {
@@ -33,12 +33,12 @@ test "ConnectionManager - onOpen and onClose" {
     {
         const sc = try app.openScopedConnection(&dummy_ws);
         defer sc.deinit();
-        try testing.expectEqual(@as(usize, 1), app.connection_manager.map.count());
+        try testing.expectEqual(@as(usize, 1), app.connection_manager.active_connection_count.load(.acquire));
         try testing.expectEqual(dummy_ws.getConnId(), sc.conn.id);
     }
 
     // Test onClose (after sc.deinit() has run)
-    try testing.expectEqual(@as(usize, 0), app.connection_manager.map.count());
+    try testing.expectEqual(@as(usize, 0), app.connection_manager.active_connection_count.load(.acquire));
 }
 
 test "ConnectionManager - onOpen rejects missing external identity" {
@@ -53,7 +53,7 @@ test "ConnectionManager - onOpen rejects missing external identity" {
         .session = null,
     };
     try testing.expectError(error.MissingSession, app.connection_manager.onOpen(&dummy_ws));
-    try testing.expectEqual(@as(usize, 0), app.connection_manager.map.count());
+    try testing.expectEqual(@as(usize, 0), app.connection_manager.active_connection_count.load(.acquire));
 }
 
 test "ConnectionManager - onClose clears violation state" {
@@ -128,13 +128,13 @@ test "ConnectionManager - max connections" {
     const sc2 = try app.openScopedConnection(&ws2);
     defer sc2.deinit();
 
-    try testing.expectEqual(@as(usize, 2), app.connection_manager.map.count());
+    try testing.expectEqual(@as(usize, 2), app.connection_manager.active_connection_count.load(.acquire));
 
     // Third connection should be rejected (close called on ws)
     // Note: AppTestContext.openScopedConnection calls manager.onOpen
     // We should check if it's in the map.
     app.connection_manager.onOpen(&ws3) catch unreachable;
-    try testing.expectEqual(@as(usize, 2), app.connection_manager.map.count());
+    try testing.expectEqual(@as(usize, 2), app.connection_manager.active_connection_count.load(.acquire));
     // The connection should not be in the map
     try testing.expectError(error.ConnectionNotFound, app.connection_manager.acquireConnection(ws3.getConnId()));
 }
@@ -165,14 +165,14 @@ test "ConnectionManager - max connections per subject" {
         ws_a3.test_send_observer = helpers.sendRecorderObserver;
         ws_a3.test_send_observer_ctx = &rejected;
         try app.connection_manager.onOpen(&ws_a3);
-        try testing.expectEqual(@as(usize, 2), app.connection_manager.map.count());
+        try testing.expectEqual(@as(usize, 2), app.connection_manager.active_connection_count.load(.acquire));
         try testing.expectError(error.ConnectionNotFound, app.connection_manager.acquireConnection(ws_a3.getConnId()));
         try testing.expect(std.mem.indexOf(u8, rejected.bytes(), "MAX_CONNECTIONS") != null);
         try testing.expect(std.mem.indexOf(u8, rejected.bytes(), "Too many connections for this subject.") != null);
 
         const b = try app.openScopedConnection(&ws_b);
         defer b.deinit();
-        try testing.expectEqual(@as(usize, 3), app.connection_manager.map.count());
+        try testing.expectEqual(@as(usize, 3), app.connection_manager.active_connection_count.load(.acquire));
 
         if (a1) |sc| sc.deinit();
         a1 = null;
@@ -236,9 +236,7 @@ test "ConnectionManager - acquire and release" {
 }
 
 fn connectionCount(app: *AppTestContext) usize {
-    app.connection_manager.mutex.lockUncancelable(app.connection_manager.io);
-    defer app.connection_manager.mutex.unlock(app.connection_manager.io);
-    return app.connection_manager.map.count();
+    return app.connection_manager.active_connection_count.load(.acquire);
 }
 
 test "ConnectionManager: concurrent lifecycle drains to empty" {
@@ -253,6 +251,7 @@ test "ConnectionManager: concurrent lifecycle drains to empty" {
         app: *AppTestContext,
         allocator: std.mem.Allocator,
         iterations: usize,
+        loop_id: u8,
         failure: ?anyerror = null,
 
         fn run(ctx: *@This()) void {
@@ -266,6 +265,7 @@ test "ConnectionManager: concurrent lifecycle drains to empty" {
             var i: usize = 0;
             while (i < ctx.iterations) : (i += 1) {
                 var ws = helpers.createMockWebSocket(ctx.allocator);
+                ws.loop_id = ctx.loop_id;
                 try ctx.app.connection_manager.onOpen(&ws);
 
                 const conn = try ctx.app.connection_manager.acquireConnection(ws.getConnId());
@@ -283,7 +283,7 @@ test "ConnectionManager: concurrent lifecycle drains to empty" {
     var threads: [6]std.Thread = undefined;
 
     for (&contexts, 0..) |*ctx, idx| {
-        ctx.* = .{ .app = &app, .allocator = gpa, .iterations = 24 };
+        ctx.* = .{ .app = &app, .allocator = gpa, .iterations = 24, .loop_id = @intCast(idx % 4) };
         threads[idx] = try std.Thread.spawn(.{}, ThreadContext.run, .{ctx});
     }
 
@@ -311,6 +311,7 @@ test "ConnectionManager: concurrent reads preserve live set" {
 
     for (&websockets, 0..) |*ws, idx| {
         ws.* = helpers.createMockWebSocket(gpa);
+        ws.loop_id = @intCast(idx % 4);
         try app.connection_manager.onOpen(ws);
         ids[idx] = ws.getConnId();
     }
@@ -677,6 +678,7 @@ test "ConnectionManager: generated IDs are unique under concurrent opens" {
             var i: usize = 0;
             while (i < ctx.count) : (i += 1) {
                 var ws = helpers.createMockWebSocket(ctx.allocator);
+                ws.loop_id = @intCast((ctx.offset + i) % 4);
                 try ctx.app.connection_manager.onOpen(&ws);
                 ctx.ids[ctx.offset + i] = ws.getConnId();
                 ctx.app.connection_manager.onClose(&ws, 1000, "");
@@ -788,4 +790,227 @@ test "ConnectionManager: token sweep only touches its own loop" {
     // The untouched shard expires on its own sweep.
     app.connection_manager.sweepExpiredTokens(0);
     try testing.expectEqual(@as(u64, 2), recorder0.send_count.load(.monotonic));
+}
+
+test "ConnectionManager: global connection cap holds under concurrent cross-loop opens" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.init(allocator, "conn-mgr-global-cap-shards", &.{});
+    defer app.deinit();
+
+    const gpa = app.memory_strategy.generalAllocator();
+    app.connection_manager.max_connections = 4;
+    const attempt_count = 4;
+    const ThreadCtx = struct {
+        app: *AppTestContext,
+        allocator: std.mem.Allocator,
+        barrier: *std.atomic.Value(u32),
+        loop_id: u8,
+        sockets: [attempt_count]WebSocket = @splat(.{ .ws = null, .ssl = false }),
+        accepted: [attempt_count]bool = @splat(false),
+        failure: ?anyerror = null,
+
+        fn run(ctx: *@This()) void {
+            ctx.runInternal() catch |err| {
+                std.log.err("global cap property failed: {}", .{err});
+                ctx.failure = err;
+            };
+        }
+
+        fn runInternal(ctx: *@This()) !void {
+            _ = ctx.barrier.fetchAdd(1, .acq_rel);
+            while (ctx.barrier.load(.acquire) < 4) std.atomic.spinLoopHint();
+
+            for (0..attempt_count) |i| {
+                var subject_buf: [32]u8 = undefined;
+                const subject = try std.fmt.bufPrint(&subject_buf, "cap-subject-{d}-{d}", .{ ctx.loop_id, i });
+                ctx.sockets[i] = helpers.createMockWebSocketWithExternalId(ctx.allocator, subject);
+                ctx.sockets[i].loop_id = ctx.loop_id;
+                try ctx.app.connection_manager.onOpen(&ctx.sockets[i]);
+                if (ctx.app.connection_manager.acquireConnection(ctx.sockets[i].getConnId())) |conn| {
+                    if (conn.release()) ctx.app.releaseConnection(conn);
+                    ctx.accepted[i] = true;
+                } else |_| {}
+            }
+        }
+
+        fn cleanup(ctx: *@This()) void {
+            for (0..attempt_count) |i| {
+                if (ctx.accepted[i]) ctx.app.connection_manager.onClose(&ctx.sockets[i], 1000, "");
+            }
+        }
+    };
+
+    var barrier = std.atomic.Value(u32).init(0);
+    var contexts: [4]ThreadCtx = undefined;
+    var threads: [4]std.Thread = undefined;
+    for (&contexts, 0..) |*ctx, loop| {
+        ctx.* = .{ .app = &app, .allocator = gpa, .barrier = &barrier, .loop_id = @intCast(loop) };
+        threads[loop] = try std.Thread.spawn(.{}, ThreadCtx.run, .{ctx});
+    }
+    for (threads) |t| t.join();
+    defer for (&contexts) |*ctx| ctx.cleanup();
+    for (contexts) |ctx| if (ctx.failure) |err| return err;
+
+    try testing.expectEqual(@as(usize, 4), connectionCount(&app));
+    var per_loop_total: usize = 0;
+    for (0..4) |loop| {
+        per_loop_total += app.connection_manager.countForLoop(@intCast(loop));
+    }
+    try testing.expectEqual(@as(usize, 4), per_loop_total);
+}
+
+test "ConnectionManager: per-subject cap holds under concurrent cross-loop opens" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.init(allocator, "conn-mgr-subject-cap-shards", &.{});
+    defer app.deinit();
+
+    const gpa = app.memory_strategy.generalAllocator();
+    app.connection_manager.max_connections_per_subject = 2;
+    const attempt_count = 2;
+    const ThreadCtx = struct {
+        app: *AppTestContext,
+        allocator: std.mem.Allocator,
+        barrier: *std.atomic.Value(u32),
+        loop_id: u8,
+        sockets: [attempt_count]WebSocket = @splat(.{ .ws = null, .ssl = false }),
+        accepted: [attempt_count]bool = @splat(false),
+        failure: ?anyerror = null,
+
+        fn run(ctx: *@This()) void {
+            ctx.runInternal() catch |err| {
+                std.log.err("subject cap property failed: {}", .{err});
+                ctx.failure = err;
+            };
+        }
+
+        fn runInternal(ctx: *@This()) !void {
+            _ = ctx.barrier.fetchAdd(1, .acq_rel);
+            while (ctx.barrier.load(.acquire) < 4) std.atomic.spinLoopHint();
+
+            for (0..attempt_count) |i| {
+                ctx.sockets[i] = helpers.createMockWebSocketWithExternalId(ctx.allocator, "cap-shared-subject");
+                ctx.sockets[i].loop_id = ctx.loop_id;
+                try ctx.app.connection_manager.onOpen(&ctx.sockets[i]);
+                if (ctx.app.connection_manager.acquireConnection(ctx.sockets[i].getConnId())) |conn| {
+                    if (conn.release()) ctx.app.releaseConnection(conn);
+                    ctx.accepted[i] = true;
+                } else |_| {}
+            }
+        }
+
+        fn cleanup(ctx: *@This()) void {
+            for (0..attempt_count) |i| {
+                if (ctx.accepted[i]) ctx.app.connection_manager.onClose(&ctx.sockets[i], 1000, "");
+            }
+        }
+    };
+
+    var barrier = std.atomic.Value(u32).init(0);
+    var contexts: [4]ThreadCtx = undefined;
+    var threads: [4]std.Thread = undefined;
+    for (&contexts, 0..) |*ctx, loop| {
+        ctx.* = .{ .app = &app, .allocator = gpa, .barrier = &barrier, .loop_id = @intCast(loop) };
+        threads[loop] = try std.Thread.spawn(.{}, ThreadCtx.run, .{ctx});
+    }
+    for (threads) |t| t.join();
+    defer for (&contexts) |*ctx| ctx.cleanup();
+    for (contexts) |ctx| if (ctx.failure) |err| return err;
+
+    try testing.expectEqual(@as(usize, 2), connectionCount(&app));
+    try testing.expectEqual(@as(?usize, 2), app.connection_manager.subject_connection_counts.get("cap-shared-subject"));
+}
+
+test "ConnectionManager: drain scratch stays bounded after an oversized burst" {
+    var app: AppTestContext = undefined;
+    try app.init(std.heap.smp_allocator, "conn-mgr-drain-limit", &.{});
+    defer app.deinit();
+    const queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+
+    var ws = createMockWebSocket(app.memory_strategy.generalAllocator());
+    try app.connection_manager.onOpen(&ws);
+    defer app.connection_manager.onClose(&ws, 1000, "");
+
+    const handle = try app.memory_strategy.acquireArenaDeferred();
+    const chunk_len = max_pending_group_bytes / 2 + 1;
+    const first = try handle.allocator().alloc(u8, chunk_len);
+    const second = try handle.allocator().alloc(u8, chunk_len);
+    @memset(first, 0x41);
+    @memset(second, 0x41);
+
+    handle.retain();
+    try queue.push(0, .{ .conn_id = ws.getConnId(), .data = first, .arena = handle });
+    handle.retain();
+    try queue.push(0, .{ .conn_id = ws.getConnId(), .data = second, .arena = handle });
+    handle.release();
+
+    app.connection_manager.drainSendQueue(queue, 0);
+    // The next drain applies the retention limit to the oversized scratch.
+    app.connection_manager.drainSendQueue(queue, 0);
+    try testing.expect(app.connection_manager.drain_arenas[0].queryCapacity() <= max_pending_group_bytes);
+    try testing.expect(app.connection_manager.drain_concat_buffers[0].capacity <= max_pending_group_bytes);
+}
+
+test "ConnectionManager: synchronous close during send observer stays lifetime-safe" {
+    var app: AppTestContext = undefined;
+    try app.init(std.heap.smp_allocator, "conn-mgr-reentrant-close", &.{});
+    defer app.deinit();
+    const gpa = app.memory_strategy.generalAllocator();
+    const queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+
+    const ReentrantClose = struct {
+        app: *AppTestContext,
+        ws: *WebSocket,
+        fired: bool = false,
+
+        fn observer(ctx: ?*anyopaque, _: []const u8) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (self.fired) return;
+            self.fired = true;
+            var copy = self.ws.*;
+            self.ws.setConnection(null);
+            self.app.connection_manager.onClose(&copy, 1000, "");
+        }
+    };
+
+    // Ping path: onMessage holds its own ref while the observer closes the map entry.
+    var ping_ws = createMockWebSocket(gpa);
+    try app.connection_manager.onOpen(&ping_ws);
+    defer app.connection_manager.onClose(&ping_ws, 1000, "");
+    var ping_close: ReentrantClose = .{ .app = &app, .ws = &ping_ws };
+    ping_ws.test_send_observer = ReentrantClose.observer;
+    ping_ws.test_send_observer_ctx = &ping_close;
+    const ping_conn = try app.connection_manager.acquireConnection(ping_ws.getConnId());
+    defer if (ping_conn.release()) app.memory_strategy.releaseConnection(ping_conn);
+    ping_conn.ws.test_send_observer = ReentrantClose.observer;
+    ping_conn.ws.test_send_observer_ctx = &ping_close;
+
+    const ping = [_]u8{ 0x92, @backingInt(MessageType.ping), 7 };
+    app.connection_manager.onMessage(&ping_ws, &ping, .binary);
+    try testing.expect(ping_close.fired);
+    try testing.expectEqual(@as(usize, 0), connectionCount(&app));
+    try testing.expectError(error.ConnectionNotFound, app.connection_manager.acquireConnection(ping_ws.getConnId()));
+
+    // Drain path: drainSendQueue holds its own ref while the observer closes.
+    var drain_ws = createMockWebSocket(gpa);
+    try app.connection_manager.onOpen(&drain_ws);
+    defer app.connection_manager.onClose(&drain_ws, 1000, "");
+    var drain_close: ReentrantClose = .{ .app = &app, .ws = &drain_ws };
+    drain_ws.test_send_observer = ReentrantClose.observer;
+    drain_ws.test_send_observer_ctx = &drain_close;
+    const drain_conn = try app.connection_manager.acquireConnection(drain_ws.getConnId());
+    defer if (drain_conn.release()) app.memory_strategy.releaseConnection(drain_conn);
+    drain_conn.ws.test_send_observer = ReentrantClose.observer;
+    drain_conn.ws.test_send_observer_ctx = &drain_close;
+
+    const handle = try app.memory_strategy.acquireArenaDeferred();
+    const payload = try handle.allocator().dupe(u8, &.{0xc0});
+    handle.retain();
+    try queue.push(0, .{ .conn_id = drain_ws.getConnId(), .data = payload, .arena = handle });
+    handle.release();
+    app.connection_manager.drainSendQueue(queue, 0);
+    try testing.expect(drain_close.fired);
+    try testing.expectEqual(@as(usize, 0), connectionCount(&app));
+    try testing.expectError(error.ConnectionNotFound, app.connection_manager.acquireConnection(drain_ws.getConnId()));
 }

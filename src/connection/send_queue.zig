@@ -56,9 +56,15 @@ pub const SendQueue = struct {
     const max_event_loop_count = thread_budget.max_event_loop_count;
     const inner_queue = mpscQueue(Entry, ArenaHandle);
     queues: [max_event_loop_count]inner_queue,
+    /// Set after a successful push; cleared by the owning loop before draining.
+    /// Lets producers coalesce wakeups for already-notified reactors.
+    wake_pending: [max_event_loop_count]std.atomic.Value(bool),
     pub fn init(allocator: std.mem.Allocator) !@This() {
         // SAFETY: every queue is initialized in the loop below before return.
-        var self: @This() = undefined;
+        var self: @This() = .{
+            .queues = undefined,
+            .wake_pending = @splat(std.atomic.Value(bool).init(false)),
+        };
         var initialized: usize = 0;
         errdefer for (0..initialized) |i| self.queues[i].deinit();
         for (0..max_event_loop_count) |i| {
@@ -73,7 +79,30 @@ pub const SendQueue = struct {
     pub fn push(self: *@This(), loop_id: u8, item: Entry) !void {
         std.debug.assert(loop_id < max_event_loop_count);
         if (item.items) |items| return self.pushBatch(item, items);
-        return self.queues[loop_id].push(item);
+        try self.queues[loop_id].push(item);
+        self.markWakePending(loop_id);
+    }
+
+    fn markWakePending(self: *@This(), loop_id: u8) void {
+        self.wake_pending[loop_id].store(true, .release);
+    }
+
+    pub fn wakePending(self: *const @This(), loop_id: u8) bool {
+        std.debug.assert(loop_id < max_event_loop_count);
+        return self.wake_pending[loop_id].load(.acquire);
+    }
+
+    pub fn clearWakePending(self: *@This(), loop_id: u8) void {
+        std.debug.assert(loop_id < max_event_loop_count);
+        self.wake_pending[loop_id].store(false, .release);
+    }
+
+    pub fn wakeMask(self: *const @This()) u8 {
+        var mask: u8 = 0;
+        for (0..max_event_loop_count) |i| {
+            if (self.wake_pending[i].load(.acquire)) mask |= @as(u8, 1) << @as(u3, @intCast(i));
+        }
+        return mask;
     }
     fn pushBatch(self: *@This(), item: Entry, items: []const Delivery) !void {
         std.debug.assert(items.len > 0);
@@ -94,7 +123,9 @@ pub const SendQueue = struct {
         if (only) |idx| {
             var entry = item;
             entry.conn_id = items[0].conn_id;
-            return self.queues[idx].push(entry);
+            try self.queues[idx].push(entry);
+            self.markWakePending(@intCast(idx));
+            return;
         }
         // A change can match subscribers on more than one loop. Split the
         // batch into one queue entry per loop; all entries share the arena and
@@ -125,7 +156,9 @@ pub const SendQueue = struct {
                 if (pushed == 0) return err;
                 item.arena.release();
                 std.log.warn("send_queue: dropping fanout batch for loop {}: {}", .{ i, err });
+                continue;
             };
+            self.markWakePending(@intCast(i));
             pushed += 1;
         }
     }

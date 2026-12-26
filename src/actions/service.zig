@@ -102,6 +102,8 @@ pub const ActionsService = struct {
     outbox: std.AutoHashMapUnmanaged(u64, StagedForwards) = .{},
     next_exec_id: u64 = 1,
     sweep_timer: ?*c.struct_us_timer_t = null,
+    /// Fast check for notifyPostHandler: false means the outbox is definitely empty.
+    has_staged: std.atomic.Value(bool) = .init(false),
     /// Serializes access from the reactors. The service is low-rate; all
     /// external entry points take this lock at the call site.
     mutex: std.Io.Mutex = .init,
@@ -128,6 +130,9 @@ pub const ActionsService = struct {
     }
     pub fn unlock(self: *ActionsService) void {
         self.mutex.unlock(self.io);
+    }
+    pub fn hasStaged(self: *const ActionsService) bool {
+        return self.has_staged.load(.acquire);
     }
 
     pub fn deinit(self: *ActionsService) void {
@@ -392,6 +397,7 @@ pub const ActionsService = struct {
         const gop = try self.outbox.getOrPut(self.allocator, worker_conn_id);
         if (!gop.found_existing) gop.value_ptr.* = .{};
         try gop.value_ptr.bytes.appendSlice(self.allocator, bytes);
+        self.has_staged.store(true, .release);
     }
 
     /// Send one concatenated frame per worker that has staged async forwards.
@@ -400,6 +406,7 @@ pub const ActionsService = struct {
     pub fn flushOutbox(self: *ActionsService) void {
         var it = self.outbox.iterator();
         while (it.next()) |entry| self.flushStaged(entry.key_ptr.*, entry.value_ptr);
+        self.has_staged.store(false, .release);
     }
 
     /// Flush one worker's staged forwards. Used before a scope-change response

@@ -40,7 +40,7 @@ const ViolationTracker = connection_violations.ConnectionViolationTracker;
 pub const TableDef = schema_helpers.TableDef;
 const Schema = schema_types.Schema;
 
-var next_test_resolution_id = std.atomic.Value(u64).init(@as(u64, 1) << 62);
+var next_test_resolution_id = std.atomic.Value(u64).init(@as(u64, 1) << 61);
 
 pub const test_external_user_id = "test-client";
 
@@ -408,15 +408,17 @@ pub const AppTestContext = struct {
         external_id_transferred = true;
 
         {
-            self.connection_manager.mutex.lockUncancelable(self.connection_manager.io);
-            errdefer self.connection_manager.mutex.unlock(self.connection_manager.io);
-            try self.connection_manager.map.put(self.connection_manager.allocator, mock_conn.id, mock_conn);
-            self.connection_manager.mutex.unlock(self.connection_manager.io);
+            const shard = &self.connection_manager.shards[0];
+            shard.mutex.lockUncancelable(self.connection_manager.io);
+            errdefer shard.mutex.unlock(self.connection_manager.io);
+            try shard.map.put(self.connection_manager.allocator, mock_conn.id, mock_conn);
+            shard.mutex.unlock(self.connection_manager.io);
         }
         defer {
-            self.connection_manager.mutex.lockUncancelable(self.connection_manager.io);
-            _ = self.connection_manager.map.remove(mock_conn.id);
-            self.connection_manager.mutex.unlock(self.connection_manager.io);
+            const shard = &self.connection_manager.shards[0];
+            shard.mutex.lockUncancelable(self.connection_manager.io);
+            _ = shard.map.remove(mock_conn.id);
+            shard.mutex.unlock(self.connection_manager.io);
         }
 
         // Dupe namespace using mock_conn.allocator since beginStoreScopeResolutionLocked
@@ -527,40 +529,20 @@ pub const AppTestContext = struct {
     /// the onClose callbacks for all mock WebSockets, since the test environment
     /// lacks the asynchronous event loop that would normally handle this.
     pub fn closeAllConnections(self: *AppTestContext) void {
-        // Close all active connections (inlined: the test context has no event
-        // loops, so production shutdown cannot be reused here).
-        self.connection_manager.mutex.lockUncancelable(self.connection_manager.io);
-        {
-            var it = self.connection_manager.map.valueIterator();
+        // The test context has no event loops, so production shutdown cannot
+        // be reused here. Snapshot socket handles, then pump onClose unlocked.
+        var connections = std.ArrayList(WebSocket).empty;
+        defer connections.deinit(self.allocator);
+        for (&self.connection_manager.shards) |*shard| {
+            shard.mutex.lockUncancelable(self.connection_manager.io);
+            var it = shard.map.valueIterator();
             while (it.next()) |state| {
-                const conn = state.*;
-                conn.close();
+                connections.append(self.allocator, state.*.ws) catch @panic("OOM collecting mock sockets");
             }
+            shard.mutex.unlock(self.connection_manager.io);
         }
-        self.connection_manager.mutex.unlock(self.connection_manager.io);
-
-        // Pump onClose for all remaining connections in the manager.
-        // We iterate and remove until empty to avoid concurrent modification issues.
-        while (true) {
-            const maybe_conn = blk: {
-                self.connection_manager.mutex.lockUncancelable(self.connection_manager.io);
-                defer self.connection_manager.mutex.unlock(self.connection_manager.io);
-                var it = self.connection_manager.map.valueIterator();
-                if (it.next()) |conn_ptr| {
-                    const conn = conn_ptr.*;
-                    // Create a local copy of the WebSocket to avoid accessing
-                    // connection memory after it might be released.
-                    break :blk conn.ws;
-                }
-                break :blk null;
-            };
-
-            if (maybe_conn) |ws| {
-                var local_ws = ws; // Mutability for callback
-                self.connection_manager.onClose(&local_ws, 1000, "");
-            } else {
-                break;
-            }
+        for (connections.items) |*ws| {
+            self.connection_manager.onClose(ws, 1000, "");
         }
     }
 };
