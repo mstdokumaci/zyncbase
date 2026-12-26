@@ -3223,12 +3223,18 @@ describe("ZyncBaseClient", () => {
 			);
 			await waitFor(
 				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSetNamespace)
+						.length === 2 &&
 					sent().filter((m) => m.type === WireMessageType.StoreSubscribe)
 						.length === 1,
 			);
-			expect(
-				sent().filter((m) => m.type === WireMessageType.StoreSetNamespace),
-			).toHaveLength(1);
+			const namespaces = sent().filter(
+				(m) => m.type === WireMessageType.StoreSetNamespace,
+			);
+			expect((namespaces[1] as { id: number }).id).toBeGreaterThan(
+				(namespaces[0] as { id: number }).id,
+			);
+			const secondNamespace = namespaces[1] as { id: number };
 			const firstReplay = sent().find(
 				(m) => m.type === WireMessageType.StoreSubscribe,
 			) as { id: number };
@@ -3242,14 +3248,6 @@ describe("ZyncBaseClient", () => {
 			);
 			await first;
 
-			await waitFor(
-				() =>
-					sent().filter((m) => m.type === WireMessageType.StoreSetNamespace)
-						.length === 2,
-			);
-			const secondNamespace = sent().filter(
-				(m) => m.type === WireMessageType.StoreSetNamespace,
-			)[1] as { id: number };
 			mockWs.triggerMessage(
 				encodeToBuffer({
 					type: "ok",
@@ -3274,12 +3272,6 @@ describe("ZyncBaseClient", () => {
 				}),
 			);
 			await second;
-			expect(sent().map((m) => m.type)).toEqual([
-				WireMessageType.StoreSetNamespace,
-				WireMessageType.StoreSubscribe,
-				WireMessageType.StoreSetNamespace,
-				WireMessageType.StoreSubscribe,
-			]);
 
 			mockWs.triggerMessage(
 				encodeToBuffer({
@@ -3387,6 +3379,145 @@ describe("ZyncBaseClient", () => {
 				encodeToBuffer({ type: "ok", id: restored.id, subId: 9, value: [] }),
 			);
 			await Promise.all([switching, reconnecting]);
+			expect(errors).toEqual([]);
+
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "StoreDelta",
+					subId: 9,
+					ops: [
+						{
+							op: "set",
+							path: [0, userId],
+							value: [packDocId(userId), 1, "Ada", 0, 0],
+						},
+					],
+				}),
+			);
+			await waitFor(() =>
+				values.some(
+					(value) => (value as { name?: JsonValue } | null)?.name === "Ada",
+				),
+			);
+			handle.unlisten();
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
+	test("a newer store switch supersedes an endlessly retrying restore", async () => {
+		const userId = "019c1e50-7d11-7000-8000-000000000001";
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		try {
+			const errors: unknown[] = [];
+			client.on("error", (err) => errors.push(err));
+			const connected = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await connected;
+
+			const values: JsonValue[] = [];
+			const handle = client.store.listen(["users", userId], (value) =>
+				values.push(value),
+			);
+			await waitFor(() => {
+				const msg = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
+					type: number;
+				};
+				return msg.type === WireMessageType.StoreSubscribe;
+			});
+			const initial = decodeSent(mockWs.sentMessages.at(-1) as Uint8Array) as {
+				id: number;
+			};
+			mockWs.triggerMessage(
+				encodeToBuffer({ type: "ok", id: initial.id, subId: 7, value: [] }),
+			);
+			await handle.ready;
+
+			const marker = mockWs.sentMessages.length;
+			const sent = () =>
+				mockWs.sentMessages
+					.slice(marker)
+					.map(
+						(message) => decodeSent(message) as { id: number; type: number },
+					);
+			const first = client.setStoreNamespace("first");
+			const firstResult = first.then(
+				() => "resolved",
+				(err: unknown) => err as { code?: string },
+			);
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSetNamespace)
+						.length === 1,
+			);
+			const firstSwitch = sent().find(
+				(m) => m.type === WireMessageType.StoreSetNamespace,
+			) as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: firstSwitch.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSubscribe)
+						.length === 1,
+			);
+			const firstReplay = sent().find(
+				(m) => m.type === WireMessageType.StoreSubscribe,
+			) as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "error",
+					id: firstReplay.id,
+					code: "BACKPRESSURE_LIMIT",
+					message: "retry me",
+				}),
+			);
+
+			const second = client.setStoreNamespace("second");
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSetNamespace)
+						.length === 2,
+			);
+			const secondSwitch = sent().filter(
+				(m) => m.type === WireMessageType.StoreSetNamespace,
+			)[1] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: secondSwitch.id,
+					userId: packDocId(TEST_USER_ID),
+				}),
+			);
+			await waitFor(
+				() =>
+					sent().filter((m) => m.type === WireMessageType.StoreSubscribe)
+						.length === 2,
+				2_000,
+			);
+			const secondReplay = sent().filter(
+				(m) => m.type === WireMessageType.StoreSubscribe,
+			)[1] as { id: number };
+			mockWs.triggerMessage(
+				encodeToBuffer({
+					type: "ok",
+					id: secondReplay.id,
+					subId: 9,
+					value: [],
+				}),
+			);
+			await second;
+			expect(await firstResult).toMatchObject({ code: "REQUEST_SUPERSEDED" });
+			expect(handle.disposed).toBe(false);
 			expect(errors).toEqual([]);
 
 			mockWs.triggerMessage(

@@ -631,7 +631,10 @@ export class StoreImpl {
 		this.retireConsumer(consumer);
 		this.settleConsumer(consumer);
 		const state = consumer.state;
-		if (state.closed || state.callbacks.length > 0 || state.subId === null) {
+		if (state.closed || state.callbacks.length > 0) return;
+		if (state.subId === null) {
+			// No server registration to hold. Drop unless an establishment owns it.
+			if (state.establishing === null) this.dropKey(state);
 			return;
 		}
 		// Last consumer left: hold the server subscription briefly so an

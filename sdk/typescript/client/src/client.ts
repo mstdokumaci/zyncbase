@@ -89,8 +89,15 @@ export class ZyncBaseClient<
 		namespace: string;
 		promise: Promise<void>;
 	} | null = null;
-	/** Serializes store namespace switches through their restore phase. */
+	/** Serializes store namespace requests and commits, not their restores. */
 	private storeSwitchTail: Promise<void> | null = null;
+	/** Latest store namespace switch generation committed. */
+	private storeSwitchGeneration = 0;
+	/** Restore in flight for the current store namespace switch, if any. */
+	private storeRestoreInFlight: {
+		generation: number;
+		promise: Promise<void>;
+	} | null = null;
 	/** Last `syncStatus` emitted; transitions that change neither field are dropped. */
 	private lastSyncStatus: SyncStatus = {
 		status: "disconnected",
@@ -414,19 +421,25 @@ export class ZyncBaseClient<
 	 * (including re-subscribing active listeners).
 	 */
 	setStoreNamespace(namespace: string): Promise<void> {
-		const run = () => this.performStoreSwitch(namespace);
-		const next = this.storeSwitchTail ? this.storeSwitchTail.then(run) : run();
-		const tail: Promise<void> = next
+		const run = () => this.requestStoreSwitch(namespace);
+		const request = this.storeSwitchTail
+			? this.storeSwitchTail.then(run)
+			: run();
+		const tail: Promise<void> = request
 			.catch(() => {})
 			.then(() => {
 				if (this.storeSwitchTail === tail) this.storeSwitchTail = null;
 			});
 		this.storeSwitchTail = tail;
-		return next;
+		return request.then(({ restore }) => restore ?? undefined);
 	}
 
-	private async performStoreSwitch(namespace: string): Promise<void> {
-		if (this.conn.getStoreNamespace() === namespace) return;
+	private async requestStoreSwitch(
+		namespace: string,
+	): Promise<{ restore: Promise<void> | null }> {
+		if (this.conn.getStoreNamespace() === namespace) {
+			return { restore: this.storeRestoreInFlight?.promise ?? null };
+		}
 
 		// Gate establishments without invalidating scope: until the outcome is
 		// known, in-flight acknowledgements still belong to the current scope.
@@ -443,9 +456,31 @@ export class ZyncBaseClient<
 		// Spec: "Active store subscriptions are invalidated: the client must re-subscribe."
 		// Re-establish all active registrations with the new namespace context.
 		this.storeImpl.commitNamespaceSwitch();
-		await this._restoreStore();
-		const replay = this.actionsImpl.replayRegistrations("store");
-		replay.store.catch(() => {});
+		const generation = ++this.storeSwitchGeneration;
+		return { restore: this.startStoreRestore(generation) };
+	}
+
+	private startStoreRestore(generation: number): Promise<void> {
+		const promise = (async () => {
+			await this._restoreStore();
+			if (this.storeSwitchGeneration !== generation) {
+				throw new ZyncBaseError("Store namespace switch was superseded", {
+					code: ErrorCodes.REQUEST_SUPERSEDED,
+					category: "state",
+					retryable: false,
+				});
+			}
+			const replay = this.actionsImpl.replayRegistrations("store");
+			replay.store.catch(() => {});
+		})();
+		const record = { generation, promise };
+		this.storeRestoreInFlight = record;
+		const clear = () => {
+			if (this.storeRestoreInFlight === record)
+				this.storeRestoreInFlight = null;
+		};
+		promise.then(clear, clear);
+		return promise;
 	}
 
 	/** Switch the active presence namespace. */

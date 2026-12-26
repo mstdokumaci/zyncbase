@@ -1791,4 +1791,36 @@ describe("StoreImpl scope restore", () => {
 			messages.filter((message) => message.type === "StoreSubscribe"),
 		).toHaveLength(3);
 	});
+
+	test("a detach after invalidation drops a key with no active registration", async () => {
+		const { store, messages } = makeStore([
+			{
+				type: "ok",
+				id: 1,
+				subId: 7,
+				value: [{ id: "u1", name: "Ada" }],
+			},
+			{
+				type: "ok",
+				id: 2,
+				subId: 8,
+				value: [{ id: "u1", name: "Grace" }],
+			},
+		]);
+		const first = store.listen("users.u1", () => {});
+		await first.ready;
+
+		store.markNotReady();
+		first.unlisten();
+		await store.markSessionReady();
+
+		const seen: JsonValue[] = [];
+		const second = store.listen("users.u1", (value) => seen.push(value));
+		await second.ready;
+
+		expect(
+			messages.filter((message) => message.type === "StoreSubscribe"),
+		).toHaveLength(2);
+		expect(seen.at(-1)).toMatchObject({ id: "u1", name: "Grace" });
+	});
 });
