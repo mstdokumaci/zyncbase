@@ -100,6 +100,21 @@ describe("ConnectionManager", () => {
 			expect(manager.userId).toBe(TEST_USER_ID);
 		});
 
+		test("drops frames queued on a socket that closed before processing", async () => {
+			const { manager, mockWs } = makeManager({ reconnect: false });
+			await connectManager(manager, mockWs);
+			let broadcasts = 0;
+			manager.onPresenceBroadcast(() => broadcasts++);
+
+			mockWs.triggerMessage(
+				encodeToBuffer([WireMessageType.PresenceBroadcast, []]),
+			);
+			mockWs.triggerClose(1006, "gone");
+			await Promise.resolve();
+
+			expect(broadcasts).toBe(0);
+		});
+
 		test("rejects a presence namespace response without a binary user id", async () => {
 			const { manager, mockWs } = makeManager();
 			await connectManager(manager, mockWs);

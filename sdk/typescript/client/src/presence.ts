@@ -1,4 +1,9 @@
-import { ErrorCodes, toZyncError, ZyncBaseError } from "./errors.js";
+import {
+	ErrorCodes,
+	reportListenerError,
+	toZyncError,
+	ZyncBaseError,
+} from "./errors.js";
 import type { SchemaDictionary } from "./schema_dictionary.js";
 import { stableStringify } from "./stable_stringify.js";
 import type {
@@ -480,10 +485,17 @@ export class PresenceImpl implements Presence {
 		let initialDelivered = false;
 		const pending: T[] = [];
 		let flushTimer: ReturnType<typeof setTimeout> | null = null;
+		const deliver = (value: T) => {
+			try {
+				callback(value);
+			} catch (err) {
+				reportListenerError("presence", err);
+			}
+		};
 		const listener = (value: T) => {
 			if (closed) return;
 			if (initialDelivered) {
-				callback(value);
+				deliver(value);
 				return;
 			}
 			pending.push(value);
@@ -493,7 +505,7 @@ export class PresenceImpl implements Presence {
 				initialDelivered = true;
 				for (const next of pending.splice(0)) {
 					if (closed) break;
-					callback(next);
+					deliver(next);
 				}
 			}, 0);
 		};

@@ -624,7 +624,6 @@ export class ConnectionManager {
 		this.setStatus("connecting");
 		// A statusChange handler may have disconnected or restarted.
 		if (this.isStale(attempt)) throw cancelledAttempt();
-		this.processingPromise = Promise.resolve();
 		this.resetSchemaSyncPromise();
 
 		const ticket = await this.acquireTicket(serverUrl, attempt);
@@ -696,7 +695,7 @@ export class ConnectionManager {
 				if (!current()) return abandon();
 				this.handleSocketClose(event.code, event.reason);
 			};
-			ws.onmessage = (event) => this.handleRawMessage(event.data);
+			ws.onmessage = (event) => this.handleRawMessage(event.data, attempt);
 		});
 	}
 
@@ -1009,22 +1008,14 @@ export class ConnectionManager {
 		this.presenceScopePromise = null;
 		this.presenceScopeReady = false;
 		this.presenceScopeGen++;
-		this.connectionGeneration++;
-		this.currentUserId = null;
 		this.stopLiveness();
 		if (this.reconnectTimer !== null) {
 			clearTimeout(this.reconnectTimer);
 			this.reconnectTimer = null;
 		}
 
-		if (this.ws) {
-			// A socket still connecting must not report open or error later.
-			this.ws.onopen = null;
-			this.ws.onerror = null;
-			this.ws.onclose = null;
-			this.ws.close();
-			this.ws = null;
-		}
+		// A socket still connecting must not report open or error later.
+		this.teardownSocket();
 
 		const err = new ZyncBaseError("Disconnected", {
 			code: ErrorCodes.CONNECTION_FAILED,
@@ -1228,9 +1219,12 @@ export class ConnectionManager {
 		this.emit("statusChange", status, fullDetail);
 	}
 
-	private handleRawMessage(data: ArrayBuffer | Uint8Array): void {
+	private handleRawMessage(
+		data: ArrayBuffer | Uint8Array,
+		generation: number,
+	): void {
 		this.processingPromise = this.processingPromise
-			.then(() => this.processInbound(data))
+			.then(() => this.processInbound(data, generation))
 			.catch((err) => {
 				if (this.options.debug) {
 					console.error("[SDK] Error processing inbound message:", err);
@@ -1238,11 +1232,13 @@ export class ConnectionManager {
 			});
 	}
 
-	private async processInbound(data: ArrayBuffer | Uint8Array): Promise<void> {
+	private async processInbound(
+		data: ArrayBuffer | Uint8Array,
+		generation: number,
+	): Promise<void> {
 		const arr = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
 		// A public callback during one message may replace the session; the
 		// rest of the old frame must not reach the new one.
-		const generation = this.connectionGeneration;
 		try {
 			// A frame may carry one or more complete messages (the server
 			// concatenates per-connection deltas); dispatch each in order.

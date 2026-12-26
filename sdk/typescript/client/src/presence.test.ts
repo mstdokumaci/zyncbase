@@ -557,6 +557,45 @@ describe("PresenceImpl", () => {
 		expect(initialSnapshot[1].data.status).toBe("active");
 	});
 
+	test("a throwing presence callback does not block later callbacks", async () => {
+		const conn = createMockConnection();
+		await setupSchema(conn.schema);
+		const presence = new PresenceImpl(conn);
+		const landed: string[] = [];
+		await presence.subscribe(() => {
+			throw new Error("boom");
+		});
+		await presence.subscribe((users) => {
+			landed.push(...users.map((user) => user.userId));
+		});
+
+		conn.fireBroadcast({
+			type: "PresenceBroadcast",
+			users: [
+				{
+					userId: packDocId("user_9"),
+					event: "update",
+					data: conn.schema.decodePresenceUserValue([2, "active"]),
+				},
+			],
+		} as PresenceBroadcast);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		landed.length = 0;
+
+		conn.fireBroadcast({
+			type: "PresenceBroadcast",
+			users: [
+				{
+					userId: packDocId("user_10"),
+					event: "update",
+					data: conn.schema.decodePresenceUserValue([2, "active"]),
+				},
+			],
+		} as PresenceBroadcast);
+
+		expect(landed).toContain("user_10");
+	});
+
 	test("PresenceBroadcast update for unknown user inserts entry with fallback joinedAt 0", async () => {
 		const conn = createMockConnection();
 		await setupSchema(conn.schema);
