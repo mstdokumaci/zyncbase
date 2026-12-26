@@ -1,5 +1,4 @@
-#!/usr/bin/env node
-// CLI type generator (runs under Node and Bun).
+// Type generator library and CLI runner (runs under Node and Bun).
 // Usage: bunx -p @zyncbase/client zyncbase-generate --schema <path> --out <path> [--react <path>] [--solid <path>] [--check] [--watch]
 //
 // Emits `ZyncBaseSchema` (store), `ZyncBaseActions`, and `ZyncBasePresence`.
@@ -152,9 +151,63 @@ function parseArgs(argv: string[]): Args | null {
 	return { schema, out, react, solid, check, watch };
 }
 
-// Validation
+// Validation and compilation
 
-const TS_TYPE_MAP: Record<Exclude<SchemaField["type"], "object">, string> = {
+type ScalarType = Exclude<SchemaField["type"], "object">;
+
+type CompiledField =
+	| { type: "object"; required: boolean; fields: Record<string, CompiledField> }
+	| {
+			type: ScalarType;
+			required: boolean;
+			enum?: EnumValue[];
+			limits?: Record<string, ConstraintValue>;
+	  };
+
+interface CompiledSchema {
+	version: string;
+	store: Record<string, { fields: Record<string, CompiledField> }>;
+	actions?: Record<
+		string,
+		{
+			params: Record<string, CompiledField>;
+			returns: Record<string, CompiledField> | null;
+		}
+	>;
+	presence?: {
+		user?: Record<string, CompiledField>;
+		shared?: Record<string, CompiledField>;
+	};
+	hasActions: boolean;
+	hasPresence: boolean;
+	usesJsonValue: boolean;
+	yjsCollections?: { documents: string; snapshots: string; updates: string };
+	yjsAwarenessPreset?: YjsAwarenessPreset;
+}
+
+interface CompileState {
+	usesJsonValue: boolean;
+}
+
+class SchemaError extends Error {}
+
+function fail(message: string): never {
+	throw new SchemaError(message);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function expectRecord(
+	value: unknown,
+	message: string,
+): Record<string, unknown> {
+	if (!isRecord(value)) fail(message);
+	return value;
+}
+
+const TS_TYPE_MAP: Record<ScalarType, string> = {
 	string: "string",
 	integer: "number",
 	number: "number",
@@ -174,9 +227,7 @@ function rowAlias(collectionName: string): string {
 }
 
 /** Two snake_case names can collapse onto one alias (`foo_bar` / `foobar`). */
-function validateRowAliases(
-	store: Record<string, SchemaCollection>,
-): string | null {
+function validateRowAliases(store: Record<string, unknown>): string | null {
 	const byAlias = new Map<string, string>();
 	for (const collectionName of Object.keys(store)) {
 		const alias = rowAlias(collectionName);
@@ -194,166 +245,116 @@ const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 /** Strict semantic version: matches the server's schema `version` rule. */
 const SCHEMA_VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
-export function validateSchema(schemaData: SchemaFile): string | null {
-	if (typeof schemaData.version !== "string" || schemaData.version === "") {
-		return 'Schema file is missing a non-empty "version".';
+function validateIdentifier(name: string, kind: string): string | null {
+	if (name.includes("__")) {
+		return `Field name "${name}" in ${kind} contains "__", the reserved flattening separator.`;
 	}
-	if (!SCHEMA_VERSION.test(schemaData.version)) {
-		return `Schema "version" must be X.Y.Z (got "${schemaData.version}").`;
+	if (!IDENTIFIER.test(name)) {
+		return `Invalid ${kind} name "${name}": must match [A-Za-z][A-Za-z0-9_]*.`;
 	}
-	const components = schemaData.version.split(".").map((part) => Number(part));
-	if (components.some((component) => component > 0xffff_ffff)) {
-		return `Schema "version" components must be <= ${0xffff_ffff} (got "${schemaData.version}").`;
-	}
-	if (!schemaData.store || typeof schemaData.store !== "object") {
-		return 'Schema file is missing the "store" collection map.';
-	}
-
-	for (const [collectionName, collection] of Object.entries(schemaData.store)) {
-		const error = validateCollection(collectionName, collection);
-		if (error) return error;
-	}
-
-	const aliasError = validateRowAliases(schemaData.store);
-	if (aliasError) return aliasError;
-
-	const actionError = validateActions(schemaData.actions);
-	if (actionError) return actionError;
-
-	const presenceError = validatePresence(schemaData.presence);
-	if (presenceError) return presenceError;
-
-	return validateYjsConfig(schemaData);
+	return null;
 }
 
-function validateCollection(
-	collectionName: string,
-	collection: SchemaCollection,
-): string | null {
-	const nameError = validateIdentifier(collectionName, "collection");
-	if (nameError) return nameError;
-	if (!collection?.fields || typeof collection.fields !== "object") {
-		return `Collection "${collectionName}" is missing "fields".`;
-	}
-
-	const fieldError = validateFields(collection.fields, collectionName);
-	if (fieldError) return fieldError;
-
-	for (const required of collection.required ?? []) {
-		if (!(required in collection.fields)) {
-			return `Collection "${collectionName}" requires unknown field "${required}".`;
+/** Walks a dot path over compiled fields, returning every node on the chain. */
+function resolveFieldChain(
+	fields: Record<string, CompiledField>,
+	dotPath: string,
+): CompiledField[] | undefined {
+	const parts = dotPath.split(".");
+	const chain: CompiledField[] = [];
+	let current = fields;
+	for (let i = 0; i < parts.length; i++) {
+		const key = parts[i];
+		if (!Object.hasOwn(current, key)) return undefined;
+		const node = current[key];
+		chain.push(node);
+		if (i < parts.length - 1) {
+			if (node.type !== "object") return undefined;
+			current = node.fields;
 		}
 	}
+	return chain;
+}
 
-	return validateUniqueConstraints(collectionName, collection);
+function applyRequired(
+	rawRequired: unknown,
+	fields: Record<string, CompiledField>,
+	label: string,
+	noun: "field" | "param",
+): void {
+	if (rawRequired == null) return;
+	if (!Array.isArray(rawRequired)) {
+		fail(`${label} "required" must be an array of strings.`);
+	}
+	const requiredPaths: string[] = [];
+	for (const item of rawRequired) {
+		if (typeof item !== "string") {
+			fail(`${label} "required" must be an array of strings.`);
+		}
+		requiredPaths.push(item);
+	}
+	for (const dotPath of requiredPaths) {
+		const chain = resolveFieldChain(fields, dotPath);
+		if (!chain) fail(`${label} requires unknown ${noun} "${dotPath}".`);
+		const leaf = chain[chain.length - 1];
+		if (leaf.type === "object") {
+			fail(
+				`${label} "required" cannot name object field "${dotPath}"; list its leaf fields.`,
+			);
+		}
+		for (const node of chain) node.required = true;
+	}
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: mirrors the schema grammar's compound unique rules.
-function validateUniqueConstraints(
+function compileUniqueConstraints(
 	collectionName: string,
-	collection: SchemaCollection,
-): string | null {
+	fields: Record<string, CompiledField>,
+	rawUnique: unknown,
+): void {
+	if (rawUnique == null) return;
+	if (!Array.isArray(rawUnique)) {
+		fail(`Collection "${collectionName}" has invalid unique constraints.`);
+	}
 	const seenConstraints = new Set<string>();
-	for (const constraint of collection.unique ?? []) {
+	for (const constraint of rawUnique) {
 		if (!Array.isArray(constraint) || constraint.length === 0) {
-			return `Collection "${collectionName}" has an empty unique constraint.`;
+			fail(`Collection "${collectionName}" has an empty unique constraint.`);
 		}
-		const fields: string[] = [];
+		const paths: string[] = [];
 		for (const fieldPath of constraint) {
 			if (typeof fieldPath !== "string" || fieldPath.length === 0) {
-				return `Collection "${collectionName}" has an invalid unique field path.`;
+				fail(
+					`Collection "${collectionName}" has an invalid unique field path.`,
+				);
 			}
-			if (!resolveFieldPath(collection.fields, fieldPath.split("."))) {
-				return `Collection "${collectionName}" has a unique constraint on unknown field path "${fieldPath}".`;
+			const chain = resolveFieldChain(fields, fieldPath);
+			if (!chain || chain[chain.length - 1].type === "object") {
+				fail(
+					`Collection "${collectionName}" has a unique constraint on unknown field path "${fieldPath}".`,
+				);
 			}
-			if (fields.includes(fieldPath)) {
-				return `Collection "${collectionName}" repeats "${fieldPath}" in a unique constraint.`;
+			if (paths.includes(fieldPath)) {
+				fail(
+					`Collection "${collectionName}" repeats "${fieldPath}" in a unique constraint.`,
+				);
 			}
-			fields.push(fieldPath);
+			paths.push(fieldPath);
 		}
-		const key = [...fields].sort().join("|");
+		const key = [...paths].sort().join("|");
 		if (seenConstraints.has(key)) {
-			return `Collection "${collectionName}" declares the same unique constraint twice.`;
+			fail(
+				`Collection "${collectionName}" declares the same unique constraint twice.`,
+			);
 		}
 		seenConstraints.add(key);
 	}
-	return null;
-}
-
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: mirrors the schema grammar field rules.
-function validateFields(
-	fields: Record<string, SchemaField>,
-	context: string,
-): string | null {
-	for (const [fieldName, field] of Object.entries(fields)) {
-		const nameError = validateIdentifier(fieldName, `field in "${context}"`);
-		if (nameError) return nameError;
-
-		if (field.enum !== undefined) {
-			if (
-				!Array.isArray(field.enum) ||
-				!field.enum.every(
-					(value) =>
-						typeof value === "string" ||
-						typeof value === "number" ||
-						typeof value === "boolean",
-				)
-			) {
-				return `Field "${context}.${fieldName}" has an invalid enum.`;
-			}
-		}
-
-		const constraintError = validateConstraints(context, fieldName, field);
-		if (constraintError) return constraintError;
-
-		if (field.type === "object") {
-			if (field.fields) {
-				const error = validateFields(field.fields, `${context}.${fieldName}`);
-				if (error) return error;
-			}
-		} else if (!(field.type in TS_TYPE_MAP)) {
-			return `Field "${context}.${fieldName}" has unsupported type "${field.type}".`;
-		}
-	}
-	return null;
-}
-
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: mirrors the schema grammar action rules.
-function validateActions(
-	actions: Record<string, SchemaAction> | undefined,
-): string | null {
-	if (!actions || typeof actions !== "object") return null;
-
-	for (const [name, action] of Object.entries(actions)) {
-		const nameError = validateIdentifier(name, "action");
-		if (nameError) return nameError;
-
-		const params = action.params ?? {};
-		const paramsError = validateFields(params, `action ${name}.params`);
-		if (paramsError) return paramsError;
-
-		for (const required of action.required ?? []) {
-			if (!(required in params)) {
-				return `Action "${name}" requires unknown param "${required}".`;
-			}
-		}
-
-		if (action.returns) {
-			const returnsError = validateFields(
-				action.returns,
-				`action ${name}.returns`,
-			);
-			if (returnsError) return returnsError;
-		}
-	}
-
-	return null;
 }
 
 function constraintApplicabilityError(
 	context: string,
 	fieldName: string,
-	field: SchemaField,
+	field: Record<string, unknown>,
 ): string | null {
 	const used: string[] = field.enum === undefined ? [] : ["enum"];
 	for (const key of CONSTRAINT_KEYS) {
@@ -387,28 +388,28 @@ function constraintApplicabilityError(
 			incompatible = used;
 	}
 	if (incompatible.length === 0) return null;
-	return `Field "${context}.${fieldName}" cannot use "${incompatible[0]}" on type "${field.type}".`;
+	return `Field "${context}.${fieldName}" cannot use "${incompatible[0]}" on type "${String(field.type)}".`;
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: mirrors the schema grammar constraint rules.
-function validateConstraints(
+function compileConstraints(
 	context: string,
 	fieldName: string,
-	field: SchemaField,
-): string | null {
+	field: Record<string, unknown>,
+): Record<string, ConstraintValue> | undefined {
 	for (const key of ["minLength", "maxLength", "minimum", "maximum"] as const) {
 		const value = field[key];
 		if (
 			value !== undefined &&
 			(typeof value !== "number" || !Number.isFinite(value))
 		) {
-			return `Field "${context}.${fieldName}" has a non-numeric "${key}".`;
+			fail(`Field "${context}.${fieldName}" has a non-numeric "${key}".`);
 		}
 	}
 	for (const key of ["pattern", "format"] as const) {
 		const value = field[key];
 		if (value !== undefined && typeof value !== "string") {
-			return `Field "${context}.${fieldName}" has a non-string "${key}".`;
+			fail(`Field "${context}.${fieldName}" has a non-string "${key}".`);
 		}
 	}
 
@@ -417,80 +418,342 @@ function validateConstraints(
 		fieldName,
 		field,
 	);
-	if (applicabilityError) return applicabilityError;
+	if (applicabilityError) fail(applicabilityError);
 
 	// shortcut: pattern and format are not compiled here because the server's
 	// regex engine is not JS RegExp. The server remains authoritative for both.
-	for (const key of ["minLength", "maxLength"] as const) {
-		const value = field[key];
+	const minLength =
+		typeof field.minLength === "number" ? field.minLength : undefined;
+	const maxLength =
+		typeof field.maxLength === "number" ? field.maxLength : undefined;
+	const minimum = typeof field.minimum === "number" ? field.minimum : undefined;
+	const maximum = typeof field.maximum === "number" ? field.maximum : undefined;
+	for (const [key, value] of [
+		["minLength", minLength],
+		["maxLength", maxLength],
+	] as const) {
 		if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
-			return `Field "${context}.${fieldName}" has a negative or non-integer "${key}".`;
+			fail(
+				`Field "${context}.${fieldName}" has a negative or non-integer "${key}".`,
+			);
 		}
 	}
 	if (
-		field.minLength !== undefined &&
-		field.maxLength !== undefined &&
-		field.minLength > field.maxLength
+		minLength !== undefined &&
+		maxLength !== undefined &&
+		minLength > maxLength
 	) {
-		return `Field "${context}.${fieldName}" has "minLength" greater than "maxLength".`;
+		fail(
+			`Field "${context}.${fieldName}" has "minLength" greater than "maxLength".`,
+		);
 	}
 	if (
 		field.type === "integer" &&
-		((field.minimum !== undefined && !Number.isInteger(field.minimum)) ||
-			(field.maximum !== undefined && !Number.isInteger(field.maximum)))
+		((minimum !== undefined && !Number.isInteger(minimum)) ||
+			(maximum !== undefined && !Number.isInteger(maximum)))
 	) {
-		return `Field "${context}.${fieldName}" has a non-integer bound on type "integer".`;
+		fail(
+			`Field "${context}.${fieldName}" has a non-integer bound on type "integer".`,
+		);
 	}
-	if (
-		field.minimum !== undefined &&
-		field.maximum !== undefined &&
-		field.minimum > field.maximum
-	) {
-		return `Field "${context}.${fieldName}" has "minimum" greater than "maximum".`;
+	if (minimum !== undefined && maximum !== undefined && minimum > maximum) {
+		fail(
+			`Field "${context}.${fieldName}" has "minimum" greater than "maximum".`,
+		);
 	}
-	return null;
-}
 
-function validatePresence(presence: SchemaPresence | undefined): string | null {
-	if (!presence || typeof presence !== "object") return null;
-
-	for (const scope of ["user", "shared"] as const) {
-		const fields = presence[scope];
-		if (!fields) continue;
-		if (typeof fields !== "object") {
-			return `Presence "${scope}" must be a field map.`;
+	let limits: Record<string, ConstraintValue> | undefined;
+	for (const key of CONSTRAINT_KEYS) {
+		const value = field[key];
+		if (typeof value === "string" || typeof value === "number") {
+			limits ??= {};
+			limits[key] = value;
 		}
-		const error = validateFields(fields, `presence.${scope}`);
-		if (error) return error;
 	}
-
-	return null;
+	return limits;
 }
 
-function validateIdentifier(name: string, kind: string): string | null {
-	if (name.includes("__")) {
-		return `Field name "${name}" in ${kind} contains "__", the reserved flattening separator.`;
+function enumMatchesType(type: ScalarType, values: EnumValue[]): boolean {
+	switch (type) {
+		case "string":
+			return values.every((value) => typeof value === "string");
+		case "integer":
+			return values.every(
+				(value) => typeof value === "number" && Number.isInteger(value),
+			);
+		case "number":
+			return values.every(
+				(value) => typeof value === "number" && Number.isFinite(value),
+			);
+		default:
+			return true;
 	}
-	if (!IDENTIFIER.test(name)) {
-		return `Invalid ${kind} name "${name}": must match [A-Za-z][A-Za-z0-9_]*.`;
-	}
-	return null;
 }
 
-/** Walks a constraint path through nested object fields; must end on a leaf. */
-function resolveFieldPath(
-	fields: Record<string, SchemaField>,
-	path: string[],
-): boolean {
-	let current: Record<string, SchemaField> | undefined = fields;
-	for (let i = 0; i < path.length; i++) {
-		const field: SchemaField | undefined = current?.[path[i]];
-		if (!field) return false;
-		if (i === path.length - 1) return field.type !== "object";
-		if (field.type !== "object" || !field.fields) return false;
-		current = field.fields;
+function compileField(
+	fieldName: string,
+	rawField: unknown,
+	context: string,
+	forceRequired: boolean,
+	state: CompileState,
+): CompiledField {
+	const nameError = validateIdentifier(fieldName, `field in "${context}"`);
+	if (nameError) fail(nameError);
+	const field = expectRecord(
+		rawField,
+		`Field "${context}.${fieldName}" must be an object.`,
+	);
+
+	const rawEnum = field.enum;
+	if (rawEnum !== undefined) {
+		if (
+			!Array.isArray(rawEnum) ||
+			rawEnum.length === 0 ||
+			!rawEnum.every(
+				(value) =>
+					typeof value === "string" ||
+					typeof value === "number" ||
+					typeof value === "boolean",
+			)
+		) {
+			fail(`Field "${context}.${fieldName}" has an invalid enum.`);
+		}
 	}
-	return false;
+	const limits = compileConstraints(context, fieldName, field);
+	const fieldType = field.type;
+	const enumValues = rawEnum as EnumValue[] | undefined;
+
+	if (fieldType === "object") {
+		const nestedFields = expectRecord(
+			field.fields,
+			`Field "${context}.${fieldName}" must have an object "fields".`,
+		);
+		return {
+			type: "object",
+			required: forceRequired,
+			fields: compileFields(
+				nestedFields,
+				`${context}.${fieldName}`,
+				forceRequired,
+				state,
+			),
+		};
+	}
+	if (typeof fieldType !== "string" || !(fieldType in TS_TYPE_MAP)) {
+		fail(
+			`Field "${context}.${fieldName}" has unsupported type "${String(fieldType)}".`,
+		);
+	}
+	const scalarType = fieldType as ScalarType;
+	if (enumValues !== undefined && !enumMatchesType(scalarType, enumValues)) {
+		fail(`Field "${context}.${fieldName}" has an invalid enum.`);
+	}
+	if (scalarType === "array") state.usesJsonValue = true;
+	return {
+		type: scalarType,
+		required: forceRequired,
+		enum: enumValues,
+		limits,
+	};
+}
+
+function compileFields(
+	rawFields: Record<string, unknown>,
+	context: string,
+	forceRequired: boolean,
+	state: CompileState,
+): Record<string, CompiledField> {
+	const fields: Record<string, CompiledField> = {};
+	for (const [fieldName, rawField] of Object.entries(rawFields)) {
+		fields[fieldName] = compileField(
+			fieldName,
+			rawField,
+			context,
+			forceRequired,
+			state,
+		);
+	}
+	return fields;
+}
+
+function compileCollection(
+	collectionName: string,
+	rawCollection: unknown,
+	state: CompileState,
+): { fields: Record<string, CompiledField> } {
+	const nameError = validateIdentifier(collectionName, "collection");
+	if (nameError) fail(nameError);
+	const collection = expectRecord(
+		rawCollection,
+		`Collection "${collectionName}" is missing "fields".`,
+	);
+	const fieldsRaw = expectRecord(
+		collection.fields,
+		`Collection "${collectionName}" is missing "fields".`,
+	);
+	const fields = compileFields(fieldsRaw, collectionName, false, state);
+	if (collectionName === "users" && collection.required != null) {
+		fail('"required" is not allowed on the users table.');
+	}
+	applyRequired(
+		collection.required,
+		fields,
+		`Collection "${collectionName}"`,
+		"field",
+	);
+	compileUniqueConstraints(collectionName, fields, collection.unique);
+	return { fields };
+}
+
+function compileAction(
+	name: string,
+	rawAction: unknown,
+	state: CompileState,
+): {
+	params: Record<string, CompiledField>;
+	returns: Record<string, CompiledField> | null;
+} {
+	const nameError = validateIdentifier(name, "action");
+	if (nameError) fail(nameError);
+	const action = expectRecord(rawAction, `Action "${name}" must be an object.`);
+	const rawParams =
+		action.params === undefined
+			? {}
+			: expectRecord(
+					action.params,
+					`Action "${name}" "params" must be an object.`,
+				);
+	const params = compileFields(
+		rawParams,
+		`action ${name}.params`,
+		false,
+		state,
+	);
+	applyRequired(action.required, params, `Action "${name}"`, "param");
+	const returns =
+		action.returns == null
+			? null
+			: compileFields(
+					expectRecord(
+						action.returns,
+						`Action "${name}" "returns" must be an object.`,
+					),
+					`action ${name}.returns`,
+					true,
+					state,
+				);
+	return { params, returns };
+}
+
+function parseVersion(data: Record<string, unknown>): string {
+	if (typeof data.version !== "string" || data.version === "") {
+		fail('Schema file is missing a non-empty "version".');
+	}
+	if (!SCHEMA_VERSION.test(data.version)) {
+		fail(`Schema "version" must be X.Y.Z (got "${data.version}").`);
+	}
+	const components = data.version.split(".").map((part) => Number(part));
+	if (components.some((component) => component > 0xffff_ffff)) {
+		fail(
+			`Schema "version" components must be <= ${0xffff_ffff} (got "${data.version}").`,
+		);
+	}
+	return data.version;
+}
+
+function compileActions(
+	rawActions: unknown,
+	state: CompileState,
+): CompiledSchema["actions"] {
+	if (rawActions === undefined) return undefined;
+	const actions: NonNullable<CompiledSchema["actions"]> = {};
+	for (const [name, rawAction] of Object.entries(
+		expectRecord(rawActions, '"actions" must be an object.'),
+	)) {
+		actions[name] = compileAction(name, rawAction, state);
+	}
+	return actions;
+}
+
+function compilePresence(
+	rawPresence: unknown,
+	state: CompileState,
+): CompiledSchema["presence"] {
+	if (rawPresence === undefined) return undefined;
+	const presence: NonNullable<CompiledSchema["presence"]> = {};
+	const record = expectRecord(rawPresence, '"presence" must be an object.');
+	for (const scope of ["user", "shared"] as const) {
+		const scopeFields = record[scope];
+		if (scopeFields === undefined) continue;
+		presence[scope] = compileFields(
+			expectRecord(scopeFields, `Presence "${scope}" must be a field map.`),
+			`presence.${scope}`,
+			false,
+			state,
+		);
+	}
+	return presence;
+}
+
+/** Validates and compiles an untrusted schema into a typed field tree. */
+function compileSchema(input: unknown): CompiledSchema {
+	const data = expectRecord(input, "Schema file must be a JSON object.");
+	const version = parseVersion(data);
+	const rawStore = expectRecord(
+		data.store,
+		'Schema file "store" must be an object.',
+	);
+	const state: CompileState = { usesJsonValue: false };
+	const store: CompiledSchema["store"] = {};
+	for (const [collectionName, rawCollection] of Object.entries(rawStore)) {
+		store[collectionName] = compileCollection(
+			collectionName,
+			rawCollection,
+			state,
+		);
+	}
+	const aliasError = validateRowAliases(store);
+	if (aliasError) fail(aliasError);
+	const actions = compileActions(data.actions, state);
+	const presence = compilePresence(data.presence, state);
+
+	// Yjs config compares raw field definitions against SDK fragments.
+	const rawSchema = data as unknown as SchemaFile;
+	const read = readYjsConfig(rawSchema);
+	if ("error" in read) fail(read.error);
+	const yjsError = validateYjsConfig(rawSchema, read);
+	if (yjsError) fail(yjsError);
+	const resolved = read.config.collections
+		? resolveYjsCollections(read.config.collections)
+		: undefined;
+
+	return {
+		version,
+		store,
+		actions,
+		presence,
+		hasActions: actions !== undefined && Object.keys(actions).length > 0,
+		hasPresence: presence !== undefined,
+		usesJsonValue: state.usesJsonValue,
+		yjsCollections: resolved
+			? {
+					documents: resolved.documents,
+					snapshots: resolved.snapshots,
+					updates: resolved.updates,
+				}
+			: undefined,
+		yjsAwarenessPreset: read.config.awarenessPreset,
+	};
+}
+
+export function validateSchema(schemaData: unknown): string | null {
+	try {
+		compileSchema(schemaData);
+		return null;
+	} catch (err) {
+		if (err instanceof SchemaError) return err.message;
+		throw err;
+	}
 }
 
 // Yjs schema config
@@ -510,10 +773,6 @@ const YJS_CONFIG_KEYS = ["collections", "awarenessPreset"] as const;
 const AWARENESS_PRESET_SCHEMAS = {
 	[PROSEMIRROR_AWARENESS_PRESET]: prosemirrorPresenceSchema,
 } satisfies Record<YjsAwarenessPreset, Record<string, SchemaField> | null>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isYjsRole(value: string): value is YjsCollectionRole {
 	return (YJS_COLLECTION_ROLES as readonly string[]).includes(value);
@@ -689,8 +948,10 @@ function validateYjsTable(
  * fragment and presence that contains the preset fragment. Every resolved
  * collection name is validated, including the SDK defaults for omitted roles.
  */
-function validateYjsConfig(schema: SchemaFile): string | null {
-	const read = readYjsConfig(schema);
+function validateYjsConfig(
+	schema: SchemaFile,
+	read: ReturnType<typeof readYjsConfig> = readYjsConfig(schema),
+): string | null {
 	if ("error" in read) return read.error;
 	const { collections, awarenessPreset } = read.config;
 	if (collections === undefined && awarenessPreset === undefined) return null;
@@ -765,29 +1026,28 @@ function validateYjsPresence(
 
 // Type emitter
 
-function emitFieldType(field: SchemaField, indent: string): string {
-	if (field.enum && field.enum.length > 0) {
-		return field.enum.map((value) => JSON.stringify(value)).join(" | ");
-	}
+function emitFieldType(field: CompiledField, indent: string): string {
 	if (field.type === "object") {
-		if (!field.fields || Object.keys(field.fields).length === 0) {
+		if (Object.keys(field.fields).length === 0) {
 			return "Record<string, unknown>";
 		}
 		return emitObject(field.fields, indent);
 	}
-	return TS_TYPE_MAP[field.type] ?? "unknown";
+	if (field.enum) {
+		return field.enum.map((value) => JSON.stringify(value)).join(" | ");
+	}
+	return TS_TYPE_MAP[field.type];
 }
 
-/** Emits an object literal; members are optional unless listed in `required`. */
+/** Emits an object literal; members are optional unless marked required at compile time. */
 function emitObject(
-	fields: Record<string, SchemaField>,
+	fields: Record<string, CompiledField>,
 	indent: string,
-	required: Set<string> = new Set(),
 ): string {
 	const innerIndent = `${indent}\t`;
 	const lines: string[] = ["{"];
 	for (const [fieldName, field] of Object.entries(fields)) {
-		const optMark = required.has(fieldName) ? "" : "?";
+		const optMark = field.required ? "" : "?";
 		lines.push(
 			`${innerIndent}${fieldName}${optMark}: ${emitFieldType(field, innerIndent)};`,
 		);
@@ -796,29 +1056,30 @@ function emitObject(
 	return lines.join("\n");
 }
 
-function emitZyncBaseSchema(store: Record<string, SchemaCollection>): string {
+function emitZyncBaseSchema(
+	store: Record<string, { fields: Record<string, CompiledField> }>,
+): string {
 	// Type alias, not interface: declaration merging must not fork the schema.
 	const lines: string[] = ["export type ZyncBaseSchema = {"];
 	for (const [collectionName, collection] of Object.entries(store)) {
-		const required = new Set(collection.required ?? []);
 		lines.push(
-			`\t${collectionName}: ${Object.keys(collection.fields).length === 0 ? "Record<never, never>" : emitObject(collection.fields, "\t", required)};`,
+			`\t${collectionName}: ${Object.keys(collection.fields).length === 0 ? "Record<never, never>" : emitObject(collection.fields, "\t")};`,
 		);
 	}
 	lines.push("};");
 	return lines.join("\n");
 }
 
-function emitActions(actions: Record<string, SchemaAction>): string {
+function emitActions(actions: NonNullable<CompiledSchema["actions"]>): string {
 	const lines: string[] = ["export type ZyncBaseActions = {"];
 	for (const [name, action] of Object.entries(actions)) {
 		// `returns: null` marks an async action: `call` resolves on admission.
 		const returns = action.returns
-			? emitObject(action.returns, "\t\t", new Set(Object.keys(action.returns)))
+			? emitObject(action.returns, "\t\t")
 			: "undefined";
 		const params =
-			action.params && Object.keys(action.params).length > 0
-				? emitObject(action.params, "\t\t", new Set(action.required ?? []))
+			Object.keys(action.params).length > 0
+				? emitObject(action.params, "\t\t")
 				: "Record<string, never>";
 		lines.push(`\t${name}: {`);
 		lines.push(`\t\tparams: ${params};`);
@@ -829,7 +1090,9 @@ function emitActions(actions: Record<string, SchemaAction>): string {
 	return lines.join("\n");
 }
 
-function emitPresence(presence: SchemaPresence): string {
+function emitPresence(
+	presence: NonNullable<CompiledSchema["presence"]>,
+): string {
 	const lines: string[] = ["export type ZyncBasePresence = {"];
 	if (presence.user) {
 		lines.push(`\tuser: ${emitObject(presence.user, "\t")};`);
@@ -841,7 +1104,7 @@ function emitPresence(presence: SchemaPresence): string {
 	return lines.join("\n");
 }
 
-function emitRowAliases(store: Record<string, SchemaCollection>): string {
+function emitRowAliases(store: Record<string, unknown>): string {
 	const lines: string[] = [
 		"/** Stored row type for collection `C` (schema fields plus system columns). */",
 		"export type AppRowOf<C extends keyof ZyncBaseSchema> = DocumentRowOf<",
@@ -865,34 +1128,19 @@ const CONSTRAINT_KEYS = [
 	"pattern",
 	"format",
 ] as const;
-type ConstraintKey = (typeof CONSTRAINT_KEYS)[number];
 type ConstraintValue = number | string;
-
-/** Constraint object for one field, or null when it declares none. */
-function fieldConstraints(
-	field: SchemaField,
-): Partial<Record<ConstraintKey, ConstraintValue>> | null {
-	let out: Partial<Record<ConstraintKey, ConstraintValue>> | null = null;
-	for (const key of CONSTRAINT_KEYS) {
-		const value = field[key];
-		if (value === undefined) continue;
-		out ??= {};
-		out[key] = value;
-	}
-	return out;
-}
 
 /**
  * Walks a field map, keeping `pick` values for leaves and recursing into object
  * fields. Branches with nothing to keep are pruned.
  */
 function collectTree(
-	fields: Record<string, SchemaField>,
-	pick: (field: SchemaField) => unknown,
+	fields: Record<string, CompiledField>,
+	pick: (field: CompiledField) => unknown,
 ): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const [fieldName, field] of Object.entries(fields)) {
-		if (field.type === "object" && field.fields) {
+		if (field.type === "object") {
 			const nested = collectTree(field.fields, pick);
 			if (Object.keys(nested).length > 0) out[fieldName] = nested;
 			continue;
@@ -908,8 +1156,8 @@ function hasEntries(value: Record<string, unknown>): boolean {
 }
 
 function collectSections(
-	schema: SchemaFile,
-	pick: (field: SchemaField) => unknown,
+	schema: CompiledSchema,
+	pick: (field: CompiledField) => unknown,
 ): Record<string, unknown> | null {
 	const store = collectStoreSections(schema.store, pick);
 	const actions = collectActionSections(schema.actions, pick);
@@ -922,8 +1170,8 @@ function collectSections(
 }
 
 function collectStoreSections(
-	store: Record<string, SchemaCollection>,
-	pick: (field: SchemaField) => unknown,
+	store: CompiledSchema["store"],
+	pick: (field: CompiledField) => unknown,
 ): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const [name, collection] of Object.entries(store)) {
@@ -934,12 +1182,12 @@ function collectStoreSections(
 }
 
 function collectActionSections(
-	actions: Record<string, SchemaAction> | undefined,
-	pick: (field: SchemaField) => unknown,
+	actions: CompiledSchema["actions"],
+	pick: (field: CompiledField) => unknown,
 ): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const [name, action] of Object.entries(actions ?? {})) {
-		const params = action.params ? collectTree(action.params, pick) : {};
+		const params = collectTree(action.params, pick);
 		const returns = action.returns ? collectTree(action.returns, pick) : {};
 		const entry: Record<string, unknown> = {};
 		if (hasEntries(params)) entry.params = params;
@@ -950,8 +1198,8 @@ function collectActionSections(
 }
 
 function collectPresenceSections(
-	presence: SchemaPresence | undefined,
-	pick: (field: SchemaField) => unknown,
+	presence: CompiledSchema["presence"],
+	pick: (field: CompiledField) => unknown,
 ): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const scope of ["user", "shared"] as const) {
@@ -963,16 +1211,15 @@ function collectPresenceSections(
 	return out;
 }
 
-function collectEnums(schema: SchemaFile): Record<string, unknown> | null {
+function collectEnums(schema: CompiledSchema): Record<string, unknown> | null {
 	return collectSections(schema, (field) =>
-		field.enum && field.enum.length > 0 ? field.enum : undefined,
+		field.type === "object" ? undefined : field.enum,
 	);
 }
 
-function collectLimits(schema: SchemaFile): Record<string, unknown> | null {
-	return collectSections(
-		schema,
-		(field) => fieldConstraints(field) ?? undefined,
+function collectLimits(schema: CompiledSchema): Record<string, unknown> | null {
+	return collectSections(schema, (field) =>
+		field.type === "object" ? undefined : field.limits,
 	);
 }
 
@@ -1050,90 +1297,47 @@ function emitConst(
 	return [`/** ${description} */`, `${header}${literal}${suffix}`].join("\n");
 }
 
-function fieldsUseJsonValue(
-	fields: Record<string, SchemaField> | undefined,
-): boolean {
-	if (!fields) return false;
-	for (const field of Object.values(fields)) {
-		if (field.type === "array") return true;
-		if (field.type === "object" && fieldsUseJsonValue(field.fields)) {
-			return true;
-		}
-	}
-	return false;
-}
-
-function usesJsonValue(
-	store: Record<string, SchemaCollection>,
-	actions: Record<string, SchemaAction> | undefined,
-	presence: SchemaPresence | undefined,
-): boolean {
-	if (
-		Object.values(store).some((collection) =>
-			fieldsUseJsonValue(collection.fields),
-		)
-	) {
-		return true;
-	}
-	if (actions) {
-		for (const action of Object.values(actions)) {
-			if (
-				fieldsUseJsonValue(action.params) ||
-				fieldsUseJsonValue(action.returns ?? undefined)
-			) {
-				return true;
-			}
-		}
-	}
-	return (
-		fieldsUseJsonValue(presence?.user) || fieldsUseJsonValue(presence?.shared)
-	);
-}
-
-/**
- * Generate the full types output for a schema.
- */
-export function generateTypes(schema: SchemaFile): string {
-	const { store, actions, presence } = schema;
+/** Generate the full types output for a compiled schema. */
+function emitTypes(model: CompiledSchema): string {
+	const { store, actions, presence } = model;
 	const parts: string[] = [
 		"// Auto-generated by bunx -p @zyncbase/client zyncbase-generate. Do not edit manually.",
 		"",
 	];
 
-	const hasActions = actions !== undefined && Object.keys(actions).length > 0;
 	const imports = [
 		"\ttype BatchOperation,",
 		"\ttype ClientOptions,",
 		"\tcreateClient,",
 		"\ttype DocumentRowOf,",
-		...(usesJsonValue(store, actions, presence) ? ["\ttype JsonValue,"] : []),
+		...(model.usesJsonValue ? ["\ttype JsonValue,"] : []),
 		"\ttype ZyncBaseClient,",
 	];
 	parts.push("import {", ...imports, '} from "@zyncbase/client";', "");
 
 	parts.push(
 		"/** The schema `version` these types describe. Compare it with `client.schemaVersion`. */",
-		`export const schemaVersion = ${JSON.stringify(schema.version)};`,
+		`export const schemaVersion = ${JSON.stringify(model.version)};`,
 		"",
 	);
 	parts.push(emitZyncBaseSchema(store), "");
 	parts.push(emitRowAliases(store), "");
 
-	if (hasActions) {
+	if (model.hasActions && actions !== undefined) {
 		parts.push(emitActions(actions), "");
 	}
 	if (presence) {
 		parts.push(emitPresence(presence), "");
 	}
 
-	const enums = collectEnums(schema);
+	const enums = collectEnums(model);
 	if (enums) {
 		parts.push(
 			emitConst("enums", "Valid enum values declared in `schema.json`.", enums),
 			"",
 		);
 	}
-	const limits = collectLimits(schema);
+	const limits = collectLimits(model);
 	if (limits) {
 		parts.push(
 			emitConst(
@@ -1144,27 +1348,20 @@ export function generateTypes(schema: SchemaFile): string {
 			"",
 		);
 	}
-	const yjs = readYjsConfig(schema);
-	if ("error" in yjs) throw new Error(yjs.error);
-	if (yjs.config.collections !== undefined) {
-		const resolved = resolveYjsCollections(yjs.config.collections);
+	if (model.yjsCollections) {
 		parts.push(
 			emitConst(
 				"yjsCollections",
 				"Yjs collection names declared by `metadata.zyncbase.yjs.collections` in `schema.json`.",
-				{
-					documents: resolved.documents,
-					snapshots: resolved.snapshots,
-					updates: resolved.updates,
-				},
+				model.yjsCollections,
 			),
 			"",
 		);
 	}
-	if (yjs.config.awarenessPreset !== undefined) {
+	if (model.yjsAwarenessPreset !== undefined) {
 		parts.push(
 			"/** Awareness preset declared by `metadata.zyncbase.yjs.awarenessPreset` in `schema.json`. */",
-			`export const yjsAwarenessPreset = ${JSON.stringify(yjs.config.awarenessPreset)} as const;`,
+			`export const yjsAwarenessPreset = ${JSON.stringify(model.yjsAwarenessPreset)} as const;`,
 			"",
 		);
 	}
@@ -1172,7 +1369,7 @@ export function generateTypes(schema: SchemaFile): string {
 	parts.push(
 		emitAppClient([
 			"ZyncBaseSchema",
-			hasActions ? "ZyncBaseActions" : "never",
+			model.hasActions ? "ZyncBaseActions" : "never",
 			presence ? "ZyncBasePresence" : "never",
 		]),
 		"",
@@ -1182,6 +1379,11 @@ export function generateTypes(schema: SchemaFile): string {
 	);
 
 	return parts.join("\n");
+}
+
+/** Generate the full types output for a schema. */
+export function generateTypes(schema: SchemaFile): string {
+	return emitTypes(compileSchema(schema));
 }
 
 /** Matches the formatter's line width so generated files pass `biome check`. */
@@ -1239,16 +1441,25 @@ export function resolveSchemaTypesImport(
 		: `./${target}`;
 }
 
-/** Schema shape flags and factory type arguments shared by both bindings emitters. */
-function bindingsShape(schema: SchemaFile): {
+interface BindingFlags {
 	hasActions: boolean;
 	hasPresence: boolean;
+}
+
+/** Shape flags derived from raw schema input for the public bindings helpers. */
+function rawBindingFlags(schema: SchemaFile): BindingFlags {
+	return {
+		hasActions:
+			schema.actions !== undefined && Object.keys(schema.actions).length > 0,
+		hasPresence: Boolean(schema.presence),
+	};
+}
+
+/** Factory type arguments shared by both bindings emitters. */
+function bindingTypes({ hasActions, hasPresence }: BindingFlags): {
 	typeNames: string[];
 	typeArgs: string[];
 } {
-	const hasActions =
-		schema.actions !== undefined && Object.keys(schema.actions).length > 0;
-	const hasPresence = Boolean(schema.presence);
 	const typeNames = [
 		...(hasActions ? ["ZyncBaseActions"] : []),
 		...(hasPresence ? ["ZyncBasePresence"] : []),
@@ -1261,7 +1472,7 @@ function bindingsShape(schema: SchemaFile): {
 	];
 	// Trailing `never` arguments are the defaults.
 	while (typeArgs.length > 1 && typeArgs.at(-1) === "never") typeArgs.pop();
-	return { hasActions, hasPresence, typeNames, typeArgs };
+	return { typeNames, typeArgs };
 }
 
 function bindingsTypeImport(
@@ -1279,20 +1490,18 @@ function bindingsTypeImport(
 			].join("\n");
 }
 
-/** Generate a `"use client"` React bindings module for a schema. */
-export function generateReactBindings(
-	schema: SchemaFile,
+function emitReactBindings(
+	flags: BindingFlags,
 	schemaTypesImport: string,
 ): string {
-	const { hasActions, hasPresence, typeNames, typeArgs } =
-		bindingsShape(schema);
+	const { typeNames, typeArgs } = bindingTypes(flags);
 	const hooks = [
 		"ZyncBaseProvider",
 		"useClient",
 		"useQuery",
 		"useListen",
-		...(hasActions ? ["useAction"] : []),
-		...(hasPresence ? ["usePresence"] : []),
+		...(flags.hasActions ? ["useAction"] : []),
+		...(flags.hasPresence ? ["usePresence"] : []),
 		"useSyncStatus",
 	];
 
@@ -1310,20 +1519,26 @@ export function generateReactBindings(
 	].join("\n");
 }
 
-/** Generate a Solid bindings module for a schema. */
-export function generateSolidBindings(
+/** Generate a `"use client"` React bindings module for a schema. */
+export function generateReactBindings(
 	schema: SchemaFile,
 	schemaTypesImport: string,
 ): string {
-	const { hasActions, hasPresence, typeNames, typeArgs } =
-		bindingsShape(schema);
+	return emitReactBindings(rawBindingFlags(schema), schemaTypesImport);
+}
+
+function emitSolidBindings(
+	flags: BindingFlags,
+	schemaTypesImport: string,
+): string {
+	const { typeNames, typeArgs } = bindingTypes(flags);
 	const bindings = [
 		"ZyncBaseProvider",
 		"useClient",
 		"createQuery",
 		"createListen",
-		...(hasActions ? ["createAction"] : []),
-		...(hasPresence ? ["createPresence"] : []),
+		...(flags.hasActions ? ["createAction"] : []),
+		...(flags.hasPresence ? ["createPresence"] : []),
 		"createSyncStatus",
 	];
 
@@ -1340,6 +1555,14 @@ export function generateSolidBindings(
 	].join("\n");
 }
 
+/** Generate a Solid bindings module for a schema. */
+export function generateSolidBindings(
+	schema: SchemaFile,
+	schemaTypesImport: string,
+): string {
+	return emitSolidBindings(rawBindingFlags(schema), schemaTypesImport);
+}
+
 export type {
 	SchemaAction,
 	SchemaCollection,
@@ -1353,12 +1576,12 @@ export type {
 async function loadAndGenerate(
 	schemaPath: string,
 ): Promise<
-	| { ok: true; schema: SchemaFile; content: string }
+	| { ok: true; model: CompiledSchema; content: string }
 	| { ok: false; error: string }
 > {
-	let schemaData: SchemaFile;
+	let raw: unknown;
 	try {
-		schemaData = JSON.parse(await readFile(schemaPath, "utf8")) as SchemaFile;
+		raw = JSON.parse(await readFile(schemaPath, "utf8"));
 	} catch (err) {
 		const missing =
 			typeof err === "object" &&
@@ -1372,14 +1595,14 @@ async function loadAndGenerate(
 		};
 	}
 
-	const validationError = validateSchema(schemaData);
-	if (validationError) return { ok: false, error: validationError };
-
-	return {
-		ok: true,
-		schema: schemaData,
-		content: generateTypes(schemaData),
-	};
+	let model: CompiledSchema;
+	try {
+		model = compileSchema(raw);
+	} catch (err) {
+		if (err instanceof SchemaError) return { ok: false, error: err.message };
+		throw err;
+	}
+	return { ok: true, model, content: emitTypes(model) };
 }
 
 async function writeOutput(outPath: string, content: string): Promise<void> {
@@ -1413,8 +1636,8 @@ function watchSchema(args: Args): void {
 			if (args.react !== null) {
 				await writeOutput(
 					args.react,
-					generateReactBindings(
-						result.schema,
+					emitReactBindings(
+						result.model,
 						resolveSchemaTypesImport(args.out, args.react),
 					),
 				);
@@ -1423,8 +1646,8 @@ function watchSchema(args: Args): void {
 			if (args.solid !== null) {
 				await writeOutput(
 					args.solid,
-					generateSolidBindings(
-						result.schema,
+					emitSolidBindings(
+						result.model,
 						resolveSchemaTypesImport(args.out, args.solid),
 					),
 				);
@@ -1448,32 +1671,32 @@ function watchSchema(args: Args): void {
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: flat CLI output plumbing for types plus optional framework bindings.
-export async function generate(argv: string[]): Promise<void> {
+export async function generate(argv: string[]): Promise<number> {
 	const args = parseArgs(argv);
 	if (!args) {
 		process.stderr.write(
 			"Usage: bunx -p @zyncbase/client zyncbase-generate --schema <path> --out <path> [--react <path>] [--solid <path>] [--check] [--watch]\n",
 		);
-		process.exit(1);
+		return 1;
 	}
 
 	const result = await loadAndGenerate(args.schema);
 	if (!result.ok) {
 		process.stderr.write(`Error: ${result.error}\n`);
-		process.exit(1);
+		return 1;
 	}
 	const reactContent =
 		args.react === null
 			? null
-			: generateReactBindings(
-					result.schema,
+			: emitReactBindings(
+					result.model,
 					resolveSchemaTypesImport(args.out, args.react),
 				);
 	const solidContent =
 		args.solid === null
 			? null
-			: generateSolidBindings(
-					result.schema,
+			: emitSolidBindings(
+					result.model,
 					resolveSchemaTypesImport(args.out, args.solid),
 				);
 
@@ -1501,8 +1724,7 @@ export async function generate(argv: string[]): Promise<void> {
 		if (args.solid !== null && solidContent !== null) {
 			await checkFile(args.solid, solidContent);
 		}
-		if (stale) process.exit(1);
-		return;
+		return stale ? 1 : 0;
 	}
 
 	await writeOutput(args.out, result.content);
@@ -1517,9 +1739,5 @@ export async function generate(argv: string[]): Promise<void> {
 	}
 
 	if (args.watch) watchSchema(args);
-}
-
-// Run when invoked directly
-if (import.meta.main) {
-	await generate(process.argv.slice(2));
+	return 0;
 }

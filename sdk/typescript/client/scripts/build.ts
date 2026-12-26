@@ -145,10 +145,12 @@ await assertExternalized(yjsSolid.outputs, "yjs/solid/index.js", [
 ]);
 
 const cli = await Bun.build({
-	entrypoints: ["cli/generate.ts"],
+	entrypoints: ["cli/bin.ts", "cli/generate.ts"],
+	root: "cli",
 	outdir: "dist/cli",
 	format: "esm",
 	target: "node",
+	splitting: true,
 });
 if (!cli.success) {
 	for (const log of cli.logs) console.error(log);

@@ -40,7 +40,8 @@ The TypeScript SDK owns the browser/application API surface, connection lifecycl
 | `sdk/typescript/client/scripts/build.ts` | Package build: `tsc` declarations, split core/Yjs bundles, React entry with `"use client"`, Solid entry, the `yjs/react` and `yjs/solid` bundles with package-entry imports externalized, and the CLI. |
 | `sdk/typescript/client/src/types.ts` | Public SDK types and interfaces. |
 | `sdk/typescript/client/src/index.ts` | Public export barrel. |
-| `sdk/typescript/client/cli/generate.ts` | CLI schema/type generation entry point, published as the `zyncbase-generate` bin and run as `bunx -p @zyncbase/client zyncbase-generate`: `--check` (CI drift gate), `--watch` (dev loop), `--react <path>` (typed `"use client"` hook bindings), `--solid <path>` (typed Solid factory bindings). Emits `AppRowOf`, one `<Collection>Row` alias per collection, and the `enums`/`limits` `as const` constants. The root `metadata.zyncbase.yjs` config is validated against the Yjs store and presence fragments and emits `yjsCollections`/`yjsAwarenessPreset`. |
+| `sdk/typescript/client/cli/bin.ts` | Published `zyncbase-generate` executable entry (run as `bunx -p @zyncbase/client zyncbase-generate`). Sets `process.exitCode` from `generate(argv)` and has no main-module detection, so importing the generator library never runs the CLI. |
+| `sdk/typescript/client/cli/generate.ts` | Side-effect-free generator library: schema validation, TypeScript type emission, and `generate(argv)` returning the CLI exit code. Supports `--check` (CI drift gate), `--watch` (dev loop), `--react <path>` (typed `"use client"` hook bindings), and `--solid <path>` (typed Solid factory bindings). Emits `AppRowOf`, one `<Collection>Row` alias per collection, and the `enums`/`limits` `as const` constants. The root `metadata.zyncbase.yjs` config is validated against the Yjs store and presence fragments and emits `yjsCollections`/`yjsAwarenessPreset`. |
 
 ## Important Types
 

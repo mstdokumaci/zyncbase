@@ -1,7 +1,9 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { prosemirrorPresenceSchema } from "../src/yjs/prosemirror";
 import { yjsStoreSchema } from "../src/yjs/storage";
@@ -133,6 +135,74 @@ describe("generateTypes", () => {
 		expect(output).toContain("handle?: string;");
 		expect(output).toContain("city?: string;");
 		expect(output).not.toContain("ValidPaths");
+	});
+
+	test("emits nested required leaf paths as non-optional with their parent object", () => {
+		const output = generateTypes({
+			version: "1.0.0",
+			store: {
+				profiles: {
+					required: ["address.city"],
+					fields: {
+						address: {
+							type: "object",
+							fields: {
+								city: { type: "string" },
+								zip: { type: "string" },
+							},
+						},
+					},
+				},
+			},
+		});
+		expect(output).toContain(
+			"\t\taddress: {\n\t\t\tcity: string;\n\t\t\tzip?: string;\n\t\t};",
+		);
+	});
+
+	test("emits nested action params required paths and all return fields required", () => {
+		const output = generateTypes({
+			version: "1.0.0",
+			store: {},
+			actions: {
+				locate: {
+					params: {
+						address: {
+							type: "object",
+							fields: {
+								city: { type: "string" },
+								zip: { type: "string" },
+							},
+						},
+					},
+					required: ["address.city"],
+					returns: {
+						position: {
+							type: "object",
+							fields: {
+								lat: { type: "number" },
+								lng: { type: "number" },
+							},
+						},
+					},
+				},
+			},
+		});
+		expect(output).toContain(
+			"\t\t\taddress: {\n\t\t\t\tcity: string;\n\t\t\t\tzip?: string;\n\t\t\t};",
+		);
+		expect(output).toContain(
+			"\t\t\tposition: {\n\t\t\t\tlat: number;\n\t\t\t\tlng: number;\n\t\t\t};",
+		);
+	});
+
+	test("throws on invalid schema instead of emitting unknown types", () => {
+		expect(() =>
+			generateTypes({
+				version: "1.0.0",
+				store: { a: { fields: { x: { type: "uuid" } } } },
+			} as unknown as SchemaFile),
+		).toThrow('unsupported type "uuid"');
 	});
 
 	test("emits typed actions with enums and void returns", () => {
@@ -496,7 +566,7 @@ describe("validateSchema", () => {
 	test("rejects a required field that does not exist", () => {
 		const schema: SchemaFile = {
 			version: "1.0.0",
-			store: { users: { required: ["missing"], fields: {} } },
+			store: { profiles: { required: ["missing"], fields: {} } },
 		};
 		expect(validateSchema(schema)).toContain(
 			'requires unknown field "missing"',
@@ -687,6 +757,175 @@ describe("validateSchema", () => {
 		]) {
 			expect(validateSchema({ version, store: {} })).toContain("must be <=");
 		}
+	});
+
+	test("accepts nested required leaf paths and rejects object/non-string paths", () => {
+		const base = (): SchemaFile => ({
+			version: "1.0.0",
+			store: {
+				profiles: {
+					fields: {
+						address: {
+							type: "object",
+							fields: { city: { type: "string" }, zip: { type: "string" } },
+						},
+					},
+				},
+			},
+		});
+		const leaf = base();
+		leaf.store.profiles.required = ["address.city"];
+		expect(validateSchema(leaf)).toBeNull();
+
+		const object = base();
+		object.store.profiles.required = ["address"];
+		expect(validateSchema(object)).toContain("cannot name object field");
+
+		const missing = base();
+		missing.store.profiles.required = ["address.missing"];
+		expect(validateSchema(missing)).toContain(
+			'requires unknown field "address.missing"',
+		);
+
+		for (const required of ["city", 5, {}, null]) {
+			const bad = {
+				version: "1.0.0",
+				store: { profiles: { fields: { city: { type: "string" } }, required } },
+			} as unknown as SchemaFile;
+			if (required === null) {
+				expect(validateSchema(bad)).toBeNull();
+			} else {
+				expect(validateSchema(bad)).toContain("must be an array of strings");
+			}
+		}
+	});
+
+	test("validates nested action required paths", () => {
+		const action = (required: unknown): SchemaFile =>
+			({
+				version: "1.0.0",
+				store: {},
+				actions: {
+					locate: {
+						params: {
+							address: {
+								type: "object",
+								fields: { city: { type: "string" } },
+							},
+						},
+						required,
+					},
+				},
+			}) as unknown as SchemaFile;
+		expect(validateSchema(action(["address.city"]))).toBeNull();
+		expect(validateSchema(action(["address"]))).toContain(
+			"cannot name object field",
+		);
+		expect(validateSchema(action(["missing"]))).toContain(
+			'requires unknown param "missing"',
+		);
+		expect(validateSchema(action("city"))).toContain(
+			"must be an array of strings",
+		);
+		expect(validateSchema(action([5]))).toContain(
+			"must be an array of strings",
+		);
+	});
+
+	test("rejects required on users but treats null as omitted", () => {
+		const users = (required: unknown): SchemaFile =>
+			({
+				version: "1.0.0",
+				store: { users: { fields: {}, required } },
+			}) as unknown as SchemaFile;
+		expect(validateSchema(users(["name"]))).toContain("users table");
+		expect(validateSchema(users([]))).toContain("users table");
+		expect(validateSchema(users(null))).toBeNull();
+	});
+
+	test("enforces non-empty type-matching enum values", () => {
+		const withField = (field: Record<string, unknown>): SchemaFile =>
+			({
+				version: "1.0.0",
+				store: { a: { fields: { f: field } } },
+			}) as unknown as SchemaFile;
+		for (const field of [
+			{ type: "integer", enum: ["a", 1.5] },
+			{ type: "integer", enum: [1.5] },
+			{ type: "string", enum: ["a", 1] },
+			{ type: "number", enum: [true] },
+			{ type: "string", enum: [] },
+			{ type: "integer", enum: [] },
+			{ type: "number", enum: [] },
+		]) {
+			expect(validateSchema(withField(field))).toContain("invalid enum");
+		}
+		expect(
+			validateSchema(withField({ type: "integer", enum: [1, 2] })),
+		).toBeNull();
+		expect(
+			generateTypes(withField({ type: "number", enum: [1, 1.5] })),
+		).toContain("1 | 1.5");
+	});
+
+	test("returns error strings instead of throwing on malformed input", () => {
+		const badInputs: unknown[] = [
+			null,
+			undefined,
+			[],
+			"x",
+			5,
+			{ version: "1.0.0", store: [] },
+			{ version: "1.0.0", store: { a: { fields: [] } } },
+			{ version: "1.0.0", store: { a: { fields: { x: null } } } },
+			{ version: "1.0.0", store: { a: { fields: { x: { type: "object" } } } } },
+			{
+				version: "1.0.0",
+				store: { a: { fields: { x: { type: "object", fields: [] } } } },
+			},
+			{ version: "1.0.0", store: {}, actions: [] },
+			{ version: "1.0.0", store: {}, actions: { a: null } },
+			{ version: "1.0.0", store: {}, actions: { a: { params: null } } },
+			{ version: "1.0.0", store: {}, actions: { a: { returns: 5 } } },
+			{ version: "1.0.0", store: {}, presence: [] },
+			{ version: "1.0.0", store: {}, presence: { user: null } },
+			{ version: "1.0.0", store: {}, presence: { user: { x: null } } },
+			{
+				version: "1.0.0",
+				store: { a: { fields: { x: { type: "string" } }, required: 5 } },
+			},
+			{
+				version: "1.0.0",
+				store: { a: { fields: { x: { type: "string" } }, unique: 5 } },
+			},
+			{
+				version: "1.0.0",
+				store: { a: { fields: { x: { type: "string" } }, unique: [5] } },
+			},
+			{
+				version: "1.0.0",
+				store: { a: { fields: {}, required: ["toString"] } },
+			},
+			{
+				version: "1.0.0",
+				store: {
+					a: {
+						fields: { x: { type: "string" } },
+						unique: [["constructor"]],
+					},
+				},
+			},
+		];
+		for (const input of badInputs) {
+			expect(() => validateSchema(input)).not.toThrow();
+			expect(typeof validateSchema(input)).toBe("string");
+		}
+		expect(
+			validateSchema({
+				version: "1.0.0",
+				store: { a: { fields: {}, unique: null } },
+			}),
+		).toBeNull();
 	});
 });
 
@@ -1267,7 +1506,7 @@ void userId;
 
 describe("generate", () => {
 	function runCli(args: string[]) {
-		const cli = path.resolve(import.meta.dir, "generate.ts");
+		const cli = path.resolve(import.meta.dir, "bin.ts");
 		const result = Bun.spawnSync([process.execPath, cli, ...args]);
 		return {
 			code: result.exitCode,
@@ -1283,7 +1522,9 @@ describe("generate", () => {
 			fs.writeFileSync(schemaFile, JSON.stringify(sampleSchema));
 			const outFile = path.join(tmpDir, "nested", "deep", "schema-types.ts");
 
-			await generate(["--schema", schemaFile, "--out", outFile]);
+			expect(await generate(["--schema", schemaFile, "--out", outFile])).toBe(
+				0,
+			);
 
 			expect(fs.existsSync(outFile)).toBe(true);
 			expect(fs.readFileSync(outFile, "utf8")).toContain("ZyncBaseSchema");
@@ -1473,5 +1714,79 @@ describe("generate", () => {
 		releaseFirst();
 		await macrotask();
 		expect(events).toEqual(["start 1", "end 1", "start 2", "end 2"]);
+	});
+
+	test("returns exit codes without killing the caller process", async () => {
+		const stderr = spyOn(process.stderr, "write").mockImplementation(
+			() => true,
+		);
+		try {
+			expect(await generate([])).toBe(1);
+			const tmpDir = fs.mkdtempSync(
+				path.join(os.tmpdir(), "zyncbase-generate-"),
+			);
+			try {
+				const schemaFile = path.join(tmpDir, "schema.json");
+				const outFile = path.join(tmpDir, "types.ts");
+				fs.writeFileSync(schemaFile, "null");
+				expect(await generate(["--schema", schemaFile, "--out", outFile])).toBe(
+					1,
+				);
+				expect(fs.existsSync(outFile)).toBe(false);
+			} finally {
+				fs.rmSync(tmpDir, { recursive: true, force: true });
+			}
+		} finally {
+			stderr.mockRestore();
+		}
+	});
+
+	test("built bundle imports cleanly and runs as an executable", () => {
+		const distDir = path.resolve(import.meta.dir, "../dist/cli");
+		const libFile = path.join(distDir, "generate.js");
+		const binFile = path.join(distDir, "bin.js");
+		if (!fs.existsSync(libFile) || !fs.existsSync(binFile)) {
+			throw new Error(
+				"Run bun run --filter @zyncbase/client build before testing",
+			);
+		}
+		const importScript = `const m = await import(${JSON.stringify(pathToFileURL(libFile).href)}); if (typeof m.validateSchema !== "function" || typeof m.generateTypes !== "function") process.exit(2);`;
+		const nodeImport = spawnSync(
+			"node",
+			["--input-type=module", "-e", importScript],
+			{ encoding: "utf8" },
+		);
+		expect(nodeImport.status).toBe(0);
+		expect(nodeImport.stderr).toBe("");
+		const bunImport = spawnSync(process.execPath, ["-e", importScript], {
+			encoding: "utf8",
+		});
+		expect(bunImport.status).toBe(0);
+		expect(bunImport.stderr).toBe("");
+
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "zyncbase-bundle-"));
+		try {
+			const schemaFile = path.join(tmpDir, "schema.json");
+			const outFile = path.join(tmpDir, "types.ts");
+			fs.writeFileSync(schemaFile, JSON.stringify(sampleSchema));
+			const nodeRun = spawnSync(
+				"node",
+				[binFile, "--schema", schemaFile, "--out", outFile],
+				{ encoding: "utf8" },
+			);
+			expect(nodeRun.status).toBe(0);
+			expect(fs.existsSync(outFile)).toBe(true);
+			const bunCheck = spawnSync(
+				process.execPath,
+				[binFile, "--schema", schemaFile, "--out", outFile, "--check"],
+				{ encoding: "utf8" },
+			);
+			expect(bunCheck.status).toBe(0);
+			const badArgs = spawnSync("node", [binFile], { encoding: "utf8" });
+			expect(badArgs.status).toBe(1);
+			expect(badArgs.stderr).toContain("Usage:");
+		} finally {
+			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
 	});
 });
