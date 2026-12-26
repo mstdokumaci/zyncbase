@@ -1087,7 +1087,7 @@ pub const ZyncBaseServer = struct {
         }
         // Either reactor may flush staged forwards: the outbox is shared and
         // mutex-guarded, and each reactor drains its own queue right after.
-        {
+        if (self.actions_service.hasStaged()) {
             self.actions_service.lock();
             defer self.actions_service.unlock();
             self.actions_service.flushOutbox();

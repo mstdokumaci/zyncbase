@@ -811,7 +811,7 @@ test "NamespaceAuth: full write budget refuses resolution with RATE_LIMITED and 
     try testing.expectEqual(MessageType.@"error", result.resp_type);
     try testing.expectEqualStrings("RATE_LIMITED", result.code orelse return error.TestExpectedValue);
     try testing.expect(conn.pending_store_namespace == null);
-    try testing.expectEqual(@as(u64, 1), metrics.write_rejections_total.load(.monotonic));
+    try testing.expectEqual(@as(u64, 1), metrics.snapshot().write_rejections_total);
 }
 
 test "NamespaceSwitch: a store switch keeps the connection's user id for the ready presence scope" {
@@ -1637,7 +1637,7 @@ test "StoreSubscribe: per-connection and server caps answer RESOURCE_EXHAUSTED" 
     try app.handler.handleMessage(sc.conn, second);
     try expectErrorCode(allocator, recorder.bytes(), "RESOURCE_EXHAUSTED");
     try testing.expectEqual(@as(usize, 1), app.subscription_engine.active_count.load(.acquire));
-    try testing.expectEqual(@as(u64, 2), metrics.subscription_rejections_total.load(.monotonic));
+    try testing.expectEqual(@as(u64, 2), metrics.snapshot().subscription_rejections_total);
 }
 
 /// Waits for the read worker's next response and checks its error code.

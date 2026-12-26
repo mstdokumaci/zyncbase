@@ -125,6 +125,7 @@ pub const SendQueue = struct {
                 if (pushed == 0) return err;
                 item.arena.release();
                 std.log.warn("send_queue: dropping fanout batch for loop {}: {}", .{ i, err });
+                continue;
             };
             pushed += 1;
         }

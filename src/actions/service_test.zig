@@ -546,6 +546,7 @@ test "actions service: async forwards stage until flush and concatenate in order
     defer params.free(allocator);
 
     const caller_ctx = connectionContext(caller.conn);
+    try testing.expect(!app.actions_service.hasStaged());
     for (0..3) |i| {
         try testing.expectEqual(
             service_mod.CallOutcome.accepted,
@@ -554,9 +555,11 @@ test "actions service: async forwards stage until flush and concatenate in order
     }
 
     // Nothing is on the wire until the event-loop flush.
+    try testing.expect(app.actions_service.hasStaged());
     try testing.expectEqual(@as(u64, 0), recorder.send_count.load(.monotonic));
 
     flushAndDrain(&app);
+    try testing.expect(!app.actions_service.hasStaged());
     try testing.expectEqual(@as(u64, 1), recorder.send_count.load(.monotonic));
 
     // One frame carries three complete forwards in exec-id order.
@@ -572,9 +575,16 @@ test "actions service: async forwards stage until flush and concatenate in order
         try testing.expectEqual(@as(usize, 0), msg.arr[5].map.count());
     }
 
-    // Flushing again is a no-op.
+    // Flushing again is a no-op; a later stage flips the guard back on.
     flushAndDrain(&app);
+    try testing.expect(!app.actions_service.hasStaged());
     try testing.expectEqual(@as(u64, 1), recorder.send_count.load(.monotonic));
+
+    _ = try app.actions_service.call(caller_ctx, 4, 0, &params, null);
+    try testing.expect(app.actions_service.hasStaged());
+    flushAndDrain(&app);
+    try testing.expect(!app.actions_service.hasStaged());
+    try testing.expectEqual(@as(u64, 2), recorder.send_count.load(.monotonic));
 }
 
 const mixed_schema_json =

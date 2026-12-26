@@ -1,92 +1,142 @@
 const std = @import("std");
 
+const max_event_loop_count = @import("../thread_budget.zig").max_event_loop_count;
+
+/// Hot counters are owned by one reactor each. Scrapes sum the shards.
+const Counters = struct {
+    connections_total: std.atomic.Value(u64) = .init(0),
+    messages_received_total: std.atomic.Value(u64) = .init(0),
+    messages_sent_total: std.atomic.Value(u64) = .init(0),
+    send_drains_total: std.atomic.Value(u64) = .init(0),
+    drain_groups_total: std.atomic.Value(u64) = .init(0),
+    ws_frames_sent_total: std.atomic.Value(u64) = .init(0),
+    ws_frame_bytes_total: std.atomic.Value(u64) = .init(0),
+    rate_limit_rejections_total: std.atomic.Value(u64) = .init(0),
+    errors_sent_total: std.atomic.Value(u64) = .init(0),
+    write_rejections_total: std.atomic.Value(u64) = .init(0),
+    read_rejections_total: std.atomic.Value(u64) = .init(0),
+    subscription_rejections_total: std.atomic.Value(u64) = .init(0),
+};
+
+const shard_pad_len = if (@rem(@sizeOf(Counters), std.atomic.cache_line) == 0)
+    0
+else
+    std.atomic.cache_line - @rem(@sizeOf(Counters), std.atomic.cache_line);
+
+const LoopShard = struct {
+    counters: Counters = .{},
+    _pad: [shard_pad_len]u8 = @splat(0),
+};
+
+pub const Snapshot = struct {
+    connections_total: u64 = 0,
+    messages_received_total: u64 = 0,
+    messages_sent_total: u64 = 0,
+    send_drains_total: u64 = 0,
+    drain_groups_total: u64 = 0,
+    ws_frames_sent_total: u64 = 0,
+    ws_frame_bytes_total: u64 = 0,
+    rate_limit_rejections_total: u64 = 0,
+    errors_sent_total: u64 = 0,
+    write_rejections_total: u64 = 0,
+    read_rejections_total: u64 = 0,
+    subscription_rejections_total: u64 = 0,
+};
+
 pub const ServerMetrics = struct {
     /// Unix timestamp (seconds) when the server started accepting connections.
     started_at: i64,
-
-    // Connection counters
-    /// Lifetime total of accepted WebSocket connections.
-    connections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-
-    // Message counters
-    /// Total inbound WebSocket messages processed (including pings and
-    /// rejected text frames).
-    messages_received_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    /// Total outbound messages accepted for delivery. A concatenated frame
-    /// counts each message it carries.
-    messages_sent_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    /// Send-queue drains that popped at least one entry.
-    send_drains_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    /// Per-connection groups attempted during drains.
-    drain_groups_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    /// WebSocket frames handed to the transport from drain sends.
-    ws_frames_sent_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    /// Payload bytes of those frames.
-    ws_frame_bytes_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-
-    // Error / rejection counters
-    /// Messages rejected by the rate limiter.
-    rate_limit_rejections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    /// Error responses sent (wire errors).
-    errors_sent_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    /// Writes refused because the writer queue was full.
-    write_rejections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    /// Reads refused because the reader queue was full.
-    read_rejections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    /// Subscriptions refused by the per-connection or server cap.
-    subscription_rejections_total: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    shards: [max_event_loop_count]LoopShard,
 
     pub fn init(started_at: i64) ServerMetrics {
-        return .{
+        var self: ServerMetrics = .{
             .started_at = started_at,
+            // SAFETY: every shard is assigned in the loop below before return.
+            .shards = undefined,
         };
+        for (&self.shards) |*shard| shard.* = .{};
+        return self;
     }
 
-    pub fn recordConnectionOpen(self: *ServerMetrics) void {
-        _ = self.connections_total.fetchAdd(1, .monotonic);
+    fn counterShard(self: *ServerMetrics, loop_id: u8) *Counters {
+        std.debug.assert(loop_id < max_event_loop_count);
+        return &self.shards[loop_id].counters;
     }
 
-    pub fn recordMessageReceived(self: *ServerMetrics) void {
-        _ = self.messages_received_total.fetchAdd(1, .monotonic);
+    /// Single writer per shard; scrapes read with atomic loads.
+    fn bump(counter: *std.atomic.Value(u64), count: u64) void {
+        if (count == 0) return;
+        const current = counter.load(.monotonic);
+        counter.store(current +% count, .monotonic);
     }
 
-    pub fn recordMessagesSent(self: *ServerMetrics, count: u64) void {
-        _ = self.messages_sent_total.fetchAdd(count, .monotonic);
+    pub fn snapshot(self: *const ServerMetrics) Snapshot {
+        var total: Snapshot = .{};
+        for (&self.shards) |*shard| {
+            const c = &shard.counters;
+            total.connections_total += c.connections_total.load(.monotonic);
+            total.messages_received_total += c.messages_received_total.load(.monotonic);
+            total.messages_sent_total += c.messages_sent_total.load(.monotonic);
+            total.send_drains_total += c.send_drains_total.load(.monotonic);
+            total.drain_groups_total += c.drain_groups_total.load(.monotonic);
+            total.ws_frames_sent_total += c.ws_frames_sent_total.load(.monotonic);
+            total.ws_frame_bytes_total += c.ws_frame_bytes_total.load(.monotonic);
+            total.rate_limit_rejections_total += c.rate_limit_rejections_total.load(.monotonic);
+            total.errors_sent_total += c.errors_sent_total.load(.monotonic);
+            total.write_rejections_total += c.write_rejections_total.load(.monotonic);
+            total.read_rejections_total += c.read_rejections_total.load(.monotonic);
+            total.subscription_rejections_total += c.subscription_rejections_total.load(.monotonic);
+        }
+        return total;
     }
 
-    pub fn recordMessageSent(self: *ServerMetrics) void {
-        self.recordMessagesSent(1);
+    pub fn recordConnectionOpen(self: *ServerMetrics, loop_id: u8) void {
+        bump(&self.counterShard(loop_id).connections_total, 1);
     }
 
-    pub fn recordSendDrain(self: *ServerMetrics) void {
-        _ = self.send_drains_total.fetchAdd(1, .monotonic);
+    pub fn recordMessageReceived(self: *ServerMetrics, loop_id: u8) void {
+        bump(&self.counterShard(loop_id).messages_received_total, 1);
     }
 
-    pub fn recordDrainGroup(self: *ServerMetrics) void {
-        _ = self.drain_groups_total.fetchAdd(1, .monotonic);
+    pub fn recordMessagesSent(self: *ServerMetrics, loop_id: u8, count: u64) void {
+        bump(&self.counterShard(loop_id).messages_sent_total, count);
     }
 
-    pub fn recordWsFrame(self: *ServerMetrics, bytes: u64) void {
-        _ = self.ws_frames_sent_total.fetchAdd(1, .monotonic);
-        _ = self.ws_frame_bytes_total.fetchAdd(bytes, .monotonic);
+    pub fn recordMessageSent(self: *ServerMetrics, loop_id: u8) void {
+        self.recordMessagesSent(loop_id, 1);
     }
 
-    pub fn recordRateLimitRejection(self: *ServerMetrics) void {
-        _ = self.rate_limit_rejections_total.fetchAdd(1, .monotonic);
+    pub fn recordSendDrain(self: *ServerMetrics, loop_id: u8) void {
+        bump(&self.counterShard(loop_id).send_drains_total, 1);
     }
 
-    pub fn recordErrorSent(self: *ServerMetrics) void {
-        _ = self.errors_sent_total.fetchAdd(1, .monotonic);
+    pub fn recordDrainGroup(self: *ServerMetrics, loop_id: u8) void {
+        bump(&self.counterShard(loop_id).drain_groups_total, 1);
+    }
+
+    pub fn recordWsFrame(self: *ServerMetrics, loop_id: u8, bytes: u64) void {
+        const counters = self.counterShard(loop_id);
+        bump(&counters.ws_frames_sent_total, 1);
+        bump(&counters.ws_frame_bytes_total, bytes);
+    }
+
+    pub fn recordRateLimitRejection(self: *ServerMetrics, loop_id: u8) void {
+        bump(&self.counterShard(loop_id).rate_limit_rejections_total, 1);
+    }
+
+    pub fn recordErrorSent(self: *ServerMetrics, loop_id: u8) void {
+        bump(&self.counterShard(loop_id).errors_sent_total, 1);
     }
 
     /// Counts an admission rejection; any other error is ignored.
-    pub fn recordRejection(self: *ServerMetrics, err: anyerror) void {
+    pub fn recordRejection(self: *ServerMetrics, loop_id: u8, err: anyerror) void {
+        const counters = self.counterShard(loop_id);
         const counter = switch (err) {
-            error.WriteQueueFull => &self.write_rejections_total,
-            error.ReadQueueFull => &self.read_rejections_total,
-            error.TooManySubscriptions => &self.subscription_rejections_total,
+            error.WriteQueueFull => &counters.write_rejections_total,
+            error.ReadQueueFull => &counters.read_rejections_total,
+            error.TooManySubscriptions => &counters.subscription_rejections_total,
             else => return,
         };
-        _ = counter.fetchAdd(1, .monotonic);
+        bump(counter, 1);
     }
 };

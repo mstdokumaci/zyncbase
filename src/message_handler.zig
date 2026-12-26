@@ -127,7 +127,7 @@ pub const MessageHandler = struct {
         message_id: u64,
         err: anyerror,
     ) !void {
-        if (self.metrics) |m| m.recordRejection(err);
+        if (self.metrics) |m| m.recordRejection(conn.loop_id, err);
         if (try self.closeForSecurityViolation(conn, err)) return;
         const response = try wire_encode.encodeError(arena_allocator, message_id, wire_errors.getWireError(err));
         conn.send(response) catch {
@@ -136,8 +136,8 @@ pub const MessageHandler = struct {
             return;
         };
         if (self.metrics) |m| {
-            m.recordErrorSent();
-            m.recordMessageSent();
+            m.recordErrorSent(conn.loop_id);
+            m.recordMessageSent(conn.loop_id);
         }
     }
 
@@ -179,7 +179,7 @@ pub const MessageHandler = struct {
             };
 
             if (is_rate_limited) {
-                if (self.metrics) |m| m.recordRateLimitRejection();
+                if (self.metrics) |m| m.recordRateLimitRejection(conn.loop_id);
                 std.log.warn("Rate limit exceeded for connection {}: tokens={d:.2} (limit={d}/s, burst={d})", .{
                     conn_id,
                     @as(f64, @floatFromInt(conn.request_tokens)) / 1_000_000.0,
@@ -223,7 +223,7 @@ pub const MessageHandler = struct {
                 self.sendServerDisconnectAndClose(conn, "BACKPRESSURE_LIMIT", "Outbound buffer limit exceeded.", 4004);
                 return;
             };
-            if (self.metrics) |m| m.recordMessageSent();
+            if (self.metrics) |m| m.recordMessageSent(conn.loop_id);
         }
     }
 
@@ -245,7 +245,7 @@ pub const MessageHandler = struct {
         };
 
         if (is_rate_limited) {
-            if (self.metrics) |m| m.recordRateLimitRejection();
+            if (self.metrics) |m| m.recordRateLimitRejection(conn.loop_id);
             var wire_err = wire_errors.getWireError(error.RateLimited);
             wire_err.retry_after_ms = 500;
             try self.sendError(self.allocator, conn, msg_id, wire_err);
@@ -258,7 +258,7 @@ pub const MessageHandler = struct {
             self.sendServerDisconnectAndClose(conn, "BACKPRESSURE_LIMIT", "Outbound buffer limit exceeded.", 4004);
             return;
         };
-        if (self.metrics) |m| m.recordMessageSent();
+        if (self.metrics) |m| m.recordMessageSent(conn.loop_id);
     }
 
     pub fn routeMessageFast(
@@ -387,8 +387,8 @@ pub const MessageHandler = struct {
             return;
         };
         if (self.metrics) |m| {
-            m.recordErrorSent();
-            m.recordMessageSent();
+            m.recordErrorSent(conn.loop_id);
+            m.recordMessageSent(conn.loop_id);
         }
     }
 
@@ -705,7 +705,7 @@ pub const MessageHandler = struct {
         };
         if (ok) |bytes| {
             if (conn.send(bytes)) {
-                if (self.metrics) |m| m.recordMessageSent();
+                if (self.metrics) |m| m.recordMessageSent(conn.loop_id);
             } else |err| {
                 std.log.warn("Connection {}: dropped while sending refresh ok: {}", .{ conn.id, err });
             }
@@ -1012,7 +1012,7 @@ pub const MessageHandler = struct {
         const disconnect_msg = wire_encode.encodeServerDisconnect(self.allocator, code, msg) catch return;
         defer self.allocator.free(disconnect_msg);
         if (conn.send(disconnect_msg)) {
-            if (self.metrics) |m| m.recordMessageSent();
+            if (self.metrics) |m| m.recordMessageSent(conn.loop_id);
         } else |err| {
             std.log.warn("Failed to send ServerDisconnect to connection {}: {}", .{ conn.id, err });
         }
