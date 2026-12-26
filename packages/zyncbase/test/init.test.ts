@@ -27,7 +27,7 @@ setDefaultTimeout(30_000);
 const pkgRoot = resolve(import.meta.dir, "..");
 const repoRoot = resolve(pkgRoot, "../..");
 const rootDocsDir = join(repoRoot, "docs");
-const generateCli = join(repoRoot, "sdk/typescript/client/cli/generate.ts");
+const generateCli = join(repoRoot, "sdk/typescript/client/cli/bin.ts");
 const builtCli = join(pkgRoot, "dist/cli.js");
 const realServerBin = join(repoRoot, "zig-out/bin/zyncbase");
 const pkgVersion = (
