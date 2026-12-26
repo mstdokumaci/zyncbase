@@ -145,6 +145,7 @@ describe("history assembly", () => {
 		update_id: "u1",
 		part: 0,
 		parts: 1,
+		compacted: false,
 		data: new Uint8Array([1, 2, 3]),
 		created_at: 10,
 	};

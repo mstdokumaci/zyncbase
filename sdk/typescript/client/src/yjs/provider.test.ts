@@ -34,6 +34,7 @@ function seedUpdate(
 	updateId: string,
 	bytes: Uint8Array,
 	createdAt?: number,
+	compacted = false,
 ): void {
 	client.store.seed(
 		UPDATES,
@@ -43,6 +44,7 @@ function seedUpdate(
 			update_id: updateId,
 			part: 0,
 			parts: 1,
+			compacted,
 			data: bytes,
 		},
 		createdAt,
@@ -304,7 +306,7 @@ describe("ZyncBaseYjsProvider initial sync", () => {
 		seedSnapshot(
 			client,
 			DOC_ID,
-			"snap-watermark",
+			"snap-retained",
 			Y.encodeStateAsUpdate(firstState),
 			8,
 		);
@@ -317,13 +319,11 @@ describe("ZyncBaseYjsProvider initial sync", () => {
 				`up-${index}`,
 				updates[index] as Uint8Array,
 				index + 1,
+				true,
 			);
 		}
 
-		seedHeader(client, {
-			current_snapshot_id: "snap-watermark",
-			compacted_through: 1,
-		});
+		seedHeader(client, { current_snapshot_id: "snap-retained" });
 		const doc = new Y.Doc();
 		const provider = makeProvider(client, doc, { pageSize: 2 });
 		const errors: unknown[] = [];
@@ -337,14 +337,14 @@ describe("ZyncBaseYjsProvider initial sync", () => {
 			(query) => query.collection === UPDATES,
 		);
 		expect(updateQueries.length).toBeGreaterThan(1);
-		// Chunked writes can straddle a compaction boundary, so reads must not
-		// filter by compacted_through.
+		// Retained compacted rows are still applied idempotently on resync.
+		expect(updateQueries[0]?.options.where?.compacted).toBeUndefined();
 		expect(updateQueries[0]?.options.where?.created_at).toBeUndefined();
 		source.destroy();
 		provider.destroy();
 	});
 
-	test("applies a multi-part update whose parts straddle compacted_through", async () => {
+	test("applies a multi-part update across a snapshot boundary", async () => {
 		const client = new FakeClient();
 		const source = new Y.Doc();
 		source.getText("content").insert(0, "straddled update");
@@ -361,6 +361,7 @@ describe("ZyncBaseYjsProvider initial sync", () => {
 					update_id: "straddle",
 					part: index,
 					parts: parts.length,
+					compacted: false,
 					data: parts[index] as Uint8Array,
 				},
 				index === 0 ? 1 : 3 + index,
@@ -375,10 +376,11 @@ describe("ZyncBaseYjsProvider initial sync", () => {
 				part: parts.length,
 				parts: parts.length,
 				committed: true,
+				compacted: false,
 			},
 			20,
 		);
-		seedHeader(client, { compacted_through: 2 });
+		seedHeader(client);
 		const doc = new Y.Doc();
 		const provider = makeProvider(client, doc);
 
@@ -435,6 +437,7 @@ describe("ZyncBaseYjsProvider initial sync", () => {
 				update_id: "multi",
 				part: index,
 				parts: parts.length,
+				compacted: false,
 				data: parts[index] as Uint8Array,
 			});
 		}
@@ -446,6 +449,7 @@ describe("ZyncBaseYjsProvider initial sync", () => {
 			part: parts.length,
 			parts: parts.length,
 			committed: true,
+			compacted: false,
 		});
 
 		await waitFor(
@@ -473,6 +477,7 @@ describe("ZyncBaseYjsProvider initial sync", () => {
 			part: parts.length,
 			parts: parts.length,
 			committed: false,
+			compacted: false,
 		});
 		for (let index = 0; index < parts.length; index += 1) {
 			client.store.seed(UPDATES, `live-${index}`, {
@@ -480,6 +485,7 @@ describe("ZyncBaseYjsProvider initial sync", () => {
 				update_id: "live",
 				part: index,
 				parts: parts.length,
+				compacted: false,
 				data: parts[index] as Uint8Array,
 			});
 		}
@@ -545,7 +551,6 @@ describe("ZyncBaseYjsProvider initial sync", () => {
 			seedSnapshot(client, DOC_ID, "snap-race", update, 8);
 			client.store.patch(DOCUMENTS, DOC_ID, {
 				current_snapshot_id: "snap-race",
-				compacted_through: 1,
 			});
 		};
 
@@ -623,6 +628,7 @@ describe("ZyncBaseYjsProvider local writes", () => {
 		expect(row.document_id).toBe(DOC_ID);
 		expect(row.part).toBe(0);
 		expect(row.parts).toBe(1);
+		expect(row.compacted).toBe(false);
 		const applied = new Y.Doc();
 		Y.applyUpdate(applied, row.data as Uint8Array);
 		expect(applied.getText("content").toString()).toBe("local");
@@ -673,8 +679,10 @@ describe("ZyncBaseYjsProvider local writes", () => {
 		const commit = rows.find((row) => row.part === row.parts);
 		expect(commit).toBeDefined();
 		expect(commit?.data).toBeUndefined();
+		expect(commit?.compacted).toBe(false);
 		for (const row of dataRows) {
 			expect((row.data as Uint8Array).length).toBeLessThanOrEqual(8);
+			expect(row.compacted).toBe(false);
 		}
 
 		const ordered = dataRows
@@ -931,7 +939,6 @@ describe("ZyncBaseYjsProvider reconnect", () => {
 		seedSnapshot(client, DOC_ID, "snap-after", snapshot, 8);
 		client.store.patch(DOCUMENTS, DOC_ID, {
 			current_snapshot_id: "snap-after",
-			compacted_through: 2,
 		});
 
 		client.emit("synced");

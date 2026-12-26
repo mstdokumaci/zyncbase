@@ -135,6 +135,7 @@ async function runPackageChecks(): Promise<void> {
 			update_id: `up-${index}`,
 			part: 0,
 			parts: 1,
+			compacted: false,
 			data: updates[index] as Uint8Array,
 		});
 	}
@@ -287,6 +288,7 @@ export async function run(port: number, jwtSecret: string): Promise<void> {
 			if (group === undefined) groups.set(updateId, [row]);
 			else group.push(row);
 		}
+		expect(updates.every((row) => row.compacted === false)).toBe(true);
 		const chunked = [...groups.values()].find(
 			(group) => (group[0]?.parts as number) > 1,
 		);

@@ -19,7 +19,6 @@ export type ZyncBaseSchema = {
 		slug?: string;
 		compaction_version: number;
 		current_snapshot_id?: string;
-		compacted_through?: number;
 		title: string;
 		icon?: string;
 		parent_id?: string;
@@ -41,6 +40,7 @@ export type ZyncBaseSchema = {
 		part: number;
 		parts: number;
 		committed?: boolean;
+		compacted: boolean;
 		data?: Uint8Array;
 	};
 };
@@ -99,7 +99,6 @@ export const limits = {
 			slug: { minLength: 1, maxLength: 120 },
 			compaction_version: { minimum: 0 },
 			current_snapshot_id: { minLength: 1, maxLength: 64 },
-			compacted_through: { minimum: 0 },
 			title: { maxLength: 120 },
 			icon: { maxLength: 8 },
 		},

@@ -47,7 +47,6 @@ Instead of generic `yjs_documents` / `yjs_updates` / `yjs_snapshots` tables, Ver
         "slug": { "type": "string", "minLength": 1, "maxLength": 120 },
         "compaction_version": { "type": "integer", "minimum": 0 },
         "current_snapshot_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "compacted_through": { "type": "integer", "minimum": 0 },
         "title": { "type": "string", "maxLength": 120 },
         "icon": { "type": "string", "maxLength": 8 },
         "parent_id": {

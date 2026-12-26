@@ -1,6 +1,6 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
 
-import { ZyncBaseError } from "@zyncbase/client";
+import { type BatchOperation, ZyncBaseError } from "@zyncbase/client";
 import {
 	ChunkAssembler,
 	chunkPayload,
@@ -51,6 +51,7 @@ function seedUpdate(
 	updateId: string,
 	bytes: Uint8Array,
 	createdAt?: number,
+	compacted = false,
 ): void {
 	client.store.seed(
 		UPDATES,
@@ -60,6 +61,7 @@ function seedUpdate(
 			update_id: updateId,
 			part: 0,
 			parts: 1,
+			compacted,
 			data: bytes,
 		},
 		createdAt,
@@ -74,6 +76,7 @@ function seedPart(
 	parts: number,
 	data: Uint8Array,
 	createdAt?: number,
+	compacted = false,
 ): void {
 	client.store.seed(
 		UPDATES,
@@ -83,6 +86,7 @@ function seedPart(
 			update_id: updateId,
 			part,
 			parts,
+			compacted,
 			data,
 		},
 		createdAt,
@@ -96,6 +100,7 @@ function seedCommit(
 	part: number,
 	parts: number,
 	createdAt?: number,
+	compacted = false,
 ): void {
 	client.store.seed(
 		UPDATES,
@@ -106,6 +111,7 @@ function seedCommit(
 			part,
 			parts,
 			committed: true,
+			compacted,
 		},
 		createdAt,
 	);
@@ -162,6 +168,7 @@ function seedMarker(
 	parts: number,
 	committed: boolean,
 	createdAt?: number,
+	compacted = false,
 ): string {
 	const rowId = `${documentId}-${updateId}-marker`;
 	client.store.seed(
@@ -173,10 +180,33 @@ function seedMarker(
 			part: parts,
 			parts,
 			committed,
+			compacted,
 		},
 		createdAt,
 	);
 	return rowId;
+}
+
+function seedOversizedGroup(
+	client: FakeClient,
+	text: string,
+): { markerId: string; parts: number } {
+	const bytes = incrementalUpdates([text])[0] as Uint8Array;
+	const parts = chunkPayload(bytes, 1);
+	expect(parts.length).toBeGreaterThan(400);
+	const markerId = seedMarker(client, DOC_ID, "oversized", parts.length, false);
+	for (let index = 0; index < parts.length; index += 1) {
+		seedPart(
+			client,
+			DOC_ID,
+			"oversized",
+			index,
+			parts.length,
+			parts[index] as Uint8Array,
+		);
+	}
+	client.store.patch(UPDATES, markerId, { committed: true });
+	return { markerId, parts: parts.length };
 }
 
 function stateUpdate(text: string): Uint8Array {
@@ -285,7 +315,6 @@ describe("YjsCompactor", () => {
 
 		const header = readHeader(client);
 		expect(header.compaction_version).toBe(1);
-		expect(typeof header.compacted_through).toBe("number");
 		const snapshotId = header.current_snapshot_id;
 		expect(typeof snapshotId).toBe("string");
 		expect(snapshotGroups(client).size).toBe(1);
@@ -310,7 +339,117 @@ describe("YjsCompactor", () => {
 		expect(snapshotGroups(client).size).toBe(0);
 	});
 
-	test("keeps incomplete chunks and clamps the watermark", async () => {
+	test("compacts complete groups that straddle an incomplete group", async () => {
+		const client = fakeClient();
+		const updates = incrementalUpdates(["a", "b", "c"]);
+		seedHeader(client);
+		const base = (Date.now() - 60_000) * 1_000;
+		const aParts = chunkPayload(updates[0] as Uint8Array, 1);
+		const bParts = chunkPayload(updates[1] as Uint8Array, 1);
+		expect(aParts.length).toBeGreaterThan(2);
+		expect(bParts.length).toBeGreaterThan(2);
+
+		seedPart(
+			client,
+			DOC_ID,
+			"a",
+			0,
+			aParts.length,
+			aParts[0] as Uint8Array,
+			base + 10,
+		);
+		for (let index = 1; index < aParts.length; index += 1) {
+			seedPart(
+				client,
+				DOC_ID,
+				"a",
+				index,
+				aParts.length,
+				aParts[index] as Uint8Array,
+				base + 30,
+			);
+		}
+		seedCommit(client, DOC_ID, "a", aParts.length, aParts.length, base + 50);
+
+		const bMarker = seedMarker(
+			client,
+			DOC_ID,
+			"b",
+			bParts.length,
+			false,
+			base + 20,
+		);
+		seedPart(
+			client,
+			DOC_ID,
+			"b",
+			0,
+			bParts.length,
+			bParts[0] as Uint8Array,
+			base + 40,
+		);
+
+		const worker = makeWorker(client, {
+			updateRetentionMs: 120_000,
+			snapshotRetentionMs: 0,
+		});
+
+		await worker.runPass();
+		let header = readHeader(client);
+		expect(header.compaction_version).toBe(1);
+		expect(
+			snapshotText(client, DOC_ID, header.current_snapshot_id as string),
+		).toBe("a");
+		expect(
+			updateRows(client)
+				.filter((row) => row.update_id === "a")
+				.every((row) => row.compacted === true),
+		).toBe(true);
+		expect(
+			updateRows(client)
+				.filter((row) => row.update_id === "b")
+				.every((row) => row.compacted === false),
+		).toBe(true);
+
+		for (let index = 1; index < bParts.length; index += 1) {
+			seedPart(
+				client,
+				DOC_ID,
+				"b",
+				index,
+				bParts.length,
+				bParts[index] as Uint8Array,
+				base + 55,
+			);
+		}
+		client.store.patch(UPDATES, bMarker, { committed: true });
+		await worker.runPass();
+		header = readHeader(client);
+		expect(header.compaction_version).toBe(2);
+		expect(
+			snapshotText(client, DOC_ID, header.current_snapshot_id as string),
+		).toBe("ab");
+		expect(
+			updateRows(client)
+				.filter((row) => row.update_id === "b")
+				.every((row) => row.compacted === true),
+		).toBe(true);
+
+		seedUpdate(client, DOC_ID, "c", updates[2] as Uint8Array, base + 70);
+		await worker.runPass();
+		header = readHeader(client);
+		expect(header.compaction_version).toBe(3);
+		expect(
+			snapshotText(client, DOC_ID, header.current_snapshot_id as string),
+		).toBe("abc");
+		expect(
+			updateRows(client)
+				.filter((row) => row.update_id === "c")
+				.every((row) => row.compacted === true),
+		).toBe(true);
+	});
+
+	test("compacts complete groups while an incomplete group remains", async () => {
 		const client = fakeClient();
 		const updates = incrementalUpdates(["a", "b".repeat(30)]);
 		seedHeader(client);
@@ -336,71 +475,32 @@ describe("YjsCompactor", () => {
 
 		let header = readHeader(client);
 		expect(header.compaction_version).toBe(1);
-		const firstWatermark = header.compacted_through as number;
-		expect(typeof firstWatermark).toBe("number");
 		expect(
 			snapshotText(client, DOC_ID, header.current_snapshot_id as string),
 		).toBe("a");
-		const remainingB = updateRows(client).filter(
-			(row) => row.update_id === "b",
-		);
-		expect(remainingB.length).toBe(parts.length);
+		expect(
+			updateRows(client)
+				.filter((row) => row.update_id === "a")
+				.every((row) => row.compacted === true),
+		).toBe(true);
+		expect(
+			updateRows(client)
+				.filter((row) => row.update_id === "b")
+				.every((row) => row.compacted === false),
+		).toBe(true);
 
 		seedCommit(client, DOC_ID, "b", parts.length, parts.length);
 		await worker.runPass();
 
 		header = readHeader(client);
 		expect(header.compaction_version).toBe(2);
-		expect(header.compacted_through as number).toBeGreaterThan(firstWatermark);
 		expect(
 			snapshotText(client, DOC_ID, header.current_snapshot_id as string),
 		).toBe(`a${"b".repeat(30)}`);
 		expect(snapshotGroups(client).size).toBe(1);
-	});
-
-	test("keeps retrying while an incomplete group remains", async () => {
-		const client = fakeClient();
-		const updates = incrementalUpdates(["a", "b".repeat(30)]);
-		seedHeader(client);
-		seedUpdate(client, DOC_ID, "a", updates[0] as Uint8Array);
-		const parts = chunkPayload(updates[1] as Uint8Array, 8);
-		for (let index = 0; index < parts.length; index += 1) {
-			seedPart(
-				client,
-				DOC_ID,
-				"b",
-				index,
-				parts.length,
-				parts[index] as Uint8Array,
-			);
-		}
-		const worker = makeWorker(client, {
-			updateRetentionMs: 120_000,
-			snapshotRetentionMs: 0,
-		});
-
-		await worker.runPass();
-
-		let header = readHeader(client);
-		expect(header.compaction_version).toBe(1);
-		const watermark = header.compacted_through as number;
-		const bRows = updateRows(client).filter((row) => row.update_id === "b");
-		const cursor = Math.max(...bRows.map((row) => row.created_at as number));
-		expect(cursor).toBeGreaterThan(watermark);
-		seedCommit(client, DOC_ID, "b", parts.length, parts.length, watermark + 1);
-
-		setSystemTime(new Date(Date.now() + 2_000));
-		try {
-			await worker.runPass();
-		} finally {
-			setSystemTime();
-		}
-
-		header = readHeader(client);
-		expect(header.compaction_version).toBe(2);
-		expect(
-			snapshotText(client, DOC_ID, header.current_snapshot_id as string),
-		).toBe(`a${"b".repeat(30)}`);
+		expect(updateRows(client).every((row) => row.compacted === true)).toBe(
+			true,
+		);
 	});
 
 	test("abandons an uncommitted multi-part group", async () => {
@@ -589,6 +689,7 @@ describe("YjsCompactor", () => {
 			update_id: "unsealed",
 			part: parts.length,
 			parts: parts.length,
+			compacted: false,
 		});
 		const worker = makeWorker(client);
 
@@ -671,7 +772,6 @@ describe("YjsCompactor", () => {
 		seedHeader(client, DOC_ID, {
 			compaction_version: 1,
 			current_snapshot_id: current,
-			compacted_through: 1,
 		});
 		seedSnapshotGroup(client, DOC_ID, current, 1, stateUpdate("current"));
 		seedSnapshotGroup(client, DOC_ID, pending, 1, stateUpdate("pending"));
@@ -696,7 +796,6 @@ describe("YjsCompactor", () => {
 		seedHeader(client, DOC_ID, {
 			compaction_version: 1,
 			current_snapshot_id: current,
-			compacted_through: 1,
 		});
 		seedSnapshotGroup(client, DOC_ID, current, 1, stateUpdate("current"));
 		seedSnapshotGroup(client, DOC_ID, old, 0, stateUpdate("old"));
@@ -796,7 +895,6 @@ describe("YjsCompactor", () => {
 
 		const header = readHeader(client);
 		expect(header.compaction_version).toBe(2);
-		expect(header.compacted_through).toBe(10);
 		expect(
 			snapshotText(client, DOC_ID, header.current_snapshot_id as string),
 		).toBe("ab");
@@ -824,5 +922,260 @@ describe("YjsCompactor", () => {
 		await waitFor(() => readHeader(client).compaction_version === 1);
 		await handle.stop();
 		expect(handle.running).toBe(false);
+	});
+
+	test("cleans retained compacted rows on the cleanup schedule", async () => {
+		const client = fakeClient();
+		seedHeader(client);
+		const now = Date.now() * 1_000;
+		seedUpdate(
+			client,
+			DOC_ID,
+			"a",
+			incrementalUpdates(["a"])[0] as Uint8Array,
+			now - 1_000,
+		);
+		const worker = makeWorker(client, {
+			updateRetentionMs: 5_000,
+			snapshotRetentionMs: 0,
+			cleanupIntervalMs: 10_000,
+		});
+
+		await worker.runPass();
+		expect(readHeader(client).compaction_version).toBe(1);
+		expect(updateRows(client).length).toBe(1);
+		expect(updateRows(client)[0]?.compacted).toBe(true);
+
+		await worker.runPass();
+		expect(updateRows(client).length).toBe(1);
+
+		const later = Date.now() + 20_000;
+		setSystemTime(new Date(later));
+		try {
+			const parts = chunkPayload(
+				incrementalUpdates(["b".repeat(30)])[0] as Uint8Array,
+				8,
+			);
+			const recent = (later - 1_000) * 1_000;
+			seedMarker(client, DOC_ID, "b", parts.length, false, recent);
+			for (let index = 0; index < parts.length; index += 1) {
+				seedPart(
+					client,
+					DOC_ID,
+					"b",
+					index,
+					parts.length,
+					parts[index] as Uint8Array,
+					recent + index,
+				);
+			}
+			await worker.runPass();
+
+			expect(updateRows(client).filter((row) => row.update_id === "a")).toEqual(
+				[],
+			);
+			const bRows = updateRows(client);
+			expect(bRows.length).toBe(parts.length + 1);
+			expect(bRows.every((row) => row.compacted === false)).toBe(true);
+			expect(readHeader(client).compaction_version).toBe(1);
+		} finally {
+			setSystemTime();
+		}
+	});
+
+	test("does not rescan retained compacted rows", async () => {
+		const client = fakeClient();
+		seedHeader(client);
+		seedUpdate(client, DOC_ID, "a", incrementalUpdates(["a"])[0] as Uint8Array);
+		const compacted: string[] = [];
+		const worker = makeWorker(client, {
+			updateRetentionMs: 120_000,
+			snapshotRetentionMs: 0,
+			cleanupIntervalMs: 120_000,
+			onCompacted: (event) => compacted.push(event.documentId),
+		});
+
+		await worker.runPass();
+		const queryCount = client.store.queries.length;
+		expect(updateRows(client).every((row) => row.compacted === true)).toBe(
+			true,
+		);
+
+		await worker.runPass();
+
+		expect(readHeader(client).compaction_version).toBe(1);
+		expect(snapshotGroups(client).size).toBe(1);
+		const newQueries = client.store.queries.slice(queryCount);
+		expect(newQueries.length).toBe(1);
+		expect(newQueries[0]?.collection).toBe(UPDATES);
+		expect(newQueries[0]?.options.where?.document_id).toBeUndefined();
+		expect(compacted).toEqual([DOC_ID]);
+	});
+
+	test("retries benign marking conflicts without an error callback", async () => {
+		const client = fakeClient();
+		seedHeader(client);
+		const updates = incrementalUpdates(["a", "b"]);
+		seedUpdate(client, DOC_ID, "a", updates[0] as Uint8Array);
+		seedUpdate(client, DOC_ID, "b", updates[1] as Uint8Array);
+		const errors: unknown[] = [];
+		const compacted: string[] = [];
+		let raced = false;
+		client.store.beforeBatch = (operations) => {
+			if (raced) return;
+			const mark = operations.find(
+				(operation) =>
+					operation.op === "set" &&
+					operation.path[0] === UPDATES &&
+					operation.value?.compacted === true,
+			);
+			if (mark === undefined) return;
+			raced = true;
+			client.store.patch(UPDATES, mark.path[1] as string, {
+				compacted: true,
+			});
+		};
+		const worker = makeWorker(client, {
+			updateRetentionMs: 120_000,
+			snapshotRetentionMs: 0,
+			cleanupIntervalMs: 120_000,
+			onError: (error) => errors.push(error),
+			onCompacted: (event) => compacted.push(event.documentId),
+		});
+
+		await worker.runPass();
+
+		expect(raced).toBe(true);
+		expect(errors).toEqual([]);
+		expect(compacted).toEqual([DOC_ID]);
+		expect(readHeader(client).compaction_version).toBe(1);
+		expect(updateRows(client).some((row) => row.compacted === true)).toBe(true);
+		expect(updateRows(client).some((row) => row.compacted === false)).toBe(
+			true,
+		);
+
+		setSystemTime(new Date(Date.now() + 2_000));
+		try {
+			await worker.runPass();
+		} finally {
+			setSystemTime();
+		}
+
+		expect(errors).toEqual([]);
+		expect(readHeader(client).compaction_version).toBe(2);
+		expect(
+			snapshotText(
+				client,
+				DOC_ID,
+				readHeader(client).current_snapshot_id as string,
+			),
+		).toBe("ab");
+		expect(updateRows(client).every((row) => row.compacted === true)).toBe(
+			true,
+		);
+		expect(compacted).toEqual([DOC_ID, DOC_ID]);
+	});
+
+	test("marks oversized groups marker-first in bounded batches", async () => {
+		const client = fakeClient();
+		seedHeader(client);
+		const text = "x".repeat(420);
+		const { markerId, parts } = seedOversizedGroup(client, text);
+		const markingBatches: Array<readonly BatchOperation[]> = [];
+		client.store.beforeBatch = (operations) => {
+			if (operations[0]?.path[0] === UPDATES) {
+				markingBatches.push(operations);
+			}
+		};
+		const worker = makeWorker(client, {
+			updateRetentionMs: 120_000,
+			snapshotRetentionMs: 0,
+			cleanupIntervalMs: 120_000,
+			chunkSize: 1,
+		});
+
+		await worker.runPass();
+
+		expect(markingBatches.length).toBeGreaterThan(1);
+		expect(markingBatches[0]?.length).toBe(400);
+		expect(markingBatches[0]?.[0]?.path[1]).toBe(markerId);
+		expect(markingBatches.every((batch) => batch.length <= 400)).toBe(true);
+		expect(updateRows(client).length).toBe(parts + 1);
+		expect(updateRows(client).every((row) => row.compacted === true)).toBe(
+			true,
+		);
+		expect(readHeader(client).compaction_version).toBe(1);
+		expect(
+			snapshotText(
+				client,
+				DOC_ID,
+				readHeader(client).current_snapshot_id as string,
+			),
+		).toBe(text);
+	});
+
+	test("resolves partial oversized marking after a stop and restart", async () => {
+		const client = fakeClient();
+		seedHeader(client);
+		const text = "x".repeat(420);
+		const { markerId } = seedOversizedGroup(client, text);
+		const errors: unknown[] = [];
+		const worker = makeWorker(client, {
+			updateRetentionMs: 120_000,
+			snapshotRetentionMs: 0,
+			cleanupIntervalMs: 120_000,
+			chunkSize: 1,
+			onError: (error) => errors.push(error),
+		});
+		let markBatches = 0;
+		client.store.beforeBatch = (operations) => {
+			if (operations[0]?.path[0] !== UPDATES) return;
+			markBatches += 1;
+			if (markBatches === 2) {
+				void worker.stop();
+				throw new Error("interrupted marking");
+			}
+		};
+
+		worker.start();
+		await waitFor(() => errors.length === 1);
+		await worker.stop();
+
+		expect(markBatches).toBe(2);
+		expect(readHeader(client).compaction_version).toBe(1);
+		expect(
+			snapshotText(
+				client,
+				DOC_ID,
+				readHeader(client).current_snapshot_id as string,
+			),
+		).toBe(text);
+		const marked = updateRows(client).filter((row) => row.compacted === true);
+		expect(marked.length).toBe(400);
+		expect(marked.some((row) => row.id === markerId)).toBe(true);
+		expect(
+			updateRows(client)
+				.filter((row) => row.compacted === false)
+				.every((row) => row.id !== markerId),
+		).toBe(true);
+
+		setSystemTime(new Date(Date.now() + 130_000));
+		try {
+			worker.start();
+			await waitFor(() => updateRows(client).length === 0);
+			await worker.stop();
+		} finally {
+			setSystemTime();
+		}
+
+		expect(readHeader(client).compaction_version).toBe(1);
+		expect(
+			snapshotText(
+				client,
+				DOC_ID,
+				readHeader(client).current_snapshot_id as string,
+			),
+		).toBe(text);
+		expect(updateRows(client)).toEqual([]);
 	});
 });

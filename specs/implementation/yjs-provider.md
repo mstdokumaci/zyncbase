@@ -12,9 +12,9 @@ Documents are first-class store rows. Other collections can reference
 
 | Collection | Owner | Purpose |
 |---|---|---|
-| `yjs_documents` | application | One header row per document: slug, app metadata, snapshot commit pointer, compaction watermark |
+| `yjs_documents` | application | One header row per document: slug, app metadata, snapshot commit pointer |
 | `yjs_snapshots` | compactor | Chunked compacted `Y.Doc` state |
-| `yjs_updates` | providers | Chunked append-only incremental updates |
+| `yjs_updates` | providers, compactor | Chunked append-only incremental updates (`compacted` flag written `false` by providers, set `true` by the compactor) |
 
 These are the SDK default names. An app can map each role to another collection with `metadata.zyncbase.yjs.collections` in its schema (see [Schema](../../docs/reference/schema.md)). The rest of this document uses the SDK default names; substitute the app's names when collections are configured.
 
@@ -22,7 +22,6 @@ These are the SDK default names. An app can map each role to another collection 
 
 - `slug` (optional, unique, ≤ 120 chars) — application-facing name.
 - `current_snapshot_id` (optional) — commit pointer to the active snapshot generation.
-- `compacted_through` (optional integer) — max `yjs_updates.created_at` included in that snapshot.
 - `compaction_version` (required integer) — compare-and-swap counter owned by the compactor. Apps create headers with `0`; the provider ignores it.
 - Apps may add fields such as `title` or `owner_id`.
 
@@ -30,7 +29,8 @@ System fields are structural:
 
 - `yjs_documents.id` is the document identity and FK target.
 - `yjs_documents.updated_at` changes when metadata or the snapshot pointer is written.
-- `yjs_updates.created_at` orders paging and retention and drives `compacted_through`.
+- `yjs_updates.created_at` orders paging and is the age cutoff for abandonment and retention cleanup.
+- `yjs_updates.compacted` (required boolean) — provider writes `false` on every row; the compactor sets `true` after a snapshot commit covers the row.
 - Snapshot/update row `id` values are the per-chunk row identities.
 
 `yjs_snapshots` and `yjs_updates` both reference `yjs_documents` with
@@ -64,15 +64,16 @@ A logical payload (one update or one snapshot) is stored as one or more rows.
 1. Load the current snapshot and updates; apply both to a temporary `Y.Doc`.
 2. Encode with `Y.encodeStateAsUpdate`.
 3. Write `yjs_snapshots` parts, then the commit row with `committed = true`.
-4. Atomically set `current_snapshot_id` and `compacted_through` on the header.
-   `compacted_through` is the max `created_at` of updates actually applied.
-   **This header write is the commit.**
-5. Delete old snapshot generations and covered updates older than the retention
-   window.
+4. Atomically set `current_snapshot_id` and increment `compaction_version` on the
+   header, guarded by the observed version. **This header write is the commit.**
+5. Emit `onCompacted`, then mark covered rows `compacted = true` in conditional
+   batches. Marking conflicts are benign; the committed snapshot stands.
+6. Delete old snapshot generations and `compacted = true` updates older than the
+   retention window on the cleanup sweep.
 
-Never delete before step 4. `created_at` is assigned by the server at commit, so
-an update that commits after the scan has a timestamp greater than
-`compacted_through` and is not incorrectly considered included.
+Never mark or delete rows before step 4. `created_at` is assigned by the server
+at commit, so an update that commits after the scan is not part of the snapshot
+and remains `compacted = false` for a later pass.
 
 ## Provider sync
 
@@ -86,15 +87,15 @@ an update that commits after the scan has a timestamp greater than
 
 Sync loop (up to 3 passes):
 
-1. Read the header; note `current_snapshot_id` and `compacted_through`.
+1. Read the header; note `current_snapshot_id`.
 2. If a snapshot pointer exists and has not been applied in this run, page
    `yjs_snapshots` by `{ document_id, snapshot_id }`, assemble, and apply.
    An incomplete snapshot re-reads the header: if the pointer moved, retry;
    otherwise fail as corrupt.
 3. Page `yjs_updates` for the document, ordered `created_at asc`, and apply
-   complete updates with the provider as the Yjs origin. Retained updates are
-   read and applied idempotently, so a chunked write that straddles a
-   compaction boundary still reaches a complete payload. Yjs makes
+   complete updates with the provider as the Yjs origin. Reads do not filter by
+   `compacted`, so retained compacted rows and a chunked write that straddles a
+   compaction boundary still reach a complete payload. Yjs makes
    already-compacted duplicates a no-op.
 4. Re-read the header. If either pointer changed, repeat so a compaction that
    landed mid-sync cannot hide rows it deleted. Applying a newer snapshot is a
@@ -257,10 +258,10 @@ large chunks risk `MESSAGE_TOO_LARGE` and reduce headroom for row overhead.
 
 - `sdk/typescript/client/src/yjs/storage.test.ts`: chunk split/assembly edge cases.
 - `sdk/typescript/client/src/yjs/provider.test.ts`: lifecycle, snapshot and history
-  paging, snapshot plus retained updates, a chunked update straddling the
-  compaction watermark, multi-part commit gating, write retry/chunking, header
-  re-read race, reconnect snapshot reload, connection isolation, and the
-  opt-in awareness lifecycle.
+  paging, snapshot plus retained compacted updates, a chunked update straddling
+  a snapshot boundary, `compacted: false` on written rows, multi-part commit
+  gating, write retry/chunking, header re-read race, reconnect snapshot reload,
+  connection isolation, and the opt-in awareness lifecycle.
 - `sdk/typescript/client/src/yjs/awareness.test.ts`: local mapping and leaf clearing,
   remote state application and removal, timeout refresh, namespace pause/resume,
   ProseMirror preset normalization and round-trip, and one-bridge-per-client.

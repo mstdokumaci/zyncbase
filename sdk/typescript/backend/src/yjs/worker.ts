@@ -92,12 +92,11 @@ interface NamespaceState {
 }
 
 interface UpdateGroup {
-	min: number;
 	max: number;
 	parts: number;
 	marker: { id: string; committed: boolean | undefined } | null;
 	chunks: Map<number, Uint8Array>;
-	rows: Array<{ id: string; createdAt: number }>;
+	rows: string[];
 }
 
 /**
@@ -132,7 +131,7 @@ function assembleCompletedGroup(group: UpdateGroup): Uint8Array | null {
 
 interface CompactResult {
 	status: "compacted" | "skipped" | "conflict";
-	incomplete: boolean;
+	retry: boolean;
 }
 
 interface SnapshotCleanupGroup {
@@ -148,6 +147,7 @@ interface SnapshotCleanupGroup {
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 60_000;
 const DELETE_BATCH_SIZE = 400;
+const WRITE_BATCH_SIZE = 400;
 
 function isRecord(value: JsonValue | null | undefined): value is {
 	[key: string]: JsonValue;
@@ -407,7 +407,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 				const result = await this.compactDocument(namespace, documentId);
 				if (
 					(result.status === "compacted" || result.status === "skipped") &&
-					!result.incomplete
+					!result.retry
 				) {
 					state.retry.delete(documentId);
 				} else {
@@ -440,7 +440,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 
 		for await (const page of this.pages(
 			this.updatesCollection,
-			{ created_at: { gt: state.updateCursor } },
+			{ created_at: { gt: state.updateCursor }, compacted: false },
 			[{ created_at: "asc" }],
 		)) {
 			for (const value of page) {
@@ -493,7 +493,7 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 			this.documentsCollection,
 			documentId,
 		]);
-		if (!isRecord(rawHeader)) return { status: "skipped", incomplete: false };
+		if (!isRecord(rawHeader)) return { status: "skipped", retry: false };
 
 		const rawVersion = rawHeader.compaction_version;
 		if (
@@ -510,28 +510,18 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 			typeof rawHeader.current_snapshot_id === "string"
 				? rawHeader.current_snapshot_id
 				: null;
-		const watermark =
-			typeof rawHeader.compacted_through === "number"
-				? rawHeader.compacted_through
-				: null;
-		if (watermark !== null && currentSnapshotId === null) {
-			throw new Error(
-				`Yjs document "${documentId}" has compacted_through without a snapshot`,
-			);
-		}
-
 		const doc = new Y.Doc();
 		try {
 			if (currentSnapshotId !== null) {
 				const snapshot = await this.readSnapshot(documentId, currentSnapshotId);
-				if (snapshot === null) return { status: "skipped", incomplete: true };
+				if (snapshot === null) return { status: "skipped", retry: true };
 				Y.applyUpdate(doc, snapshot);
 			}
 
 			const where: Record<string, JsonValue> = {
 				document_id: documentId,
+				compacted: false,
 			};
-			if (watermark !== null) where.created_at = { gt: watermark };
 
 			// Pages are assembled as they arrive: completed groups release their
 			// chunk bytes immediately, so only incomplete groups keep buffers until
@@ -569,7 +559,6 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 					let group = groups.get(updateId);
 					if (group === undefined) {
 						group = {
-							min: createdAt,
 							max: createdAt,
 							parts,
 							marker: null,
@@ -578,11 +567,10 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 						};
 						groups.set(updateId, group);
 					}
-					group.min = Math.min(group.min, createdAt);
 					group.max = Math.max(group.max, createdAt);
 					const rowId = typeof value.id === "string" ? value.id : "";
 					if (rowId.length > 0) {
-						group.rows.push({ id: rowId, createdAt });
+						group.rows.push(rowId);
 					}
 					if (parts === group.parts) {
 						if (part === parts) {
@@ -602,21 +590,22 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 					groups.delete(updateId);
 					completeGroups.push(group);
 				}
-				if (this.stopped) return { status: "skipped", incomplete: false };
+				if (this.stopped) return { status: "skipped", retry: true };
 			}
 
 			const now = Date.now() * 1_000;
 			const updateCutoff = now - this.updateRetentionMs * 1_000;
-			const activeIncomplete: UpdateGroup[] = [];
+			let hasActiveIncomplete = false;
 			for (const group of groups.values()) {
+				if (this.stopped) return { status: "skipped", retry: true };
 				if (group.marker?.committed === true) {
 					// Committed data is never deleted, even when a part is still
 					// missing. Retain it until a later pass can apply it.
-					activeIncomplete.push(group);
+					hasActiveIncomplete = true;
 					continue;
 				}
 				if (group.max >= updateCutoff) {
-					activeIncomplete.push(group);
+					hasActiveIncomplete = true;
 					continue;
 				}
 
@@ -629,47 +618,25 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 					if (!removed) {
 						// The publisher committed before the removal. Keep the group
 						// for the next pass.
-						activeIncomplete.push(group);
+						hasActiveIncomplete = true;
 						continue;
 					}
 				}
 
 				await this.deleteRows(
 					this.updatesCollection,
-					group.rows.filter((row) => row.id !== markerRowId),
+					group.rows.filter((row) => row !== markerRowId),
 				);
 			}
 
 			if (completeGroups.length === 0) {
-				return { status: "skipped", incomplete: activeIncomplete.length > 0 };
-			}
-
-			let maxComplete = Number.NEGATIVE_INFINITY;
-			for (const group of completeGroups) {
-				maxComplete = Math.max(maxComplete, group.max);
-			}
-			let minIncomplete: number | null = null;
-			for (const group of activeIncomplete) {
-				minIncomplete =
-					minIncomplete === null
-						? group.min
-						: Math.min(minIncomplete, group.min);
-			}
-			const nextWatermark =
-				minIncomplete === null
-					? maxComplete
-					: Math.min(maxComplete, minIncomplete - 1);
-			if (watermark !== null && nextWatermark <= watermark) {
-				return { status: "skipped", incomplete: activeIncomplete.length > 0 };
+				return { status: "skipped", retry: hasActiveIncomplete };
 			}
 
 			const bytes = Y.encodeStateAsUpdate(doc);
 			const snapshotId = await this.writeSnapshot(documentId, bytes, version);
 			if (snapshotId === null) {
-				return {
-					status: "skipped",
-					incomplete: activeIncomplete.length > 0,
-				};
+				return { status: "skipped", retry: true };
 			}
 			try {
 				await this.store.batch([
@@ -677,12 +644,6 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 						op: "set",
 						path: [this.documentsCollection, documentId, "current_snapshot_id"],
 						value: snapshotId,
-						if: { compaction_version: { eq: version } },
-					},
-					{
-						op: "set",
-						path: [this.documentsCollection, documentId, "compacted_through"],
-						value: nextWatermark,
 						if: { compaction_version: { eq: version } },
 					},
 					{
@@ -696,21 +657,11 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 				if (isConflict(error)) {
 					return {
 						status: "conflict",
-						incomplete: activeIncomplete.length > 0,
+						retry: hasActiveIncomplete,
 					};
 				}
 				throw error;
 			}
-
-			const removable: Array<{ id: string; createdAt: number }> = [];
-			for (const group of completeGroups) {
-				for (const row of group.rows) {
-					if (row.createdAt <= nextWatermark && row.createdAt < updateCutoff) {
-						removable.push(row);
-					}
-				}
-			}
-			await this.deleteRows(this.updatesCollection, removable);
 
 			this.emitCompacted({
 				namespace,
@@ -718,13 +669,69 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 				updates: completeGroups.length,
 				bytes: bytes.length,
 			});
+
+			let markingComplete: boolean;
+			try {
+				markingComplete = await this.markCompacted(completeGroups);
+			} catch (error) {
+				if (isConflict(error)) {
+					// Another compactor marked a row, or cleanup reclaimed one.
+					// The committed snapshot stands; unmarked rows are revisited.
+					return { status: "compacted", retry: true };
+				}
+				throw error;
+			}
 			return {
 				status: "compacted",
-				incomplete: activeIncomplete.length > 0,
+				retry: hasActiveIncomplete || !markingComplete,
 			};
 		} finally {
 			doc.destroy();
 		}
+	}
+
+	private async markCompacted(groups: UpdateGroup[]): Promise<boolean> {
+		const operations: BatchOperation[] = [];
+		const flush = async (): Promise<boolean> => {
+			if (operations.length === 0) return true;
+			const batch = operations.splice(0, operations.length);
+			await this.store.batch(batch);
+			return !this.stopped;
+		};
+		const markOp = (id: string): BatchOperation => ({
+			op: "set",
+			path: [this.updatesCollection, id],
+			value: { compacted: true },
+			if: { compacted: { eq: false } },
+		});
+
+		for (const group of groups) {
+			const markerId =
+				group.marker !== null && group.marker.id.length > 0
+					? group.marker.id
+					: null;
+			const ids =
+				markerId !== null
+					? [markerId, ...group.rows.filter((id) => id !== markerId)]
+					: group.rows;
+			if (ids.length === 0) continue;
+
+			if (ids.length > WRITE_BATCH_SIZE) {
+				if (!(await flush())) return false;
+				for (let index = 0; index < ids.length; index += WRITE_BATCH_SIZE) {
+					await this.store.batch(
+						ids.slice(index, index + WRITE_BATCH_SIZE).map((id) => markOp(id)),
+					);
+					if (this.stopped) return false;
+				}
+				continue;
+			}
+			if (operations.length + ids.length > WRITE_BATCH_SIZE) {
+				if (!(await flush())) return false;
+			}
+			for (const id of ids) operations.push(markOp(id));
+		}
+		return flush();
 	}
 
 	private async readSnapshot(
@@ -828,27 +835,13 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 					typeof value.current_snapshot_id === "string"
 						? value.current_snapshot_id
 						: null;
-				const watermark =
-					typeof value.compacted_through === "number"
-						? value.compacted_through
-						: null;
 				const version =
 					typeof value.compaction_version === "number"
 						? value.compaction_version
 						: null;
 				try {
-					if (
-						currentSnapshotId !== null &&
-						watermark !== null &&
-						version !== null
-					) {
-						await this.deleteCoveredUpdates(
-							documentId,
-							watermark,
-							updateCutoff,
-							version,
-							currentSnapshotId,
-						);
+					if (currentSnapshotId !== null && version !== null) {
+						await this.deleteCompactedUpdates(documentId, updateCutoff);
 						await this.deleteOldSnapshots(
 							documentId,
 							currentSnapshotId,
@@ -883,46 +876,33 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 		return false;
 	}
 
-	private async deleteCoveredUpdates(
+	private async deleteCompactedUpdates(
 		documentId: string,
-		watermark: number,
 		cutoff: number,
-		version: number,
-		currentSnapshotId: string,
 	): Promise<void> {
-		const limit = Math.min(watermark, cutoff - 1);
-		if (limit < 0) return;
-		const deleted: Array<{ id: string }> = [];
+		const deleted: string[] = [];
 		for await (const page of this.pages(
 			this.updatesCollection,
-			{ document_id: documentId, created_at: { lte: limit } },
+			{ document_id: documentId, compacted: true, created_at: { lt: cutoff } },
 			[{ created_at: "asc" }],
 		)) {
 			for (const value of page) {
 				if (!isRecord(value)) continue;
 				if (value.document_id !== documentId) continue;
 				const id = value.id;
-				if (typeof id === "string") deleted.push({ id });
+				if (typeof id === "string") deleted.push(id);
 			}
 			if (deleted.length >= DELETE_BATCH_SIZE) {
-				const ok = await this.guardedDeleteRows(
+				await this.deleteRows(
 					this.updatesCollection,
-					deleted.splice(0, deleted.length),
-					documentId,
-					version,
-					currentSnapshotId,
+					deleted.splice(0, DELETE_BATCH_SIZE),
 				);
-				if (!ok) return;
 			}
-			if (this.stopped) return;
+			if (this.stopped) break;
 		}
-		await this.guardedDeleteRows(
-			this.updatesCollection,
-			deleted,
-			documentId,
-			version,
-			currentSnapshotId,
-		);
+		if (deleted.length > 0) {
+			await this.deleteRows(this.updatesCollection, deleted);
+		}
 	}
 
 	private async deleteOldSnapshots(
@@ -1062,16 +1042,13 @@ export class YjsCompactor<S extends object = SchemaLike, A = never, P = never> {
 		}
 	}
 
-	private async deleteRows(
-		collection: string,
-		rows: Array<{ id: string }>,
-	): Promise<void> {
+	private async deleteRows(collection: string, rows: string[]): Promise<void> {
 		for (let index = 0; index < rows.length; index += DELETE_BATCH_SIZE) {
 			const slice = rows.slice(index, index + DELETE_BATCH_SIZE);
 			if (slice.length === 0) continue;
-			const operations: BatchOperation[] = slice.map((row) => ({
+			const operations: BatchOperation[] = slice.map((id) => ({
 				op: "remove",
-				path: [collection, row.id],
+				path: [collection, id],
 			}));
 			await this.store.batch(operations);
 		}
