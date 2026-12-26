@@ -660,9 +660,12 @@ export class ZyncBaseClient<
 			);
 		}
 
+		let cancelled = false;
 		let stop = () => {};
+		const generation = this.restoreGeneration;
 		const disconnected = new Promise<never>((_, reject) => {
 			const onDisconnect = (detail: unknown) => {
+				cancelled = true;
 				stop();
 				const info = detail as DisconnectDetail;
 				reject(
@@ -682,6 +685,13 @@ export class ZyncBaseClient<
 
 		const restore = (async () => {
 			await this.conn.awaitSchemaSync();
+			if (
+				cancelled ||
+				this.restoreGeneration !== generation ||
+				this.conn.status !== "connected"
+			) {
+				return;
+			}
 			await this.storeImpl.markSessionReady();
 		})();
 

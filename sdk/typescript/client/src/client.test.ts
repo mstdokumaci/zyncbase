@@ -3659,6 +3659,47 @@ describe("ZyncBaseClient", () => {
 		}
 	});
 
+	test("a disconnect before the schema continuation skips markSessionReady", async () => {
+		installMockWebSocket();
+		const client = createClient(defaultOptions);
+		try {
+			const connected = client.connect();
+			await new Promise((r) => setTimeout(r, 0));
+			mockWs.triggerOpen();
+			triggerNamespaceOk(mockWs);
+			triggerSchemaSync(mockWs);
+			await connected;
+
+			const internals = client as unknown as {
+				_restoreStore: () => Promise<void>;
+				storeImpl: { markSessionReady: () => Promise<void> };
+			};
+			const original = internals.storeImpl.markSessionReady.bind(
+				internals.storeImpl,
+			);
+			let calls = 0;
+			internals.storeImpl.markSessionReady = () => {
+				calls++;
+				return original();
+			};
+
+			const restoring = internals._restoreStore();
+			const outcome = restoring.then(
+				() => "resolved",
+				(err: unknown) => err as { code?: string },
+			);
+			client.disconnect();
+			expect(await outcome).toMatchObject({
+				code: ErrorCodes.CLIENT_DISCONNECT,
+			});
+			await new Promise((r) => setTimeout(r, 0));
+			expect(calls).toBe(0);
+		} finally {
+			client.disconnect();
+			restoreWebSocket();
+		}
+	});
+
 	test("setPresenceNamespace establishes a same-namespace scope once and waits for it", async () => {
 		installMockWebSocket();
 		const client = createClient({
