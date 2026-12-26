@@ -1,4 +1,13 @@
+const builtin = @import("builtin");
 const std = @import("std");
+
+fn nameCurrentThread(thread_name: [std.Thread.max_name_len:0]u8) void {
+    if (comptime builtin.os.tag.isDarwin()) {
+        _ = std.c.pthread_setname_np(&thread_name);
+    } else {
+        _ = std.c.pthread_setname_np(std.c.pthread_self(), &thread_name);
+    }
+}
 
 pub fn managedThread(comptime Context: type) type { // zwanzig-disable-line: unused-parameter
     return struct {
@@ -25,8 +34,18 @@ pub fn managedThread(comptime Context: type) type { // zwanzig-disable-line: unu
             defer self.mutex.unlock(self.io);
             if (self.thread != null or self.is_joining) return error.ThreadAlreadyRunning;
             self.shutdown_requested.store(false, .release);
-            self.thread = try std.Thread.spawn(.{}, func, .{ctx});
-            self.thread.?.setName(self.io, name) catch |err| std.log.warn("failed to name thread '{s}': {}", .{ name, err });
+
+            var thread_name: [std.Thread.max_name_len:0]u8 = @splat(0);
+            const name_len = @min(name.len, std.Thread.max_name_len);
+            @memcpy(thread_name[0..name_len], name[0..name_len]);
+
+            const Entry = struct {
+                fn run(context: *Context, current_name: [std.Thread.max_name_len:0]u8) void {
+                    nameCurrentThread(current_name);
+                    func(context);
+                }
+            };
+            self.thread = try std.Thread.spawn(.{}, Entry.run, .{ ctx, thread_name });
         }
 
         pub fn requestStop(self: *Self) void {
