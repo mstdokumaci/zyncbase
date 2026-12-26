@@ -19,12 +19,10 @@ import type {
 	ClientOptions,
 	ConnectionStatus,
 	ConnectOptions,
-	JsonValue,
 	LifecycleEvent,
 	Presence,
 	SchemaLike,
 	Store,
-	StoreSubscribe,
 	SyncStatus,
 } from "./types.js";
 import { generateUUIDv7 } from "./uuid.js";
@@ -91,6 +89,8 @@ export class ZyncBaseClient<
 		namespace: string;
 		promise: Promise<void>;
 	} | null = null;
+	/** Serializes store namespace switches through their restore phase. */
+	private storeSwitchTail: Promise<void> | null = null;
 	/** Last `syncStatus` emitted; transitions that change neither field are dropped. */
 	private lastSyncStatus: SyncStatus = {
 		status: "disconnected",
@@ -322,7 +322,6 @@ export class ZyncBaseClient<
 	/** Disconnect from the server and cancel all pending timers. */
 	disconnect(): void {
 		this.storeImpl.rejectPending();
-		this.tracker.setDisconnected();
 		if (this.restoreTimer !== null) {
 			clearTimeout(this.restoreTimer);
 			this.restoreTimer = null;
@@ -414,9 +413,20 @@ export class ZyncBaseClient<
 	 * returns a Promise that resolves when the switch is complete
 	 * (including re-subscribing active listeners).
 	 */
-	async setStoreNamespace(namespace: string): Promise<void> {
-		const oldNs = this.conn.getStoreNamespace();
-		if (oldNs === namespace) return;
+	setStoreNamespace(namespace: string): Promise<void> {
+		const run = () => this.performStoreSwitch(namespace);
+		const next = this.storeSwitchTail ? this.storeSwitchTail.then(run) : run();
+		const tail: Promise<void> = next
+			.catch(() => {})
+			.then(() => {
+				if (this.storeSwitchTail === tail) this.storeSwitchTail = null;
+			});
+		this.storeSwitchTail = tail;
+		return next;
+	}
+
+	private async performStoreSwitch(namespace: string): Promise<void> {
+		if (this.conn.getStoreNamespace() === namespace) return;
 
 		// Gate establishments without invalidating scope: until the outcome is
 		// known, in-flight acknowledgements still belong to the current scope.
@@ -431,7 +441,7 @@ export class ZyncBaseClient<
 		}
 
 		// Spec: "Active store subscriptions are invalidated: the client must re-subscribe."
-		// We replay all active subscriptions with the new namespace context.
+		// Re-establish all active registrations with the new namespace context.
 		this.storeImpl.commitNamespaceSwitch();
 		await this._restoreStore();
 		const replay = this.actionsImpl.replayRegistrations("store");
@@ -606,128 +616,13 @@ export class ZyncBaseClient<
 	}
 
 	/**
-	 * Replay store subscriptions against the current connection, then release
-	 * the readiness queue. Runs on connect/reconnect and on a store namespace
-	 * switch: the flows that invalidate store subscriptions.
+	 * Re-establish invalidated store subscriptions against the current
+	 * connection, then release the readiness queue. Runs on connect/reconnect
+	 * and on a store namespace switch.
 	 */
 	private async _restoreStore(): Promise<void> {
-		const generation = this.restoreGeneration;
-		const oldToNew = new Map<number, number>();
-		const replaySnapshots = new Map<
-			number,
-			{ collection: string; value: JsonValue[] }
-		>();
-
-		await this.tracker.replayAll(async (params, oldId) => {
-			await this._replaySubscription(
-				params,
-				oldId,
-				oldToNew,
-				replaySnapshots,
-				generation,
-			);
-		});
-
-		// Always reconnect: with no subscriptions this still re-enables delta
-		// delivery after an explicit disconnect().
-		this.tracker.reconnect(oldToNew, () => {
-			for (const [newSubId, snapshot] of replaySnapshots) {
-				this._repopulateSubscription(newSubId, snapshot);
-			}
-		});
-
 		await this.conn.awaitSchemaSync();
 		await this.storeImpl.markSessionReady();
-	}
-
-	private async _replaySubscription(
-		params: Omit<StoreSubscribe, "id">,
-		oldId: number,
-		oldToNew: Map<number, number>,
-		replaySnapshots: Map<number, { collection: string; value: JsonValue[] }>,
-		generation: number,
-	): Promise<void> {
-		for (;;) {
-			this.throwIfRestoreCancelled(generation);
-			try {
-				const ok = await this.conn.dispatch(params);
-				if (ok.subId !== undefined) {
-					oldToNew.set(oldId, ok.subId);
-					if (Array.isArray(ok.value)) {
-						const collection = String(params.table_index);
-						replaySnapshots.set(ok.subId, {
-							collection,
-							value: ok.value as JsonValue[],
-						});
-					}
-				}
-				return;
-			} catch (err) {
-				// A replay from a dead session is a cancellation, not a server
-				// rejection: keep the registration for the new session's replay.
-				this.throwIfRestoreCancelled(generation);
-				if (!this.isTransientError(err)) {
-					// One denied replay must not abort the restore for every
-					// other subscription. Drop just this registration; the
-					// caller replaces the handle if it re-subscribes.
-					const error = toZyncError(err, "Subscription replay failed", false);
-					this.tracker.unregister(oldId);
-					this.storeImpl.dropRegistration(oldId, error);
-					this.emitError(error);
-					return;
-				}
-				console.error(
-					`[ZyncBase SDK] Failed to replay subscription (oldId=${oldId}) on reconnect:`,
-					err,
-				);
-				await new Promise((resolve) => setTimeout(resolve, 100));
-			}
-		}
-	}
-
-	private isTransientError(err: unknown): boolean {
-		return (
-			typeof err === "object" &&
-			err !== null &&
-			(err as { retryable?: unknown }).retryable === true
-		);
-	}
-
-	private throwIfRestoreCancelled(generation: number): void {
-		if (!this.isCurrentRestore(generation)) {
-			throw this.restoreCancelledError();
-		}
-	}
-
-	/** A restore belongs to the connection generation that scheduled it. */
-	private isCurrentRestore(generation: number): boolean {
-		return (
-			generation === this.restoreGeneration && this.conn.status === "connected"
-		);
-	}
-
-	private restoreCancelledError(): ZyncBaseError {
-		return new ZyncBaseError("Restore superseded by a newer connection", {
-			code: ErrorCodes.CONNECTION_FAILED,
-			category: "network",
-			retryable: true,
-		});
-	}
-
-	// Replayed snapshots must reach every subscription kind: collection views
-	// rebuild their materialized view, document listens re-emit the record.
-	private _repopulateSubscription(
-		newSubId: number,
-		snapshot: { collection: string; value: JsonValue[] },
-	): void {
-		const entry = this.tracker.get(newSubId);
-		if (!entry) return;
-
-		this.tracker.dispatchInitialSnapshot(
-			newSubId,
-			[snapshot.collection],
-			snapshot.value,
-		);
 	}
 }
 

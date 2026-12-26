@@ -6,18 +6,17 @@ import {
 	createListenProjection,
 	SubscriptionTracker,
 } from "./subscriptions";
-import type { JsonValue, StoreDelta, StoreSubscribe } from "./types";
+import type { JsonValue, StoreDelta } from "./types";
 
 /** Registers a collection-level (materialized view) subscription. */
 function registerView(
 	tracker: SubscriptionTracker,
 	subId: number,
-	params: Omit<StoreSubscribe, "id">,
+	collection: string,
 	callback: (results: JsonValue[]) => void,
 ): void {
 	tracker.register(subId, {
-		params,
-		collection: String(params.table_index),
+		collection,
 		callbacks: [callback],
 		projection: null,
 		materializedView: {
@@ -41,13 +40,7 @@ describe("SubscriptionTracker", () => {
 				const received: unknown[] = [];
 				const callback = (value: unknown) => received.push(value);
 
-				const params: Omit<StoreSubscribe, "id"> = {
-					type: "StoreSubscribe",
-					table_index: "users",
-				};
-
 				tracker.register(subId, {
-					params,
 					collection: "users",
 					docId: "u1",
 					callbacks: [callback],
@@ -79,10 +72,7 @@ describe("SubscriptionTracker", () => {
 					const callback = (value: unknown) => received.push(value);
 
 					tracker.register(registeredSubId, {
-						params: {
-							type: "StoreSubscribe",
-							table_index: "users",
-						},
+						collection: "users",
 						callbacks: [callback],
 						projection: null,
 					});
@@ -118,12 +108,7 @@ describe("SubscriptionTracker - materialized view set ops", () => {
 		const tracker = new SubscriptionTracker();
 		const snapshots: JsonValue[][] = [];
 
-		registerView(
-			tracker,
-			201,
-			{ type: "StoreSubscribe", table_index: "items" },
-			(value) => snapshots.push(value),
-		);
+		registerView(tracker, 201, "items", (value) => snapshots.push(value));
 
 		tracker.dispatch({
 			type: "StoreDelta",
@@ -141,112 +126,12 @@ describe("SubscriptionTracker - materialized view set ops", () => {
 		expect(snapshots).toEqual([[{ id: "doc-1", name: "item", priority: 5 }]]);
 	});
 
-	test("empty reconnect replay clears the delivered snapshot", async () => {
-		const tracker = new SubscriptionTracker();
-		const snapshots: JsonValue[][] = [];
-
-		registerView(
-			tracker,
-			301,
-			{ type: "StoreSubscribe", table_index: "items" },
-			(value) => snapshots.push(value),
-		);
-
-		tracker.dispatchInitialSnapshot(
-			301,
-			["items"],
-			[{ id: "i1", name: "one" }],
-		);
-		await flushTick();
-		expect(snapshots).toEqual([[{ id: "i1", name: "one" }]]);
-
-		// Reconnect clears the view and its delivered baseline, then replays.
-		// The empty replay must reach subscribers, not be suppressed.
-		tracker.reconnect(new Map([[301, 302]]));
-		tracker.dispatchInitialSnapshot(302, ["items"], []);
-
-		expect(snapshots.at(-1)).toEqual([]);
-	});
-
-	test("a first snapshot is delivered synchronously; later pages batch", async () => {
-		const tracker = new SubscriptionTracker();
-		const snapshots: JsonValue[][] = [];
-		registerView(
-			tracker,
-			311,
-			{ type: "StoreSubscribe", table_index: "items" },
-			(value) => snapshots.push(value),
-		);
-
-		tracker.dispatchInitialSnapshot(311, ["items"], [{ id: "i1" }]);
-		expect(snapshots).toEqual([[{ id: "i1" }]]);
-
-		// A loadMore page keeps the per-tick batching.
-		tracker.dispatchInitialSnapshot(311, ["items"], [{ id: "i2" }]);
-		expect(snapshots).toHaveLength(1);
-		await flushTick();
-		expect(snapshots.at(-1)).toEqual([{ id: "i1" }, { id: "i2" }]);
-	});
-
-	test("a replay snapshot applies inside reconnect, before queued deltas drain", async () => {
-		const tracker = new SubscriptionTracker();
-		const snapshots: JsonValue[][] = [];
-		registerView(
-			tracker,
-			321,
-			{ type: "StoreSubscribe", table_index: "items" },
-			(value) => snapshots.push(value),
-		);
-		tracker.dispatchInitialSnapshot(321, ["items"], [{ id: "i1", n: 1 }]);
-
-		tracker.setDisconnected();
-		tracker.dispatch({
-			type: "StoreDelta",
-			subId: 322,
-			ops: [{ op: "set", path: ["items", "i1"], value: { id: "i1", n: 3 } }],
-		});
-		let duringReconnect: JsonValue[] | undefined;
-		tracker.reconnect(new Map([[321, 322]]), () => {
-			tracker.dispatchInitialSnapshot(322, ["items"], [{ id: "i1", n: 2 }]);
-			duringReconnect = snapshots.at(-1);
-		});
-
-		expect(duringReconnect).toEqual([{ id: "i1", n: 2 }]);
-		await flushTick();
-		expect(snapshots.at(-1)).toEqual([{ id: "i1", n: 3 }]);
-	});
-
-	test("reconnect drops entries the replay did not remap", () => {
-		const tracker = new SubscriptionTracker();
-		registerView(
-			tracker,
-			301,
-			{ type: "StoreSubscribe", table_index: "items" },
-			() => {},
-		);
-		registerView(
-			tracker,
-			302,
-			{ type: "StoreSubscribe", table_index: "items" },
-			() => {},
-		);
-
-		tracker.reconnect(new Map([[301, 401]]));
-
-		expect(tracker.allSubIds()).toEqual([401]);
-	});
-
 	test("stores the inbound delta value directly", async () => {
 		const tracker = new SubscriptionTracker();
 		const snapshots: JsonValue[][] = [];
 		const inputValue = { id: "doc-1", name: "item", priority: 5 };
 
-		registerView(
-			tracker,
-			203,
-			{ type: "StoreSubscribe", table_index: "items" },
-			(value) => snapshots.push(value),
-		);
+		registerView(tracker, 203, "items", (value) => snapshots.push(value));
 
 		tracker.dispatch({
 			type: "StoreDelta",
@@ -269,12 +154,7 @@ describe("SubscriptionTracker - materialized view set ops", () => {
 		const tracker = new SubscriptionTracker();
 		const snapshots: JsonValue[][] = [];
 
-		registerView(
-			tracker,
-			202,
-			{ type: "StoreSubscribe", table_index: "users" },
-			(value) => snapshots.push(value),
-		);
+		registerView(tracker, 202, "users", (value) => snapshots.push(value));
 
 		tracker.dispatch({
 			type: "StoreDelta",
@@ -299,7 +179,6 @@ describe("SubscriptionTracker - field projection delivery", () => {
 		const values: JsonValue[] = [];
 
 		tracker.register(301, {
-			params: { type: "StoreSubscribe", table_index: "users" },
 			callbacks: [(value) => values.push(value)],
 			projection: createListenProjection(["users", "u1", "address"]),
 		});
@@ -330,7 +209,6 @@ describe("SubscriptionTracker - field projection delivery", () => {
 		const values: JsonValue[] = [];
 
 		tracker.register(302, {
-			params: { type: "StoreSubscribe", table_index: "users" },
 			callbacks: [(value) => values.push(value)],
 			projection: createListenProjection(["users", "u1", "name"]),
 		});
@@ -360,7 +238,6 @@ describe("SubscriptionTracker - field projection delivery", () => {
 		const values: JsonValue[] = [];
 
 		tracker.register(304, {
-			params: { type: "StoreSubscribe", table_index: "users" },
 			callbacks: [(value) => values.push(value)],
 			projection: createListenProjection(["users", "u1", "address.city"]),
 		});
@@ -390,7 +267,6 @@ describe("SubscriptionTracker - field projection delivery", () => {
 		const values: JsonValue[] = [];
 
 		tracker.register(303, {
-			params: { type: "StoreSubscribe", table_index: "users" },
 			callbacks: [(value) => values.push(value)],
 			projection: createListenProjection(["users", "u1"]),
 		});
@@ -413,12 +289,7 @@ describe("SubscriptionTracker - field projection delivery", () => {
 		const tracker = new SubscriptionTracker();
 		const snapshots: JsonValue[][] = [];
 
-		registerView(
-			tracker,
-			304,
-			{ type: "StoreSubscribe", table_index: "items" },
-			(value) => snapshots.push(value),
-		);
+		registerView(tracker, 304, "items", (value) => snapshots.push(value));
 
 		tracker.dispatch({
 			type: "StoreDelta",
@@ -435,7 +306,6 @@ describe("SubscriptionTracker - field projection delivery", () => {
 		const seen: Array<[JsonValue, JsonValue]> = [];
 
 		tracker.register(305, {
-			params: { type: "StoreSubscribe", table_index: "users" },
 			callbacks: [
 				(value) => {
 					const address = value as Record<string, JsonValue>;
@@ -473,7 +343,6 @@ describe("SubscriptionTracker - field projection delivery", () => {
 		const seen: JsonValue[] = [];
 
 		tracker.register(306, {
-			params: { type: "StoreSubscribe", table_index: "chunks" },
 			callbacks: [
 				(value) => {
 					const coordinates = value as Uint8Array;
@@ -513,7 +382,6 @@ describe("SubscriptionTracker - field projection delivery", () => {
 		let nested = false;
 
 		tracker.register(308, {
-			params: { type: "StoreSubscribe", table_index: "users" },
 			docId: "u1",
 			callbacks: [
 				(value) => {
@@ -558,7 +426,6 @@ describe("SubscriptionTracker - field projection delivery", () => {
 		const values: JsonValue[] = [];
 
 		tracker.register(307, {
-			params: { type: "StoreSubscribe", table_index: "users" },
 			callbacks: [(value) => values.push(value)],
 			projection: createListenProjection(["users", "u1", "address"]),
 		});
@@ -590,44 +457,25 @@ function flushTick(): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/**
- * Property 10: Subscription replay on reconnect
- * Validates: Requirements 8.5
- */
-describe("SubscriptionTracker - replayAll", () => {
-	test("Property 11: replayAll(send) invokes send for all currently registered subscriptions", async () => {
-		await fc.assert(
-			fc.asyncProperty(fc.integer({ min: 1, max: 10 }), async (n) => {
-				const tracker = new SubscriptionTracker();
-				const collections = Array.from({ length: n }, (_, i) => `c${i}`);
-				const subIds = Array.from({ length: n }, (_, i) => i + 1);
+describe("SubscriptionTracker - clearSubscriptions", () => {
+	test("drops active entries and queued deltas without disturbing later registrations", () => {
+		const tracker = new SubscriptionTracker();
+		const values: JsonValue[][] = [];
+		registerView(tracker, 401, "items", (value) => values.push(value));
+		tracker.dispatchInitialSnapshot(401, ["items"], [{ id: "i1" }]);
+		tracker.beginEstablish();
+		tracker.dispatch({
+			type: "StoreDelta",
+			subId: 402,
+			ops: [{ op: "set", path: ["items", "i1"], value: { id: "i1" } }],
+		});
 
-				for (let i = 0; i < n; i++) {
-					const params: Omit<StoreSubscribe, "id"> = {
-						type: "StoreSubscribe",
-						table_index: collections[i],
-					};
-					tracker.register(subIds[i], {
-						params,
-						callbacks: [],
-						projection: null,
-					});
-				}
+		tracker.clearSubscriptions();
+		tracker.endEstablish();
+		expect(tracker.get(401)).toBeUndefined();
 
-				// Collect all params and subIds passed to send
-				const sent: { params: Omit<StoreSubscribe, "id">; subId: number }[] =
-					[];
-				await tracker.replayAll(async (params, subId) => {
-					sent.push({ params, subId });
-				});
-
-				// send must be called exactly N times (once per subscription)
-				return (
-					sent.length === n &&
-					sent.every((s) => s.params === tracker.get(s.subId)?.params)
-				);
-			}),
-			{ numRuns: 100 },
-		);
+		registerView(tracker, 403, "items", (value) => values.push(value));
+		tracker.dispatchInitialSnapshot(403, ["items"], [{ id: "i2" }]);
+		expect(values).toEqual([[{ id: "i1" }], [{ id: "i2" }]]);
 	});
 });

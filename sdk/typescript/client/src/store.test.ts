@@ -161,16 +161,20 @@ describe("StoreImpl", () => {
 		expect(messages[1]).toEqual({ type: "StoreUnsubscribe", subId: 7 });
 	});
 
-	test("listen handle follows the subId remapped by reconnect replay", async () => {
+	test("listen handle follows the subId replaced on scope restore", async () => {
 		const { store, tracker, messages } = makeStore([
 			{ type: "ok", id: 1, subId: 7 },
+			{ type: "ok", id: 2, subId: 11 },
 		]);
 		const handle = store.listen("users.u1", () => {});
 		await handle.ready;
 		expect(tracker.get(7)).toBeDefined();
 
-		// Reconnect replay assigns a fresh server subId and remaps the tracker.
-		tracker.reconnect(new Map([[7, 11]]));
+		// A scope restore assigns a fresh server subId.
+		store.markNotReady();
+		await store.markSessionReady();
+		expect(tracker.get(7)).toBeUndefined();
+		expect(tracker.get(11)).toBeDefined();
 		handle.unlisten();
 		await new Promise((resolve) => setTimeout(resolve, 350));
 
@@ -178,16 +182,21 @@ describe("StoreImpl", () => {
 		expect(messages.at(-1)).toEqual({ type: "StoreUnsubscribe", subId: 11 });
 	});
 
-	test("subscribe handle follows the subId remapped by reconnect replay", async () => {
+	test("subscribe handle follows the subId replaced on scope restore", async () => {
 		const { store, tracker, messages } = makeStore(
-			[{ type: "ok", id: 1, subId: 9, value: [] }],
+			[
+				{ type: "ok", id: 1, subId: 9, value: [] },
+				{ type: "ok", id: 2, subId: 12, value: [] },
+			],
 			await makeReadySchema(),
 		);
 		const handle = store.subscribe("users", {}, () => {});
 		await handle.ready;
 		expect(tracker.get(9)).toBeDefined();
 
-		tracker.reconnect(new Map([[9, 12]]));
+		store.markNotReady();
+		await store.markSessionReady();
+		expect(tracker.get(12)).toBeDefined();
 		handle.unsubscribe();
 		await new Promise((resolve) => setTimeout(resolve, 350));
 
@@ -485,13 +494,21 @@ describe("StoreImpl", () => {
 		expect(snapshots).toEqual([[{ id: "u1", name: "Ada" }]]);
 	});
 
-	test("loadMore discards a page whose subscription was remapped mid-flight", async () => {
+	test("loadMore discards a page whose subscription was restored mid-flight", async () => {
 		const { store, tracker, conn } = makeStore(
 			[
 				{
 					type: "ok",
 					id: 1,
 					subId: 9,
+					value: [{ id: "u1", name: "Ada" }],
+					hasMore: true,
+					nextCursor: "next",
+				},
+				{
+					type: "ok",
+					id: 2,
+					subId: 12,
 					value: [{ id: "u1", name: "Ada" }],
 					hasMore: true,
 					nextCursor: "next",
@@ -503,7 +520,7 @@ describe("StoreImpl", () => {
 		await handle.ready;
 		expect(handle.hasMore).toBe(true);
 
-		// Hold the page response so the reconnect remap can land first.
+		// Hold the page response so the scope restore can land first.
 		let release!: (ok: OkResponse) => void;
 		const deferred = new Promise<OkResponse>((resolve) => {
 			release = resolve;
@@ -526,11 +543,12 @@ describe("StoreImpl", () => {
 			nextCursor: "next",
 		});
 
-		// Reconnect replay remaps the subscription while the page is pending.
-		tracker.reconnect(new Map([[9, 12]]));
+		// A scope restore replaces the subscription while the page is pending.
+		store.markNotReady();
+		await store.markSessionReady();
 		release({
 			type: "ok",
-			id: 2,
+			id: 3,
 			value: [{ id: "late", name: "Late" }],
 			hasMore: false,
 			nextCursor: null,
@@ -1603,26 +1621,174 @@ describe("StoreImpl subscription handles", () => {
 		expect(onError).toHaveLength(1);
 	});
 
-	test("dropRegistration disposes the key's live handles with the error", async () => {
-		const { store } = makeStore([
+	test("a rejected replay disposes the key's live handles with the error", async () => {
+		const error = new ZyncBaseError("revoked", {
+			code: "PERMISSION_DENIED",
+			category: "authorization",
+			retryable: false,
+		});
+		const { store, errors } = makeStore([
 			{ type: "ok", id: 1, subId: 7, value: [{ id: "u1", name: "Ada" }] },
+			error,
 		]);
 		const onError: unknown[] = [];
 		const handle = store.listen("users.u1", () => {}, {
 			onError: (error) => onError.push(error),
 		});
 		await handle.ready;
-		const error = new ZyncBaseError("revoked", {
-			code: "PERMISSION_DENIED",
-			category: "authorization",
-			retryable: false,
-		});
 
-		store.dropRegistration(7, error);
+		store.markNotReady();
+		await store.markSessionReady();
 
 		expect(handle.disposed).toBe(true);
 		expect(handle.error).toBe(error);
 		expect(handle.getSnapshot()).toBeUndefined();
 		expect(onError).toEqual([error]);
+		expect(errors).toEqual([error]);
+	});
+});
+
+describe("StoreImpl scope restore", () => {
+	function deferred<T>(): {
+		promise: Promise<T>;
+		resolve: (value: T) => void;
+	} {
+		let resolve!: (value: T) => void;
+		const promise = new Promise<T>((res) => {
+			resolve = res;
+		});
+		return { promise, resolve };
+	}
+
+	test("retains the last snapshot until the restored ack replaces it", async () => {
+		const replay = deferred<OkResponse>();
+		const { store } = makeStore(
+			[
+				{
+					type: "ok",
+					id: 1,
+					subId: 7,
+					value: [{ id: "u1", name: "Ada" }],
+				},
+				replay.promise,
+			],
+			await makeReadySchema(),
+		);
+		const handle = store.subscribe("users", {}, () => {});
+		await handle.ready;
+		expect(handle.getSnapshot()).toEqual([{ id: "u1", name: "Ada" }]);
+
+		store.markNotReady();
+		expect(handle.getSnapshot()).toEqual([{ id: "u1", name: "Ada" }]);
+		const restoring = store.markSessionReady();
+		await flushPromises();
+		expect(handle.getSnapshot()).toEqual([{ id: "u1", name: "Ada" }]);
+
+		replay.resolve({
+			type: "ok",
+			id: 2,
+			subId: 9,
+			value: [{ id: "u1", name: "Grace" }],
+		});
+		await restoring;
+		expect(handle.getSnapshot()).toEqual([{ id: "u1", name: "Grace" }]);
+	});
+
+	test("an empty restored snapshot reaches subscribers", async () => {
+		const { store } = makeStore(
+			[
+				{
+					type: "ok",
+					id: 1,
+					subId: 7,
+					value: [{ id: "u1", name: "Ada" }],
+				},
+				{ type: "ok", id: 2, subId: 9, value: [] },
+			],
+			await makeReadySchema(),
+		);
+		const snapshots: JsonValue[][] = [];
+		const handle = store.subscribe("users", {}, (value) =>
+			snapshots.push(value),
+		);
+		await handle.ready;
+		expect(snapshots).toEqual([[{ id: "u1", name: "Ada" }]]);
+
+		store.markNotReady();
+		await store.markSessionReady();
+		expect(snapshots.at(-1)).toEqual([]);
+	});
+
+	test("a restored snapshot applies before an early delta for the new subId", async () => {
+		const replay = deferred<OkResponse>();
+		const { store, tracker } = makeStore(
+			[
+				{
+					type: "ok",
+					id: 1,
+					subId: 7,
+					value: [{ id: "u1", name: "one" }],
+				},
+				replay.promise,
+			],
+			await makeReadySchema(),
+		);
+		const snapshots: JsonValue[][] = [];
+		const handle = store.subscribe("users", {}, (value) =>
+			snapshots.push(value),
+		);
+		await handle.ready;
+
+		store.markNotReady();
+		const restoring = store.markSessionReady();
+		await flushPromises();
+		tracker.dispatch({
+			type: "StoreDelta",
+			subId: 9,
+			ops: [
+				{ op: "set", path: ["users", "u1"], value: { id: "u1", name: "two" } },
+			],
+		});
+		replay.resolve({
+			type: "ok",
+			id: 2,
+			subId: 9,
+			value: [{ id: "u1", name: "one" }],
+		});
+		await restoring;
+		await flushTimers();
+
+		expect(snapshots.at(-2)).toEqual([{ id: "u1", name: "one" }]);
+		expect(snapshots.at(-1)).toEqual([{ id: "u1", name: "two" }]);
+	});
+
+	test("a retryable replay failure retries without dropping the handle", async () => {
+		const { store, messages, errors } = makeStore(
+			[
+				{ type: "ok", id: 1, subId: 7, value: [] },
+				new ZyncBaseError("busy", {
+					code: "BACKPRESSURE_LIMIT",
+					category: "network",
+					retryable: true,
+				}),
+				{ type: "ok", id: 3, subId: 9, value: [] },
+			],
+			await makeReadySchema(),
+		);
+		const onError: unknown[] = [];
+		const handle = store.subscribe("users", {}, () => {}, {
+			onError: (error) => onError.push(error),
+		});
+		await handle.ready;
+
+		store.markNotReady();
+		await store.markSessionReady();
+
+		expect(handle.disposed).toBe(false);
+		expect(onError).toEqual([]);
+		expect(errors).toEqual([]);
+		expect(
+			messages.filter((message) => message.type === "StoreSubscribe"),
+		).toHaveLength(3);
 	});
 });
