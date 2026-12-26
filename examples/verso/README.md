@@ -82,8 +82,9 @@ same row:
 ```
 users            id, external_id, name (global: one row per person)
 pages            id, title, icon, parent_id → pages (cascade), position,
-                 compaction_version, current_snapshot_id, compacted_through
+                 compaction_version, current_snapshot_id
 page_changes     append-only Yjs updates, chunked, written by the provider
+                 (compacted: false) and marked by the compactor
 page_snapshots   compacted Yjs state, written by the compactor
 ```
 

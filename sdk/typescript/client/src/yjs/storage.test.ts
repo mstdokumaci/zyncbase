@@ -195,6 +195,9 @@ describe("yjsStoreSchema", () => {
 		expect(schema.yjs_updates.fields.document_id.references).toBe(
 			"yjs_documents",
 		);
+		expect(schema.yjs_updates.required).toContain("compacted");
+		expect(schema.yjs_updates.fields.compacted.type).toBe("boolean");
+		expect(schema.yjs_documents.fields).not.toHaveProperty("compacted_through");
 	});
 
 	test("renames collections and retargets references", () => {

@@ -26,7 +26,6 @@ Yjs documents store state across three namespaced collections: document headers 
     "fields": {
       "slug": { "type": "string", "minLength": 1, "maxLength": 120 },
       "current_snapshot_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-      "compacted_through": { "type": "integer", "minimum": 0 },
       "compaction_version": { "type": "integer", "minimum": 0 }
     }
   },
@@ -44,7 +43,7 @@ Yjs documents store state across three namespaced collections: document headers 
     }
   },
   "yjs_updates": {
-    "required": ["document_id", "update_id", "part", "parts"],
+    "required": ["document_id", "update_id", "part", "parts", "compacted"],
     "unique": [["update_id", "part"]],
     "fields": {
       "document_id": { "type": "string", "references": "yjs_documents", "onDelete": "cascade", "indexed": true },
@@ -52,6 +51,7 @@ Yjs documents store state across three namespaced collections: document headers 
       "part": { "type": "integer", "minimum": 0 },
       "parts": { "type": "integer", "minimum": 1 },
       "committed": { "type": "boolean" },
+      "compacted": { "type": "boolean" },
       "data": { "type": "bytes" }
     }
   }
@@ -270,7 +270,8 @@ const compactor = startYjsCompactor(compactorClient, {
 await compactor.stop();
 ```
 
-- Commits each snapshot and advances the watermark via `compaction_version` compare-and-swap, so running multiple compactor instances is safe.
+- Commits each snapshot via `compaction_version` compare-and-swap, then marks covered `yjs_updates` rows `compacted: true`. Marked rows are deleted on the cleanup sweep after `updateRetentionMs`; running multiple compactor instances is safe.
+- The provider writes `compacted: false` on every update row and still reads retained compacted rows idempotently, so a snapshot commit never hides an in-flight multi-part write.
 - Always initialize `compaction_version` to `0` when creating new document header rows.
 - See [Backend & Dev API → `@zyncbase/backend/yjs`](../reference/backend.md#zyncbasebackendyjs) for every compactor option.
 - See [Verso: Collaborative Workspace](../examples/verso.md) ([live demo](https://verso.zyncbase.dev)) for a complete Solid 2 + Tiptap app using renamed collections, cascade deletes, awareness carets, compaction, and change-log history replay.

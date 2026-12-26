@@ -73,7 +73,6 @@ export function yjsStoreSchema(
 			fields: {
 				slug: { type: "string", minLength: 1, maxLength: 120 },
 				current_snapshot_id: { type: "string", minLength: 1, maxLength: 64 },
-				compacted_through: { type: "integer", minimum: 0 },
 				compaction_version: { type: "integer", minimum: 0 },
 			},
 		},
@@ -102,7 +101,7 @@ export function yjsStoreSchema(
 			},
 		},
 		[updates]: {
-			required: ["document_id", "update_id", "part", "parts"],
+			required: ["document_id", "update_id", "part", "parts", "compacted"],
 			unique: [["update_id", "part"]],
 			fields: {
 				document_id: {
@@ -115,6 +114,7 @@ export function yjsStoreSchema(
 				part: { type: "integer", minimum: 0 },
 				parts: { type: "integer", minimum: 1 },
 				committed: { type: "boolean" },
+				compacted: { type: "boolean" },
 				data: { type: "bytes" },
 			},
 		},
@@ -126,7 +126,6 @@ export interface YjsDocumentRow {
 	id: string;
 	slug?: string | null;
 	current_snapshot_id?: string | null;
-	compacted_through?: number | null;
 	compaction_version?: number | null;
 	created_at?: number;
 	updated_at?: number;

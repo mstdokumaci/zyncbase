@@ -687,10 +687,6 @@ export class ZyncBaseYjsProvider<
 				typeof row.current_snapshot_id === "string"
 					? row.current_snapshot_id
 					: null,
-			compacted_through:
-				typeof row.compacted_through === "number"
-					? row.compacted_through
-					: null,
 		};
 	}
 
@@ -1017,6 +1013,7 @@ export class ZyncBaseYjsProvider<
 				part: parts.length,
 				parts: parts.length,
 				committed: false,
+				compacted: false,
 			});
 		}
 
@@ -1028,6 +1025,7 @@ export class ZyncBaseYjsProvider<
 					update_id: plan.updateId,
 					part: index,
 					parts: parts.length,
+					compacted: false,
 					data: parts[index] as Uint8Array,
 				},
 			);
@@ -1043,6 +1041,7 @@ export class ZyncBaseYjsProvider<
 						part: parts.length,
 						parts: parts.length,
 						committed: true,
+						compacted: false,
 					},
 					{ if: { committed: { eq: false } } },
 				);
