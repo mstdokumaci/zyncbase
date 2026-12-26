@@ -1161,12 +1161,8 @@ fn handleSignal(sig: std.posix.SIG) callconv(.c) void {
 fn storageEngineWakeup(ctx: ?*anyopaque) void {
     if (ctx == null) return;
     const server: *ZyncBaseServer = @ptrCast(@alignCast(ctx.?));
-    const mask = server.send_queue.wakeMask();
-    var loop: u8 = 0;
-    while (loop < server.event_loops.len) : (loop += 1) {
-        if ((mask & (@as(u8, 1) << @as(u3, @intCast(loop)))) != 0) {
-            server.wake_registry.wake(loop);
-        }
+    for (0..server.event_loops.len) |index| {
+        server.wake_registry.wake(@intCast(index));
     }
 }
 fn loopReadyDispatcher(ctx: ?*anyopaque, loop: ?*uws_c.struct_us_loop_t) void {

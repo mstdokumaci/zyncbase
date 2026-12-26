@@ -505,7 +505,7 @@ pub const ConnectionManager = struct {
             handle.release();
             return;
         };
-        if (send_queue.wakePending(loop_id)) self.wakeLoop(loop_id);
+        self.wakeLoop(loop_id);
     }
 
     /// Deliver everything already queued for the connection's reactor. Must be
@@ -529,7 +529,6 @@ pub const ConnectionManager = struct {
     /// pass is dropped and closed with BACKPRESSURE_LIMIT.
     pub fn drainSendQueue(self: *ConnectionManager, send_queue: *SendQueueType, loop_id: usize) void {
         std.debug.assert(loop_id < self.drain_arenas.len);
-        send_queue.clearWakePending(@intCast(loop_id));
         _ = self.drain_arenas[loop_id].reset(.{ .retain_with_limit = max_pending_group_bytes });
         const alloc = self.drain_arenas[loop_id].allocator();
 

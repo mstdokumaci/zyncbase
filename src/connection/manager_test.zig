@@ -922,34 +922,47 @@ test "ConnectionManager: per-subject cap holds under concurrent cross-loop opens
     try testing.expectEqual(@as(?usize, 2), app.connection_manager.subject_connection_counts.get("cap-shared-subject"));
 }
 
-test "ConnectionManager: drain scratch stays bounded after an oversized burst" {
+test "ConnectionManager: drain arena and concat buffer stay bounded" {
     var app: AppTestContext = undefined;
     try app.init(std.heap.smp_allocator, "conn-mgr-drain-limit", &.{});
     defer app.deinit();
+    const manager = &app.connection_manager;
     const queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    const limit = max_pending_group_bytes;
 
     var ws = createMockWebSocket(app.memory_strategy.generalAllocator());
-    try app.connection_manager.onOpen(&ws);
-    defer app.connection_manager.onClose(&ws, 1000, "");
+    try manager.onOpen(&ws);
+    defer manager.onClose(&ws, 1000, "");
+
+    // Pre-grow both scratch buffers so the assertions would fail without their
+    // respective cleanup safeguards.
+    const arena_scratch = try manager.drain_arenas[0].allocator().alloc(u8, limit * 2);
+    arena_scratch[0] = 1;
+    try testing.expect(manager.drain_arenas[0].queryCapacity() > limit);
+    try manager.drain_concat_buffers[0].ensureTotalCapacity(manager.allocator, limit * 2);
+    try testing.expect(manager.drain_concat_buffers[0].capacity > limit);
+
+    var capture: [64]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&capture);
+    const conn = try manager.acquireConnection(ws.getConnId());
+    defer if (conn.release()) app.memory_strategy.releaseConnection(conn);
+    conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    conn.ws.test_send_observer_ctx = &recorder;
 
     const handle = try app.memory_strategy.acquireArenaDeferred();
-    const chunk_len = max_pending_group_bytes / 2 + 1;
-    const first = try handle.allocator().alloc(u8, chunk_len);
-    const second = try handle.allocator().alloc(u8, chunk_len);
-    @memset(first, 0x41);
-    @memset(second, 0x41);
-
+    const first = try handle.allocator().dupe(u8, &.{0xc0});
+    const second = try handle.allocator().dupe(u8, &.{0xc0});
     handle.retain();
     try queue.push(0, .{ .conn_id = ws.getConnId(), .data = first, .arena = handle });
     handle.retain();
     try queue.push(0, .{ .conn_id = ws.getConnId(), .data = second, .arena = handle });
     handle.release();
 
-    app.connection_manager.drainSendQueue(queue, 0);
-    // The next drain applies the retention limit to the oversized scratch.
-    app.connection_manager.drainSendQueue(queue, 0);
-    try testing.expect(app.connection_manager.drain_arenas[0].queryCapacity() <= max_pending_group_bytes);
-    try testing.expect(app.connection_manager.drain_concat_buffers[0].capacity <= max_pending_group_bytes);
+    manager.drainSendQueue(queue, 0);
+    try testing.expectEqual(@as(u64, 1), recorder.send_count.load(.monotonic));
+    try testing.expectEqual(@as(usize, 2), recorder.bytes().len);
+    try testing.expect(manager.drain_arenas[0].queryCapacity() <= limit);
+    try testing.expect(manager.drain_concat_buffers[0].capacity <= limit);
 }
 
 test "ConnectionManager: synchronous close during send observer stays lifetime-safe" {

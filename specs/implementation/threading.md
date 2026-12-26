@@ -29,7 +29,7 @@ owning reactor.
 | Type | Fields / role |
 |---|---|
 | `EventLoopContext` | Reactor id, `WebSocketServer`, thread handle, ready/closed state, shutdown timer. |
-| `SendQueue` | One MPSC queue per active reactor; one consumer per queue; per-loop arena drain and wake-pending flag. |
+| `SendQueue` | One MPSC queue per active reactor; one consumer per queue; per-loop arena drain. |
 | `Entry` | `conn_id`, encoded bytes, arena handle, optional batched `Delivery` items, owning loop. |
 | `Delivery` | One subscriber delivery inside a batched fanout entry: `conn_id`, bytes, loop id. |
 | `Connection` | Immutable owning loop, connection-local scope/subscription state. |
@@ -101,7 +101,6 @@ Subscription fanout:
 - Batched fanout remains batched and is split only at the loop boundary.
 - `ConnectionManager` maps are sharded by owning loop; the top two `conn_id` bits route cross-thread lookups. Admission limits remain guarded by one admission mutex.
 - `SocketUserData` holds a direct `Connection` pointer on the owning reactor, cleared before close releases the map's ownership.
-- `SendQueue` marks a loop wake-pending after a successful push and clears it at the start of that loop's drain; background notifiers wake only pending loops.
 - `ServerMetrics` counters are sharded per reactor and summed on scrape.
 - `drainSendQueue(loop_id)` uses only that loop's queue and drain arena.
 - Per-loop token/action sweeps only inspect and send to their own shard.

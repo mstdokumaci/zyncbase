@@ -96,9 +96,11 @@ const Fixture = struct {
         const allocator = std.heap.smp_allocator;
         const gpa = app.memory_strategy.generalAllocator();
         const sockets = try allocator.alloc(WebSocket, loop_count * connections_per_loop);
-        errdefer allocator.free(sockets);
-        const entries = try allocator.alloc(OpenEntry, sockets.len);
-        errdefer allocator.free(entries);
+        const entries = alloc_entries: {
+            errdefer allocator.free(sockets);
+            const e = try allocator.alloc(OpenEntry, sockets.len);
+            break :alloc_entries e;
+        };
 
         self.* = .{
             .app = app,
@@ -285,47 +287,45 @@ fn p95(values: []u64) u64 {
     return values[(values.len * 95 - 1) / 100];
 }
 
-fn runScenario(
-    fixture: *Fixture,
-    queue: *SendQueue,
-    active_loops: usize,
-    samples: *StageSamples,
-    do_warmup: bool,
-) !void {
-    const first_wave: usize = if (do_warmup) 0 else warmup_waves;
-    for (first_wave..warmup_waves + measured_waves) |wave| {
-        resetStats(fixture.stats, .drain, fixture.expected_ping);
-        const push_ns = try prepareBatch(fixture, queue, active_loops);
-        const drain_ns = try runWorkers(fixture, queue, active_loops, drainWorker);
-        try assertStats(fixture.stats, active_loops, .drain);
-
-        resetStats(fixture.stats, .setup, fixture.expected_ping);
-        for (0..active_loops) |loop| {
-            const base = loop * connections_per_loop;
-            for (0..connections_per_loop) |local| {
-                const conn = fixture.entries[base + local].conn;
-                conn.ping_tokens = 0;
-                conn.last_ping_time = null;
-            }
-        }
-        resetStats(fixture.stats, .ping, fixture.expected_ping);
-        const ping_ns = try runWorkers(fixture, queue, active_loops, pingWorker);
-        try assertStats(fixture.stats, active_loops, .ping);
-
-        if (wave >= warmup_waves) {
-            const idx = wave - warmup_waves;
-            samples.push[idx] = push_ns;
-            samples.drain[idx] = drain_ns;
-            samples.ping[idx] = ping_ns;
-        }
-    }
-}
+const WaveSample = struct {
+    push: u64,
+    drain: u64,
+    ping: u64,
+};
 
 const StageSamples = struct {
     push: [measured_waves]u64 = @splat(0),
     drain: [measured_waves]u64 = @splat(0),
     ping: [measured_waves]u64 = @splat(0),
+
+    fn store(self: *StageSamples, index: usize, sample: WaveSample) void {
+        self.push[index] = sample.push;
+        self.drain[index] = sample.drain;
+        self.ping[index] = sample.ping;
+    }
 };
+
+fn runWave(fixture: *Fixture, queue: *SendQueue, active_loops: usize) !WaveSample {
+    resetStats(fixture.stats, .drain, fixture.expected_ping);
+    const push_ns = try prepareBatch(fixture, queue, active_loops);
+    const drain_ns = try runWorkers(fixture, queue, active_loops, drainWorker);
+    try assertStats(fixture.stats, active_loops, .drain);
+
+    resetStats(fixture.stats, .setup, fixture.expected_ping);
+    for (0..active_loops) |loop| {
+        const base = loop * connections_per_loop;
+        for (0..connections_per_loop) |local| {
+            const conn = fixture.entries[base + local].conn;
+            conn.ping_tokens = 0;
+            conn.last_ping_time = null;
+        }
+    }
+    resetStats(fixture.stats, .ping, fixture.expected_ping);
+    const ping_ns = try runWorkers(fixture, queue, active_loops, pingWorker);
+    try assertStats(fixture.stats, active_loops, .ping);
+
+    return .{ .push = push_ns, .drain = drain_ns, .ping = ping_ns };
+}
 
 fn printStage(comptime name: []const u8, one: *StageSamples, four: *StageSamples) void {
     const one_push = median(one.push[0..]);
@@ -386,16 +386,18 @@ test "ConnectionManager: multi-reactor drain and inbound throughput" {
 
     var one: StageSamples = .{};
     var four: StageSamples = .{};
-    try runScenario(&fixture, queue, 1, &one, true);
-    try runScenario(&fixture, queue, loop_count, &four, true);
+    for (0..warmup_waves) |_| {
+        _ = try runWave(&fixture, queue, 1);
+        _ = try runWave(&fixture, queue, loop_count);
+    }
     // Alternate start order to cancel slow drift across measured waves.
     for (0..measured_waves) |wave| {
         if (wave % 2 == 0) {
-            try runScenario(&fixture, queue, 1, &one, false);
-            try runScenario(&fixture, queue, loop_count, &four, false);
+            one.store(wave, try runWave(&fixture, queue, 1));
+            four.store(wave, try runWave(&fixture, queue, loop_count));
         } else {
-            try runScenario(&fixture, queue, loop_count, &four, false);
-            try runScenario(&fixture, queue, 1, &one, false);
+            four.store(wave, try runWave(&fixture, queue, loop_count));
+            one.store(wave, try runWave(&fixture, queue, 1));
         }
     }
 
