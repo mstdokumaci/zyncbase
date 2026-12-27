@@ -149,7 +149,7 @@ A write that gets no outcome within `writeTimeoutMs` (default 30 s) rejects with
 | `INVALID_ARRAY_ELEMENT` | `validation` | Server | Array field contains a nested array/object or other unsupported element. |
 | `INVALID_MESSAGE` | `validation` | Server | Request payload is malformed for the selected message type. |
 | `INVALID_MESSAGE_FORMAT` | `validation` | Server | A request or required field has an invalid format. |
-| `INVALID_MESSAGE_TYPE` | `validation` | Server | Unknown or unsupported client message type ID. |
+| `INVALID_MESSAGE_TYPE` | `validation` | Server + SDK | Unknown or unsupported client message type ID. The SDK also maps WebSocket close code `1003` (non-binary frame) to this non-retryable error. |
 | `INVALID_PATH` | `client` | SDK | Client path parsing failed before the request was sent. |
 | `BATCH_TOO_LARGE` | `client` | Server + SDK | Batch exceeds the configured maximum operation count. |
 | `MESSAGE_TOO_LARGE` | `client` | Server + SDK | Payload exceeded configured parser or message-size limits, or a filter exceeded 64 conditions or 1024 `in`/`notIn` items. |

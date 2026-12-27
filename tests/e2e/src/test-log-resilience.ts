@@ -115,7 +115,10 @@ function rawUpgrade(
 			clearTimeout(timer);
 			reject(err);
 		});
-		socket.once("close", () => clearTimeout(timer));
+		socket.once("close", () => {
+			clearTimeout(timer);
+			reject(new Error(`upgrade closed before status: ${path}`));
+		});
 	});
 }
 
@@ -463,11 +466,13 @@ async function runPipeBlockScenario(
 					proc.signalCode === null,
 				`server did not become ready with drained stderr\n${startupLog}`,
 			);
-			const step = await settle(reader.read(), 2_000);
-			if (step.kind === "timeout") continue;
+			const step = await settle(
+				reader.read(),
+				Math.max(0, readyDeadline - Date.now()),
+			);
 			assert(
 				step.kind === "ok",
-				`stderr read failed: ${describeOutcome(step)}`,
+				`server did not become ready with drained stderr\n${startupLog}`,
 			);
 			if (step.value.done) break;
 			startupLog += decoder.decode(step.value.value, { stream: true });
