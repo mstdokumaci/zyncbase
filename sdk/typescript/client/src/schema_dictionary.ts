@@ -33,8 +33,6 @@ function assertSparseLength(wireData: SparseFieldArray, label: string): void {
 	}
 }
 
-const TEXT_ENCODER = new TextEncoder();
-
 /** Nested plain object flattened into `__` paths (arrays/bytes stay leaves). */
 function isNestedValue(value: JsonValue): value is Record<string, JsonValue> {
 	return (
@@ -115,8 +113,6 @@ export class SchemaDictionary {
 	private fields: string[][] = [];
 	private fieldFlags: number[][] = [];
 	private fieldPaths: Array<Array<string[] | undefined>> = [];
-	private fieldEnums: (string[] | null)[][] = [];
-	private fieldEnumBytes: Array<Array<Uint8Array[] | null>> = [];
 
 	// Presence field arrays (from SchemaSync)
 	private presenceUserFields: string[] = [];
@@ -270,7 +266,6 @@ export class SchemaDictionary {
 		tables: string[];
 		fields: string[][];
 		fieldFlags: number[][];
-		fieldEnums?: (string[] | null)[][];
 	}): void {
 		this.tables = payload.tables;
 		this.fields = payload.fields;
@@ -278,16 +273,6 @@ export class SchemaDictionary {
 		this.fieldPaths = payload.fields.map((fields) =>
 			fields.map((field) =>
 				field.includes("__") ? splitFieldPath(field) : undefined,
-			),
-		);
-		this.fieldEnums = payload.fields.map((fields, ti) =>
-			fields.map((_, fi) => payload.fieldEnums?.[ti]?.[fi] ?? null),
-		);
-		this.fieldEnumBytes = this.fieldEnums.map((fields) =>
-			fields.map((values) =>
-				values === null
-					? null
-					: values.map((value) => TEXT_ENCODER.encode(value)),
 			),
 		);
 
@@ -608,82 +593,6 @@ export class SchemaDictionary {
 			`SchemaDictionary: unknown field "${key}" in table index ${tableIndex}`,
 			"FIELD_NOT_FOUND",
 		);
-	}
-
-	/** Whether the table has at least one text enum field. */
-	hasTextEnums(tableIndex: number): boolean {
-		const enums = this.fieldEnums[tableIndex];
-		if (!enums) return false;
-		for (const entry of enums) {
-			if (entry !== null) return true;
-		}
-		return false;
-	}
-
-	/** Whether any table has a text enum field. */
-	hasAnyTextEnums(): boolean {
-		for (let ti = 0; ti < this.fieldEnums.length; ti++) {
-			if (this.hasTextEnums(ti)) return true;
-		}
-		return false;
-	}
-
-	/** Row access for the raw decoder; avoids a bounds check per field. */
-	getFieldFlagsRow(tableIndex: number): readonly number[] {
-		return this.fieldFlags[tableIndex] ?? [];
-	}
-
-	getFieldPathsRow(tableIndex: number): readonly (string[] | undefined)[] {
-		return this.fieldPaths[tableIndex] ?? [];
-	}
-
-	getFieldEnumsRow(tableIndex: number): readonly (string[] | null)[] {
-		return this.fieldEnums[tableIndex] ?? [];
-	}
-
-	getPresenceUserFieldsRow(): readonly string[] {
-		return this.presenceUserFields;
-	}
-
-	getPresenceUserPathsRow(): readonly (string[] | undefined)[] {
-		return this.presenceUserFieldPaths;
-	}
-
-	getPresenceSharedFieldsRow(): readonly string[] {
-		return this.presenceSharedFields;
-	}
-
-	getPresenceSharedPathsRow(): readonly (string[] | undefined)[] {
-		return this.presenceSharedFieldPaths;
-	}
-
-	/**
-	 * Return the canonical enum string for raw UTF-8 bytes, or `undefined`
-	 * when the field has no text enum or the bytes match no declared value.
-	 */
-	internTextEnumSpan(
-		tableIndex: number,
-		fieldIndex: number,
-		bytes: Uint8Array,
-		start: number,
-		length: number,
-	): string | undefined {
-		const values = this.fieldEnums[tableIndex]?.[fieldIndex];
-		const encoded = this.fieldEnumBytes[tableIndex]?.[fieldIndex];
-		if (values === null || values === undefined || !encoded) return undefined;
-		for (let i = 0; i < encoded.length; i++) {
-			const candidate = encoded[i];
-			if (candidate.length !== length) continue;
-			let match = true;
-			for (let j = 0; j < length; j++) {
-				if (candidate[j] !== bytes[start + j]) {
-					match = false;
-					break;
-				}
-			}
-			if (match) return values[i];
-		}
-		return undefined;
 	}
 
 	/** Decode a complete positional record into its final nested SDK shape. */
