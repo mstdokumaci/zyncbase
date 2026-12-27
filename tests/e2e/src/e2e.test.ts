@@ -33,6 +33,7 @@ import { run as runFilters } from "./test-filters";
 import { run as runGlobalSubscription } from "./test-global-subscription";
 import { run as runGoogleAuth } from "./test-google-auth";
 import { run as runLauncher } from "./test-launcher";
+import { runLogHygiene, runStderrBackpressure } from "./test-log-resilience";
 import { run as runMigrations } from "./test-migrations";
 import {
 	run as runObservability,
@@ -433,6 +434,18 @@ describe("ZyncBase E2E", () => {
 	test("connection limit rejects without wedging the server", async () => {
 		await runE2ETest("Connection limit", async (ctx) => {
 			await runConnectionLimit(ctx);
+		});
+	});
+
+	test("client-rejection log hygiene and text-frame close", async () => {
+		await runE2ETest("Client-rejection log hygiene", async (ctx) => {
+			await runLogHygiene(ctx);
+		});
+	});
+
+	test("reactors stay live with a full, undrained stderr pipe", async () => {
+		await runE2ETest("Full stderr pipe liveness", async (ctx) => {
+			await runStderrBackpressure(ctx);
 		});
 	});
 

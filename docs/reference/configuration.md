@@ -229,6 +229,8 @@ ZyncBase does not use client IPs; per-IP policy lives at the edge. Every limit a
 | `logging.level` | string | `"info"` | `"debug"`, `"info"`, `"warn"`, `"error"` |
 | `logging.format` | string | `"json"` | `"json"`, `"text"` |
 
+When stderr is a pipe or socketpair, the server binary sets stderr to non-blocking mode at startup and writes each log record with a single write syscall, never waiting on a full buffer or another thread's stderr lock. If the buffer is full or the write fails, the record is dropped instead of delaying server threads. Records up to `PIPE_BUF` bytes (512 on macOS, 4096 on Linux) are written all-or-nothing on OS pipes; a longer record on a nearly-full pipe, or any record on a Bun-spawned socketpair, can be cut short. The bundled `zyncbase dev` launcher and `deploy/start.ts` supervisor give the server a dedicated stderr pipe that they drain continuously, reducing but not eliminating the chance that the finite pipe buffer fills; records can still be dropped if logs arrive faster than the supervisor drains them. Custom supervisors sharing one stderr pipe across processes should give ZyncBase its own pipe because non-blocking flags apply to the shared descriptor. When stderr is a terminal, regular file, or `/dev/null`, flags are unchanged. `zyncbase` CLI subcommands do not change stderr flags themselves, but may inherit non-blocking mode when sharing a descriptor with a server.
+
 ## Performance
 
 | Property | Type | Default | Validation and behavior |

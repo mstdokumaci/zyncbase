@@ -48,6 +48,7 @@ const SERVER_DISCONNECT_CODES: Readonly<Record<string, string>> = {
 	MAX_CONNECTIONS: ErrorCodes.MAX_CONNECTIONS,
 };
 const SOCKET_CLOSE_CODES: Readonly<Record<number, string>> = {
+	1003: ErrorCodes.INVALID_MESSAGE_TYPE,
 	4001: ErrorCodes.AUTH_FAILED,
 	4002: ErrorCodes.SERVER_SHUTDOWN,
 	4004: ErrorCodes.BACKPRESSURE_LIMIT,

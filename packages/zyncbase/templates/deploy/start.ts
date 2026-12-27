@@ -115,10 +115,21 @@ function createService(
 }
 
 function startService(service: ManagedService): ManagedProcess {
+	const isZyncBase = service.name === "zyncbase";
+	// Dedicated stderr pipe for ZyncBase: non-blocking server writes never change
+	// sibling processes' shared stderr flags, and we drain it continuously.
+	const stdio: ["inherit", "inherit", "pipe"] | "inherit" = isZyncBase
+		? ["inherit", "inherit", "pipe"]
+		: "inherit";
 	const child = spawn(service.cmd, service.args, {
-		stdio: "inherit",
+		stdio,
 		env: service.env,
 	});
+	if (child.stderr) {
+		child.stderr.on("data", (chunk: Uint8Array) => {
+			process.stderr.write(chunk);
+		});
+	}
 	service.startedAt = Date.now();
 	const entry: ManagedProcess = {
 		name: service.name,

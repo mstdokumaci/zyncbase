@@ -436,6 +436,7 @@ describe("generated deploy/start.ts supervisor", () => {
 			fakeZync,
 			`#!/usr/bin/env bun
 import { appendFileSync } from "node:fs";
+process.stderr.write("fake-zync-stderr-ready\\n");
 const port = Number(process.env.ZYNCBASE_PORT);
 const events = process.env.EVENTS_FILE!;
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -715,6 +716,7 @@ setInterval(() => {}, 1000);
 		expect(stderr).toContain(
 			"worker exited unexpectedly (code 2); restarting in 80ms (attempt 2)",
 		);
+		expect(stderr).toContain("fake-zync-stderr-ready");
 
 		const events = readFileSync(fakes.eventsFile, "utf8")
 			.split("\n")

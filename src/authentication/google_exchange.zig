@@ -302,7 +302,11 @@ fn onDataCallback(res: ?*c.uws_res_t, chunk: [*c]const u8, chunk_len: usize, is_
         sendGoogleError(ctx, err);
     } else {
         ctx.exchange.handlePostGoogleComplete(ctx) catch |err| {
-            std.log.warn("Error handling Google auth POST: {}", .{err});
+            if (err == error.OutOfMemory) {
+                std.log.warn("Error handling Google auth POST: {}", .{err});
+            } else {
+                std.log.debug("Error handling Google auth POST: {}", .{err});
+            }
             sendGoogleError(ctx, err);
         };
     }

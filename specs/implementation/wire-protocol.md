@@ -312,11 +312,11 @@ Classified server-initiated closes pair `ServerDisconnect` with a WebSocket clos
 | `4006` | Session token expired and the refresh window closed. | `TOKEN_EXPIRED` |
 | `4007` | Refreshed credentials carry different session claims; reconnect to re-authorize. | `SESSION_CLAIMS_CHANGED` |
 
-`4000`–`4999` is the private-use range, so these cannot collide with codes assigned by the WebSocket specification. A close code outside this set was not produced by ZyncBase (a proxy, load balancer, or the peer sent it) and must not be interpreted as a ZyncBase reason.
+`4000`–`4999` is the private-use range, so these cannot collide with codes assigned by the WebSocket specification. Close codes outside this table are unclassified transport closes: `1003` (Unsupported Data) is sent by the server when a client sends a non-binary WebSocket frame; other standard WebSocket codes can come from uWebSockets, a proxy, a load balancer, or the peer. Unclassified closes carry no `ServerDisconnect` frame and must not be interpreted as a classified ZyncBase reason.
 
 Because the in-band `ServerDisconnect` is best-effort, the close code alone must be unambiguous. `4001`, `4006`, and `4007` are therefore distinct: a rejected credential cannot be recovered by replacing the token, an expired one can, and a claims-changing refresh must reconnect rather than continue on the old session.
 
-For a classified close, the server best-effort sends `ServerDisconnect` followed by a WebSocket close frame carrying the mapped code. A raw transport close has no ZyncBase code and is unclassified.
+For a classified close, the server best-effort sends `ServerDisconnect` followed by a WebSocket close frame carrying the mapped code. A raw transport close has no ZyncBase code and is unclassified. For non-binary WebSocket frames the server closes immediately with `1003` and no `ServerDisconnect`. The TypeScript SDK maps close code `1003` to `INVALID_MESSAGE_TYPE` with `retryable: false`.
 
 Client-initiated closes carry no ZyncBase code. A client closing its own socket already knows why, and one would imply a server-originated reason it did not produce.
 
