@@ -686,3 +686,151 @@ test "PresenceWorker: dispatchBatches shares one encoded buffer across all subsc
     try testing.expectEqual(e1.data.len, e2.data.len);
     try testing.expectEqual(e1.data.len, e3.data.len);
 }
+
+fn expectCatalogErrorFrame(allocator: std.mem.Allocator, send_queue: *SendQueueType, expected_id: u64) !void {
+    const entry = send_queue.popFrom(0) orelse return error.MissingResponse;
+    defer entry.deinit();
+    var reader: std.Io.Reader = .fixed(entry.data);
+    const parsed = try msgpack.decode(allocator, &reader);
+    defer parsed.free(allocator);
+    try testing.expectEqual(@as(u64, 1), (try parsed.mapGet("type")).?.uint);
+    try testing.expectEqual(expected_id, (try parsed.mapGet("id")).?.uint);
+    try testing.expectEqualStrings("INTERNAL_ERROR", (try parsed.mapGet("code")).?.str.value());
+}
+
+test "PresenceWorker: failed repeat subscribe preserves the existing registration" {
+    const allocator = std.heap.smp_allocator;
+    const user_fields = try makeTestUserFields(allocator);
+    defer freeTestFields(allocator, user_fields);
+    const shared_fields = try makeTestSharedSingleField(allocator);
+    defer freeTestFields(allocator, shared_fields);
+
+    var presence_manager: PresenceManager = undefined;
+    presence_manager.init(testing.io, allocator, user_fields, shared_fields);
+    defer presence_manager.deinit();
+
+    const namespace_id: i64 = 1;
+    const user_patch = try makePresencePatch(allocator, &.{
+        .{ .idx = 0, .value = .{ .float = 12.0 } },
+    });
+    defer user_patch.free(allocator);
+    try presence_manager.setUser(namespace_id, 42, 999, user_patch);
+    const shared_patch = try makePresencePatch(allocator, &.{
+        .{ .idx = 0, .value = .{ .uint = 7 } },
+    });
+    defer shared_patch.free(allocator);
+    try presence_manager.setShared(namespace_id, shared_patch, 999);
+
+    var memory_strategy: MemoryStrategy = undefined;
+    try memory_strategy.init();
+    defer memory_strategy.deinit();
+
+    var send_queue = try SendQueueType.init(allocator);
+    defer {
+        while (send_queue.popFrom(0)) |entry| entry.deinit();
+        send_queue.deinit();
+    }
+
+    var notifier: TestNotifier = .{};
+    const worker = try setupWorker(allocator, &memory_strategy, &presence_manager, &send_queue, &notifier);
+    defer {
+        worker.stop();
+        worker.deinit();
+        allocator.destroy(worker);
+    }
+
+    const conn_id: u64 = 100;
+    try worker.enqueue(.{
+        .op = .{ .subscribe_user = .{
+            .namespace_id = namespace_id,
+            .conn_id = conn_id,
+            .loop_id = 0,
+            .msg_id = 1,
+        } },
+        .allocator = allocator,
+    });
+    try waitForNotifierCalls(&notifier, 2); // snapshot + flush broadcast
+    while (send_queue.popFrom(0)) |entry| entry.deinit();
+
+    try worker.enqueue(.{
+        .op = .{ .subscribe_shared = .{
+            .namespace_id = namespace_id,
+            .conn_id = conn_id,
+            .loop_id = 0,
+            .msg_id = 10,
+        } },
+        .allocator = allocator,
+    });
+    try waitForNotifierCalls(&notifier, 3);
+    while (send_queue.popFrom(0)) |entry| entry.deinit();
+
+    // Snapshot cloning hits OOM on a repeat subscribe; the old subscription stays.
+    var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
+    presence_manager.allocator = failing.allocator();
+    try worker.enqueue(.{
+        .op = .{ .subscribe_user = .{
+            .namespace_id = namespace_id,
+            .conn_id = conn_id,
+            .loop_id = 0,
+            .msg_id = 2,
+        } },
+        .allocator = allocator,
+    });
+    try waitForNotifierCalls(&notifier, 4);
+    try testing.expect(failing.has_induced_failure);
+    try expectCatalogErrorFrame(allocator, &send_queue, 2);
+    presence_manager.allocator = allocator;
+    try testing.expect(presence_manager.namespaces.get(namespace_id).?.user_subs.contains(conn_id));
+
+    failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
+    presence_manager.allocator = failing.allocator();
+    try worker.enqueue(.{
+        .op = .{ .subscribe_shared = .{
+            .namespace_id = namespace_id,
+            .conn_id = conn_id,
+            .loop_id = 0,
+            .msg_id = 3,
+        } },
+        .allocator = allocator,
+    });
+    try waitForNotifierCalls(&notifier, 5);
+    try testing.expect(failing.has_induced_failure);
+    try expectCatalogErrorFrame(allocator, &send_queue, 3);
+    presence_manager.allocator = allocator;
+    try testing.expect(presence_manager.namespaces.get(namespace_id).?.shared_subs.contains(conn_id));
+
+    // A failed first subscribe for a new connection must not leave a registration.
+    failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
+    presence_manager.allocator = failing.allocator();
+    try worker.enqueue(.{
+        .op = .{ .subscribe_user = .{
+            .namespace_id = namespace_id,
+            .conn_id = 200,
+            .loop_id = 0,
+            .msg_id = 4,
+        } },
+        .allocator = allocator,
+    });
+    try waitForNotifierCalls(&notifier, 6);
+    try expectCatalogErrorFrame(allocator, &send_queue, 4);
+    presence_manager.allocator = allocator;
+    try testing.expect(!presence_manager.namespaces.get(namespace_id).?.user_subs.contains(200));
+
+    // The original registration still receives broadcasts.
+    try worker.enqueue(.{
+        .op = .{ .set_user = .{
+            .namespace_id = namespace_id,
+            .user_id = 42,
+            .conn_id = 999,
+            .patch = try user_patch.deepClone(allocator),
+        } },
+        .allocator = allocator,
+    });
+    try waitForNotifierCalls(&notifier, 7);
+    var got_broadcast = false;
+    while (send_queue.popFrom(0)) |entry| {
+        defer entry.deinit();
+        if (entry.conn_id == conn_id) got_broadcast = true;
+    }
+    try testing.expect(got_broadcast);
+}

@@ -11,6 +11,8 @@ const spscQueue = @import("../queues/spsc_queue.zig").spscQueue;
 const managedThread = @import("../threading/managed_thread.zig").managedThread;
 const Notifier = @import("../threading/notifier.zig").Notifier;
 const PresenceManager = @import("manager.zig").PresenceManager;
+const UserEntry = @import("manager.zig").UserEntry;
+const PresenceRecord = @import("record.zig").PresenceRecord;
 
 const Allocator = std.mem.Allocator;
 
@@ -244,42 +246,57 @@ pub const PresenceWorker = struct {
     }
 
     fn processSubscribeUser(self: *PresenceWorker, sub: anytype) void {
-        self.sendSubscribeUserSnapshot(sub) catch |err| {
-            self.presence_manager.onUnsubscribeUser(sub.namespace_id, sub.conn_id);
+        var was_subscribed = false;
+        var snapshot = self.presence_manager.onSubscribeUserTracked(
+            sub.namespace_id,
+            sub.conn_id,
+            sub.loop_id,
+            &was_subscribed,
+        ) catch |err| {
+            self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
+            return;
+        };
+        defer snapshot.deinit(self.allocator);
+
+        self.sendUserSnapshot(sub, snapshot.users.items) catch |err| {
+            // Only roll back a registration created by this attempt.
+            if (!was_subscribed) self.presence_manager.onUnsubscribeUser(sub.namespace_id, sub.conn_id);
             self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
         };
     }
 
-    fn sendSubscribeUserSnapshot(self: *PresenceWorker, sub: anytype) !void {
-        var snapshot = try self.presence_manager.onSubscribeUser(sub.namespace_id, sub.conn_id, sub.loop_id);
-        defer snapshot.deinit(self.allocator);
-
+    fn sendUserSnapshot(self: *PresenceWorker, sub: anytype, users: []const UserEntry) !void {
         const handle = try self.memory_strategy.acquireArenaDeferred();
         defer handle.release();
 
-        const msg = try wire_encode.encodePresenceUserSnapshot(handle.allocator(), sub.msg_id, snapshot.users.items);
+        const msg = try wire_encode.encodePresenceUserSnapshot(handle.allocator(), sub.msg_id, users);
         try self.pushToSendQueue(sub.conn_id, sub.loop_id, msg, handle);
     }
 
     fn processSubscribeShared(self: *PresenceWorker, sub: anytype) void {
-        self.sendSubscribeSharedSnapshot(sub) catch |err| {
-            self.presence_manager.onUnsubscribeShared(sub.namespace_id, sub.conn_id);
+        var was_subscribed = false;
+        var shared = self.presence_manager.onSubscribeSharedTracked(
+            sub.namespace_id,
+            sub.conn_id,
+            sub.loop_id,
+            &was_subscribed,
+        ) catch |err| {
+            self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
+            return;
+        };
+        defer if (shared) |*s| s.deinit(self.allocator);
+
+        self.sendSharedSnapshot(sub, if (shared) |*s| s else null) catch |err| {
+            if (!was_subscribed) self.presence_manager.onUnsubscribeShared(sub.namespace_id, sub.conn_id);
             self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
         };
     }
 
-    fn sendSubscribeSharedSnapshot(self: *PresenceWorker, sub: anytype) !void {
-        var shared = try self.presence_manager.onSubscribeShared(sub.namespace_id, sub.conn_id, sub.loop_id);
-        defer if (shared) |*s| s.deinit(self.allocator);
-
+    fn sendSharedSnapshot(self: *PresenceWorker, sub: anytype, shared: ?*const PresenceRecord) !void {
         const handle = try self.memory_strategy.acquireArenaDeferred();
         defer handle.release();
 
-        const msg = try wire_encode.encodePresenceSharedSnapshot(
-            handle.allocator(),
-            sub.msg_id,
-            if (shared) |*s| s else null,
-        );
+        const msg = try wire_encode.encodePresenceSharedSnapshot(handle.allocator(), sub.msg_id, shared);
         try self.pushToSendQueue(sub.conn_id, sub.loop_id, msg, handle);
     }
 
