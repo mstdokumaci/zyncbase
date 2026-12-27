@@ -119,4 +119,33 @@ describe("doc_id performance", () => {
 		expect(compareDocIds(ids[0], ids[1])).toBeLessThan(0);
 		expect(elapsedMs).toBeLessThan(60);
 	});
+
+	test("500k packDocId UUIDv7 calls stay within budget", () => {
+		const ids = Array.from(
+			{ length: 1_000 },
+			(_, i) => `0189abcd-ef12-7345-89ab-cdef${String(i).padStart(8, "0")}`,
+		);
+
+		for (let i = 0; i < 20_000; i += 1) {
+			packDocId(ids[i % ids.length]);
+		}
+		const iterations = 500_000;
+		const t0 = performance.now();
+		let last: Uint8Array | undefined;
+		for (let i = 0; i < iterations; i += 1) {
+			last = packDocId(ids[i % ids.length]);
+		}
+		const elapsedMs = performance.now() - t0;
+
+		console.log(
+			`packDocId UUIDv7 (${iterations} calls) [ms]: ${elapsedMs.toFixed(1)}  ` +
+				`(${((elapsedMs / iterations) * 1000).toFixed(3)}µs/call)`,
+		);
+
+		expect(last?.length).toBe(16);
+		expect(unpackDocId(last as Uint8Array)).toBe(
+			ids[(iterations - 1) % ids.length],
+		);
+		expect(elapsedMs).toBeLessThan(400);
+	});
 });

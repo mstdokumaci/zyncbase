@@ -743,7 +743,7 @@ describe("ConnectionWireCodec conditional writes", () => {
 	});
 });
 
-describe("ConnectionWireCodec raw StoreDelta decoding", () => {
+describe("ConnectionWireCodec StoreDelta decoding", () => {
 	async function makeEnumCodec(): Promise<ConnectionWireCodec> {
 		const codec = new ConnectionWireCodec();
 		await codec.applySchemaSync({
@@ -913,7 +913,7 @@ describe("ConnectionWireCodec raw StoreDelta decoding", () => {
 		expect(value.blob).toBeNull();
 	});
 
-	test("falls back to the generic decoder for non-enum tables", async () => {
+	test("decodes non-enum tables", async () => {
 		const codec = await makeCodec();
 		const id = generateUUIDv7();
 		const frame = encode([
