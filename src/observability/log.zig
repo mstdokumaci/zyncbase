@@ -20,8 +20,8 @@ pub fn init(level: std.log.Level, json: bool) void {
 /// Server-only startup helper: make stderr non-blocking when it is a pipe or
 /// socketpair (Bun.spawn uses a Unix socketpair for piped stdio).
 /// Leaves TTY/regular-file flags untouched (they can be shared with a parent
-/// shell). Never called by CLI commands or unit tests, so CLI stderr and TSan
-/// stderr stay blocking.
+/// shell). Never called by CLI commands or unit tests, so their stderr flags
+/// are not changed.
 pub fn enableNonBlockingStderr(io: std.Io) void {
     const file = std.Io.File.stderr();
     const st = file.stat(io) catch return;

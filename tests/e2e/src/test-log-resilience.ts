@@ -103,10 +103,12 @@ function rawUpgrade(
 			reject(new Error(`upgrade timed out: ${path}`));
 		}, 5_000);
 		let buf = "";
+		let gotStatus = false;
 		socket.on("data", (chunk) => {
 			buf += chunk.toString();
 			const idx = buf.indexOf("\r\n");
 			if (idx === -1) return;
+			gotStatus = true;
 			clearTimeout(timer);
 			resolve(Number(buf.slice(0, idx).split(" ")[1]));
 			socket.destroy();
@@ -117,7 +119,9 @@ function rawUpgrade(
 		});
 		socket.once("close", () => {
 			clearTimeout(timer);
-			reject(new Error(`upgrade closed before status: ${path}`));
+			if (!gotStatus) {
+				reject(new Error(`upgrade closed before status: ${path}`));
+			}
 		});
 	});
 }
@@ -498,8 +502,9 @@ async function runPipeBlockScenario(
 			);
 		}
 
-		// STOP READING stderr here. Never call reader.read() or reader.cancel()
-		// until after process exit is confirmed in finally. OS pipe + stream buffer fill.
+		// STOP READING stderr here. No read is pending, so Bun's stdio stream stops
+		// pulling and the OS pipe fills under churn. Never call reader.read() or
+		// reader.cancel() until after process exit is confirmed in finally.
 
 		let completedChurn = 0;
 		let churnFailures = 0;
