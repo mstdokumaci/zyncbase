@@ -42,3 +42,30 @@ test "json log line has no fixed message limit" {
     try testing.expect(std.mem.indexOf(u8, line.items, msg[0..]) != null);
     try testing.expect(std.mem.endsWith(u8, line.items, "\"}\n"));
 }
+
+test "plain text log line matches default layout and scope" {
+    {
+        var line: std.ArrayList(u8) = .empty;
+        defer line.deinit(testing.allocator);
+        try log.appendTextLine(testing.allocator, &line, .warn, .default, "careful");
+        try testing.expectEqualStrings("warning: careful\n", line.items);
+    }
+    {
+        var line: std.ArrayList(u8) = .empty;
+        defer line.deinit(testing.allocator);
+        try log.appendTextLine(testing.allocator, &line, .info, .http, "ok");
+        try testing.expectEqualStrings("info(http): ok\n", line.items);
+    }
+}
+
+test "plain text log line has no fixed message limit" {
+    var msg: [4096]u8 = undefined;
+    @memset(&msg, 'a');
+
+    var line: std.ArrayList(u8) = .empty;
+    defer line.deinit(testing.allocator);
+
+    try log.appendTextLine(testing.allocator, &line, .info, .default, msg[0..]);
+    try testing.expect(std.mem.indexOf(u8, line.items, msg[0..]) != null);
+    try testing.expect(std.mem.endsWith(u8, line.items, "\n"));
+}
