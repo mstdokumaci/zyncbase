@@ -33,7 +33,7 @@ import { run as runFilters } from "./test-filters";
 import { run as runGlobalSubscription } from "./test-global-subscription";
 import { run as runGoogleAuth } from "./test-google-auth";
 import { run as runLauncher } from "./test-launcher";
-import { runLayer1, runLayer2 } from "./test-log-resilience";
+import { runLogHygiene, runStderrBackpressure } from "./test-log-resilience";
 import { run as runMigrations } from "./test-migrations";
 import {
 	run as runObservability,
@@ -439,13 +439,13 @@ describe("ZyncBase E2E", () => {
 
 	test("client-rejection log hygiene and text-frame close", async () => {
 		await runE2ETest("Client-rejection log hygiene", async (ctx) => {
-			await runLayer1(ctx);
+			await runLogHygiene(ctx);
 		});
 	});
 
 	test("reactors stay live with a full, undrained stderr pipe", async () => {
 		await runE2ETest("Full stderr pipe liveness", async (ctx) => {
-			await runLayer2(ctx);
+			await runStderrBackpressure(ctx);
 		});
 	});
 

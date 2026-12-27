@@ -201,7 +201,7 @@ async function fetchStatus(url: string, token?: string): Promise<number> {
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: linear E2E scenario with per-step assertions
-export async function runLayer1(ctx: E2ETestContext): Promise<void> {
+export async function runLogHygiene(ctx: E2ETestContext): Promise<void> {
 	const configPath = writeConfig(ctx, "log-hygiene", {
 		security: {
 			allowedOrigins: [ALLOWED_ORIGIN],
@@ -419,7 +419,9 @@ export async function runLayer1(ctx: E2ETestContext): Promise<void> {
 	}
 }
 
-export async function runLayer2(ctx: E2ETestContext): Promise<void> {
+export async function runStderrBackpressure(
+	ctx: E2ETestContext,
+): Promise<void> {
 	for (const format of ["json", "text"] as const) {
 		await runPipeBlockScenario(ctx, format);
 	}
@@ -446,7 +448,7 @@ async function runPipeBlockScenario(
 	const churnPromises: Promise<void>[] = [];
 
 	try {
-		// Phase 1: drain stderr until startup markers prove info logs reach stderr.
+		// Drain stderr until startup markers prove info logs reach stderr.
 		let startupLog = "";
 		const readyDeadline = Date.now() + 20_000;
 		while (
@@ -480,7 +482,7 @@ async function runPipeBlockScenario(
 			"health check failed before pipe-block test",
 		);
 
-		// Phase 2: establish sentinel connections while stderr is still being drained.
+		// Establish sentinel connections while stderr is still being drained.
 		for (let i = 0; i < 4; i++) {
 			const s = makeSdkClient(port, `sentinel-${i}`);
 			sentinels.push(s);
@@ -491,7 +493,7 @@ async function runPipeBlockScenario(
 			);
 		}
 
-		// Phase 3: STOP READING stderr here. Never call reader.read() or reader.cancel()
+		// STOP READING stderr here. Never call reader.read() or reader.cancel()
 		// until after process exit is confirmed in finally. OS pipe + stream buffer fill.
 
 		let completedChurn = 0;
