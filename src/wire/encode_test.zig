@@ -89,9 +89,10 @@ test "encodeSuccessIntoBuffer matches the allocated response" {
     try testing.expectEqualSlices(u8, expected, actual);
 }
 
-test "encodeError: produces valid MsgPack" {
+test "encodeError: produces valid MsgPack with and without retryAfter" {
     const allocator = std.heap.smp_allocator;
-    const wire_err = wire_errors.getWireError(error.UnknownTable);
+    var wire_err = wire_errors.getWireError(error.UnknownTable);
+    wire_err.retry_after_ms = 500;
     const response = try wire_encode.encodeError(allocator, 999, wire_err);
     defer allocator.free(response);
 
@@ -107,6 +108,8 @@ test "encodeError: produces valid MsgPack" {
     try testing.expectEqualStrings("COLLECTION_NOT_FOUND", code_val.str.value());
     const msg_val = (try parsed.mapGet("message")) orelse return error.MissingMessage;
     try testing.expectEqualStrings("Collection missing in schema", msg_val.str.value());
+    const retry_val = (try parsed.mapGet("retryAfter")) orelse return error.TestExpectedValue;
+    try testing.expectEqual(@as(u64, 500), retry_val.uint);
 }
 
 test "encodeQuery: includes subscription pagination fields" {
@@ -674,10 +677,10 @@ test "encodeActionOkWithValue: ok response carries returns value" {
     try testing.expectEqual(@as(u64, 99), value.arr[1].uint);
 }
 
-test "encodeErrorWithStrings: dynamic worker codes encode as valid msgpack strings" {
+test "encodeError: dynamic worker strings encode as valid msgpack strings" {
     const allocator = std.heap.smp_allocator;
 
-    const bytes = try wire_encode.encodeErrorWithStrings(allocator, 5, "EMPTY_CART", "cart is empty");
+    const bytes = try wire_encode.encodeError(allocator, 5, .{ .code = "EMPTY_CART", .message = "cart is empty" });
     defer allocator.free(bytes);
 
     var reader: std.Io.Reader = .fixed(bytes);

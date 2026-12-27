@@ -3,6 +3,7 @@ const std = @import("std");
 const msgpack = @import("../msgpack_utils.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const wire_encode = @import("../wire/encode.zig");
+const wire_errors = @import("../wire/errors.zig");
 const SendQueueType = @import("../connection/send_queue.zig").SendQueue;
 const ArenaHandle = @import("../memory/strategy.zig").ArenaHandle;
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
@@ -10,6 +11,8 @@ const spscQueue = @import("../queues/spsc_queue.zig").spscQueue;
 const managedThread = @import("../threading/managed_thread.zig").managedThread;
 const Notifier = @import("../threading/notifier.zig").Notifier;
 const PresenceManager = @import("manager.zig").PresenceManager;
+const UserEntry = @import("manager.zig").UserEntry;
+const PresenceRecord = @import("record.zig").PresenceRecord;
 
 const Allocator = std.mem.Allocator;
 
@@ -202,7 +205,7 @@ pub const PresenceWorker = struct {
         self.flush();
     }
 
-    fn processOp(self: *PresenceWorker, op: PresenceOp) void {
+    pub fn processOp(self: *PresenceWorker, op: PresenceOp) void {
         var op_mut = op;
         defer op_mut.deinit();
 
@@ -243,75 +246,83 @@ pub const PresenceWorker = struct {
     }
 
     fn processSubscribeUser(self: *PresenceWorker, sub: anytype) void {
-        var snapshot = self.presence_manager.onSubscribeUser(sub.namespace_id, sub.conn_id, sub.loop_id) catch |err| {
-            std.log.err("PresenceWorker onSubscribeUser failed: {}", .{err});
-            self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, "PRESENCE_SUBSCRIBE", "subscribe failed");
+        var was_subscribed = false;
+        var snapshot = self.presence_manager.onSubscribeUserTracked(
+            sub.namespace_id,
+            sub.conn_id,
+            sub.loop_id,
+            &was_subscribed,
+        ) catch |err| {
+            self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
             return;
         };
         defer snapshot.deinit(self.allocator);
 
-        const handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
-            std.log.err("PresenceWorker acquire arena failed: {}", .{err});
-            return;
+        self.sendUserSnapshot(sub, snapshot.users.items) catch |err| {
+            // Only roll back a registration created by this attempt.
+            if (!was_subscribed) self.presence_manager.onUnsubscribeUser(sub.namespace_id, sub.conn_id);
+            self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
         };
+    }
+
+    fn sendUserSnapshot(self: *PresenceWorker, sub: anytype, users: []const UserEntry) !void {
+        const handle = try self.memory_strategy.acquireArenaDeferred();
         defer handle.release();
 
-        const msg = wire_encode.encodePresenceUserSnapshot(handle.allocator(), sub.msg_id, snapshot.users.items) catch |err| {
-            std.log.err("PresenceWorker encodePresenceUserSnapshot failed: {}", .{err});
-            self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, "PRESENCE_SUBSCRIBE", "encode failed");
-            return;
-        };
-        self.pushToSendQueue(sub.conn_id, sub.loop_id, msg, handle);
+        const msg = try wire_encode.encodePresenceUserSnapshot(handle.allocator(), sub.msg_id, users);
+        try self.pushToSendQueue(sub.conn_id, sub.loop_id, msg, handle);
     }
 
     fn processSubscribeShared(self: *PresenceWorker, sub: anytype) void {
-        var shared = self.presence_manager.onSubscribeShared(sub.namespace_id, sub.conn_id, sub.loop_id) catch |err| {
-            std.log.err("PresenceWorker onSubscribeShared failed: {}", .{err});
-            self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, "PRESENCE_SUBSCRIBE_SHARED", "subscribe failed");
+        var was_subscribed = false;
+        var shared = self.presence_manager.onSubscribeSharedTracked(
+            sub.namespace_id,
+            sub.conn_id,
+            sub.loop_id,
+            &was_subscribed,
+        ) catch |err| {
+            self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
             return;
         };
         defer if (shared) |*s| s.deinit(self.allocator);
 
-        const handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
-            std.log.err("PresenceWorker acquire arena failed: {}", .{err});
-            return;
+        self.sendSharedSnapshot(sub, if (shared) |*s| s else null) catch |err| {
+            if (!was_subscribed) self.presence_manager.onUnsubscribeShared(sub.namespace_id, sub.conn_id);
+            self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
         };
-        defer handle.release();
-
-        const msg = wire_encode.encodePresenceSharedSnapshot(
-            handle.allocator(),
-            sub.msg_id,
-            if (shared) |*s| s else null,
-        ) catch |err| {
-            std.log.err("PresenceWorker encodePresenceSharedSnapshot failed: {}", .{err});
-            self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, "PRESENCE_SUBSCRIBE_SHARED", "encode failed");
-            return;
-        };
-        self.pushToSendQueue(sub.conn_id, sub.loop_id, msg, handle);
     }
 
-    fn pushToSendQueue(self: *PresenceWorker, conn_id: u64, loop_id: u8, msg: []const u8, handle: ArenaHandle) void {
+    fn sendSharedSnapshot(self: *PresenceWorker, sub: anytype, shared: ?*const PresenceRecord) !void {
+        const handle = try self.memory_strategy.acquireArenaDeferred();
+        defer handle.release();
+
+        const msg = try wire_encode.encodePresenceSharedSnapshot(handle.allocator(), sub.msg_id, shared);
+        try self.pushToSendQueue(sub.conn_id, sub.loop_id, msg, handle);
+    }
+
+    fn pushToSendQueue(self: *PresenceWorker, conn_id: u64, loop_id: u8, msg: []const u8, handle: ArenaHandle) !void {
         handle.retain();
         self.send_queue.push(loop_id, .{ .conn_id = conn_id, .data = msg, .arena = handle }) catch |err| {
-            std.log.err("PresenceWorker send_queue push failed: {}", .{err});
             handle.release();
-            return;
+            return err;
         };
         self.notifier.notify();
     }
 
-    fn sendError(self: *PresenceWorker, conn_id: u64, loop_id: u8, msg_id: u64, code: []const u8, message: []const u8) void {
+    fn sendError(self: *PresenceWorker, conn_id: u64, loop_id: u8, msg_id: u64, wire_err: wire_errors.WireError) void {
         const handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
             std.log.err("PresenceWorker sendError acquire arena failed: {}", .{err});
             return;
         };
         defer handle.release();
 
-        const err_msg = wire_encode.encodeError(handle.allocator(), msg_id, .{
-            .code = code,
-            .message = message,
-        }) catch return;
-        self.pushToSendQueue(conn_id, loop_id, err_msg, handle);
+        const err_msg = wire_encode.encodeError(handle.allocator(), msg_id, wire_err) catch |err| {
+            std.log.err("PresenceWorker encodeError failed: {}", .{err});
+            return;
+        };
+        self.pushToSendQueue(conn_id, loop_id, err_msg, handle) catch |err| {
+            std.log.err("PresenceWorker sendError push failed: {}", .{err});
+        };
     }
 
     fn flush(self: *PresenceWorker) void {

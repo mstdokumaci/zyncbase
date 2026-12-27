@@ -731,7 +731,7 @@ test "StoreService: a failing query reports an error instead of an empty result"
             defer entry.deinit();
             const parsed = try helpers.parseResponse(allocator, entry.data);
             defer if (parsed.code) |code| allocator.free(code);
-            try testing.expectEqualStrings("STORE_QUERY", parsed.code orelse return error.TestExpectedValue);
+            try testing.expectEqualStrings("INVALID_MESSAGE", parsed.code orelse return error.TestExpectedValue);
             return;
         }
         try testing.io.sleep(.fromNanoseconds(std.time.ns_per_ms), .awake);

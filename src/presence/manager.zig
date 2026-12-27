@@ -423,6 +423,18 @@ pub const PresenceManager = struct {
         conn_id: u64,
         loop_id: u8,
     ) !UserSnapshot {
+        return self.onSubscribeUserTracked(namespace_id, conn_id, loop_id, null);
+    }
+
+    /// Same as `onSubscribeUser`, additionally reporting whether the connection
+    /// was already subscribed before this call.
+    pub fn onSubscribeUserTracked(
+        self: *PresenceManager,
+        namespace_id: i64,
+        conn_id: u64,
+        loop_id: u8,
+        was_subscribed: ?*bool,
+    ) !UserSnapshot {
         self.data_mutex.lockUncancelable(self.io);
         defer self.data_mutex.unlock(self.io);
 
@@ -445,7 +457,9 @@ pub const PresenceManager = struct {
 
         const ns = try self.getOrCreateNamespace(namespace_id);
         errdefer self.syncNamespace(namespace_id, ns);
-        try ns.user_subs.put(self.allocator, conn_id, .{ .conn_id = conn_id, .loop_id = loop_id });
+        const entry = try ns.user_subs.getOrPut(self.allocator, conn_id);
+        entry.value_ptr.* = .{ .conn_id = conn_id, .loop_id = loop_id };
+        if (was_subscribed) |w| w.* = entry.found_existing;
         self.syncNamespace(namespace_id, ns);
 
         return snapshot;
@@ -459,6 +473,18 @@ pub const PresenceManager = struct {
         conn_id: u64,
         loop_id: u8,
     ) !?PresenceRecord {
+        return self.onSubscribeSharedTracked(namespace_id, conn_id, loop_id, null);
+    }
+
+    /// Same as `onSubscribeShared`, additionally reporting whether the connection
+    /// was already subscribed before this call.
+    pub fn onSubscribeSharedTracked(
+        self: *PresenceManager,
+        namespace_id: i64,
+        conn_id: u64,
+        loop_id: u8,
+        was_subscribed: ?*bool,
+    ) !?PresenceRecord {
         self.data_mutex.lockUncancelable(self.io);
         defer self.data_mutex.unlock(self.io);
 
@@ -470,7 +496,9 @@ pub const PresenceManager = struct {
 
         const ns = try self.getOrCreateNamespace(namespace_id);
         errdefer self.syncNamespace(namespace_id, ns);
-        try ns.shared_subs.put(self.allocator, conn_id, .{ .conn_id = conn_id, .loop_id = loop_id });
+        const entry = try ns.shared_subs.getOrPut(self.allocator, conn_id);
+        entry.value_ptr.* = .{ .conn_id = conn_id, .loop_id = loop_id };
+        if (was_subscribed) |w| w.* = entry.found_existing;
         self.syncNamespace(namespace_id, ns);
 
         return cloned_record;
