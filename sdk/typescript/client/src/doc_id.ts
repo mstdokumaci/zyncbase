@@ -6,9 +6,9 @@ export const SHORT_ID_ALPHABET = "-0123456789_abcdefghijklmnopqrstuvwxyz";
 
 const SHORT_BASE = 39n;
 const SHORT_DIGITS = 24;
-const UUID_FAMILY_TAG = 1n << 127n;
-const UUID_V7_REGEX =
-	/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const HEX_NIBBLE = new Int8Array(103).fill(-1);
+for (let i = 0; i < 10; i += 1) HEX_NIBBLE[48 + i] = i;
+for (let i = 0; i < 6; i += 1) HEX_NIBBLE[97 + i] = 10 + i;
 const DOC_ID_CACHE_LIMIT = 4096;
 const shortDocIdHotCache: Array<
 	{ packed: Uint8Array; id: string } | undefined
@@ -47,15 +47,6 @@ function bigIntToBytes(value: bigint): Uint8Array {
 	for (let i = DOC_ID_BYTE_LENGTH - 1; i >= 0; i -= 1) {
 		bytes[i] = Number(remaining & 0xffn);
 		remaining >>= 8n;
-	}
-	return bytes;
-}
-
-function parseUuidBytes(uuid: string): Uint8Array {
-	const hex = uuid.replaceAll("-", "");
-	const bytes = new Uint8Array(DOC_ID_BYTE_LENGTH);
-	for (let i = 0; i < DOC_ID_BYTE_LENGTH; i += 1) {
-		bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
 	}
 	return bytes;
 }
@@ -134,21 +125,33 @@ function decodeShortDocId(value: bigint): string {
 	return result;
 }
 
+/** Direct inverse of `decodeUuidV7DocId`, avoiding BigInt and string splits. */
 function encodeUuidV7DocId(uuid: string): Uint8Array {
-	const bytes = parseUuidBytes(uuid);
-	let payload = 0n;
-
-	for (let i = 0; i < 6; i += 1) {
-		payload = (payload << 8n) | BigInt(bytes[i]);
+	const b = new Uint8Array(DOC_ID_BYTE_LENGTH);
+	for (let i = 0; i < DOC_ID_BYTE_LENGTH; i += 1) {
+		const pos = i * 2 + (i < 4 ? 0 : i < 6 ? 1 : i < 8 ? 2 : i < 10 ? 3 : 4);
+		b[i] =
+			(HEX_NIBBLE[uuid.charCodeAt(pos)] << 4) |
+			HEX_NIBBLE[uuid.charCodeAt(pos + 1)];
 	}
-	payload = (payload << 4n) | BigInt(bytes[6] & 0x0f);
-	payload = (payload << 8n) | BigInt(bytes[7]);
-	payload = (payload << 6n) | BigInt(bytes[8] & 0x3f);
-	for (let i = 9; i < DOC_ID_BYTE_LENGTH; i += 1) {
-		payload = (payload << 8n) | BigInt(bytes[i]);
-	}
-
-	return bigIntToBytes(UUID_FAMILY_TAG | payload);
+	return Uint8Array.of(
+		0x80 | (b[0] >> 6),
+		((b[0] & 0x3f) << 2) | (b[1] >> 6),
+		((b[1] & 0x3f) << 2) | (b[2] >> 6),
+		((b[2] & 0x3f) << 2) | (b[3] >> 6),
+		((b[3] & 0x3f) << 2) | (b[4] >> 6),
+		((b[4] & 0x3f) << 2) | (b[5] >> 6),
+		((b[5] & 0x3f) << 2) | ((b[6] >> 2) & 3),
+		((b[6] & 3) << 6) | (b[7] >> 2),
+		((b[7] & 3) << 6) | (b[8] & 0x3f),
+		b[9],
+		b[10],
+		b[11],
+		b[12],
+		b[13],
+		b[14],
+		b[15],
+	);
 }
 
 function lookupCachedUuid(
@@ -208,7 +211,23 @@ function decodeUuidV7DocId(packed: Uint8Array): string {
 }
 
 export function isCanonicalUUIDv7(id: string): boolean {
-	return UUID_V7_REGEX.test(id);
+	if (id.length !== 36) return false;
+	for (let i = 0; i < 36; i += 1) {
+		const code = id.charCodeAt(i);
+		if (i === 8 || i === 13 || i === 18 || i === 23) {
+			if (code !== 45) return false;
+		} else if (code >= HEX_NIBBLE.length || HEX_NIBBLE[code] < 0) {
+			return false;
+		}
+	}
+	const variant = id.charCodeAt(19);
+	return (
+		id.charCodeAt(14) === 55 &&
+		(variant === 0x38 ||
+			variant === 0x39 ||
+			variant === 0x61 ||
+			variant === 0x62)
+	);
 }
 
 export function isValidShortDocId(id: string): boolean {

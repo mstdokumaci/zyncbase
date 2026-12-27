@@ -1,12 +1,13 @@
-// Minimal MessagePack reader for the StoreDelta fast path.
-//
-// Only the shapes a store delta can contain are decoded here: integers,
-// floats, booleans, nil, strings, binary, and arrays. Every other inbound
-// message keeps using @msgpack/msgpack. `skipValue` understands the full
-// MessagePack grammar so frames can be split without decoding them.
+// Single-pass MessagePack reader for inbound wire frames.
+// `readGenericValue` mirrors @msgpack/msgpack's default decode for every
+// marker used on the wire; `readRawValue` keeps string bytes as views for
+// schema-fused decoding.
 
-const MAX_DEPTH = 64;
+import { decodeUtf8 } from "./wire_utf8.js";
+
+const MAX_DEPTH = 100;
 const MAX_CONTAINER = 100_000;
+export const MSG_EXT_ERROR = "unsupported MessagePack ext marker";
 
 export function isStringMarker(marker: number): boolean {
 	return (
@@ -169,6 +170,103 @@ export class MsgReader {
 		}
 	}
 
+	/** Read any MessagePack value into the same JS shapes as @msgpack.decode. */
+	readGenericValue(depth = 0): unknown {
+		if (depth > MAX_DEPTH) throw new Error("MessagePack depth exceeded");
+		const marker = this.readU8();
+		if (marker <= 0x7f) return marker;
+		if (marker >= 0xe0) return marker - 0x100;
+		if (marker >= 0xa0 && marker <= 0xbf) {
+			return this.readString(marker & 0x1f);
+		}
+		if (marker >= 0x90 && marker <= 0x9f) {
+			return this.readGenericArray(marker & 0x0f, depth);
+		}
+		if (marker >= 0x80 && marker <= 0x8f) {
+			return this.readGenericMap(marker & 0x0f, depth);
+		}
+		switch (marker) {
+			case 0xc0:
+				return null;
+			case 0xc2:
+				return false;
+			case 0xc3:
+				return true;
+			case 0xc4:
+				return this.readBinWithLength(this.readU8());
+			case 0xc5:
+				return this.readBinWithLength(this.readU16());
+			case 0xc6:
+				return this.readBinWithLength(this.readU32());
+			case 0xca:
+				return this.readF32();
+			case 0xcb:
+				return this.readF64();
+			case 0xcc:
+				return this.readU8();
+			case 0xcd:
+				return this.readU16();
+			case 0xce:
+				return this.readU32();
+			case 0xcf:
+				return this.readU64();
+			case 0xd0:
+				return this.view.getInt8(this.advance(1));
+			case 0xd1:
+				return this.view.getInt16(this.advance(2));
+			case 0xd2:
+				return this.view.getInt32(this.advance(4));
+			case 0xd3:
+				return this.readI64();
+			case 0xd9:
+				return this.readString(this.readU8());
+			case 0xda:
+				return this.readString(this.readU16());
+			case 0xdb:
+				return this.readString(this.readU32());
+			case 0xdc:
+				return this.readGenericArray(this.readU16(), depth);
+			case 0xdd:
+				return this.readGenericArray(this.readU32(), depth);
+			case 0xde:
+				return this.readGenericMap(this.readU16(), depth);
+			case 0xdf:
+				return this.readGenericMap(this.readU32(), depth);
+			default:
+				throw new Error(MSG_EXT_ERROR);
+		}
+	}
+
+	private readString(length: number): string {
+		this.ensure(length);
+		const start = this.pos;
+		this.pos += length;
+		return decodeUtf8(this.bytes, start, length);
+	}
+
+	private readGenericArray(length: number, depth: number): unknown[] {
+		if (length > MAX_CONTAINER) throw new Error("MessagePack array too large");
+		const result = new Array<unknown>(length);
+		for (let i = 0; i < length; i++) {
+			result[i] = this.readGenericValue(depth + 1);
+		}
+		return result;
+	}
+
+	private readGenericMap(
+		length: number,
+		depth: number,
+	): Record<string, unknown> {
+		if (length > MAX_CONTAINER) throw new Error("MessagePack map too large");
+		const result: Record<string, unknown> = {};
+		for (let i = 0; i < length; i++) {
+			const key = this.readGenericValue(depth + 1);
+			const value = this.readGenericValue(depth + 1);
+			result[typeof key === "string" ? key : String(key)] = value;
+		}
+		return result;
+	}
+
 	private advance(length: number): number {
 		this.ensure(length);
 		const start = this.pos;
@@ -325,30 +423,4 @@ export class MsgReader {
 			this.skipValue(depth + 1);
 		}
 	}
-}
-
-/** First element of a positional tuple, or null for map-form / short messages. */
-export function peekMessageType(
-	bytes: Uint8Array,
-	start: number,
-): number | null {
-	let pos = start;
-	if (pos >= bytes.length) return null;
-	let count: number;
-	const marker = bytes[pos++];
-	if (marker >= 0x90 && marker <= 0x9f) count = marker & 0x0f;
-	else if (marker === 0xdc) {
-		if (pos + 2 > bytes.length) return null;
-		count = (bytes[pos] << 8) | bytes[pos + 1];
-		pos += 2;
-	} else if (marker === 0xdd) {
-		if (pos + 4 > bytes.length) return null;
-		count = new DataView(bytes.buffer, bytes.byteOffset + pos, 4).getUint32(0);
-		pos += 4;
-	} else {
-		return null;
-	}
-	if (count < 1 || pos >= bytes.length) return null;
-	const type = bytes[pos];
-	return type <= 0x7f ? type : null;
 }

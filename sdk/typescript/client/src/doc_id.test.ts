@@ -92,6 +92,50 @@ describe("doc_id", () => {
 		expect(compareDocIds("INVALID-A", "INVALID-B")).toBeLessThan(0);
 	});
 
+	test("fast UUIDv7 packing matches the BigInt reference byte for byte", () => {
+		const referencePack = (uuid: string): Uint8Array => {
+			const bytes = new Uint8Array(16);
+			const hex = uuid.replaceAll("-", "");
+			for (let i = 0; i < 16; i += 1) {
+				bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+			}
+			let payload = 0n;
+			for (let i = 0; i < 6; i += 1)
+				payload = (payload << 8n) | BigInt(bytes[i]);
+			payload = (payload << 4n) | BigInt(bytes[6] & 0x0f);
+			payload = (payload << 8n) | BigInt(bytes[7]);
+			payload = (payload << 6n) | BigInt(bytes[8] & 0x3f);
+			for (let i = 9; i < 16; i += 1)
+				payload = (payload << 8n) | BigInt(bytes[i]);
+			let packed = (1n << 127n) | payload;
+			const out = new Uint8Array(16);
+			for (let i = 15; i >= 0; i -= 1) {
+				out[i] = Number(packed & 0xffn);
+				packed >>= 8n;
+			}
+			return out;
+		};
+		const hex = "0123456789abcdef";
+		for (let i = 0; i < 200; i += 1) {
+			const chars = Array.from(
+				{ length: 32 },
+				(_, j) => hex[(i * 7 + j * 13 + (j >> 2)) & 15],
+			).join("");
+			const uuid = `${chars.slice(0, 8)}-${chars.slice(8, 12)}-7${chars.slice(13, 16)}-${"89ab"[i % 4]}${chars.slice(17, 20)}-${chars.slice(20, 32)}`;
+			expect(packDocId(uuid)).toEqual(referencePack(uuid));
+		}
+		const invalid = [
+			"018F0000-0000-7000-8000-000000000001",
+			"018f0000-0000-6000-8000-000000000001",
+			"018f0000-0000-7000-c000-000000000001",
+			"018f0000-0000-7000-8000-00000000000g",
+			"018f0000_0000-7000-8000-000000000001",
+		];
+		for (const uuid of invalid) {
+			expect(() => packDocId(uuid)).toThrow(ZyncBaseError);
+		}
+	});
+
 	test("rejects invalid short IDs immediately", () => {
 		const invalid = [
 			"",

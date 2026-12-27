@@ -913,7 +913,7 @@ describe("ConnectionWireCodec raw StoreDelta decoding", () => {
 		expect(value.blob).toBeNull();
 	});
 
-	test("falls back to the generic decoder for non-enum tables", async () => {
+	test("decodes non-enum tables with the fused raw decoder", async () => {
 		const codec = await makeCodec();
 		const id = generateUUIDv7();
 		const frame = encode([

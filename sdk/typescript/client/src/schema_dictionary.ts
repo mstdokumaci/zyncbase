@@ -9,7 +9,6 @@ import { packDocId, unpackDocId } from "./doc_id.js";
 import { ErrorCodes, SchemaError } from "./errors.js";
 import {
 	fieldPathToFlat,
-	flatten,
 	joinFieldPath,
 	setDeepProperty,
 	splitFieldPath,
@@ -35,6 +34,16 @@ function assertSparseLength(wireData: SparseFieldArray, label: string): void {
 }
 
 const TEXT_ENCODER = new TextEncoder();
+
+/** Nested plain object flattened into `__` paths (arrays/bytes stay leaves). */
+function isNestedValue(value: JsonValue): value is Record<string, JsonValue> {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		!Array.isArray(value) &&
+		!(value instanceof Uint8Array)
+	);
+}
 
 /** Dense per-action dictionary entry built from SchemaSync. */
 export interface ActionSchemaEntry {
@@ -521,19 +530,47 @@ export class SchemaDictionary {
 			);
 		}
 
+		const flags = this.fieldFlags[tableIndex];
+		const keys = Object.keys(value);
+		let hasNull = false;
+		for (let i = 0; i < keys.length; i++) {
+			if (value[keys[i]] === null) {
+				hasNull = true;
+				break;
+			}
+		}
+		const source = hasNull
+			? this.expandNullNamespaces(tableIndex, value)
+			: value;
+		const sourceKeys = source === value ? keys : Object.keys(source);
 		const result: SparseFieldArray = [];
-		const expanded = this.expandNullNamespaces(tableIndex, value);
-		for (const [key, val] of Object.entries(expanded)) {
+		for (let i = 0; i < sourceKeys.length; i++) {
+			const key = sourceKeys[i];
 			const fieldIndex = fieldMap.get(key);
 			if (fieldIndex === undefined) {
 				throw this.unknownFieldError(tableIndex, key);
 			}
 			result.push(
 				fieldIndex,
-				this.encodeFieldValue(tableIndex, fieldIndex, val),
+				this.encodeFieldValueWithFlag(flags[fieldIndex], source[key]),
 			);
 		}
 		return result;
+	}
+
+	private encodeFieldValueWithFlag(flags: number, value: unknown): unknown {
+		if ((flags & 0b10) === 0) return value;
+		if (typeof value === "string") {
+			return packDocId(value, ErrorCodes.INVALID_MESSAGE);
+		}
+		if (Array.isArray(value)) {
+			return value.map((item) =>
+				typeof item === "string"
+					? packDocId(item, ErrorCodes.INVALID_MESSAGE)
+					: item,
+			);
+		}
+		return value;
 	}
 
 	/**
@@ -604,6 +641,22 @@ export class SchemaDictionary {
 		return this.fieldEnums[tableIndex] ?? [];
 	}
 
+	getPresenceUserFieldsRow(): readonly string[] {
+		return this.presenceUserFields;
+	}
+
+	getPresenceUserPathsRow(): readonly (string[] | undefined)[] {
+		return this.presenceUserFieldPaths;
+	}
+
+	getPresenceSharedFieldsRow(): readonly string[] {
+		return this.presenceSharedFields;
+	}
+
+	getPresenceSharedPathsRow(): readonly (string[] | undefined)[] {
+		return this.presenceSharedFieldPaths;
+	}
+
 	/**
 	 * Return the canonical enum string for raw UTF-8 bytes, or `undefined`
 	 * when the field has no text enum or the bytes match no declared value.
@@ -669,21 +722,10 @@ export class SchemaDictionary {
 		fieldIndex: number,
 		value: unknown,
 	): unknown {
-		if (!this.isDocIdField(tableIndex, fieldIndex)) {
-			return value;
-		}
-
-		if (typeof value === "string") {
-			return packDocId(value, ErrorCodes.INVALID_MESSAGE);
-		}
-		if (Array.isArray(value)) {
-			return value.map((item) =>
-				typeof item === "string"
-					? packDocId(item, ErrorCodes.INVALID_MESSAGE)
-					: item,
-			);
-		}
-		return value;
+		return this.encodeFieldValueWithFlag(
+			this.getFieldFlags(tableIndex, fieldIndex),
+			value,
+		);
 	}
 
 	decodeFieldValue(
@@ -817,28 +859,61 @@ export class SchemaDictionary {
 		kind: "user" | "shared",
 	): SparseFieldArray {
 		const result: SparseFieldArray = [];
-		for (const [key, value] of Object.entries(flatten(data))) {
-			const index = toIndex.get(key);
-			if (index !== undefined) {
-				result.push(index, value);
+		this.collectSparse(result, data, toIndex, kind, "");
+		return result;
+	}
+
+	/** Recursively emits sparse entries without building an intermediate flat object. */
+	private collectSparse(
+		result: SparseFieldArray,
+		data: Record<string, JsonValue>,
+		toIndex: Map<string, number>,
+		kind: "user" | "shared",
+		prefix: string,
+	): void {
+		for (const key of Object.keys(data)) {
+			const value = data[key];
+			const fullKey = prefix.length > 0 ? joinFieldPath(prefix, key) : key;
+			if (isNestedValue(value)) {
+				this.collectSparse(
+					result,
+					value as Record<string, JsonValue>,
+					toIndex,
+					kind,
+					fullKey,
+				);
 				continue;
 			}
-			if (value === null) {
-				const prefix = `${key}__`;
-				let expanded = false;
-				for (const [path, leaf] of toIndex) {
-					if (!path.startsWith(prefix)) continue;
-					result.push(leaf, null);
-					expanded = true;
-				}
-				if (expanded) continue;
-			}
-			throw new SchemaError(
-				`SchemaDictionary: unknown presence ${kind} field "${key}"`,
-				"FIELD_NOT_FOUND",
-			);
+			this.emitSparseLeaf(result, fullKey, value, toIndex, kind);
 		}
-		return result;
+	}
+
+	private emitSparseLeaf(
+		result: SparseFieldArray,
+		fullKey: string,
+		value: JsonValue,
+		toIndex: Map<string, number>,
+		kind: "user" | "shared",
+	): void {
+		const index = toIndex.get(fullKey);
+		if (index !== undefined) {
+			result.push(index, value);
+			return;
+		}
+		if (value === null) {
+			const leafPrefix = `${fullKey}__`;
+			let expanded = false;
+			for (const [path, leaf] of toIndex) {
+				if (!path.startsWith(leafPrefix)) continue;
+				result.push(leaf, null);
+				expanded = true;
+			}
+			if (expanded) return;
+		}
+		throw new SchemaError(
+			`SchemaDictionary: unknown presence ${kind} field "${fullKey}"`,
+			"FIELD_NOT_FOUND",
+		);
 	}
 
 	/**
@@ -998,19 +1073,34 @@ export class SchemaDictionary {
 		indexMap: Map<string, number>,
 		label: string,
 	): SparseFieldArray {
-		const flat = flatten(data);
 		const result: SparseFieldArray = [];
-		for (const [key, value] of Object.entries(flat)) {
-			const index = indexMap.get(key);
+		this.collectActionFields(result, data, indexMap, label, "");
+		return result;
+	}
+
+	private collectActionFields(
+		result: SparseFieldArray,
+		data: Record<string, JsonValue>,
+		indexMap: Map<string, number>,
+		label: string,
+		prefix: string,
+	): void {
+		for (const key of Object.keys(data)) {
+			const value = data[key];
+			const fullKey = prefix.length > 0 ? joinFieldPath(prefix, key) : key;
+			if (isNestedValue(value)) {
+				this.collectActionFields(result, value, indexMap, label, fullKey);
+				continue;
+			}
+			const index = indexMap.get(fullKey);
 			if (index === undefined) {
 				throw new SchemaError(
-					`SchemaDictionary: unknown field "${key}" in ${label}`,
+					`SchemaDictionary: unknown field "${fullKey}" in ${label}`,
 					"FIELD_NOT_FOUND",
 				);
 			}
 			result.push(index, value);
 		}
-		return result;
 	}
 
 	private decodeActionFields(
