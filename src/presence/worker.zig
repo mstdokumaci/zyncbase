@@ -205,7 +205,7 @@ pub const PresenceWorker = struct {
         self.flush();
     }
 
-    fn processOp(self: *PresenceWorker, op: PresenceOp) void {
+    pub fn processOp(self: *PresenceWorker, op: PresenceOp) void {
         var op_mut = op;
         defer op_mut.deinit();
 
