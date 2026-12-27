@@ -116,11 +116,11 @@ pub const ReadWorker = struct {
             defer handle.release();
 
             if (response.err) |err| {
-                const msg_id: ?u64 = response.msg_id;
-                const encoded = (if (err == error.ResponseTooLarge)
-                    wire_encode.encodeError(handle.allocator(), response.msg_id, wire_errors.response_too_large)
-                else
-                    wire_encode.encodeErrorWithStrings(handle.allocator(), msg_id, "STORE_QUERY", @errorName(err))) catch {
+                const encoded = wire_encode.encodeError(
+                    handle.allocator(),
+                    response.msg_id,
+                    wire_errors.getWireError(err),
+                ) catch {
                     std.log.err("ReadWorker: failed to encode error", .{});
                     continue;
                 };
@@ -176,28 +176,10 @@ pub const ReadWorker = struct {
             }
         }
 
+        // Connections were already sent SERVER_SHUTDOWN and closed before the
+        // reader pool stopped, so leftover requests only need to be freed.
         while (self.request_queue.popTimed(0)) |request| {
-            const handle = self.memory_strategy.acquireArenaDeferred() catch |acq_err| {
-                std.log.err("ReadWorker: failed to acquire arena for shutdown: {}", .{acq_err});
-                cleanupRequest(request, self.allocator);
-                self.notifier.notify();
-                continue;
-            };
-            defer handle.release();
-
-            const shutdown_encoded = wire_encode.encodeErrorWithStrings(handle.allocator(), request.msg_id, "STORE_QUERY", "shutdown") catch |err| {
-                std.log.err("ReadWorker: failed to encode shutdown error: {}", .{err});
-                cleanupRequest(request, self.allocator);
-                self.notifier.notify();
-                continue;
-            };
-            handle.retain();
-            self.send_queue.push(request.loop_id, .{ .conn_id = request.conn_id, .data = shutdown_encoded, .arena = handle }) catch |err| {
-                std.log.err("ReadWorker: failed to push shutdown error: {}", .{err});
-                handle.release();
-            };
             cleanupRequest(request, self.allocator);
-            self.notifier.notify();
         }
     }
 

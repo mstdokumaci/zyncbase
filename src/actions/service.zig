@@ -528,7 +528,7 @@ pub const ActionsService = struct {
             self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(error.InternalError));
             return;
         };
-        self.sendErrorStrings(pending.caller_conn_id, pending.req_id, err_pair.code, err_pair.message);
+        self.sendError(pending.caller_conn_id, pending.req_id, err_pair);
     }
 
     // === Lifecycle ===
@@ -632,15 +632,6 @@ pub const ActionsService = struct {
         defer self.allocator.free(bytes);
         self.sendTo(conn_id, bytes);
     }
-
-    fn sendErrorStrings(self: *ActionsService, conn_id: u64, req_id: u64, code: []const u8, message: []const u8) void {
-        const bytes = wire_encode.encodeErrorWithStrings(self.allocator, req_id, code, message) catch |err| {
-            std.log.err("actions: failed to encode worker error response: {}", .{err});
-            return;
-        };
-        defer self.allocator.free(bytes);
-        self.sendTo(conn_id, bytes);
-    }
 };
 
 fn nowNs(io: std.Io) i96 {
@@ -683,12 +674,7 @@ fn removeWorker(bucket: *Bucket, conn_id: u64) void {
     if (bucket.workers.items.len == 0) bucket.next = 0;
 }
 
-const ErrorPair = struct {
-    code: []const u8,
-    message: []const u8,
-};
-
-fn errorPair(payload: *const Payload) ?ErrorPair {
+fn errorPair(payload: *const Payload) ?wire_errors.WireError {
     if (payload.* != .arr or payload.arr.len != 2) return null;
     if (payload.arr[0] != .str or payload.arr[1] != .str) return null;
     return .{ .code = payload.arr[0].str.value(), .message = payload.arr[1].str.value() };

@@ -1,7 +1,5 @@
 const std = @import("std");
 
-const comptimeEncodeKey = @import("comptime.zig").comptimeEncodeKey;
-
 pub const WireError = struct {
     code: []const u8,
     message: []const u8,
@@ -9,10 +7,7 @@ pub const WireError = struct {
 };
 
 fn wireError(comptime code: []const u8, comptime message: []const u8) WireError {
-    return .{
-        .code = comptimeEncodeKey(code),
-        .message = comptimeEncodeKey(message),
-    };
+    return .{ .code = code, .message = message };
 }
 
 const internal_error = wireError("INTERNAL_ERROR", "Zig core failure");
@@ -62,6 +57,7 @@ const wire_error_map = std.StaticStringMap(WireError).initComptime(.{
     .{ "UnsupportedOperatorForFieldType", wireError("INVALID_MESSAGE", "Query operator is not supported for this field type") },
     .{ "UnsupportedSortFieldType", wireError("INVALID_MESSAGE", "Array fields cannot be used for sorting") },
     .{ "InvalidCursorSortValue", wireError("INVALID_MESSAGE", "Cursor sort value does not match the active sort field") },
+    .{ "ResponseTooLarge", response_too_large },
     .{ "InvalidSubscriptionId", wireError("INVALID_MESSAGE", "Invalid subscription ID format") },
     .{ "SubscriptionNotFound", wireError("SUBSCRIPTION_NOT_FOUND", "Subscription not found") },
     .{ "MissingExternalIdentity", wireError("AUTH_FAILED", "Identity verification failed") },

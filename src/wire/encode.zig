@@ -94,20 +94,6 @@ const error_type_header = blk: {
     break :blk buf[0..w.end].*;
 };
 
-const error_header_with_id = blk: {
-    var buf: [1 + error_type_header.len]u8 = undefined;
-    buf[0] = 0x84; // fixmap(4)
-    @memcpy(buf[1..], &error_type_header);
-    break :blk buf[0..].*;
-};
-
-const error_header_without_id = blk: {
-    var buf: [1 + error_type_header.len]u8 = undefined;
-    buf[0] = 0x83; // fixmap(3)
-    @memcpy(buf[1..], &error_type_header);
-    break :blk buf[0..].*;
-};
-
 pub const store_delta_header = blk: {
     var buf: [2]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
@@ -283,62 +269,20 @@ pub fn encodeError(
     errdefer output.deinit();
     const writer = &output.writer;
 
-    if (wire_err.retry_after_ms) |retry_after| {
-        // Slow Path: Dynamic Map
-        const map_size: usize = @as(usize, 4) + @intFromBool(msg_id != null);
-        try msgpack.encodeMapHeader(writer, map_size);
-
-        try writer.writeAll(Keys.type);
-        try writer.writeAll(Values.@"error");
-
-        try writer.writeAll(Keys.code);
-        try writer.writeAll(wire_err.code);
-
-        try writeOptional(writer, Keys.id, msg_id, encodeUint64, false);
-
-        try writer.writeAll(Keys.message);
-        try writer.writeAll(wire_err.message);
-
-        try writer.writeAll(Keys.retry_after);
-        try msgpack.encode(msgpack.Payload.uintToPayload(retry_after), writer);
-    } else {
-        // Fast Path: Precomputed Header
-        try writer.writeAll(if (msg_id != null) &error_header_with_id else &error_header_without_id);
-        try writer.writeAll(wire_err.code);
-
-        try writeOptional(writer, Keys.id, msg_id, encodeUint64, false);
-
-        try writer.writeAll(Keys.message);
-        try writer.writeAll(wire_err.message);
-    }
-
-    return output.toOwnedSlice();
-}
-
-/// Error response for runtime-supplied code/message strings (worker error tuples).
-/// Unlike `encodeError`, the code and message are not pre-encoded msgpack values.
-pub fn encodeErrorWithStrings(
-    msgpack_allocator: Allocator,
-    msg_id: ?u64,
-    code: []const u8,
-    message: []const u8,
-) ![]const u8 {
-    var output: std.Io.Writer.Allocating = .init(msgpack_allocator);
-    errdefer output.deinit();
-    const writer = &output.writer;
-
-    try msgpack.encodeMapHeader(writer, @as(usize, 3) + @intFromBool(msg_id != null));
-
-    try writer.writeAll(Keys.type);
-    try writer.writeAll(Values.@"error");
-
-    try writer.writeAll(Keys.code);
-    try msgpack.writeMsgPackStr(writer, code);
+    const map_size: usize = @as(usize, 3) + @intFromBool(msg_id != null) + @intFromBool(wire_err.retry_after_ms != null);
+    try msgpack.encodeMapHeader(writer, map_size);
+    try writer.writeAll(&error_type_header);
+    try msgpack.writeMsgPackStr(writer, wire_err.code);
 
     try writeOptional(writer, Keys.id, msg_id, encodeUint64, false);
 
     try writer.writeAll(Keys.message);
-    try msgpack.writeMsgPackStr(writer, message);
+    try msgpack.writeMsgPackStr(writer, wire_err.message);
+
+    if (wire_err.retry_after_ms) |retry_after| {
+        try writer.writeAll(Keys.retry_after);
+        try msgpack.encode(msgpack.Payload.uintToPayload(retry_after), writer);
+    }
 
     return output.toOwnedSlice();
 }
@@ -602,9 +546,8 @@ pub fn encodeWriteError(allocator: Allocator, msg_id: u64, wire_err: WireError, 
     try writer.writeByte(0xcf);
     try writer.writeInt(u64, msg_id, .big);
 
-    // code and message are pre-encoded MessagePack values.
-    try writer.writeAll(wire_err.code);
-    try writer.writeAll(wire_err.message);
+    try msgpack.writeMsgPackStr(writer, wire_err.code);
+    try msgpack.writeMsgPackStr(writer, wire_err.message);
 
     if (batch_index) |idx| {
         try msgpack.encode(msgpack.Payload.uintToPayload(idx), writer);

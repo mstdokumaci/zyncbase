@@ -1,34 +1,21 @@
 const std = @import("std");
 
-const msgpack = @import("../msgpack_utils.zig");
 const wire_errors = @import("errors.zig");
 
 const testing = std.testing;
 
-test "getWireError: returns non-empty comptime-encoded keys" {
+test "getWireError: maps errors to distinct non-empty public codes and messages" {
     const err1 = wire_errors.getWireError(error.UnknownTable);
-    try testing.expect(err1.code.len > 0);
     const err2 = wire_errors.getWireError(error.UnknownField);
-    try testing.expect(err2.code.len > 0);
-    try testing.expect(err1.code.len != err2.code.len or !std.mem.eql(u8, err1.code, err2.code));
-}
-
-test "getWireError: returns non-empty comptime-encoded messages" {
-    const err1 = wire_errors.getWireError(error.UnknownTable);
-    try testing.expect(err1.message.len > 0);
-    const err2 = wire_errors.getWireError(error.UnknownField);
-    try testing.expect(err2.message.len > 0);
+    try testing.expect(err1.code.len > 0 and err1.message.len > 0);
+    try testing.expect(err2.code.len > 0 and err2.message.len > 0);
+    try testing.expect(!std.mem.eql(u8, err1.code, err2.code));
 }
 
 test "getWireError: query parser errors keep distinct human messages" {
     const check = struct {
         fn run(comptime err: anyerror, comptime expected: []const u8) !void {
-            const allocator = std.heap.smp_allocator;
-            const wire_err = wire_errors.getWireError(err);
-            var reader: std.Io.Reader = .fixed(wire_err.message);
-            const decoded = try msgpack.decode(allocator, &reader);
-            defer decoded.free(allocator);
-            try testing.expectEqualStrings(expected, decoded.str.value());
+            try testing.expectEqualStrings(expected, wire_errors.getWireError(err).message);
         }
     }.run;
 
@@ -43,18 +30,9 @@ test "getWireError: query parser errors keep distinct human messages" {
 test "getWireError: unique constraint violation maps to its public code" {
     const check = struct {
         fn run(comptime err: anyerror, comptime expected_code: []const u8, comptime expected_message: []const u8) !void {
-            const allocator = std.heap.smp_allocator;
             const wire_err = wire_errors.getWireError(err);
-
-            var code_reader: std.Io.Reader = .fixed(wire_err.code);
-            const decoded_code = try msgpack.decode(allocator, &code_reader);
-            defer decoded_code.free(allocator);
-            try testing.expectEqualStrings(expected_code, decoded_code.str.value());
-
-            var msg_reader: std.Io.Reader = .fixed(wire_err.message);
-            const decoded_msg = try msgpack.decode(allocator, &msg_reader);
-            defer decoded_msg.free(allocator);
-            try testing.expectEqualStrings(expected_message, decoded_msg.str.value());
+            try testing.expectEqualStrings(expected_code, wire_err.code);
+            try testing.expectEqualStrings(expected_message, wire_err.message);
         }
     }.run;
 
@@ -67,4 +45,5 @@ test "getWireError: unique constraint violation maps to its public code" {
     try check(error.ReadQueueFull, "RATE_LIMITED", "Server read queue is full");
     try check(error.TooManySubscriptions, "RESOURCE_EXHAUSTED", "Subscription limit reached");
     try check(error.FilterTooLarge, "MESSAGE_TOO_LARGE", "Filter exceeds 64 conditions or 1024 in/notIn items");
+    try check(error.ResponseTooLarge, "RESPONSE_TOO_LARGE", "Query response exceeded the configured maximum size; reduce the query limit");
 }
