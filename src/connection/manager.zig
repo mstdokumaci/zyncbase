@@ -366,28 +366,7 @@ pub const ConnectionManager = struct {
 
         if (self.metrics) |m| m.recordMessageReceived(ws.loop_id);
 
-        // 1. Explicitly reject non-binary frames at the entry point.
-        // ZyncBase uses binary MessagePack for all communications.
-        if (msg_type != .binary) {
-            std.log.warn("Rejected non-binary (text) message from connection {}", .{conn_id});
-            if (wire_encode.encodeError(self.allocator, null, wire_errors.getWireError(error.InvalidMessageType))) |error_msg| {
-                defer self.allocator.free(error_msg);
-                switch (ws.send(error_msg, .binary)) {
-                    .success, .backpressure => {
-                        if (self.metrics) |m| {
-                            m.recordErrorSent(ws.loop_id);
-                            m.recordMessageSent(ws.loop_id);
-                        }
-                    },
-                    .dropped => sendDisconnectAndEnd(ws, self.allocator, "BACKPRESSURE_LIMIT", "Outbound buffer limit exceeded.", 4004, self.metrics),
-                }
-            } else |err| {
-                std.log.err("Failed to encode error response for invalid message type: {}", .{err});
-            }
-            return;
-        }
-
-        // 2. Thread-safe lookup with reference counting
+        // Thread-safe lookup with reference counting
         const conn = if (ws.conn) |existing| blk: {
             std.debug.assert(existing.id == conn_id and existing.loop_id == ws.loop_id);
             existing.acquire();
@@ -401,8 +380,16 @@ pub const ConnectionManager = struct {
             break :blk existing;
         };
 
-        // 3. Release the connection after message handling
+        // Release the connection after message handling
         defer if (conn.release()) self.memory_strategy.releaseConnection(conn);
+
+        // Binary MessagePack is the only supported frame type: close per RFC 6455 with 1003.
+        // Note: end() fires onClose synchronously; the local ref above keeps conn alive until
+        // the defer runs. Do not touch conn or ws after conn.end().
+        if (msg_type != .binary) {
+            conn.end(1003);
+            return;
+        }
 
         self.message_handler.handleMessage(conn, data) catch |err| {
             std.log.debug("MessageHandler error for connection {}: {}", .{ conn_id, err });

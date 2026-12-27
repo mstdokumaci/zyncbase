@@ -522,7 +522,7 @@ fn onUpgradeCallback(upgrade_context: ?*anyopaque, res: ?*c.uws_res_t, req: ?*c.
     // Checked before the ticket, so a forbidden origin cannot burn a single-use ticket.
     if (server.origin_policy) |policy| {
         if (!policy.allows(originHeader(req))) {
-            std.log.warn("Rejecting connection: origin not allowed", .{});
+            std.log.debug("Rejecting connection: origin not allowed", .{});
             c.uws_res_write_status(ssl, res, "403 Forbidden", "403 Forbidden".len);
             c.uws_res_write_header(ssl, res, "Content-Type", "Content-Type".len, "application/json", "application/json".len);
             const body = "{\"code\":\"PERMISSION_DENIED\",\"message\":\"Origin not allowed\"}";
@@ -532,7 +532,7 @@ fn onUpgradeCallback(upgrade_context: ?*anyopaque, res: ?*c.uws_res_t, req: ?*c.
     }
 
     if (ticket_len == 0) {
-        std.log.warn("Rejecting connection: missing ticket", .{});
+        std.log.debug("Rejecting connection: missing ticket", .{});
         c.uws_res_write_status(ssl, res, "401 Unauthorized", "401 Unauthorized".len);
         c.uws_res_write_header(ssl, res, "Content-Type", "Content-Type".len, "application/json", "application/json".len);
         const body = "{\"code\":\"AUTH_FAILED\",\"message\":\"Ticket required\"}";
@@ -543,7 +543,7 @@ fn onUpgradeCallback(upgrade_context: ?*anyopaque, res: ?*c.uws_res_t, req: ?*c.
 
     if (server.verify_ticket_cb) |verify_cb| {
         session = verify_cb(server.user_data, ticket, server.allocator) catch |err| {
-            std.log.warn("Ticket verification failed: {}", .{err});
+            std.log.debug("Ticket verification failed: {}", .{err});
             c.uws_res_write_status(ssl, res, "401 Unauthorized", "401 Unauthorized".len);
             c.uws_res_write_header(ssl, res, "Content-Type", "Content-Type".len, "application/json", "application/json".len);
             const body = "{\"code\":\"AUTH_FAILED\",\"message\":\"Identity verification failed\"}";

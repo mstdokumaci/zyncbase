@@ -1528,6 +1528,25 @@ describe("ConnectionManager", () => {
 			});
 		});
 
+		test("maps close code 1003 to non-retryable INVALID_MESSAGE_TYPE without reconnecting", async () => {
+			const { manager, mockWs } = makeManager({ reconnect: true });
+			await connectManager(manager, mockWs);
+
+			const errors: unknown[] = [];
+			let reconnecting = false;
+			manager.on("error", (error) => errors.push(error));
+			manager.on("reconnecting", () => (reconnecting = true));
+			mockWs.triggerClose(1003, "");
+
+			expect(reconnecting).toBe(false);
+			expect(errors.length).toBe(1);
+			expect(errors[0]).toMatchObject({
+				code: "INVALID_MESSAGE_TYPE",
+				category: "validation",
+				retryable: false,
+			});
+		});
+
 		test("reconnects on a SESSION_CLAIMS_CHANGED close", async () => {
 			const { manager, mockWs } = makeManager({
 				reconnect: true,

@@ -37,7 +37,7 @@ ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The ne
 
 - WebSocket is the only client transport for database operations.
 - Production payloads are binary MessagePack, not JSON.
-- Text frames are rejected through the canonical error path.
+- Only binary WebSocket frames are accepted. Non-binary frames close the connection with WebSocket close code `1003` and no in-band error frame or `ServerDisconnect`.
 - Compression is disabled; MessagePack size/depth limits are enforced before domain routing.
 - TLS is provided through usockets when configured. The build links LibreSSL on supported platforms. The build links system OpenSSL on FreeBSD and other Unix targets.
 - The network layer does not authorize store/presence operations; it authenticates/initializes the connection and delegates authorization to `MessageHandler` and `authorization/*`.

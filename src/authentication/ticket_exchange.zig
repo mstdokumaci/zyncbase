@@ -428,7 +428,11 @@ fn onDataCallback(res: ?*c.uws_res_t, chunk: [*c]const u8, chunk_len: usize, is_
         sendTicketError(ctx, err);
     } else {
         ctx.exchange.handlePostTicketComplete(ctx) catch |err| {
-            std.log.warn("Error handling ticket POST: {}", .{err});
+            if (err == error.OutOfMemory) {
+                std.log.warn("Error handling ticket POST: {}", .{err});
+            } else {
+                std.log.debug("Error handling ticket POST: {}", .{err});
+            }
             sendTicketError(ctx, err);
         };
     }

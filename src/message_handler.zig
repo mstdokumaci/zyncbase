@@ -180,12 +180,6 @@ pub const MessageHandler = struct {
 
             if (is_rate_limited) {
                 if (self.metrics) |m| m.recordRateLimitRejection(conn.loop_id);
-                std.log.warn("Rate limit exceeded for connection {}: tokens={d:.2} (limit={d}/s, burst={d})", .{
-                    conn_id,
-                    @as(f64, @floatFromInt(conn.request_tokens)) / 1_000_000.0,
-                    self.security_config.max_messages_per_second,
-                    self.security_config.max_messages_per_second * 2,
-                });
                 const rate: u64 = self.security_config.max_messages_per_second;
                 const ms_until_token: u64 = (1000 + rate - 1) / rate;
                 var err = wire_errors.getWireError(error.RateLimited);
@@ -200,7 +194,7 @@ pub const MessageHandler = struct {
 
         // 2. Extract envelope from raw bytes (zero-alloc)
         const envelope = wire_decode.extractEnvelopeFast(message) catch |err| {
-            std.log.warn("Failed to extract envelope from connection {}: {}", .{ conn_id, err });
+            std.log.debug("Failed to extract envelope from connection {}: {}", .{ conn_id, err });
             try self.handleEnvelopeError(conn, err);
             return;
         };

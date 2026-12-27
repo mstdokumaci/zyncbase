@@ -47,7 +47,6 @@ const wire_error_map = std.StaticStringMap(WireError).initComptime(.{
     .{ "InvalidArrayElement", wireError("INVALID_ARRAY_ELEMENT", "Array field contains non-literal value") },
     .{ "InvalidFieldName", wireError("INVALID_FIELD_NAME", "Field name contains forbidden characters") },
     .{ "InvalidMessageFormat", wireError("INVALID_MESSAGE_FORMAT", "Malformed MessagePack frame") },
-    .{ "InvalidMessageType", wireError("INVALID_MESSAGE_TYPE", "Only binary MessagePack frames are supported") },
     .{ "UnknownMessageType", wireError("INVALID_MESSAGE_TYPE", "Unknown or invalid message type") },
     .{ "MissingRequiredFields", wireError("INVALID_MESSAGE", "Request missing required fields") },
     .{ "MissingSubscriptionId", wireError("INVALID_MESSAGE_FORMAT", "Request missing subscription ID") },

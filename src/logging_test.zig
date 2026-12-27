@@ -170,7 +170,7 @@ test "logging: error details" {
     const storage_engine = &app.storage_engine;
     const memory_strategy = &app.memory_strategy;
 
-    // Test 1: Message parsing errors are logged
+    // Test 1: Malformed envelopes receive a wire error response
     // We can't easily intercept logs, but we can verify the error path is taken
     {
         var ws = createMockWebSocket(memory_strategy.generalAllocator());
@@ -180,8 +180,8 @@ test "logging: error details" {
 
         // Send invalid message (not MessagePack)
         const invalid_msg = "not valid messagepack";
-        // This should log: "Failed to parse message from connection {}: {}"
-        // The error is caught and logged, but doesn't propagate
+        // Malformed envelopes are handled with a wire error response and
+        // debug-level logging; the error doesn't propagate
         manager.onMessage(&ws, invalid_msg, .binary);
 
         // Clean up
@@ -277,7 +277,7 @@ test "logging: level filtering" {
         // Info level: connection open
         try app.connection_manager.onOpen(&ws);
 
-        // Warn level: invalid message
+        // Rejection path: invalid message (debug log, wire error)
         app.connection_manager.onMessage(&ws, "invalid", .binary);
 
         // Error level: error handling
