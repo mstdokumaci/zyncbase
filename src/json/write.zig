@@ -120,13 +120,6 @@ pub const Writer = struct {
         self.is_first = true;
     }
 
-    pub fn beginArrayField(self: *Writer, key: []const u8) !void {
-        try self.separator();
-        try self.writeEscapedString(key);
-        try self.buf.appendSlice(self.allocator, ":[");
-        self.is_first = true;
-    }
-
     pub fn beginObject(self: *Writer) !void {
         try self.buf.append(self.allocator, '{');
         self.is_first = true;

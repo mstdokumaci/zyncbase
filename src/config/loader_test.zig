@@ -33,7 +33,7 @@ fn loadConfig(allocator: std.mem.Allocator, path: []const u8) !Config {
 fn loadConfigDiag(allocator: std.mem.Allocator, path: []const u8, diag: *Diagnostics) !Config {
     var environ = try std.testing.environ.createMap(allocator);
     defer environ.deinit();
-    return ConfigLoader.loadWithDiagnostics(std.testing.io, &environ, allocator, path, diag);
+    return ConfigLoader.loadWithDiagnosticsMode(std.testing.io, &environ, allocator, path, .server, diag);
 }
 
 test "ConfigLoader loads defaults when file not found" {
@@ -540,12 +540,12 @@ test "config: env var values keep quotes and backslashes" {
     });
     var diag = Diagnostics.init(allocator);
     defer diag.deinit();
-    var config = try ConfigLoader.loadWithDiagnostics(std.testing.io, &environ, allocator, path, &diag);
+    var config = try ConfigLoader.loadWithDiagnosticsMode(std.testing.io, &environ, allocator, path, .server, &diag);
     defer config.deinit();
     try std.testing.expectEqualStrings(secret, config.authentication.jwt_secret orelse return error.TestExpectedValue);
 
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = "{\"server\": {\"port\": ${TEST_PORT}}}" });
-    try std.testing.expectError(error.SyntaxError, ConfigLoader.loadWithDiagnostics(std.testing.io, &environ, allocator, path, &diag));
+    try std.testing.expectError(error.SyntaxError, ConfigLoader.loadWithDiagnosticsMode(std.testing.io, &environ, allocator, path, .server, &diag));
 }
 
 // Server configuration properties

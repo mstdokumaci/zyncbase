@@ -36,7 +36,7 @@ With a config file present, `ConfigLoader.load` parses JSON, substitutes `${NAME
 
 ## Error Reporting
 
-Startup errors log as `<file>: <problem>`, or `<file>:<line>:<column>: invalid JSON`, before the error name. Loaders record lines in a `Diagnostics` and the caller adds the file label with `logFor`; secret values are never included. `ConfigLoader.loadWithDiagnostics`, `initFromJsonWithDiagnostics` in `src/schema/parse.zig`, and the `diag` field of authorization `LoadOptions` return the lines instead of logging them, which tests use because the test runner fails on error-level logs.
+Startup errors log as `<file>: <problem>`, or `<file>:<line>:<column>: invalid JSON`, before the error name. Loaders record lines in a `Diagnostics` and the caller adds the file label with `logFor`; secret values are never included. `ConfigLoader.loadWithDiagnosticsMode`, `initFromJsonWithDiagnostics` in `src/schema/parse.zig`, and the `diag` field of authorization `LoadOptions` return the lines instead of logging them, which tests use because the test runner fails on error-level logs.
 
 ---
 

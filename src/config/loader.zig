@@ -66,17 +66,7 @@ pub const ConfigLoader = struct {
     }
 
     /// Like `load`, but records what is wrong in `diag` instead of logging it.
-    pub fn loadWithDiagnostics(
-        io: std.Io,
-        environ: *const std.process.Environ.Map,
-        allocator: Allocator,
-        path: []const u8,
-        diag: *Diagnostics,
-    ) !Config {
-        return loadWithDiagnosticsMode(io, environ, allocator, path, .server, diag);
-    }
-
-    /// Like `loadWithDiagnostics`, parameterized by `mode`.
+    /// Parameterized by `mode`.
     pub fn loadWithDiagnosticsMode(
         io: std.Io,
         environ: *const std.process.Environ.Map,
