@@ -580,7 +580,11 @@ pub fn encodeServerDisconnect(allocator: Allocator, code: []const u8, message: [
 // === Presence encoding ===
 
 fn encodeUserUpdate(writer: anytype, update: PresenceManager.PendingUserUpdate) !void {
-    const event: PresenceEventTag = if (update.is_leave) .leave else if (update.is_new_user) .join else .update;
+    const event: PresenceEventTag = switch (update.kind) {
+        .join => .join,
+        .update => .update,
+        .leave => .leave,
+    };
     try msgpack.encodeArrayHeader(writer, switch (event) {
         .join => 4,
         .update => 3,

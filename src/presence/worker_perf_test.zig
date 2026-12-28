@@ -51,21 +51,9 @@ const IterationResult = struct {
     message_count: usize,
 };
 
-fn deinitBatches(comptime Batch: type, batches: *std.ArrayList(Batch), allocator: std.mem.Allocator) void {
-    for (batches.items) |*batch| {
-        for (batch.updates.items) |*update| update.patch.free(allocator);
-        batch.updates.deinit(allocator);
-        batch.subscribers.deinit(allocator);
-    }
-    batches.deinit(allocator);
-}
-
 fn discardPending(manager: *PresenceManager) !void {
-    var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
-    defer deinitBatches(PresenceManager.UserUpdateBatch, &user_batches, manager.allocator);
-    var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
-    defer deinitBatches(PresenceManager.SharedUpdateBatch, &shared_batches, manager.allocator);
-    try manager.drainPendingBatches(&user_batches, &shared_batches);
+    var drained = try manager.drainPendingBatches();
+    defer drained.deinit(manager.allocator);
 }
 
 fn runIteration(
@@ -86,31 +74,26 @@ fn runIteration(
 
     manager.evictExpiredGracePeriods();
 
-    var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
-    var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
-    var batches_owned = true;
-    defer if (batches_owned) {
-        deinitBatches(PresenceManager.UserUpdateBatch, &user_batches, allocator);
-        deinitBatches(PresenceManager.SharedUpdateBatch, &shared_batches, allocator);
-    };
-    try manager.drainPendingBatches(&user_batches, &shared_batches);
+    var drained = try manager.drainPendingBatches();
     now_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
     const batch_ns: u64 = @intCast(now_ns - last_ns);
     last_ns = now_ns;
+    var drained_owned = true;
+    defer if (drained_owned) drained.deinit(allocator);
 
-    const batch_count = user_batches.items.len;
-    const batch_namespace_id = if (batch_count == 1) user_batches.items[0].namespace_id else 0;
-    const shared_batch_count = shared_batches.items.len;
-    const drained_update_count = if (batch_count == 1) user_batches.items[0].updates.items.len else 0;
-    const drained_subscriber_count = if (batch_count == 1) user_batches.items[0].subscribers.items.len else 0;
+    const batch_count = drained.user.items.len;
+    const batch_namespace_id = if (batch_count == 1) drained.user.items[0].namespace_id else 0;
+    const shared_batch_count = drained.shared.items.len;
+    const drained_update_count = if (batch_count == 1) drained.user.items[0].updates.len else 0;
+    const drained_subscriber_count = if (batch_count == 1) drained.user.items[0].subscribers.len else 0;
 
     const pushed_user = worker.dispatchBatches(
-        user_batches.items,
+        drained.user.items,
         wire_encode.encodePresenceBroadcast,
         "user",
     );
     const pushed_shared = worker.dispatchBatches(
-        shared_batches.items,
+        drained.shared.items,
         wire_encode.encodeSharedStateBroadcast,
         "shared",
     );
@@ -118,9 +101,8 @@ fn runIteration(
     now_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
     const dispatch_ns: u64 = @intCast(now_ns - last_ns);
 
-    deinitBatches(PresenceManager.UserUpdateBatch, &user_batches, allocator);
-    deinitBatches(PresenceManager.SharedUpdateBatch, &shared_batches, allocator);
-    batches_owned = false;
+    drained.deinit(allocator);
+    drained_owned = false;
     // Batch cleanup follows production ordering but is excluded from stage timings.
     last_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
 
@@ -181,7 +163,7 @@ test "PresenceWorker: batched user update fanout throughput" {
     defer worker.deinit();
 
     for (0..subscriber_count) |i| {
-        var snapshot = try manager.onSubscribeUser(namespace_id, @intCast(i + 1), 0);
+        var snapshot = try manager.onSubscribeUser(namespace_id, @intCast(i + 1), 0, null);
         snapshot.deinit(allocator);
     }
 
@@ -269,7 +251,7 @@ test "PresenceWorker: sparse update latency" {
         send_queue.deinit();
     }
 
-    var snapshot = try manager.onSubscribeUser(namespace_id, 1, 0);
+    var snapshot = try manager.onSubscribeUser(namespace_id, 1, 0, null);
     defer snapshot.deinit(allocator);
 
     // Sparse updates flush at the age-window boundary: the window (not the

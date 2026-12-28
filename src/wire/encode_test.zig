@@ -374,9 +374,9 @@ test "encodePresenceBroadcast - compact tuples preserve mixed entry order" {
 
     const user_ids = [_]typed_doc_id.DocId{ 1, 2, 3 };
     const updates = [_]PendingUserUpdate{
-        .{ .namespace_id = 1, .user_id = user_ids[0], .patch = join_patch, .is_new_user = true, .joined_at = 1_700_000_000_123, .is_leave = false },
-        .{ .namespace_id = 1, .user_id = user_ids[1], .patch = update_patch, .is_new_user = false, .joined_at = 0, .is_leave = false },
-        .{ .namespace_id = 1, .user_id = user_ids[2], .patch = .nil, .is_new_user = false, .joined_at = 0, .is_leave = true },
+        .{ .namespace_id = 1, .user_id = user_ids[0], .patch = join_patch, .kind = .join, .joined_at = 1_700_000_000_123 },
+        .{ .namespace_id = 1, .user_id = user_ids[1], .patch = update_patch, .kind = .update, .joined_at = 0 },
+        .{ .namespace_id = 1, .user_id = user_ids[2], .patch = .nil, .kind = .leave, .joined_at = 0 },
     };
 
     const bytes = try wire_encode.encodePresenceBroadcast(allocator, &updates);
