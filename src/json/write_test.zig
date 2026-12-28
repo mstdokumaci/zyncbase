@@ -42,21 +42,6 @@ test "writeEscapedString passes through high bytes" {
     try std.testing.expectEqualStrings("\"\xc3\xa9\"", buf.items);
 }
 
-test "Writer builds array field" {
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(std.heap.smp_allocator);
-    var w = write_mod.Writer{ .buf = &buf, .allocator = std.heap.smp_allocator };
-
-    try w.beginObject();
-    try w.beginArrayField("items");
-    try w.stringValue("a");
-    try w.stringValue("b");
-    try w.endArray();
-    try w.endObject();
-
-    try std.testing.expectEqualStrings("{\"items\":[\"a\",\"b\"]}", buf.items);
-}
-
 test "Writer rawField" {
     var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.heap.smp_allocator);
@@ -105,10 +90,7 @@ test "Writer complex nested JSON has correct commas" {
     try w.beginObjectField("store");
     try w.beginObjectField("posts");
     try w.boolField("namespaced", false);
-    try w.beginArrayField("required");
-    try w.stringValue("profile.name");
-    try w.stringValue("title");
-    try w.endArray();
+    try w.rawField("required", "[\"profile.name\",\"title\"]");
     try w.beginObjectField("fields");
     try w.beginObjectField("profile");
     try w.field("type", "object");
@@ -161,8 +143,7 @@ test "Writer empty object and array" {
     try w.beginObject();
     try w.beginObjectField("empty_obj");
     try w.endObject();
-    try w.beginArrayField("empty_arr");
-    try w.endArray();
+    try w.rawField("empty_arr", "[]");
     try w.endObject();
 
     try std.testing.expectEqualStrings("{\"empty_obj\":{},\"empty_arr\":[]}", buf.items);

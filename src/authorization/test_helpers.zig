@@ -79,7 +79,6 @@ pub fn permissiveTestConfig(allocator: std.mem.Allocator, schema: *const schema_
         .namespace_rules = ns_rules,
         .store_rules = st_rules,
         .action_rules = ac_rules,
-        .wildcard_store_index = 0,
     };
 
     try authorization_parse.validateConfig(&config, schema, .{});

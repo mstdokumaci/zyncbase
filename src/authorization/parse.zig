@@ -66,11 +66,9 @@ pub fn initFromJson(
     }
     try store_rules.ensureTotalCapacityPrecise(allocator, store_val.items.len);
 
-    var wildcard_index: ?usize = null;
     for (store_val.items) |st_val| {
         var rule = try parseStoreRule(allocator, diag, st_val);
         errdefer rule.deinit(allocator);
-        if (rule.is_wildcard) wildcard_index = store_rules.items.len;
         try store_rules.append(allocator, rule);
     }
 
@@ -95,7 +93,6 @@ pub fn initFromJson(
         .namespace_rules = try namespace_rules.toOwnedSlice(allocator),
         .store_rules = try store_rules.toOwnedSlice(allocator),
         .action_rules = try action_rules.toOwnedSlice(allocator),
-        .wildcard_store_index = wildcard_index,
     };
     errdefer config.deinit();
 

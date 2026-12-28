@@ -161,7 +161,6 @@ test "WriteWorker: flushBatch throughput" {
         .batch_size = 1,
         .batch_timeout = 0,
         .statement_cache_size = 100,
-        .message_buffer_size = 1000,
     };
     var ctx: EngineTestContext = undefined;
     try ctx.initWithPerformance(allocator, "write_worker_perf", &.{items_table}, perf_cfg, .{
@@ -215,7 +214,6 @@ test "WriteWorker: session resolutions commit in batches" {
         .batch_size = 500,
         .batch_timeout = 8,
         .statement_cache_size = 100,
-        .message_buffer_size = 1000,
     };
     const users_fields = [_]sth.Field{};
     const tables = [_]sth.Table{

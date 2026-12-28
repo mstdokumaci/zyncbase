@@ -99,7 +99,6 @@ When `zyncbase-config.json` is missing, the server uses these defaults. When `sc
     "format": "json"
   },
   "performance": {
-    "messageBufferSize": 1000,
     "batchWrites": true,
     "batchSize": 500,
     "batchTimeout": 8,
@@ -235,7 +234,6 @@ When stderr is a pipe or socketpair, the server binary sets stderr to non-blocki
 
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
-| `performance.messageBufferSize` | integer | `1000` | Message queue capacity. Must be greater than zero. |
 | `performance.batchWrites` | boolean | `true` | Groups writes into transactions. |
 | `performance.batchSize` | integer | `500` | Maximum writes per transaction. Must be greater than zero. |
 | `performance.batchTimeout` | integer | `8` | Write batching window in milliseconds. |

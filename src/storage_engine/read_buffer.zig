@@ -34,12 +34,6 @@ pub const ReadResponse = struct {
     next_cursor_str: ?[]const u8,
     sub_id: ?u64 = null,
     err: ?anyerror = null,
-
-    pub fn deinit(self: *ReadResponse, alloc: Allocator) void {
-        for (self.records) |r| r.deinit(alloc);
-        alloc.free(self.records);
-        if (self.next_cursor_str) |s| alloc.free(s);
-    }
 };
 
 pub const read_request_queue = spmcBlockingQueue(ReadRequest);

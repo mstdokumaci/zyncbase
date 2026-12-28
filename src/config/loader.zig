@@ -28,7 +28,7 @@ const session_keys = [_][]const u8{ "tokenGracePeriodSeconds", "claims" };
 const migrations_keys = [_][]const u8{ "dir", "snapshot" };
 const security_keys = [_][]const u8{ "allowedOrigins", "allowLocalhost", "maxMessagesPerSecond", "maxConnections", "maxConnectionsPerSubject", "maxSubscriptions", "maxMessageSize", "maxQueryResponseSize", "violationThreshold", "statsToken" };
 const logging_keys = [_][]const u8{ "level", "format" };
-const performance_keys = [_][]const u8{ "messageBufferSize", "batchWrites", "batchSize", "batchTimeout", "presenceBatchTimeoutMs", "presenceBatchMaxUpdates", "statementCacheSize" };
+const performance_keys = [_][]const u8{ "batchWrites", "batchSize", "batchTimeout", "presenceBatchTimeoutMs", "presenceBatchMaxUpdates", "statementCacheSize" };
 const storage_keys = [_][]const u8{"synchronous"};
 
 /// Built-in `$session` names; a claim mapped to one of them would be shadowed.
@@ -66,17 +66,7 @@ pub const ConfigLoader = struct {
     }
 
     /// Like `load`, but records what is wrong in `diag` instead of logging it.
-    pub fn loadWithDiagnostics(
-        io: std.Io,
-        environ: *const std.process.Environ.Map,
-        allocator: Allocator,
-        path: []const u8,
-        diag: *Diagnostics,
-    ) !Config {
-        return loadWithDiagnosticsMode(io, environ, allocator, path, .server, diag);
-    }
-
-    /// Like `loadWithDiagnostics`, parameterized by `mode`.
+    /// Parameterized by `mode`.
     pub fn loadWithDiagnosticsMode(
         io: std.Io,
         environ: *const std.process.Environ.Map,
@@ -439,7 +429,6 @@ pub const ConfigLoader = struct {
         const perf_obj = (try json_read.getObject(diag, obj, "performance")) orelse return;
         try json_read.rejectUnknownKeys(diag, error.UnknownConfigKey, &performance_keys, perf_obj);
 
-        try json_read.setInt(diag, usize, &config.performance.message_buffer_size, perf_obj, "messageBufferSize");
         try json_read.setBool(diag, &config.performance.batch_writes, perf_obj, "batchWrites");
         try json_read.setInt(diag, usize, &config.performance.batch_size, perf_obj, "batchSize");
         try json_read.setInt(diag, u32, &config.performance.batch_timeout, perf_obj, "batchTimeout");
@@ -500,7 +489,6 @@ pub const ConfigLoader = struct {
             };
         }
 
-        try requirePositive(diag, config.performance.message_buffer_size, error.InvalidBufferSize, "messageBufferSize");
         try requirePositive(diag, config.performance.batch_size, error.InvalidBatchSize, "batchSize");
         try requirePositive(diag, config.performance.statement_cache_size, error.InvalidStatementCacheSize, "statementCacheSize");
         try requirePositive(diag, config.security.max_message_size, error.InvalidMaxMessageSize, "maxMessageSize");

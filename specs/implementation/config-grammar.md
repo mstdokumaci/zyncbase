@@ -25,7 +25,7 @@ This document maps configuration loading and validation to the implementation. P
 | `AuthConfig` | `jwt`, `ticket`, `service`, `google`, `anonymous`, `session` config keys | User-token, service-token, and Google OIDC login validation, ticket exchange, anonymous-auth, projected claims, and token grace periods. |
 | `SecurityConfig` | none | Allowed origins, rate limiting bounds, message caps, and violation thresholds. |
 | `LoggingConfig` | none | Output format (JSON/text) and minimum log level threshold. |
-| `PerformanceConfig` | none | Ring buffer sizes, SQL statement cache capacities, and write-batching parameters. |
+| `PerformanceConfig` | none | Write-batching parameters and SQL statement cache capacities. |
 | `StorageConfig` | none | SQLite durability mode (`synchronous`). |
 
 ---
@@ -36,7 +36,7 @@ With a config file present, `ConfigLoader.load` parses JSON, substitutes `${NAME
 
 ## Error Reporting
 
-Startup errors log as `<file>: <problem>`, or `<file>:<line>:<column>: invalid JSON`, before the error name. Loaders record lines in a `Diagnostics` and the caller adds the file label with `logFor`; secret values are never included. `ConfigLoader.loadWithDiagnostics`, `initFromJsonWithDiagnostics` in `src/schema/parse.zig`, and the `diag` field of authorization `LoadOptions` return the lines instead of logging them, which tests use because the test runner fails on error-level logs.
+Startup errors log as `<file>: <problem>`, or `<file>:<line>:<column>: invalid JSON`, before the error name. Loaders record lines in a `Diagnostics` and the caller adds the file label with `logFor`; secret values are never included. `ConfigLoader.loadWithDiagnosticsMode`, `initFromJsonWithDiagnostics` in `src/schema/parse.zig`, and the `diag` field of authorization `LoadOptions` return the lines instead of logging them, which tests use because the test runner fails on error-level logs.
 
 ---
 

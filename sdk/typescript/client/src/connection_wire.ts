@@ -559,10 +559,6 @@ export class ConnectionWireCodec {
 		});
 	}
 
-	isSchemaReady(): boolean {
-		return this.schema.isReady();
-	}
-
 	private encodePath(path: string[]): { path: unknown[]; tableIndex: number } {
 		const encoded = this.schema.encodePath(path);
 		return { path: encoded, tableIndex: encoded[0] as number };

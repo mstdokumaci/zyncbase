@@ -45,6 +45,29 @@ rm -rf zig-out .zig-cache
 zig build
 ```
 
+## Debug on Linux with Docker
+
+`docker/Dockerfile.dev` provides Ubuntu with Zig and LLVM's `llvm-symbolizer` for TSAN reports. Use it to reproduce Linux-only issues locally:
+
+```bash
+docker build -f docker/Dockerfile.dev -t zyncbase-repro .
+docker run --rm -it --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/app" zyncbase-repro build
+docker run --rm -it --user "$(id -u):$(id -g)" -e HOME=/tmp --entrypoint bash -v "$(pwd):/app" zyncbase-repro
+```
+
+The repository is mounted at `/app`.
+
+## Find dead code
+
+`scripts/unused_pub_detector.js` lists public declarations that production code never references:
+
+```bash
+bun scripts/unused_pub_detector.js
+bun scripts/unused_pub_detector.js --selftest
+```
+
+It is a text-based heuristic: confirm each finding with a build and a call-site check before deleting.
+
 ## Run the demos
 
 ```bash
