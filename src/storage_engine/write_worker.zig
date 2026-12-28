@@ -422,9 +422,7 @@ pub const WriteWorker = struct {
         return @as(?anyerror, error.PermissionDenied);
     }
 
-    /// Pre-write snapshot used only for insert-vs-update classification in the
-    /// change-queue path. Guard conflicts are resolved post-write via
-    /// checkGuardConflict, so no prefetch happens when change_queue is null.
+    /// Pre-write snapshot captured only for the change queue's before-image matching.
     fn prefetchOldRecord(
         self: *WriteWorker,
         comptime op_label: []const u8,
@@ -439,12 +437,6 @@ pub const WriteWorker = struct {
             }
         }
         return null;
-    }
-
-    fn operationForEndpoints(old_record: ?Record, new_record: ?Record) OwnedRecordChange.Operation {
-        if (new_record == null) return .delete;
-        if (old_record == null) return .insert;
-        return .update;
     }
 
     fn accumulateOwnedChange(
@@ -469,7 +461,6 @@ pub const WriteWorker = struct {
             if (change.new_record) |record| record.deinit(allocator);
             if (old_record) |record| record.deinit(allocator);
             change.new_record = new_record;
-            change.operation = operationForEndpoints(change.old_record, change.new_record);
             return;
         }
 
@@ -478,7 +469,6 @@ pub const WriteWorker = struct {
             .namespace_id = namespace_id,
             .table_index = table_index,
             .doc_id = doc_id,
-            .operation = operationForEndpoints(old_record, new_record),
             .old_record = old_record,
             .new_record = new_record,
         });
@@ -499,7 +489,7 @@ pub const WriteWorker = struct {
             }
             if (self.change_queue) |cq| {
                 if (fence) |f| f.retain();
-                cq.push(change, self.allocator, fence);
+                cq.push(change, fence);
                 changes_pushed = true;
             } else {
                 change.deinit(self.allocator);
@@ -634,40 +624,7 @@ pub const WriteWorker = struct {
         return err == StorageError.UniqueConstraintViolation or err == StorageError.ConstraintViolation;
     }
 
-    /// Handles post-execute bookkeeping shared by all three write paths:
-    /// change log push and guard-conflict detection.
-    /// `old_record` / `new_record` ownership is consumed here: caller must
-    /// not deinit them afterwards regardless of the return value.
-    /// Returns true on success (row was affected or no guard conflict),
-    /// false when a guard conflict was detected (caller tracks as rejected).
-    fn applyWriteResult(
-        self: *WriteWorker,
-        ctx: *BatchCtx,
-        table_metadata: *const schema_types.Table,
-        namespace_id: i64,
-        doc_id: typed_doc_id.DocId,
-        has_guard: bool,
-        is_delete: bool,
-        old_record: ?Record,
-        new_record: ?Record,
-    ) !bool {
-        if (new_record != null or (is_delete and old_record != null)) {
-            // Row was affected: push change.
-            errdefer {
-                if (old_record) |r| r.deinit(self.allocator);
-                if (new_record) |r| r.deinit(self.allocator);
-            }
-            try pushRowChange(ctx, namespace_id, table_metadata.index, doc_id, old_record, new_record);
-            return true;
-        } else {
-            // Row was not affected: check for guard conflict.
-            const guard_conflict = old_record != null and has_guard;
-            if (old_record) |r| r.deinit(self.allocator);
-            if (new_record) |r| r.deinit(self.allocator);
-            return !guard_conflict;
-        }
-    }
-
+    /// Consumes `old_record` / `new_record`, pushing the change when a row was affected.
     fn pushRowChange(
         ctx: *BatchCtx,
         namespace_id: i64,
@@ -676,7 +633,13 @@ pub const WriteWorker = struct {
         old_record: ?Record,
         new_record: ?Record,
     ) !void {
+        if (old_record == null and new_record == null) return;
+
         const self = ctx.self;
+        errdefer {
+            if (old_record) |r| r.deinit(self.allocator);
+            if (new_record) |r| r.deinit(self.allocator);
+        }
         if (self.change_queue != null) {
             accumulateOwnedChange(
                 self.allocator,
@@ -737,7 +700,7 @@ pub const WriteWorker = struct {
         // The INSERT branch always returns a row. None means ON CONFLICT hit
         // the id in another namespace: ids are unique per table.
         const new_record = maybe_new_record orelse return @as(?anyerror, StorageError.DocumentIdConflict);
-        _ = try applyWriteResult(self, ctx, table_metadata, namespace_id, entry.id, false, false, null, new_record);
+        try pushRowChange(ctx, namespace_id, table_metadata.index, entry.id, null, new_record);
         return null;
     }
 
@@ -779,8 +742,7 @@ pub const WriteWorker = struct {
             return try self.classifyRejectedWrite(entry.table_index, namespace_id, entry.id, guard_ptr, precondition_ptr, entry.increments.len > 0);
         }
 
-        const applied = try applyWriteResult(self, ctx, table_metadata, namespace_id, entry.id, entry.guard_predicate != null, false, old_record, maybe_new_record);
-        if (!applied) return @as(?anyerror, error.PermissionDenied);
+        try pushRowChange(ctx, namespace_id, table_metadata.index, entry.id, old_record, maybe_new_record);
         return null;
     }
 
@@ -971,17 +933,7 @@ pub const WriteWorker = struct {
 
             const old_record = change.old_record;
             change.old_record = null;
-            _ = try applyWriteResult(
-                self,
-                ctx,
-                table_metadata,
-                change.namespace_id,
-                change.id,
-                false,
-                change.action == .delete,
-                old_record,
-                new_record,
-            );
+            try pushRowChange(ctx, change.namespace_id, table_metadata.index, change.id, old_record, new_record);
         }
     }
 
@@ -1017,9 +969,8 @@ pub const WriteWorker = struct {
         }
 
         const deleted = maybe_old_record != null;
-        const applied = try applyWriteResult(self, ctx, table_metadata, namespace_id, entry.id, entry.guard_predicate != null, true, maybe_old_record, null);
+        try pushRowChange(ctx, namespace_id, table_metadata.index, entry.id, maybe_old_record, null);
         if (deleted and traverse_references) try applyReferentialChanges(self, ctx, &referential_changes);
-        if (!applied) return @as(?anyerror, error.PermissionDenied);
         return null;
     }
 

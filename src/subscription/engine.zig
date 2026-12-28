@@ -17,7 +17,6 @@ pub const SubscriptionId = u64;
 
 /// Internal representation of a group of subscribers sharing the same Filter AST
 pub const SubscriptionGroup = struct {
-    id: u64,
     namespace_id: i64,
     table_index: usize,
     filter: QueryFilter,
@@ -40,10 +39,8 @@ pub const SubscriptionGroup = struct {
 
 /// Represents a change to a record, emitted by the storage engine or handler
 pub const RecordChange = struct {
-    pub const Operation = enum { insert, update, delete };
     namespace_id: i64,
     table_index: usize,
-    operation: Operation,
     /// The full record after the change. Null only for delete.
     new_record: ?Record,
     /// The full record before the change. Null only for insert.
@@ -168,8 +165,6 @@ pub const SubscriptionEngine = struct {
     groups_by_filter: std.HashMapUnmanaged(CollectionFilterKey, u64, CollectionFilterContext, 80) = .empty,
     /// group_id -> SubscriptionGroup
     groups: std.AutoHashMapUnmanaged(u64, SubscriptionGroup) = .empty,
-    /// collection_key -> ArrayList(GroupId)
-    groups_by_collection: std.AutoHashMapUnmanaged(CollectionKey, std.ArrayList(u64)) = .empty,
     /// collection_key -> condition-prefix trie used for change matching
     tries_by_collection: std.AutoHashMapUnmanaged(CollectionKey, PredicateTrie) = .empty,
     /// (conn_id, sub_id) -> group_id
@@ -186,12 +181,6 @@ pub const SubscriptionEngine = struct {
 
     pub fn deinit(self: *SubscriptionEngine) void {
         self.groups_by_filter.deinit(self.allocator);
-
-        var it_coll = self.groups_by_collection.valueIterator();
-        while (it_coll.next()) |entry| {
-            entry.deinit(self.allocator);
-        }
-        self.groups_by_collection.deinit(self.allocator);
 
         var it_tries = self.tries_by_collection.valueIterator();
         while (it_tries.next()) |trie| {
@@ -225,7 +214,6 @@ pub const SubscriptionEngine = struct {
         errdefer if (cloned_filter_owned) cloned_filter.deinit(self.allocator);
 
         var group = SubscriptionGroup{
-            .id = group_id,
             .namespace_id = namespace_id,
             .table_index = table_index,
             .filter = cloned_filter,
@@ -248,19 +236,6 @@ pub const SubscriptionEngine = struct {
         errdefer {
             _ = self.groups_by_filter.remove(filter_key);
         }
-
-        const gop = try self.groups_by_collection.getOrPut(self.allocator, coll_key);
-        var collection_created = false;
-        if (!gop.found_existing) {
-            gop.value_ptr.* = std.ArrayList(u64).empty;
-            collection_created = true;
-        }
-        errdefer if (collection_created) {
-            if (self.groups_by_collection.getPtr(coll_key)) |list| list.deinit(self.allocator);
-            _ = self.groups_by_collection.remove(coll_key);
-        };
-        try gop.value_ptr.append(self.allocator, group_id);
-        errdefer self.removeGroupFromCollectionIndex(coll_key, group_id);
 
         // Insert into the per-collection condition-prefix trie.
         const grp_for_trie = self.groups.getPtr(group_id) orelse return error.GroupNotFound;
@@ -330,21 +305,6 @@ pub const SubscriptionEngine = struct {
         _ = self.active_count.fetchAdd(1, .release);
     }
 
-    fn removeGroupFromCollectionIndex(self: *SubscriptionEngine, coll_key: CollectionKey, group_id: u64) void {
-        if (self.groups_by_collection.getPtr(coll_key)) |list| {
-            for (list.items, 0..) |gid, i| {
-                if (gid == group_id) {
-                    _ = list.swapRemove(i);
-                    break;
-                }
-            }
-            if (list.items.len == 0) {
-                list.deinit(self.allocator);
-                _ = self.groups_by_collection.remove(coll_key);
-            }
-        }
-    }
-
     fn removeGroupFromTrie(self: *SubscriptionEngine, coll_key: CollectionKey, group_id: u64, filter: *const QueryFilter) void {
         if (self.tries_by_collection.getPtr(coll_key)) |trie| {
             trie.removeGroup(group_id, filter);
@@ -364,7 +324,6 @@ pub const SubscriptionEngine = struct {
     ) void {
         _ = self.groups_by_filter.remove(.{ .collection = coll_key, .filter = group.filter });
         self.removeGroupFromTrie(coll_key, group_id, &group.filter);
-        self.removeGroupFromCollectionIndex(coll_key, group_id);
         group.deinit(self.allocator);
         _ = self.groups.remove(group_id);
     }
@@ -446,10 +405,6 @@ pub const SubscriptionEngine = struct {
         matched_after: []const u64,
         matches: *std.ArrayList(Match),
     ) !void {
-        var after_set: std.AutoHashMapUnmanaged(u64, void) = .empty;
-        defer after_set.deinit(allocator);
-        for (matched_after) |gid| try after_set.put(allocator, gid, {});
-
         for (matched_after) |gid| {
             const group = self.groups.get(gid) orelse continue;
             var sub_it = group.subscribers.iterator();
@@ -463,6 +418,12 @@ pub const SubscriptionEngine = struct {
                 });
             }
         }
+
+        if (matched_before.len == 0) return;
+
+        var after_set: std.AutoHashMapUnmanaged(u64, void) = .empty;
+        defer after_set.deinit(allocator);
+        for (matched_after) |gid| try after_set.put(allocator, gid, {});
 
         for (matched_before) |gid| {
             if (after_set.contains(gid)) continue;

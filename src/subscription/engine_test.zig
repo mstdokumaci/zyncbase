@@ -41,7 +41,6 @@ test "SubscriptionEngine: basic subscribe and match" {
     const change = subscription_engine.RecordChange{
         .namespace_id = 1,
         .table_index = (schema.table("items") orelse return error.TestExpectedValue).index,
-        .operation = .insert,
         .new_record = new_record,
         .old_record = null,
     };
@@ -105,7 +104,6 @@ test "SubscriptionEngine: identical filters stay isolated by collection" {
         const matches = try engine.handleRecordChange(.{
             .namespace_id = case.namespace_id,
             .table_index = case.table_index,
-            .operation = .insert,
             .new_record = record,
             .old_record = null,
         }, allocator);
@@ -159,18 +157,18 @@ test "SubscriptionEngine: subscribe/unsubscribe state consistency across all ind
     // --- Single subscriber: full lifecycle ---
     _ = try engine.subscribe(1, table_index, filter, 10, 100, 0);
 
-    // After successful subscribe: all 4 indexes must be consistent
+    // After successful subscribe: all indexes must be consistent
     try testing.expectEqual(@as(u32, 1), engine.groups.count());
     try testing.expectEqual(@as(u32, 1), engine.groups_by_filter.count());
-    try testing.expectEqual(@as(usize, 1), engine.groups_by_collection.get(coll_key).?.items.len);
+    try testing.expect(engine.tries_by_collection.get(coll_key) != null);
     try testing.expect(engine.active_subs.get(.{ .connection_id = 10, .id = 100 }) != null);
 
     engine.unsubscribe(10, 100);
 
-    // After unsubscribe: all 4 indexes must be clean
+    // After unsubscribe: all indexes must be clean
     try testing.expectEqual(@as(u32, 0), engine.groups.count());
     try testing.expectEqual(@as(u32, 0), engine.groups_by_filter.count());
-    try testing.expect(engine.groups_by_collection.get(coll_key) == null);
+    try testing.expect(engine.tries_by_collection.get(coll_key) == null);
     try testing.expect(engine.active_subs.get(.{ .connection_id = 10, .id = 100 }) == null);
 
     // --- Multi-subscriber: partial unsubscribe preserves group ---
@@ -190,7 +188,7 @@ test "SubscriptionEngine: subscribe/unsubscribe state consistency across all ind
     engine.unsubscribe(20, 200);
     try testing.expectEqual(@as(u32, 1), engine.groups.count());
     try testing.expectEqual(@as(u32, 1), engine.groups_by_filter.count());
-    try testing.expectEqual(@as(usize, 1), engine.groups_by_collection.get(coll_key).?.items.len);
+    try testing.expect(engine.tries_by_collection.get(coll_key) != null);
     try testing.expect(engine.active_subs.get(.{ .connection_id = 20, .id = 200 }) == null);
     try testing.expect(engine.active_subs.get(.{ .connection_id = 30, .id = 300 }) != null);
 
@@ -198,7 +196,7 @@ test "SubscriptionEngine: subscribe/unsubscribe state consistency across all ind
     engine.unsubscribe(30, 300);
     try testing.expectEqual(@as(u32, 0), engine.groups.count());
     try testing.expectEqual(@as(u32, 0), engine.groups_by_filter.count());
-    try testing.expect(engine.groups_by_collection.get(coll_key) == null);
+    try testing.expect(engine.tries_by_collection.get(coll_key) == null);
     try testing.expect(engine.active_subs.get(.{ .connection_id = 30, .id = 300 }) == null);
 }
 
@@ -381,7 +379,6 @@ test "SubscriptionEngine: handleRecordChange with long namespace/collection (hea
     const change = subscription_engine.RecordChange{
         .namespace_id = 999,
         .table_index = (schema.table(long_coll) orelse return error.TestExpectedValue).index,
-        .operation = .insert,
         .new_record = new_record,
         .old_record = null,
     };
@@ -521,7 +518,6 @@ test "SubscriptionEngine: match-none filter never matches changes" {
     const change = subscription_engine.RecordChange{
         .namespace_id = 1,
         .table_index = table_index,
-        .operation = .insert,
         .new_record = r,
         .old_record = null,
     };
@@ -565,7 +561,6 @@ test "SubscriptionEngine: in/notIn operator subscribe and match" {
         const change = subscription_engine.RecordChange{
             .namespace_id = 1,
             .table_index = (schema.table("users") orelse return error.TestExpectedValue).index,
-            .operation = .insert,
             .new_record = r,
             .old_record = null,
         };
@@ -606,7 +601,6 @@ test "SubscriptionEngine: in/notIn operator subscribe and match" {
         const change = subscription_engine.RecordChange{
             .namespace_id = 1,
             .table_index = (schema.table("users") orelse return error.TestExpectedValue).index,
-            .operation = .insert,
             .new_record = r,
             .old_record = null,
         };
@@ -650,13 +644,13 @@ test "SubscriptionEngine: unsubscribeMany" {
     engine.unsubscribeMany(1, &[_]u64{ 100, 200 });
     try testing.expectEqual(@as(u32, 1), engine.groups.count());
     try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
-    try testing.expectEqual(@as(usize, 1), engine.groups_by_collection.get(coll_key).?.items.len);
+    try testing.expect(engine.tries_by_collection.get(coll_key) != null);
 
     // Unsubscribe remaining 2: group must be torn down completely
     engine.unsubscribeMany(1, &[_]u64{ 300, 400 });
     try testing.expectEqual(@as(u32, 0), engine.groups.count());
     try testing.expectEqual(@as(u32, 0), engine.groups_by_filter.count());
-    try testing.expect(engine.groups_by_collection.get(coll_key) == null);
+    try testing.expect(engine.tries_by_collection.get(coll_key) == null);
     try testing.expectEqual(@as(u32, 0), engine.active_subs.count());
 
     // Empty slice is a no-op
@@ -776,7 +770,6 @@ test "SubscriptionEngine: multiple collections isolation" {
     const change_a = subscription_engine.RecordChange{
         .namespace_id = 1,
         .table_index = table_a,
-        .operation = .insert,
         .new_record = record_active,
         .old_record = null,
     };
@@ -801,7 +794,6 @@ test "SubscriptionEngine: multiple collections isolation" {
     const change_b = subscription_engine.RecordChange{
         .namespace_id = 1,
         .table_index = table_b,
-        .operation = .insert,
         .new_record = record_high,
         .old_record = null,
     };
@@ -819,7 +811,6 @@ test "SubscriptionEngine: multiple collections isolation" {
     const change_b_nomatch = subscription_engine.RecordChange{
         .namespace_id = 1,
         .table_index = table_b,
-        .operation = .insert,
         .new_record = record_low,
         .old_record = null,
     };
@@ -892,7 +883,6 @@ test "SubscriptionEngine: shared predicate prefix matches distinct groups" {
     const matches_a = try engine.handleRecordChange(.{
         .namespace_id = 1,
         .table_index = table_index,
-        .operation = .insert,
         .new_record = rec_a,
         .old_record = null,
     }, allocator);
@@ -911,7 +901,6 @@ test "SubscriptionEngine: shared predicate prefix matches distinct groups" {
     const matches_bc = try engine.handleRecordChange(.{
         .namespace_id = 1,
         .table_index = table_index,
-        .operation = .insert,
         .new_record = rec_bc,
         .old_record = null,
     }, allocator);
@@ -936,7 +925,6 @@ test "SubscriptionEngine: shared predicate prefix matches distinct groups" {
     const matches_none = try engine.handleRecordChange(.{
         .namespace_id = 1,
         .table_index = table_index,
-        .operation = .insert,
         .new_record = rec_draft,
         .old_record = null,
     }, allocator);
@@ -981,7 +969,6 @@ test "SubscriptionEngine: filter removal notification when record leaves filter"
     const change_leave = subscription_engine.RecordChange{
         .namespace_id = 2,
         .table_index = (schema.table("items") orelse return error.TestExpectedValue).index,
-        .operation = .update,
         .new_record = new_record,
         .old_record = old_record,
     };
@@ -1000,7 +987,6 @@ test "SubscriptionEngine: filter removal notification when record leaves filter"
     const change_enter = subscription_engine.RecordChange{
         .namespace_id = 2,
         .table_index = (schema.table("items") orelse return error.TestExpectedValue).index,
-        .operation = .update,
         .new_record = new_record2,
         .old_record = old_record2,
     };
@@ -1019,7 +1005,6 @@ test "SubscriptionEngine: filter removal notification when record leaves filter"
     const change_within = subscription_engine.RecordChange{
         .namespace_id = 2,
         .table_index = (schema.table("items") orelse return error.TestExpectedValue).index,
-        .operation = .update,
         .new_record = new_record3,
         .old_record = old_record3,
     };
@@ -1038,7 +1023,6 @@ test "SubscriptionEngine: filter removal notification when record leaves filter"
     const change_outside = subscription_engine.RecordChange{
         .namespace_id = 2,
         .table_index = (schema.table("items") orelse return error.TestExpectedValue).index,
-        .operation = .update,
         .new_record = new_record4,
         .old_record = old_record4,
     };
@@ -1082,7 +1066,6 @@ test "SubscriptionEngine: filter with OR clauses match" {
     const matches_1 = try engine.handleRecordChange(.{
         .namespace_id = 1,
         .table_index = table_index,
-        .operation = .insert,
         .new_record = rec_owner1,
         .old_record = null,
     }, allocator);
@@ -1096,7 +1079,6 @@ test "SubscriptionEngine: filter with OR clauses match" {
     const matches_2 = try engine.handleRecordChange(.{
         .namespace_id = 1,
         .table_index = table_index,
-        .operation = .insert,
         .new_record = rec_owner2,
         .old_record = null,
     }, allocator);
@@ -1110,7 +1092,6 @@ test "SubscriptionEngine: filter with OR clauses match" {
     const matches_3 = try engine.handleRecordChange(.{
         .namespace_id = 1,
         .table_index = table_index,
-        .operation = .insert,
         .new_record = rec_owner3,
         .old_record = null,
     }, allocator);
@@ -1123,7 +1104,6 @@ test "SubscriptionEngine: filter with OR clauses match" {
     const matches_draft = try engine.handleRecordChange(.{
         .namespace_id = 1,
         .table_index = table_index,
-        .operation = .insert,
         .new_record = rec_draft,
         .old_record = null,
     }, allocator);
@@ -1168,7 +1148,6 @@ test "SubscriptionEngine: OR clause leave/enter on update" {
         const matches = try engine.handleRecordChange(.{
             .namespace_id = 1,
             .table_index = table_index,
-            .operation = .update,
             .new_record = new_rec,
             .old_record = old_rec,
         }, allocator);
@@ -1186,7 +1165,6 @@ test "SubscriptionEngine: OR clause leave/enter on update" {
         const matches = try engine.handleRecordChange(.{
             .namespace_id = 1,
             .table_index = table_index,
-            .operation = .update,
             .new_record = new_rec,
             .old_record = old_rec,
         }, allocator);
@@ -1204,7 +1182,6 @@ test "SubscriptionEngine: OR clause leave/enter on update" {
         const matches = try engine.handleRecordChange(.{
             .namespace_id = 1,
             .table_index = table_index,
-            .operation = .update,
             .new_record = new_rec,
             .old_record = old_rec,
         }, allocator);
@@ -1222,7 +1199,6 @@ test "SubscriptionEngine: OR clause leave/enter on update" {
         const matches = try engine.handleRecordChange(.{
             .namespace_id = 1,
             .table_index = table_index,
-            .operation = .update,
             .new_record = new_rec,
             .old_record = old_rec,
         }, allocator);

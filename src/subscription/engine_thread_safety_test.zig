@@ -64,7 +64,6 @@ test "SubscriptionEngine: concurrent subscribe and handleRecordChange" {
             const change = RecordChange{
                 .namespace_id = 1,
                 .table_index = 0,
-                .operation = .update,
                 .new_record = r,
                 .old_record = null,
             };
@@ -101,9 +100,8 @@ test "SubscriptionEngine: concurrent unsubscribe with multi-group contention" {
     const thread_count: usize = 4;
     const subs_per_thread: usize = 100;
 
-    // Each thread subscribes with its own filter (different values) to the same collection.
-    // This creates 4 groups that all share the same groups_by_collection entry,
-    // so concurrent unsubscribes contend on the shared collection-index list.
+    // Each thread subscribes with its own filter (different values) to the same collection,
+    // creating 4 groups on one collection that concurrent unsubscribes tear down together.
     var threads = try allocator.alloc(std.Thread, thread_count);
     defer allocator.free(threads);
 
@@ -138,13 +136,11 @@ test "SubscriptionEngine: concurrent unsubscribe with multi-group contention" {
     try testing.expectEqual(@as(u32, thread_count), engine.groups.count());
     try testing.expectEqual(@as(u32, thread_count * subs_per_thread), engine.active_subs.count());
 
-    // Verify single collection-index entry contains all 4 groups
+    // Verify the collection trie holds the 4 groups
     const coll_key = CollectionKey{ .namespace_id = 1, .table_index = 0 };
-    const coll_groups = engine.groups_by_collection.get(coll_key) orelse return error.TestExpectedValue;
-    try testing.expectEqual(@as(usize, thread_count), coll_groups.items.len);
+    try testing.expect(engine.tries_by_collection.get(coll_key) != null);
 
     // Concurrent unsubscribe: each thread unsubscribes its own 100 subscribers.
-    // All threads contend on the shared groups_by_collection list when removing groups.
     const run_unsubscribe = struct {
         fn run(engine_ptr: *SubscriptionEngine, start_id: u32, sub_count: u32) void { // zwanzig-disable-line: unused-parameter
             for (0..sub_count) |i| {
@@ -165,9 +161,9 @@ test "SubscriptionEngine: concurrent unsubscribe with multi-group contention" {
     for (threads) |t| t.join();
 
     // All groups torn down: every subscriber was the last in its group,
-    // so each unsubscribe removed its group from all 4 indexes.
+    // so each unsubscribe removed its group from all indexes.
     try testing.expectEqual(@as(u32, 0), engine.groups.count());
     try testing.expectEqual(@as(u32, 0), engine.groups_by_filter.count());
-    try testing.expect(engine.groups_by_collection.get(coll_key) == null);
+    try testing.expect(engine.tries_by_collection.get(coll_key) == null);
     try testing.expectEqual(@as(u32, 0), engine.active_subs.count());
 }

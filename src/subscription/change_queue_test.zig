@@ -20,11 +20,10 @@ test "ChangeQueue: computeShard determinism and range" {
         .table_index = table_index,
         .namespace_id = namespace_id,
         .doc_id = doc_id,
-        .operation = .insert,
         .old_record = null,
         .new_record = null,
     };
-    queue.push(change1, alloc, null);
+    queue.push(change1, null);
 
     // Verify item is in exactly one shard
     var found_shard: ?usize = null;
@@ -54,11 +53,10 @@ test "ChangeQueue: computeShard distribution across shards" {
             .table_index = i % 3,
             .namespace_id = @intCast(i * 7),
             .doc_id = @intCast(i * 13),
-            .operation = .insert,
             .old_record = null,
             .new_record = null,
         };
-        queue.push(change, alloc, null);
+        queue.push(change, null);
     }
 
     // Count which shards received items
@@ -92,12 +90,11 @@ test "ChangeQueue: push routes to correct shard" {
         .table_index = table_index,
         .namespace_id = namespace_id,
         .doc_id = doc_id,
-        .operation = .update,
         .old_record = null,
         .new_record = null,
     };
 
-    queue.push(change, alloc, null);
+    queue.push(change, null);
 
     // Pop from all shards and verify exactly one has the item with correct data
     var found = false;
@@ -108,7 +105,6 @@ test "ChangeQueue: push routes to correct shard" {
             try testing.expectEqual(namespace_id, job.change.namespace_id);
             try testing.expectEqual(table_index, job.change.table_index);
             try testing.expectEqual(doc_id, job.change.doc_id);
-            try testing.expectEqual(OwnedRecordChange.Operation.update, job.change.operation);
             found = true;
             var mut_job = job;
             mut_job.deinit(alloc);

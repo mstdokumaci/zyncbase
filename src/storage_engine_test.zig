@@ -1127,7 +1127,8 @@ test "StorageEngine: mixed flush batch commits passing op and rejects guarded op
             defer owned.deinit(ctx.engine.allocator);
             change_count += 1;
             try testing.expectEqual(doc_ok, owned.change.doc_id);
-            try testing.expectEqual(.update, owned.change.operation);
+            try testing.expect(owned.change.old_record != null);
+            try testing.expect(owned.change.new_record != null);
         }
     }
     try testing.expectEqual(@as(usize, 1), change_count);
@@ -2351,16 +2352,15 @@ test "foreign key writes enforce restrict cascade set null and reconcile runtime
         while (queue.shards[0].popTimed(0)) |job| {
             var owned = job;
             defer owned.deinit(app.storage_engine.allocator);
-            switch (owned.change.operation) {
-                .delete => delete_count += 1,
-                .update => {
-                    update_count += 1;
-                    try testing.expectEqual(nullable.metadata.index, owned.change.table_index);
-                    const parent_field_index = nullable.metadata.fieldIndex("parent_id") orelse return error.TestExpectedValue;
-                    try testing.expectEqual(@as(u128, 2), owned.change.old_record.?.values[parent_field_index].scalar.doc_id);
-                    try testing.expect(owned.change.new_record.?.values[parent_field_index] == .nil);
-                },
-                .insert => return error.TestUnexpectedResult,
+            if (owned.change.new_record == null) {
+                delete_count += 1;
+            } else {
+                if (owned.change.old_record == null) return error.TestUnexpectedResult;
+                update_count += 1;
+                try testing.expectEqual(nullable.metadata.index, owned.change.table_index);
+                const parent_field_index = nullable.metadata.fieldIndex("parent_id") orelse return error.TestExpectedValue;
+                try testing.expectEqual(@as(u128, 2), owned.change.old_record.?.values[parent_field_index].scalar.doc_id);
+                try testing.expect(owned.change.new_record.?.values[parent_field_index] == .nil);
             }
         }
         try testing.expectEqual(@as(usize, 3), delete_count);
@@ -2401,7 +2401,6 @@ test "foreign key writes enforce restrict cascade set null and reconcile runtime
                 var owned = job;
                 defer owned.deinit(app.storage_engine.allocator);
                 change_count += 1;
-                try testing.expectEqual(.insert, owned.change.operation);
                 try testing.expectEqual(nullable.metadata.index, owned.change.table_index);
                 try testing.expectEqual(@as(u128, 66), owned.change.doc_id);
                 try testing.expect(owned.change.old_record == null);

@@ -107,11 +107,10 @@ test "SubscriptionWorkerPool: matching change is processed and pushed to send_qu
         .table_index = table.index,
         .namespace_id = 1,
         .doc_id = doc_id,
-        .operation = .insert,
         .old_record = null,
         .new_record = new_record,
     };
-    ctx.change_queue.push(change, allocator, null);
+    ctx.change_queue.push(change, null);
 
     // stop() shuts down the queue and joins the worker after its final drain.
     pool.stop();
@@ -169,11 +168,10 @@ test "SubscriptionWorkerPool: non-matching change does not push to send_queue" {
         .table_index = table.index,
         .namespace_id = 1,
         .doc_id = doc_id,
-        .operation = .insert,
         .old_record = null,
         .new_record = new_record,
     };
-    ctx.change_queue.push(change, allocator, null);
+    ctx.change_queue.push(change, null);
 
     // stop() is the production drain acknowledgment for a non-notifying job.
     pool.stop();
