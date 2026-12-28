@@ -457,7 +457,8 @@ test "Namespace success: cached and asynchronous scope responses return the inte
         try testing.expect((try routeWithArenaOptional(&app.handler, allocator, sc.conn, msg)) == null);
         try app.storage_engine.flushPendingWrites();
 
-        const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
+        const send_queue = &(app.test_context.send_queue orelse return error.MissingAsyncResponse);
+        const entry = send_queue.popFrom(0) orelse return error.MissingAsyncResponse;
         defer entry.deinit();
         try testing.expectEqual(sc.conn.id, entry.conn_id);
         const apply = entry.resolution orelse return error.MissingAsyncResponse;
@@ -472,7 +473,8 @@ test "Namespace success: cached and asynchronous scope responses return the inte
         try testing.expect((try routeWithArenaOptional(&app.handler, allocator, sc.conn, msg)) == null);
         try app.storage_engine.flushPendingWrites();
 
-        const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
+        const send_queue = &(app.test_context.send_queue orelse return error.MissingAsyncResponse);
+        const entry = send_queue.popFrom(0) orelse return error.MissingAsyncResponse;
         defer entry.deinit();
         try testing.expectEqual(sc.conn.id, entry.conn_id);
         const apply = entry.resolution orelse return error.MissingAsyncResponse;
@@ -543,7 +545,8 @@ test "NamespaceAuth: denied async resolution leaves no rows or cache entries" {
         try testing.expect((try routeWithArenaOptional(&app.handler, allocator, conn, msg)) == null);
         try app.storage_engine.flushPendingWrites();
 
-        const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
+        const send_queue = &(app.test_context.send_queue orelse return error.MissingAsyncResponse);
+        const entry = send_queue.popFrom(0) orelse return error.MissingAsyncResponse;
         defer entry.deinit();
         try testing.expectEqual(conn.id, entry.conn_id);
         const apply = entry.resolution orelse return error.MissingAsyncResponse;
@@ -567,7 +570,8 @@ test "NamespaceAuth: denied async resolution leaves no rows or cache entries" {
         try testing.expect((try routeWithArenaOptional(&app.handler, allocator, conn, msg)) == null);
         try app.storage_engine.flushPendingWrites();
 
-        const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
+        const send_queue = &(app.test_context.send_queue orelse return error.MissingAsyncResponse);
+        const entry = send_queue.popFrom(0) orelse return error.MissingAsyncResponse;
         defer entry.deinit();
         const apply = entry.resolution orelse return error.MissingAsyncResponse;
         const response = app.handler.applyResolutionOutcome(conn, apply, allocator) orelse return error.MissingAsyncResponse;
@@ -613,7 +617,8 @@ test "NamespaceAuth: denied presence resolution leaves no rows or cache entries"
     try testing.expect((try routeWithArenaOptional(&app.handler, allocator, conn, msg)) == null);
     try app.storage_engine.flushPendingWrites();
 
-    const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
+    const send_queue = &(app.test_context.send_queue orelse return error.MissingAsyncResponse);
+    const entry = send_queue.popFrom(0) orelse return error.MissingAsyncResponse;
     defer entry.deinit();
     const apply = entry.resolution orelse return error.MissingAsyncResponse;
     const response = app.handler.applyResolutionOutcome(conn, apply, allocator) orelse return error.MissingAsyncResponse;
@@ -644,7 +649,8 @@ test "NamespaceAuth: resolution for a missing connection leaves no rows or cache
     try app.storage_engine.flushPendingWrites();
 
     // Nothing persists for the unknown connection.
-    while (app.test_context.send_queue.?.popFrom(0)) |entry| entry.deinit();
+    const send_queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    while (send_queue.popFrom(0)) |entry| entry.deinit();
     try expectNamespaceAndUserCounts(&app, "ghost-ns", 0, 0);
     try testing.expect(app.storage_engine.cachedNamespaceId("ghost-ns") == null);
 }
@@ -737,7 +743,8 @@ test "NamespaceAuth: mixed bulk batch commits allowed, denies one, drops dead co
     var allowed_ok: usize = 0;
     var denied_seen = false;
     var dead_seen = false;
-    while (app.test_context.send_queue.?.popFrom(0)) |entry| {
+    const send_queue = &(app.test_context.send_queue orelse return error.MissingAsyncResponse);
+    while (send_queue.popFrom(0)) |entry| {
         defer entry.deinit();
         const apply = entry.resolution orelse continue;
         if (entry.conn_id == denied_conn.id) {
@@ -848,7 +855,8 @@ test "NamespaceSwitch: a store switch keeps the connection's user id for the rea
     try testing.expectEqual(user_doc_id, sc.conn.user_doc_id);
 
     try app.storage_engine.flushPendingWrites();
-    const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.MissingAsyncResponse;
+    const send_queue = &(app.test_context.send_queue orelse return error.MissingAsyncResponse);
+    const entry = send_queue.popFrom(0) orelse return error.MissingAsyncResponse;
     defer entry.deinit();
     const apply = entry.resolution orelse return error.MissingAsyncResponse;
     const response = app.handler.applyResolutionOutcome(sc.conn, apply, allocator) orelse return error.MissingAsyncResponse;

@@ -121,7 +121,8 @@ fn evaluateComparisonWithDoc(comp: types.Comparison, ctx: EvalContext) bool {
 
     if (comp.op.isNullary()) return comp.op.compareNullary(lhs_value);
 
-    var rhs = resolveOperand(comp.rhs.?, ctx) orelse return false;
+    const rhs_operand = comp.rhs orelse return false;
+    var rhs = resolveOperand(rhs_operand, ctx) orelse return false;
     defer rhs.deinit(ctx.allocator);
 
     return comp.op.compare(lhs_value, rhs.valueView());
@@ -208,7 +209,8 @@ fn evaluateComparison(comp: types.Comparison, ctx: EvalContext, strict: bool) Ev
 
     if (comp.op.isNullary()) return if (comp.op.compareNullary(lhs_value)) .allow else .deny;
 
-    var rhs = resolveOperand(comp.rhs.?, ctx) orelse return .deny;
+    const rhs_operand = comp.rhs orelse return .deny;
+    var rhs = resolveOperand(rhs_operand, ctx) orelse return .deny;
     defer rhs.deinit(ctx.allocator);
 
     return if (comp.op.compare(lhs_value, rhs.valueView())) .allow else .deny;

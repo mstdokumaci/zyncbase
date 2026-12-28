@@ -438,7 +438,8 @@ test "schema_parse: validates array items" {
     );
     defer parsed.deinit();
 
-    const tags = parsed.table("posts").?.field("tags") orelse return error.TestExpectedValue;
+    const posts = parsed.table("posts") orelse return error.TestExpectedValue;
+    const tags = posts.field("tags") orelse return error.TestExpectedValue;
     try std.testing.expectEqual(schema_types.FieldType.array, tags.declared_type);
     try std.testing.expectEqual(schema_types.StorageType.array, tags.storage_type);
     try std.testing.expectEqual(schema_types.FieldType.text, tags.items_type.?);
@@ -466,7 +467,8 @@ test "schema_parse: validates references and on delete rules" {
     );
     defer parsed.deinit();
 
-    const author_id = parsed.table("posts").?.field("author_id") orelse return error.TestExpectedValue;
+    const posts = parsed.table("posts") orelse return error.TestExpectedValue;
+    const author_id = posts.field("author_id") orelse return error.TestExpectedValue;
     try std.testing.expectEqual(schema_types.FieldType.text, author_id.declared_type);
     try std.testing.expectEqual(schema_types.StorageType.doc_id, author_id.storage_type);
     try std.testing.expectEqual(schema_types.OnDelete.restrict, author_id.on_delete.?);

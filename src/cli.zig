@@ -227,13 +227,14 @@ fn resolveDataDir(
     var env_map = try environ.createMap(allocator);
     defer env_map.deinit();
 
-    config_out.* = try ConfigLoader.loadCli(
+    const config = try ConfigLoader.loadCli(
         io,
         &env_map,
         allocator,
         config_path orelse "zyncbase-config.json",
     );
-    return config_out.*.?.data_dir;
+    config_out.* = config;
+    return config.data_dir;
 }
 
 fn parseArgs(args: []const []const u8, allow_restore_flags: bool) !Parsed {

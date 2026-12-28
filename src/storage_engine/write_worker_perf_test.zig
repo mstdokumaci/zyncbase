@@ -56,6 +56,8 @@ fn runBatchSweep(
     var total_flush: u64 = 0;
     var total_drain: u64 = 0;
     const ww_alloc = ctx.engine.write_worker.allocator;
+    const change_queue = &(ctx.test_context.change_queue orelse return error.TestExpectedValue);
+    const send_queue = &(ctx.test_context.send_queue orelse return error.TestExpectedValue);
 
     // Warmup: insert initial rows so later iterations hit the update path.
     for (0..5) |warmup_idx| {
@@ -78,11 +80,11 @@ fn runBatchSweep(
         var last_batch_time = std.Io.Clock.real.now(std.testing.io).toMilliseconds();
         ctx.engine.write_worker.flushBatch(&batch, &last_batch_time);
 
-        while (ctx.test_context.change_queue.?.shards[0].popTimed(0)) |job| {
+        while (change_queue.shards[0].popTimed(0)) |job| {
             var j = job;
             j.deinit(allocator);
         }
-        while (ctx.test_context.send_queue.?.popFrom(0)) |entry| entry.deinit();
+        while (send_queue.popFrom(0)) |entry| entry.deinit();
     }
 
     // Warmup assertion: confirm last doc-id is present in SQLite.
@@ -123,7 +125,7 @@ fn runBatchSweep(
         // In production, changes are sharded across N shards by (namespace_id,
         // table_index, doc_id) hash. D measures the single-shard happy path.
         var change_jobs: usize = 0;
-        while (ctx.test_context.change_queue.?.shards[0].popTimed(0)) |job| {
+        while (change_queue.shards[0].popTimed(0)) |job| {
             var j = job;
             j.deinit(allocator);
             change_jobs += 1;
@@ -133,7 +135,7 @@ fn runBatchSweep(
         total_drain += @intCast(now_ns - last_ns);
 
         // Drain SendQueue (outcomes) to prevent arena leak.
-        while (ctx.test_context.send_queue.?.popFrom(0)) |entry| entry.deinit();
+        while (send_queue.popFrom(0)) |entry| entry.deinit();
     }
 
     const inv_iters: f64 = 1.0 / @as(f64, @floatFromInt(iterations));

@@ -87,7 +87,8 @@ fn storePath(allocator: std.mem.Allocator, table_index: usize, id: typed_doc_id.
 /// Pops the next write outcome; a null `code` expects write_committed.
 fn expectNextOutcome(app: *helpers.AppTestContext, code: ?[]const u8) !void {
     const allocator = std.heap.smp_allocator;
-    const entry = app.test_context.send_queue.?.popFrom(0) orelse return error.TestExpectedValue;
+    const send_queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    const entry = send_queue.popFrom(0) orelse return error.TestExpectedValue;
     defer entry.deinit();
     const parsed = try helpers.parseResponse(allocator, entry.data);
     defer if (parsed.code) |c| allocator.free(c);
@@ -1060,7 +1061,8 @@ test "StoreService: batchWrite coalesces transaction changes to first-old and la
         try service.setPath(writeCtx(1), path, value, null);
     }
     try app.storage_engine.flushPendingWrites();
-    for (app.test_context.change_queue.?.shards) |*shard| {
+    const change_queue = &(app.test_context.change_queue orelse return error.TestExpectedValue);
+    for (change_queue.shards) |*shard| {
         while (shard.popTimed(0)) |job| {
             var owned = job;
             owned.deinit(app.storage_engine.allocator);
@@ -1096,7 +1098,7 @@ test "StoreService: batchWrite coalesces transaction changes to first-old and la
 
     var seen: [7]bool = @splat(false);
     var change_count: usize = 0;
-    for (app.test_context.change_queue.?.shards) |*shard| {
+    for (change_queue.shards) |*shard| {
         while (shard.popTimed(0)) |job| {
             var owned = job;
             defer owned.deinit(app.storage_engine.allocator);
@@ -1725,7 +1727,8 @@ test "StoreService: conditional write on an unreadable row returns PermissionDen
     try app.storage_engine.flushPendingWrites();
 
     var saw_permission_denied = false;
-    while (app.test_context.send_queue.?.popFrom(0)) |entry| {
+    const send_queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    while (send_queue.popFrom(0)) |entry| {
         var owned = entry;
         defer owned.deinit();
         if (std.mem.indexOf(u8, owned.data, "PERMISSION_DENIED") != null) saw_permission_denied = true;

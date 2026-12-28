@@ -41,8 +41,8 @@ jobs:
 
           mkdir -p /tmp/zwanzig
           curl -fsSL -o /tmp/zwanzig.tar.gz \
-            "https://github.com/forketyfork/zwanzig/releases/download/v0.18.0/zwanzig-v0.18.0-zig-0.17.1-linux-x86_64.tar.gz"
-          echo "9870cd569e3380651c87e5107cc2dd7f341bf12eca8fcd155ef4cea94fc119f7  /tmp/zwanzig.tar.gz" | sha256sum -c -
+            "https://github.com/forketyfork/zwanzig/releases/download/v0.19.0/zwanzig-v0.19.0-zig-0.17.1-linux-x86_64.tar.gz"
+          echo "63c2c80d42e042b7f6a142deee24f8919e150ad9e61c830aa8b53bd21cc51b7e  /tmp/zwanzig.tar.gz" | sha256sum -c -
           tar -xzf /tmp/zwanzig.tar.gz -C /tmp/zwanzig
           sudo mv /tmp/zwanzig/zwanzig /usr/local/bin/zwanzig
 

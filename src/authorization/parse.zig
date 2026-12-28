@@ -333,14 +333,16 @@ fn parseNamespaceRule(allocator: Allocator, diag: ?*Diagnostics, value: std.json
     errdefer store_filter.deinit(allocator);
     const presence_read = try parseRequiredCondition(allocator, diag, pattern_val, obj, "presenceRead");
     errdefer presence_read.deinit(allocator);
-    const presence_write = try parseRequiredCondition(allocator, diag, pattern_val, obj, "presenceWrite");
+    const presence_write_val = obj.get("presenceWrite") orelse
+        return fail(diag, error.InvalidNamespaceRule, "namespace rule \"{s}\" is missing \"{s}\"", .{ pattern_val, "presenceWrite" });
+    const presence_write = try parseCondition(allocator, diag, presence_write_val);
     errdefer presence_write.deinit(allocator);
     // An omitted presenceSharedWrite reuses presenceWrite, but `$value` there
     // names user presence fields, which shared state does not have.
     if (obj.get("presenceSharedWrite") == null and usesScope(presence_write, .value)) {
         return fail(diag, error.InvalidNamespaceRule, "namespace rule \"{s}\": \"presenceWrite\" uses \"$value\", so set \"presenceSharedWrite\" explicitly", .{pattern_val});
     }
-    const presence_shared_write_val = obj.get("presenceSharedWrite") orelse obj.get("presenceWrite").?;
+    const presence_shared_write_val = obj.get("presenceSharedWrite") orelse presence_write_val;
     const presence_shared_write = try parseCondition(allocator, diag, presence_shared_write_val);
     errdefer presence_shared_write.deinit(allocator);
 
