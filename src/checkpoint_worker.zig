@@ -191,9 +191,10 @@ pub const CheckpointWorker = struct {
         // Report the sizes and frames measured by the checkpoint itself; the
         // cached atomic can be stale while a checkpoint runs.
         self.wal_size.store(stats.wal_size_after, .release);
-        // Passive checkpoints cannot shrink the file, so a clean pass over a
-        // >= threshold file latches the size trigger until the file shrinks.
-        self.size_trigger_latched.store(stats.wal_size_after >= self.config.wal_size_threshold, .release);
+        // Only a clean pass (not busy, no frames left) over a >= threshold file
+        // latches the size trigger; incomplete attempts must retry next interval.
+        const completed_cleanly = !stats.busy and stats.frames_checkpointed >= stats.frames_in_wal;
+        self.size_trigger_latched.store(completed_cleanly and stats.wal_size_after >= self.config.wal_size_threshold, .release);
 
         std.log.info("Checkpoint completed: mode={s}, duration={}ms, busy={}, frames_checkpointed={}, frames_in_wal={}, wal_before={}, wal_after={}", .{
             @tagName(mode),
