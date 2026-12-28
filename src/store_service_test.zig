@@ -1830,3 +1830,54 @@ test "StoreService: increment remains allowed with a $doc-only write rule" {
     defer if (rec) |r| r.deinit(allocator);
     try testing.expectEqual(@as(i64, 7), rec.?.values[balance_idx].scalar.integer);
 }
+
+test "StoreService: write column order is canonicalized for the statement cache" {
+    const allocator = std.heap.smp_allocator;
+    var app: helpers.AppTestContext = undefined;
+    try app.init(allocator, "store-service-write-column-order", &.{
+        .{
+            .name = "items",
+            .fields = &.{ "a", "b", "c" },
+            .types = &.{ .text, .text, .text },
+        },
+    });
+    defer app.deinit();
+
+    const items = try app.table("items");
+    const cache = &app.storage_engine.write_worker.stmt_cache;
+
+    var path = try documentPath(allocator, app.tableIndex("items"), 1);
+    defer path.free(allocator);
+
+    const forward = try store_helpers.createDocumentMapPayload(allocator, items.metadata, .{
+        .{ "a", "1" },
+        .{ "b", "2" },
+        .{ "c", "3" },
+    });
+    defer forward.free(allocator);
+
+    // Seed the document so both sets below take the update path.
+    try app.store_service.setPath(writeCtx(1), path, forward, null);
+    try app.storage_engine.flushPendingWrites();
+
+    const before = cache.count;
+    const reverse = try store_helpers.createDocumentMapPayload(allocator, items.metadata, .{
+        .{ "c", "3" },
+        .{ "b", "2" },
+        .{ "a", "1" },
+    });
+    defer reverse.free(allocator);
+
+    try app.store_service.setPath(writeCtx(1), path, forward, null);
+    try app.storage_engine.flushPendingWrites();
+    try app.store_service.setPath(writeCtx(1), path, reverse, null);
+    try app.storage_engine.flushPendingWrites();
+
+    try testing.expectEqual(before + 1, cache.count);
+
+    var doc = try items.getOne(allocator, 1, 1);
+    defer doc.deinit();
+    _ = try doc.expectFieldString("a", "1");
+    _ = try doc.expectFieldString("b", "2");
+    _ = try doc.expectFieldString("c", "3");
+}

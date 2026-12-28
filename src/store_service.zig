@@ -22,6 +22,10 @@ const StorageEngine = storage_mod.StorageEngine;
 const StorageError = storage_mod.StorageError;
 const DocId = typed_doc_id.DocId;
 
+fn columnIndexLessThan(_: void, a: storage_mod.ColumnValue, b: storage_mod.ColumnValue) bool {
+    return a.index < b.index;
+}
+
 /// Decode a sparse field array payload into a deduplicated list of column values.
 /// Wire protocol: duplicate field index → last-wins (reverse scan, skip seen).
 fn decodeColumnsFromPairs(
@@ -59,6 +63,9 @@ fn decodeColumnsFromPairs(
             return err;
         };
     }
+
+    // Canonical order keeps generated write SQL stable for the statement cache.
+    std.mem.sortUnstable(storage_mod.ColumnValue, columns.items, {}, columnIndexLessThan);
 
     return columns;
 }
