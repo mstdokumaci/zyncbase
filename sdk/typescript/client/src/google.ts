@@ -2,6 +2,7 @@ import { deriveHttpBase, resolveServerUrl } from "./auth.js";
 import {
 	AuthRequiredError,
 	ErrorCodes,
+	parseErrorResponse,
 	toConnectionError,
 	ZyncBaseError,
 } from "./errors.js";
@@ -190,20 +191,6 @@ function fallbackErrorCodeForStatus(status: number): string {
 	return ErrorCodes.AUTH_FAILED;
 }
 
-async function parseErrorResponse(response: Response): Promise<never> {
-	let code = fallbackErrorCodeForStatus(response.status);
-	let message = "Google sign-in failed";
-	try {
-		const body = (await response.json()) as {
-			code?: string;
-			message?: string;
-		};
-		if (body.code) code = body.code;
-		if (body.message) message = body.message;
-	} catch {}
-	throw ZyncBaseError.fromServerResponse({ code, message });
-}
-
 export function createGoogleAuth(options: GoogleAuthOptions): GoogleAuth {
 	const storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY;
 	const listeners = new Set<(session: GoogleSession | null) => void>();
@@ -260,7 +247,10 @@ export function createGoogleAuth(options: GoogleAuthOptions): GoogleAuth {
 		}
 
 		if (!response.ok) {
-			return parseErrorResponse(response);
+			return parseErrorResponse(response, {
+				code: fallbackErrorCodeForStatus(response.status),
+				message: "Google sign-in failed",
+			});
 		}
 
 		let body: unknown;

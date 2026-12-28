@@ -6,6 +6,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { shellQuote } from "./shell";
 import { readTemplate, renderTemplate } from "./template";
 
 export type DeployTarget = "fly";
@@ -157,11 +158,6 @@ function validateWorkerPath(worker: string): string {
 function formatDockerEnvValue(value: string): string {
 	if (/^[A-Za-z0-9_./:-]+$/.test(value)) return value;
 	return `"${value.replace(/([\\"$])/g, "\\$1")}"`;
-}
-
-function shellQuote(arg: string): string {
-	if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg)) return arg;
-	return `'${arg.replace(/'/g, "'\\''")}'`;
 }
 
 function readOptionValue(
