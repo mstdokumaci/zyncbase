@@ -8,10 +8,10 @@ description: Collaborative editing with @zyncbase/client/yjs, React and Solid ho
 ZyncBase ships a Yjs persistence and sync provider (`@zyncbase/client/yjs`), a React lifecycle hook (`@zyncbase/client/yjs/react`), a Solid binding (`@zyncbase/client/yjs/solid`), and a server-side update compactor (`@zyncbase/backend/yjs`).
 All four parts build on Store and Presence.
 
-`yjs` (`^13.6.0`) is an optional peer dependency so apps that do not use Yjs pay zero bundle cost:
+`yjs` (`^13.6.0`) and `y-protocols` (`^1.0.7`) are optional peer dependencies so apps that do not use Yjs pay zero bundle cost:
 
 ```sh
-bun add yjs
+bun add yjs y-protocols
 ```
 
 ## 1. Declare the Yjs Schema Collections

@@ -24,7 +24,7 @@ const base = await Bun.build({
 	outdir: "dist",
 	format: "esm",
 	splitting: true,
-	external: ["yjs"],
+	external: ["yjs", "y-protocols/awareness"],
 });
 if (!base.success) {
 	for (const log of base.logs) console.error(log);

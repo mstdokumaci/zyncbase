@@ -2,8 +2,8 @@ import { getOrCreateAnonymousSubject } from "./anonymous.js";
 import {
 	AuthRequiredError,
 	ErrorCodes,
+	parseErrorResponse,
 	toConnectionError,
-	ZyncBaseError,
 } from "./errors.js";
 import type { AuthConfig, TicketResponse } from "./types.js";
 
@@ -96,7 +96,10 @@ async function parseTicketResponse(
 	response: Response,
 ): Promise<TicketResponse> {
 	if (!response.ok) {
-		return parseErrorResponse(response);
+		return parseErrorResponse(response, {
+			code: ErrorCodes.AUTH_FAILED,
+			message: "Ticket exchange failed",
+		});
 	}
 	let body: TicketResponse;
 	try {
@@ -108,20 +111,6 @@ async function parseTicketResponse(
 		throw new AuthRequiredError("Ticket response missing ticket field");
 	}
 	return body;
-}
-
-async function parseErrorResponse(response: Response): Promise<never> {
-	let code: string = ErrorCodes.AUTH_FAILED;
-	let message = "Ticket exchange failed";
-	try {
-		const body = (await response.json()) as {
-			code?: string;
-			message?: string;
-		};
-		if (body.code) code = body.code;
-		if (body.message) message = body.message;
-	} catch {}
-	throw ZyncBaseError.fromServerResponse({ code, message });
 }
 
 export async function acquireTicket(

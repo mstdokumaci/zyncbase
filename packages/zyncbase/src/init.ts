@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { shellQuote } from "./shell";
 import { readTemplate, renderTemplate } from "./template";
 
 export const INIT_USAGE = [
@@ -286,11 +287,6 @@ export function initProject(options: InitOptions = {}): InitResult {
 		version,
 		files: outputs.map(([relPath]) => relPath),
 	};
-}
-
-function shellQuote(arg: string): string {
-	if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg)) return arg;
-	return `'${arg.replace(/'/g, "'\\''")}'`;
 }
 
 /** CLI entry for `zyncbase init`. */

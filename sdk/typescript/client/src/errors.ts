@@ -255,6 +255,24 @@ export function toConnectionError(
 	});
 }
 
+/** Read a failed HTTP response's error body, falling back to the supplied defaults. */
+export async function parseErrorResponse(
+	response: Response,
+	fallback: { code: string; message: string },
+): Promise<never> {
+	let code = fallback.code;
+	let message = fallback.message;
+	try {
+		const body = (await response.json()) as {
+			code?: string;
+			message?: string;
+		};
+		if (body.code) code = body.code;
+		if (body.message) message = body.message;
+	} catch {}
+	throw ZyncBaseError.fromServerResponse({ code, message });
+}
+
 /** True when a conditional write lost a race (`PRECONDITION_FAILED`). */
 export function isConflict(
 	error: unknown,

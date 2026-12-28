@@ -104,7 +104,7 @@ function Workspace() {
 
 ## Yjs Collaboration (`/yjs`)
 
-`yjs` (`^13.6.0`) is an optional peer dependency (`bun add yjs`). ZyncBase persists chunked snapshots and incremental updates in Store collections (configurable via `metadata.zyncbase.yjs.collections`), bridges Yjs awareness cursors onto Presence (with `preset: "prosemirror"` for Tiptap/ProseMirror), and compacts logs server-side with `@zyncbase/backend/yjs`.
+`yjs` (`^13.6.0`) and `y-protocols` (`^1.0.7`) are optional peer dependencies (`bun add yjs y-protocols`). ZyncBase persists chunked snapshots and incremental updates in Store collections (configurable via `metadata.zyncbase.yjs.collections`), bridges Yjs awareness cursors onto Presence (with `preset: "prosemirror"` for Tiptap/ProseMirror), and compacts logs server-side with `@zyncbase/backend/yjs`.
 
 ```ts
 import { editorDocOf, watchYjsDocument } from "@zyncbase/client/yjs";
