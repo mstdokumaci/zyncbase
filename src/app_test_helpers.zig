@@ -67,7 +67,7 @@ pub const SendRecorder = struct {
 };
 
 pub fn sendRecorderObserver(ctx: ?*anyopaque, bytes: []const u8) void {
-    const recorder: *SendRecorder = @ptrCast(@alignCast(ctx.?));
+    const recorder: *SendRecorder = @ptrCast(@alignCast(ctx orelse return));
     _ = recorder.send_count.fetchAdd(1, .monotonic);
     if (recorder.capture_len + bytes.len <= recorder.capture_buf.len) {
         @memcpy(recorder.capture_buf[recorder.capture_len..][0..bytes.len], bytes);
@@ -430,8 +430,9 @@ pub const AppTestContext = struct {
         try self.store_service.enqueueResolveScope(mock_conn.id, msg_id, 0, scope_seq, namespace, external_user_id, false);
         try self.storage_engine.flushPendingWrites();
 
+        const send_queue = &(self.test_context.send_queue orelse return error.TestExpectedValue);
         var matched_entry: ?send_queue_mod.Entry = null;
-        while (self.test_context.send_queue.?.popFrom(0)) |entry| {
+        while (send_queue.popFrom(0)) |entry| {
             if (entry.conn_id == mock_conn.id) {
                 if (matched_entry != null) {
                     // Unexpected multiple results. Deinit both and fail.

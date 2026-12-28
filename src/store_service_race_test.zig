@@ -67,8 +67,9 @@ const Fixture = struct {
     /// Commit everything queued and drop the outcomes.
     fn settle(self: *Fixture) !void {
         try self.ctx.engine.flushPendingWrites();
-        while (self.ctx.test_context.send_queue.?.popFrom(0)) |entry| entry.deinit();
-        self.dropChanges();
+        const send_queue = &(self.ctx.test_context.send_queue orelse return error.MissingSendQueue);
+        while (send_queue.popFrom(0)) |entry| entry.deinit();
+        try self.dropChanges();
     }
 
     /// Commit everything queued and check the outcomes in send order:
@@ -90,11 +91,12 @@ const Fixture = struct {
             }
         }
         try testing.expect(queue.popFrom(0) == null);
-        self.dropChanges();
+        try self.dropChanges();
     }
 
-    fn dropChanges(self: *Fixture) void {
-        while (self.ctx.test_context.change_queue.?.shards[0].popTimed(0)) |job| {
+    fn dropChanges(self: *Fixture) !void {
+        const change_queue = &(self.ctx.test_context.change_queue orelse return error.MissingChangeQueue);
+        while (change_queue.shards[0].popTimed(0)) |job| {
             var j = job;
             j.deinit(self.ctx.allocator);
         }

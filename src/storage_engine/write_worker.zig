@@ -1231,7 +1231,7 @@ pub const WriteWorker = struct {
 
             if (fence) |f| {
                 const failed_batch_index: ?usize = if (rejected.items.len > 0) rejected.items[0].index else null;
-                f.add(bop.ack.?, final_err, if (final_err != null) failed_batch_index else null);
+                if (bop.ack) |ack| f.add(ack, final_err, if (final_err != null) failed_batch_index else null);
                 f.release();
             }
 

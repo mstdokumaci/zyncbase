@@ -70,11 +70,13 @@ fn insertRow(
     var last_batch_time = std.Io.Clock.real.now(std.testing.io).toMilliseconds();
     ctx.engine.write_worker.flushBatch(&batch, &last_batch_time);
     // Drain change queue so nothing leaks.
-    while (ctx.test_context.change_queue.?.shards[0].popTimed(0)) |job| {
+    const change_queue = &(ctx.test_context.change_queue orelse return error.TestExpectedValue);
+    while (change_queue.shards[0].popTimed(0)) |job| {
         var j = job;
         j.deinit(allocator);
     }
-    while (ctx.test_context.send_queue.?.popFrom(0)) |entry| entry.deinit();
+    const send_queue = &(ctx.test_context.send_queue orelse return error.TestExpectedValue);
+    while (send_queue.popFrom(0)) |entry| entry.deinit();
 }
 
 /// Construct a multi-column upsert WriteOp for the query_table (name, priority, active, tags).
@@ -143,11 +145,13 @@ fn insertQueryRows(
     ctx.engine.write_worker.flushBatch(&batch, &last_batch_time);
 
     // Drain change_queue and send_queue so nothing leaks.
-    while (ctx.test_context.change_queue.?.shards[0].popTimed(0)) |job| {
+    const change_queue = &(ctx.test_context.change_queue orelse return error.TestExpectedValue);
+    while (change_queue.shards[0].popTimed(0)) |job| {
         var j = job;
         j.deinit(allocator);
     }
-    while (ctx.test_context.send_queue.?.popFrom(0)) |entry| entry.deinit();
+    const send_queue = &(ctx.test_context.send_queue orelse return error.TestExpectedValue);
+    while (send_queue.popFrom(0)) |entry| entry.deinit();
 }
 
 /// Return a ReadWorker from the pool's first worker (pool must be running).

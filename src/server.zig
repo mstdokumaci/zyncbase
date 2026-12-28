@@ -1202,7 +1202,7 @@ fn lastConnectionClosed(ctx: ?*anyopaque) void {
 }
 
 fn onWebSocketOpen(ws: *WebSocket, user_data: ?*anyopaque) void {
-    const server: *ZyncBaseServer = @ptrCast(@alignCast(user_data.?));
+    const server: *ZyncBaseServer = @ptrCast(@alignCast(user_data orelse return));
     server.connection_manager.onOpen(ws) catch |err| {
         std.log.err("Error handling WebSocket open: {}", .{err});
         // onOpen has unwound (manager mutex released), so closing here cannot
@@ -1217,7 +1217,7 @@ fn onWebSocketMessage(
     msg_type: MessageType,
     user_data: ?*anyopaque,
 ) void {
-    const server: *ZyncBaseServer = @ptrCast(@alignCast(user_data.?));
+    const server: *ZyncBaseServer = @ptrCast(@alignCast(user_data orelse return));
     server.connection_manager.onMessage(ws, message, msg_type);
 }
 
@@ -1227,6 +1227,6 @@ fn onWebSocketClose(
     reason: []const u8,
     user_data: ?*anyopaque,
 ) void {
-    const server: *ZyncBaseServer = @ptrCast(@alignCast(user_data.?));
+    const server: *ZyncBaseServer = @ptrCast(@alignCast(user_data orelse return));
     server.connection_manager.onClose(ws, code, reason);
 }

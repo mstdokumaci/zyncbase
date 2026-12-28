@@ -739,10 +739,11 @@ test "ConnectionManager: sendToConnection queues on the owning loop" {
 
     // Nothing is sent inline, and the other loop's queue stays empty.
     try testing.expectEqual(@as(u64, 0), recorder.send_count.load(.monotonic));
-    try testing.expect(app.test_context.send_queue.?.popFrom(0) == null);
+    const send_queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    try testing.expect(send_queue.popFrom(0) == null);
 
     // No wake registry is wired in tests: a missing reactor must not crash a send.
-    const entry = app.test_context.send_queue.?.popFrom(1) orelse return error.TestExpectedValue;
+    const entry = send_queue.popFrom(1) orelse return error.TestExpectedValue;
     defer entry.deinit();
     try testing.expectEqual(ws.getConnId(), entry.conn_id);
     try testing.expectEqualStrings("hello", entry.data);
@@ -978,7 +979,7 @@ test "ConnectionManager: synchronous close during send observer stays lifetime-s
         fired: bool = false,
 
         fn observer(ctx: ?*anyopaque, _: []const u8) void {
-            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
             if (self.fired) return;
             self.fired = true;
             var copy = self.ws.*;

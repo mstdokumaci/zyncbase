@@ -369,20 +369,20 @@ fn encodeFieldEnumsArray(writer: anytype, schema: *const schema_types.Schema, ta
         try msgpack.encodeArrayHeader(writer, tbl_md.fields.len);
         for (tbl_md.fields) |field| {
             const enums = if (field.constraints) |c| c.enum_values else null;
-            var count: usize = 0;
             if (enums) |values| {
+                var count: usize = 0;
                 for (values) |value| {
                     if (value == .text) count += 1;
                 }
+                if (count > 0) {
+                    try msgpack.encodeArrayHeader(writer, count);
+                    for (values) |value| {
+                        if (value == .text) try msgpack.writeMsgPackStr(writer, value.text);
+                    }
+                    continue;
+                }
             }
-            if (count == 0) {
-                try msgpack.encode(.nil, writer);
-                continue;
-            }
-            try msgpack.encodeArrayHeader(writer, count);
-            for (enums.?) |value| {
-                if (value == .text) try msgpack.writeMsgPackStr(writer, value.text);
-            }
+            try msgpack.encode(.nil, writer);
         }
     }
 }

@@ -54,7 +54,7 @@ const LoopStats = struct {
 };
 
 fn sendObserver(ctx: ?*anyopaque, bytes: []const u8) void {
-    const stats: *LoopStats = @ptrCast(@alignCast(ctx.?));
+    const stats: *LoopStats = @ptrCast(@alignCast(ctx orelse return));
     stats.frames += 1;
     stats.bytes += bytes.len;
     switch (stats.mode) {
