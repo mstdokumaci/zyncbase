@@ -11,6 +11,8 @@ const typed_doc_id = @import("../typed/doc_id.zig");
 const typed = @import("../typed/types.zig");
 const service_mod = @import("service.zig");
 const RequestContext = @import("../connection/request_context.zig").RequestContext;
+const Connection = @import("../connection/state.zig").Connection;
+const WebSocket = @import("../uwebsockets_wrapper.zig").WebSocket;
 const MessageType = @import("../wire/message_type.zig").MessageType;
 
 const testing = std.testing;
@@ -181,31 +183,31 @@ test "actions service: round-robin registration and sync pending bookkeeping" {
     defer params.free(allocator);
 
     try testing.expectEqual(service_mod.CallOutcome.pending, try service.call(caller, 7, 0, &params, null));
-    try testing.expectEqual(@as(usize, 1), service.pending_counts.get(20) orelse 0);
+    try testing.expectEqual(@as(usize, 1), service.tables[0].counts.get(20) orelse 0);
 
     // Foreign worker reply is discarded.
-    service.resolveReply(11, 1, true, &params);
-    try testing.expectEqual(@as(usize, 1), service.pending_counts.get(20) orelse 0);
+    service.onWorkerReply(11, 1, true, &params, "");
+    try testing.expectEqual(@as(usize, 1), service.tables[0].counts.get(20) orelse 0);
 
     // Owning worker reply with a valid returns payload settles the call.
     var returns = try makePairs(allocator, &.{
         .{ .index = 0, .value = try msgpack.Payload.strToPayload("order-1", allocator) },
     });
     defer returns.free(allocator);
-    service.resolveReply(10, 1, true, &returns);
-    try testing.expectEqual(@as(usize, 0), service.pending_counts.get(20) orelse 0);
+    service.onWorkerReply(10, 1, true, &returns, "");
+    try testing.expectEqual(@as(usize, 0), service.tables[0].counts.get(20) orelse 0);
 
     // Expired deadlines are swept.
     try testing.expectEqual(service_mod.CallOutcome.pending, try service.call(caller, 8, 0, &params, null));
-    try testing.expectEqual(@as(usize, 1), service.pending_counts.get(20) orelse 0);
-    service.sweepDeadlinesAt(std.math.maxInt(i96));
-    try testing.expectEqual(@as(usize, 0), service.pending_counts.get(20) orelse 0);
+    try testing.expectEqual(@as(usize, 1), service.tables[0].counts.get(20) orelse 0);
+    service.sweepDeadlinesAt(0, std.math.maxInt(i96));
+    try testing.expectEqual(@as(usize, 0), service.tables[0].counts.get(20) orelse 0);
 
     // Worker disconnect removes registrations and fails its in-flight calls.
     try testing.expectEqual(service_mod.CallOutcome.pending, try service.call(caller, 9, 0, &params, null));
     service.removeAllForConnection(10);
     try testing.expectEqual(@as(usize, 1), if (service.registry.getPtr(key)) |bucket| bucket.workers.items.len else 0);
-    try testing.expectEqual(@as(usize, 0), service.pending_counts.get(20) orelse 0);
+    try testing.expectEqual(@as(usize, 0), service.tables[0].counts.get(20) orelse 0);
 }
 
 test "actions service: rate-limited sync calls are not forwarded" {
@@ -242,7 +244,7 @@ test "actions service: rate-limited sync calls are not forwarded" {
     }
 
     try testing.expect(accepted > 0);
-    try testing.expectEqual(accepted, app.actions_service.pending_counts.get(caller.conn.id) orelse 0);
+    try testing.expectEqual(accepted, app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
     try testing.expectEqual(@as(u64, @intCast(accepted)), recorder.send_count.load(.monotonic));
 }
 
@@ -270,14 +272,14 @@ test "actions service: late worker reply times out instead of succeeding" {
     defer params.free(allocator);
 
     try testing.expectEqual(service_mod.CallOutcome.pending, try app.actions_service.call(connectionContext(caller.conn), 7, 0, &params, null));
-    var pending_it = app.actions_service.pending.iterator();
+    var pending_it = app.actions_service.tables[0].map.iterator();
     const pending_entry = pending_it.next() orelse return error.TestExpectedValue;
     pending_entry.value_ptr.deadline_ns = std.math.minInt(i96);
 
-    app.actions_service.resolveReply(worker.conn.id, pending_entry.key_ptr.*, true, &params);
+    app.actions_service.onWorkerReply(worker.conn.id, pending_entry.key_ptr.*, true, &params, "");
     drain(&app);
 
-    try testing.expectEqual(@as(usize, 0), app.actions_service.pending_counts.get(caller.conn.id) orelse 0);
+    try testing.expectEqual(@as(usize, 0), app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
     const response = try helpers.parseResponse(allocator, recorder.bytes());
     defer if (response.code) |code| allocator.free(code);
     try testing.expectEqual(MessageType.@"error", response.resp_type);
@@ -411,7 +413,7 @@ test "actions service: namespace change drops registrations and pending calls" {
     // Namespace change on the caller's bound scope drops registrations and pending calls.
     try testing.expectEqual(service_mod.CallOutcome.pending, try service.call(caller, 1, 0, &params, null));
     service.invalidateScope(20, .store);
-    try testing.expectEqual(@as(usize, 0), service.pending_counts.get(20) orelse 0);
+    try testing.expectEqual(@as(usize, 0), service.tables[0].counts.get(20) orelse 0);
     // Worker registrations are untouched by the caller's scope change.
     try testing.expectEqual(@as(usize, 1), if (service.registry.getPtr(key)) |bucket| bucket.workers.items.len else 0);
 }
@@ -448,9 +450,9 @@ test "actions service: worker error tuples and return validation settle callers"
     var err_tuple = msgpack.Payload{ .arr = err_items };
     defer err_tuple.free(allocator);
 
-    app.actions_service.resolveReply(worker.conn.id, 1, false, &err_tuple);
+    app.actions_service.onWorkerReply(worker.conn.id, 1, false, &err_tuple, "");
     drain(&app);
-    try testing.expectEqual(@as(usize, 0), app.actions_service.pending_counts.get(caller.conn.id) orelse 0);
+    try testing.expectEqual(@as(usize, 0), app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
     const error_response = try helpers.parseResponse(allocator, recorder.bytes());
     defer if (error_response.code) |code| allocator.free(code);
     try testing.expectEqual(MessageType.@"error", error_response.resp_type);
@@ -461,9 +463,9 @@ test "actions service: worker error tuples and return validation settle callers"
     try testing.expectEqual(service_mod.CallOutcome.pending, try app.actions_service.call(connectionContext(caller.conn), 2, 0, &params, null));
 
     var empty_returns = msgpack.Payload{ .arr = &.{} };
-    app.actions_service.resolveReply(worker.conn.id, 2, true, &empty_returns);
+    app.actions_service.onWorkerReply(worker.conn.id, 2, true, &empty_returns, "");
     drain(&app);
-    try testing.expectEqual(@as(usize, 0), app.actions_service.pending_counts.get(caller.conn.id) orelse 0);
+    try testing.expectEqual(@as(usize, 0), app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
     const validation_response = try helpers.parseResponse(allocator, recorder.bytes());
     defer if (validation_response.code) |code| allocator.free(code);
     try testing.expectEqual(MessageType.@"error", validation_response.resp_type);
@@ -820,7 +822,7 @@ fn roomCaller(conn_id: u64, user_id: typed_doc_id.DocId, namespace: []const u8, 
 }
 
 fn pendingWorker(service: *ActionsService, exec_id: u64) ?u64 {
-    const pending = service.pending.get(exec_id) orelse return null;
+    const pending = service.tables[0].map.get(exec_id) orelse return null;
     return pending.worker_conn_id;
 }
 
@@ -871,7 +873,7 @@ test "actions service: exact registrations win and patterns serve the rest" {
 
     // No exact worker and no matching pattern: the call is not forwarded.
     try testing.expectError(error.NoActionWorker, service.call(roomCaller(20, user_id, "public", 1), 3, 0, &params, null));
-    try testing.expectEqual(@as(usize, 2), service.pending.count());
+    try testing.expectEqual(@as(usize, 2), service.tables[0].map.count());
 
     // The pattern covers only the registered action.
     var ping_caller = roomCaller(20, user_id, "room:b", 12);
@@ -999,7 +1001,7 @@ test "actions service: unregistered worker resolves pending replies and gets no 
     defer returns.free(allocator);
     drain(&app);
     recorder.reset();
-    app.actions_service.resolveReply(worker.conn.id, 1, true, &returns);
+    app.actions_service.onWorkerReply(worker.conn.id, 1, true, &returns, "");
     drain(&app);
     const response = try helpers.parseResponse(allocator, recorder.bytes());
     defer if (response.code) |code| allocator.free(code);
@@ -1068,7 +1070,7 @@ test "actions service: worker disconnect after the deadline reports ACTION_TIMEO
     recorder.reset();
 
     // The sweep has not run yet when the worker disconnects past the deadline.
-    var pending_it = app.actions_service.pending.valueIterator();
+    var pending_it = app.actions_service.tables[0].map.valueIterator();
     const pending = pending_it.next() orelse return error.TestExpectedValue;
     pending.deadline_ns = std.math.minInt(i96);
     app.actions_service.removeAllForConnection(worker.conn.id);
@@ -1091,4 +1093,211 @@ test "actions service: default authorization rules let a service register" {
     const user_id = try typed_doc_id.generateUuidV7(std.testing.io);
     try service.register(workerCtx(10, user_id, null), &.{0}, null);
     try service.register(dispatcherCtx(11), &.{0}, "room:*");
+}
+
+/// Open a service-worker mock connection owned by `loop_id` (a real reactor
+/// is not needed: tests drive each loop's send queue explicitly).
+fn openWorkerOnLoop(app: *AppTestContext, loop_id: u8) !struct {
+    ws: *WebSocket,
+    conn: *Connection,
+} {
+    const gpa = app.memory_strategy.generalAllocator();
+    const ws = try gpa.create(WebSocket);
+    errdefer gpa.destroy(ws);
+    ws.* = helpers.createMockWebSocketWithExternalId(gpa, "service:worker");
+    ws.loop_id = loop_id;
+    try app.connection_manager.onOpen(ws);
+    errdefer app.connection_manager.onClose(ws, 1000, "");
+    const conn = try app.connection_manager.acquireConnection(ws.getConnId());
+    errdefer if (conn.release()) app.releaseConnection(conn);
+    const scope = try app.resolveStoreScopeForTest("public", "service:worker");
+    try helpers.setStoreScopeForNamespace(conn, "public", scope.namespace_id, scope.user_doc_id);
+    return .{ .ws = ws, .conn = conn };
+}
+
+fn closeWorkerOnLoop(app: *AppTestContext, worker: anytype) void {
+    app.connection_manager.onClose(worker.ws, 1000, "");
+    if (worker.conn.release()) app.releaseConnection(worker.conn);
+    app.memory_strategy.generalAllocator().destroy(worker.ws);
+}
+
+/// Wire-format ActionReply frame: `[0x32, 0, execId, ok, payload]`.
+fn encodeActionReplyFrame(
+    allocator: std.mem.Allocator,
+    exec_id: u64,
+    ok: bool,
+    payload: *const msgpack.Payload,
+) ![]const u8 {
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
+    const writer = &output.writer;
+    try msgpack.encodeArrayHeader(writer, 5);
+    try writer.writeByte(0x32);
+    try msgpack.encode(msgpack.Payload.uintToPayload(0), writer);
+    try msgpack.encode(msgpack.Payload.uintToPayload(exec_id), writer);
+    try writer.writeByte(if (ok) 0xc3 else 0xc2);
+    try msgpack.encode(payload.*, writer);
+    return output.toOwnedSlice();
+}
+
+test "actions service: cross-loop reply settles once and foreign worker is ignored" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "actions-cross-loop-reply", schema_json);
+    defer app.deinit();
+
+    const caller = try app.setupMockConnection();
+    defer caller.deinit();
+    const local_worker = try app.setupMockConnectionAs("service:worker");
+    defer local_worker.deinit();
+    const remote_worker = try openWorkerOnLoop(&app, 1);
+    defer closeWorkerOnLoop(&app, remote_worker);
+
+    var capture: [512]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&capture);
+    caller.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    caller.conn.ws.test_send_observer_ctx = &recorder;
+
+    try app.actions_service.register(workerContext(remote_worker.conn), &.{0}, null);
+    var params = try makePairs(allocator, &.{
+        .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
+    });
+    defer params.free(allocator);
+    try testing.expectEqual(service_mod.CallOutcome.pending, try app.actions_service.call(connectionContext(caller.conn), 7, 0, &params, null));
+    drain(&app);
+    recorder.reset();
+
+    var pending_it = app.actions_service.tables[0].map.iterator();
+    const pending_entry = pending_it.next() orelse return error.TestExpectedValue;
+    const exec_id = pending_entry.key_ptr.*;
+    try testing.expectEqual(@as(u8, 0), @as(u8, @intCast(exec_id >> 48)));
+
+    // A same-loop reply from a different worker is discarded without removing the call.
+    app.actions_service.onWorkerReply(local_worker.conn.id, exec_id, true, &params, "");
+    try testing.expectEqual(@as(usize, 1), app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
+
+    const frame = try encodeActionReplyFrame(allocator, exec_id, true, &params);
+    defer allocator.free(frame);
+    app.actions_service.onWorkerReply(remote_worker.conn.id, exec_id, true, &params, frame);
+    app.actions_service.onWorkerReply(remote_worker.conn.id, exec_id, true, &params, frame);
+
+    // Cross-loop work waits for the caller loop's drain.
+    try testing.expectEqual(@as(usize, 1), app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
+    try testing.expectEqual(@as(usize, 0), recorder.bytes().len);
+    drain(&app);
+
+    try testing.expectEqual(@as(usize, 0), app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
+    const response = try helpers.parseResponse(allocator, recorder.bytes());
+    defer if (response.code) |code| allocator.free(code);
+    try testing.expectEqual(MessageType.ok, response.resp_type);
+}
+
+test "actions service: cross-loop worker disconnect fails its callers" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "actions-cross-loop-disconnect", schema_json);
+    defer app.deinit();
+
+    const caller = try app.setupMockConnection();
+    defer caller.deinit();
+    const remote_worker = try openWorkerOnLoop(&app, 1);
+
+    var capture: [512]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&capture);
+    caller.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    caller.conn.ws.test_send_observer_ctx = &recorder;
+
+    try app.actions_service.register(workerContext(remote_worker.conn), &.{0}, null);
+    var params = try makePairs(allocator, &.{
+        .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
+    });
+    defer params.free(allocator);
+
+    // First call fails with WORKER_DISCONNECTED.
+    try testing.expectEqual(service_mod.CallOutcome.pending, try app.actions_service.call(connectionContext(caller.conn), 1, 0, &params, null));
+    drain(&app);
+    recorder.reset();
+    closeWorkerOnLoop(&app, remote_worker);
+    try testing.expectEqual(@as(usize, 1), app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
+    drain(&app);
+    try testing.expectEqual(@as(usize, 0), app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
+    const response = try helpers.parseResponse(allocator, recorder.bytes());
+    defer if (response.code) |code| allocator.free(code);
+    try testing.expectEqual(MessageType.@"error", response.resp_type);
+    try testing.expectEqualStrings("WORKER_DISCONNECTED", response.code.?);
+
+    // Same path past the deadline reports ACTION_TIMEOUT instead.
+    const late_worker = try openWorkerOnLoop(&app, 1);
+    try app.actions_service.register(workerContext(late_worker.conn), &.{0}, null);
+    recorder.reset();
+    try testing.expectEqual(service_mod.CallOutcome.pending, try app.actions_service.call(connectionContext(caller.conn), 2, 0, &params, null));
+    drain(&app);
+    var pending_it = app.actions_service.tables[0].map.valueIterator();
+    const pending = pending_it.next() orelse return error.TestExpectedValue;
+    pending.deadline_ns = std.math.minInt(i96);
+    closeWorkerOnLoop(&app, late_worker);
+    drain(&app);
+    const timeout = try helpers.parseResponse(allocator, recorder.bytes());
+    defer if (timeout.code) |code| allocator.free(code);
+    try testing.expectEqual(MessageType.@"error", timeout.resp_type);
+    try testing.expectEqualStrings("ACTION_TIMEOUT", timeout.code.?);
+}
+
+test "actions service: scope change wins over already-queued cross-loop reply" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "actions-cross-loop-scope", schema_json);
+    defer app.deinit();
+
+    const caller = try app.setupMockConnection();
+    defer caller.deinit();
+    const remote_worker = try openWorkerOnLoop(&app, 1);
+    defer closeWorkerOnLoop(&app, remote_worker);
+
+    var capture: [512]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&capture);
+    caller.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    caller.conn.ws.test_send_observer_ctx = &recorder;
+
+    try app.actions_service.register(workerContext(remote_worker.conn), &.{0}, null);
+    var params = try makePairs(allocator, &.{
+        .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
+    });
+    defer params.free(allocator);
+    try testing.expectEqual(service_mod.CallOutcome.pending, try app.actions_service.call(connectionContext(caller.conn), 7, 0, &params, null));
+    drain(&app);
+    recorder.reset();
+
+    var pending_it = app.actions_service.tables[0].map.iterator();
+    const exec_id = (pending_it.next() orelse return error.TestExpectedValue).key_ptr.*;
+    const frame = try encodeActionReplyFrame(allocator, exec_id, true, &params);
+    defer allocator.free(frame);
+    app.actions_service.onWorkerReply(remote_worker.conn.id, exec_id, true, &params, frame);
+
+    app.actions_service.invalidateScope(caller.conn.id, .store);
+    app.actions_service.drainOwningLoop(caller.conn.id);
+
+    try testing.expectEqual(@as(usize, 0), app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
+    const response = try helpers.parseResponse(allocator, recorder.bytes());
+    defer if (response.code) |code| allocator.free(code);
+    try testing.expectEqual(MessageType.@"error", response.resp_type);
+    try testing.expectEqualStrings("REQUEST_SUPERSEDED", response.code.?);
+}
+
+test "actions service: forged exec id loop bits are discarded" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "actions-forged-exec-id", schema_json);
+    defer app.deinit();
+
+    const worker = try app.setupMockConnection();
+    defer worker.deinit();
+    var params = try makePairs(allocator, &.{
+        .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
+    });
+    defer params.free(allocator);
+
+    // High bits beyond max_event_loop_count must never index a loop table or queue.
+    app.actions_service.onWorkerReply(worker.conn.id, 0xffff_0000_0000_0001, true, &params, "");
+    try testing.expectEqual(@as(usize, 0), app.actions_service.tables[0].map.count());
 }

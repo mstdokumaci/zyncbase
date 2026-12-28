@@ -82,6 +82,7 @@ const EventLoopContext = struct {
     shutdown_started: bool = false,
     app_closed: bool = false,
     shutdown_timer: ?*uws_c.struct_us_timer_t = null,
+    sweep_timer: ?*uws_c.struct_us_timer_t = null,
 };
 
 /// ZyncBaseServer integrates all components to create a complete real-time database server
@@ -857,7 +858,6 @@ pub const ZyncBaseServer = struct {
     }
     fn finishShutdown(self: *ZyncBaseServer) !void {
         self.connection_manager.stopTokenSweepTimer();
-        self.actions_service.stopSweepTimer();
         if (self.jwks) |jc| jc.stopRefreshTimer();
         if (self.google_jwks) |gjc| gjc.stopRefreshTimer();
         std.log.info("Flushing pending writes and performing final checkpoint", .{});
@@ -882,9 +882,6 @@ pub const ZyncBaseServer = struct {
 
         // Stop token sweep timer.
         self.connection_manager.stopTokenSweepTimer();
-
-        // Stop action deadline sweep timer.
-        self.actions_service.stopSweepTimer();
 
         // Stop the storage engine writer thread. Must be after final flush+checkpoint
         // in finishShutdown(), which uses the writer thread. Safe to call even if
@@ -1044,15 +1041,11 @@ pub const ZyncBaseServer = struct {
                 // Deliver work this loop accepted before the disconnect frame.
                 // Staged action forwards still queued for the other reactor are
                 // best effort: it may have entered its own shutdown already.
-                if (loop.id == 0) {
-                    self.actions_service.lock();
-                    self.actions_service.flushOutbox();
-                    self.actions_service.unlock();
-                }
+                if (loop.id == 0) self.actions_service.flushOutbox();
                 self.connection_manager.drainSendQueue(&self.send_queue, loop.id);
                 self.connection_manager.stopTokenSweepTimerForLoop(loop.id);
+                uws_timer.stopTimer(&loop.sweep_timer);
                 if (loop.id == 0) {
-                    self.actions_service.stopSweepTimer();
                     if (self.jwks) |jc| jc.stopRefreshTimer();
                     if (self.google_jwks) |gjc| gjc.stopRefreshTimer();
                 }
@@ -1087,11 +1080,7 @@ pub const ZyncBaseServer = struct {
         }
         // Either reactor may flush staged forwards: the outbox is shared and
         // mutex-guarded, and each reactor drains its own queue right after.
-        if (self.actions_service.hasStaged()) {
-            self.actions_service.lock();
-            defer self.actions_service.unlock();
-            self.actions_service.flushOutbox();
-        }
+        if (self.actions_service.hasStaged()) self.actions_service.flushOutbox();
         self.connection_manager.drainSendQueue(&self.send_queue, loop.id);
     }
     fn shutdownLoopTimeoutCallback(t: ?*uws_c.struct_us_timer_t) callconv(.c) void {
@@ -1109,6 +1098,12 @@ pub const ZyncBaseServer = struct {
     }
 };
 
+fn actionSweepCallback(t: ?*uws_c.struct_us_timer_t) callconv(.c) void {
+    const timer = t orelse return;
+    const loop = uws_timer.extractPtr(EventLoopContext, timer);
+    loop.server.actions_service.sweepDeadlinesAt(loop.id, std.Io.Clock.awake.now(loop.server.io).toNanoseconds());
+}
+
 /// Final reactor close: stop every timer the loop owns, then close its listener
 /// and sockets. Application timers are non-fallthrough polls, so `us_loop_run`
 /// cannot return while one is still open: including the grace timer whose own
@@ -1116,8 +1111,8 @@ pub const ZyncBaseServer = struct {
 fn closeLoop(loop: *EventLoopContext) void {
     const self = loop.server;
     self.connection_manager.stopTokenSweepTimerForLoop(loop.id);
+    uws_timer.stopTimer(&loop.sweep_timer);
     if (loop.id == 0) {
-        self.actions_service.stopSweepTimer();
         if (self.jwks) |jc| jc.stopRefreshTimer();
         if (self.google_jwks) |gjc| gjc.stopRefreshTimer();
     }
@@ -1172,10 +1167,18 @@ fn loopReadyDispatcher(ctx: ?*anyopaque, loop: ?*uws_c.struct_us_loop_t) void {
     server.connection_manager.startTokenSweepTimer(loop_ctx.id, loop.?) catch |err| {
         std.log.err("Failed to start token sweep timer on loop {}: {}", .{ loop_ctx.id, err });
     };
+    loop_ctx.sweep_timer = uws_timer.startTimer(
+        EventLoopContext,
+        loop_ctx,
+        loop.?,
+        actionSweepCallback,
+        500,
+        500,
+    ) catch |err| blk: {
+        std.log.err("Failed to start action deadline sweep timer on loop {}: {}", .{ loop_ctx.id, err });
+        break :blk null;
+    };
     if (loop_ctx.id == 0) {
-        server.actions_service.startSweepTimer(loop.?) catch |err| {
-            std.log.err("Failed to start action deadline sweep timer: {}", .{err});
-        };
         if (server.jwks) |jc| {
             jc.startRefreshTimer(loop.?) catch |err| {
                 std.log.err("Failed to start JWKS refresh timer: {}", .{err});

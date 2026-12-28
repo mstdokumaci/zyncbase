@@ -51,7 +51,7 @@ Before ordinary request rate limiting or arena acquisition, `MessageHandler` att
    - `ActionRegister` completes on the owning reactor and answers immediately.
    - `ActionUnregister` removes the registrations under the service mutex, delivers frames already queued for the worker after releasing it, then answers, so no forward follows the `ok`.
    - A worker disconnect fails its pending sync calls with `WORKER_DISCONNECTED`, or `ACTION_TIMEOUT` for calls already past their deadline.
-   - `ActionReply` resolves a pending caller by `execId`; a reply that does not match a pending `execId` owned by the sending worker is discarded.
+   - `ActionReply` resolves a pending caller by `execId`; a reply that does not match a pending `execId` owned by the sending worker is discarded. `execId` carries the caller's loop in bits 48–49; cross-loop replies and worker-disconnect failures route through that loop's send queue and settle on its reactor.
 8. Convert route failures through `wire.getWireError` and send a canonical error response.
 
 ## Supported Routes

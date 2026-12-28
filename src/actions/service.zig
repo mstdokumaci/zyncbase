@@ -9,11 +9,12 @@ const msgpack = @import("../msgpack_utils.zig");
 const schema_constraints = @import("../schema/constraints.zig");
 const schema_types = @import("../schema/types.zig");
 const typed_codec = @import("../typed/codec.zig");
-const uws_timer = @import("../uws_timer.zig");
+const wire_decode = @import("../wire/decode.zig");
 const wire_encode = @import("../wire/encode.zig");
 const wire_errors = @import("../wire/errors.zig");
 const RequestContext = @import("../connection/request_context.zig").RequestContext;
-const c = @import("../uwebsockets_wrapper.zig").c;
+const ActionEvent = @import("../connection/send_queue.zig").ActionEvent;
+const max_event_loop_count = @import("../thread_budget.zig").max_event_loop_count;
 
 const Allocator = std.mem.Allocator;
 const ConnectionManager = connection_manager_mod.ConnectionManager;
@@ -29,14 +30,17 @@ const max_pending_per_connection: usize = 256;
 /// Staged bursts at or below this capacity keep their buffer across flushes;
 /// larger buffers are released after the frame is sent.
 const max_retained_staging_capacity: usize = 64 * 1024;
-const sweep_interval_ms: u32 = 500;
 /// Distinct namespace patterns one connection may register.
 const max_patterns_per_connection: usize = 64;
+/// Top bits of `exec_id` carry the caller's owning loop; sequence uses the
+/// remaining 48 bits so the wire value stays below JS MAX_SAFE_INTEGER.
+const exec_loop_shift: u6 = 48;
+const exec_seq_mask: u64 = (@as(u64, 1) << exec_loop_shift) - 1;
 
 pub const CallOutcome = enum {
     /// Async action admitted to the forward path; caller already got `ok`.
     accepted,
-    /// Sync action forwarded; caller response is deferred to `resolveReply`.
+    /// Sync action forwarded; caller response is deferred to worker settlement.
     pending,
 };
 
@@ -80,13 +84,47 @@ const PendingCall = struct {
     deadline_ns: i96,
 };
 
+/// One reactor's sync action calls, touched only on that reactor's thread.
+/// `counts` is the per-caller rate-limit count and fast zero-pending skip.
+const PendingTable = struct {
+    map: std.AutoHashMapUnmanaged(u64, PendingCall) = .{},
+    counts: std.AutoHashMapUnmanaged(u64, usize) = .{},
+    next_exec_id: u64 = 1,
+
+    fn deinit(self: *PendingTable, allocator: Allocator) void {
+        self.map.deinit(allocator);
+        self.counts.deinit(allocator);
+    }
+
+    fn add(self: *PendingTable, allocator: Allocator, exec_id: u64, call_state: PendingCall) !void {
+        const count = try self.counts.getOrPut(allocator, call_state.caller_conn_id);
+        if (!count.found_existing) count.value_ptr.* = 0;
+        if (count.value_ptr.* >= max_pending_per_connection) {
+            if (!count.found_existing) _ = self.counts.remove(call_state.caller_conn_id);
+            return error.RateLimited;
+        }
+        try self.map.put(allocator, exec_id, call_state);
+        count.value_ptr.* += 1;
+    }
+
+    fn remove(self: *PendingTable, exec_id: u64) ?PendingCall {
+        const kv = self.map.fetchRemove(exec_id) orelse return null;
+        if (self.counts.getPtr(kv.value.caller_conn_id)) |count| {
+            if (count.* > 0) count.* -= 1;
+            if (count.* == 0) _ = self.counts.remove(kv.value.caller_conn_id);
+        }
+        return kv.value;
+    }
+};
+
 const ScopeInfo = struct {
     namespace: []const u8,
     namespace_id: i64,
 };
 
-/// Event-loop-only worker registry, round-robin router, and sync-call pending table.
-/// No mutex: every entry point runs on the uWS event loop (ADR-022).
+/// Worker registry, round-robin router, and per-loop sync-call pending tables.
+/// Pending tables are owned by their caller's reactor (no mutex); `mutex`
+/// serializes access to the shared registry, pattern registry, and outbox.
 pub const ActionsService = struct {
     allocator: Allocator,
     io: std.Io,
@@ -97,15 +135,17 @@ pub const ActionsService = struct {
     /// Pattern registrations by action id; consulted only when `registry`
     /// has no worker for the call's exact key.
     pattern_registry: std.AutoHashMapUnmanaged(u32, std.ArrayList(PatternWorker)) = .{},
-    pending: std.AutoHashMapUnmanaged(u64, PendingCall) = .{},
-    pending_counts: std.AutoHashMapUnmanaged(u64, usize) = .{},
+    /// `tables[L]` holds sync calls whose caller is owned by reactor `L`, and
+    /// is only ever accessed on that reactor's thread.
+    tables: [max_event_loop_count]PendingTable = @splat(.{}),
+    /// Conservative set of connections that ever registered as workers. Kept
+    /// until disconnect so scope resets never hide a worker. Guarded by `mutex`.
+    registered_workers: std.AutoHashMapUnmanaged(u64, void) = .{},
     outbox: std.AutoHashMapUnmanaged(u64, StagedForwards) = .{},
-    next_exec_id: u64 = 1,
-    sweep_timer: ?*c.struct_us_timer_t = null,
     /// Fast check for notifyPostHandler: false means the outbox is definitely empty.
     has_staged: std.atomic.Value(bool) = .init(false),
-    /// Serializes access from the reactors. The service is low-rate; all
-    /// external entry points take this lock at the call site.
+    /// Guards registry, pattern_registry, outbox, and registered_workers only.
+    /// All internal entry points acquire it; never wrap pending-table work in it.
     mutex: std.Io.Mutex = .init,
 
     pub fn init(
@@ -125,10 +165,10 @@ pub const ActionsService = struct {
     pub fn setConnectionManager(self: *ActionsService, connection_manager: *ConnectionManager) void {
         self.connection_manager = connection_manager;
     }
-    pub fn lock(self: *ActionsService) void {
+    fn lock(self: *ActionsService) void {
         self.mutex.lockUncancelable(self.io);
     }
-    pub fn unlock(self: *ActionsService) void {
+    fn unlock(self: *ActionsService) void {
         self.mutex.unlock(self.io);
     }
     pub fn hasStaged(self: *const ActionsService) bool {
@@ -136,7 +176,6 @@ pub const ActionsService = struct {
     }
 
     pub fn deinit(self: *ActionsService) void {
-        self.stopSweepTimer();
         var out_it = self.outbox.valueIterator();
         while (out_it.next()) |staged| staged.bytes.deinit(self.allocator);
         self.outbox.deinit(self.allocator);
@@ -149,31 +188,8 @@ pub const ActionsService = struct {
             list.deinit(self.allocator);
         }
         self.pattern_registry.deinit(self.allocator);
-        self.pending.deinit(self.allocator);
-        self.pending_counts.deinit(self.allocator);
-    }
-
-    pub fn startSweepTimer(self: *ActionsService, loop: *c.struct_us_loop_t) !void {
-        self.sweep_timer = try uws_timer.startTimer(
-            ActionsService,
-            self,
-            loop,
-            sweepTimerCallback,
-            sweep_interval_ms,
-            sweep_interval_ms,
-        );
-    }
-
-    pub fn stopSweepTimer(self: *ActionsService) void {
-        uws_timer.stopTimer(&self.sweep_timer);
-    }
-
-    fn sweepTimerCallback(t: ?*c.struct_us_timer_t) callconv(.c) void {
-        const timer = t orelse return;
-        const self = uws_timer.extractPtr(ActionsService, timer);
-        self.lock();
-        defer self.unlock();
-        self.sweepDeadlines();
+        for (&self.tables) |*table| table.deinit(self.allocator);
+        self.registered_workers.deinit(self.allocator);
     }
 
     // === Registration ===
@@ -184,6 +200,9 @@ pub const ActionsService = struct {
     pub fn register(self: *ActionsService, ctx: RequestContext, action_ids: []const u64, pattern: ?[]const u8) !void {
         const subject = ctx.external_user_id orelse return error.SessionNotReady;
         if (!authentication_subject.isService(subject)) return error.PermissionDenied;
+        self.lock();
+        defer self.unlock();
+        try self.registered_workers.put(self.allocator, ctx.conn_id, {});
         if (pattern) |value| return self.registerPattern(ctx.conn_id, action_ids, value);
 
         var keys = std.ArrayList(RegistryKey).empty;
@@ -257,6 +276,8 @@ pub const ActionsService = struct {
     /// registered, so they are flushed first; the caller drains the owning
     /// loop before answering so no forward follows the `ok`.
     pub fn unregisterActions(self: *ActionsService, conn_id: u64, action_ids: ?[]const u64) !void {
+        self.lock();
+        defer self.unlock();
         if (action_ids) |ids| {
             for (ids) |raw| _ = try self.knownActionId(raw);
         }
@@ -344,17 +365,16 @@ pub const ActionsService = struct {
         );
         try validatePayload(self.allocator, action.params, params);
 
-        const key = RegistryKey{
-            .scope = action.scope,
-            .namespace_id = info.namespace_id,
-            .action_id = @intCast(action_id),
-        };
-        const worker_conn_id = self.pickWorker(key) orelse
-            self.pickPatternWorker(key.action_id, info.namespace) orelse
-            return error.NoActionWorker;
-
-        const exec_id = self.next_exec_id;
-        self.next_exec_id +%= 1;
+        const loop_id = connection_manager_mod.ConnectionManager.loopOf(ctx.conn_id);
+        const table = &self.tables[loop_id];
+        var seq = table.next_exec_id & exec_seq_mask;
+        table.next_exec_id +%= 1;
+        if (seq == 0) seq = 1;
+        var exec_id = seq | (@as(u64, loop_id) << exec_loop_shift);
+        while (table.map.contains(exec_id)) {
+            seq = if (seq == exec_seq_mask) 1 else seq + 1;
+            exec_id = seq | (@as(u64, loop_id) << exec_loop_shift);
+        }
 
         const forward = try wire_encode.encodeActionForward(
             self.allocator,
@@ -368,13 +388,32 @@ pub const ActionsService = struct {
         );
         defer self.allocator.free(forward);
 
+        const key = RegistryKey{
+            .scope = action.scope,
+            .namespace_id = info.namespace_id,
+            .action_id = @intCast(action_id),
+        };
+
         if (!action.isSync()) {
+            self.lock();
+            defer self.unlock();
+            const worker_conn_id = self.pickWorker(key) orelse
+                self.pickPatternWorker(key.action_id, info.namespace) orelse
+                return error.NoActionWorker;
             try self.stageForward(worker_conn_id, forward);
             return .accepted;
         }
 
+        const worker_conn_id = blk: {
+            self.lock();
+            defer self.unlock();
+            break :blk self.pickWorker(key) orelse
+                self.pickPatternWorker(key.action_id, info.namespace) orelse
+                return error.NoActionWorker;
+        };
+
         const deadline_ms = if (client_timeout_ms) |t| @min(t, default_timeout_ms) else default_timeout_ms;
-        try self.addPending(exec_id, .{
+        try table.add(self.allocator, exec_id, .{
             .caller_conn_id = ctx.conn_id,
             .worker_conn_id = worker_conn_id,
             .req_id = req_id,
@@ -384,6 +423,8 @@ pub const ActionsService = struct {
         });
         // Preserve per-worker admission order: staged async forwards reach the
         // worker before this direct sync forward.
+        self.lock();
+        defer self.unlock();
         self.flushWorker(worker_conn_id);
         self.sendTo(worker_conn_id, forward);
         return .pending;
@@ -404,6 +445,8 @@ pub const ActionsService = struct {
     /// Event-loop only. Per-worker order is preserved; cross-worker order is not
     /// defined.
     pub fn flushOutbox(self: *ActionsService) void {
+        self.lock();
+        defer self.unlock();
         var it = self.outbox.iterator();
         while (it.next()) |entry| self.flushStaged(entry.key_ptr.*, entry.value_ptr);
         self.has_staged.store(false, .release);
@@ -467,53 +510,63 @@ pub const ActionsService = struct {
         return best;
     }
 
-    fn addPending(self: *ActionsService, exec_id: u64, call_state: PendingCall) !void {
-        const count = try self.pending_counts.getOrPut(self.allocator, call_state.caller_conn_id);
-        if (!count.found_existing) count.value_ptr.* = 0;
-        if (count.value_ptr.* >= max_pending_per_connection) {
-            if (!count.found_existing) _ = self.pending_counts.remove(call_state.caller_conn_id);
-            return error.RateLimited;
-        }
-        try self.pending.put(self.allocator, exec_id, call_state);
-        count.value_ptr.* += 1;
-    }
-
-    fn removePending(self: *ActionsService, exec_id: u64) ?PendingCall {
-        const kv = self.pending.fetchRemove(exec_id) orelse return null;
-        if (self.pending_counts.getPtr(kv.value.caller_conn_id)) |count| {
-            if (count.* > 0) count.* -= 1;
-            if (count.* == 0) _ = self.pending_counts.remove(kv.value.caller_conn_id);
-        }
-        return kv.value;
-    }
-
     // === Replies ===
 
-    /// Resolve a worker reply. Unknown, foreign, or async exec ids are discarded.
-    pub fn resolveReply(self: *ActionsService, worker_conn_id: u64, exec_id: u64, ok: bool, payload: *const Payload) void {
-        const pending = self.pending.get(exec_id) orelse return;
+    /// Entry point on the worker's reactor for a worker ActionReply. Same-loop
+    /// callers settle inline; cross-loop callers settle on their owning loop
+    /// through that loop's send queue.
+    /// `frame` is only used on the cross-loop path (a raw ActionReply frame).
+    pub fn onWorkerReply(
+        self: *ActionsService,
+        worker_conn_id: u64,
+        exec_id: u64,
+        ok: bool,
+        payload: *const Payload,
+        frame: []const u8,
+    ) void {
+        const target_loop = execLoop(exec_id) orelse return;
+        if (target_loop == ConnectionManager.loopOf(worker_conn_id)) {
+            self.settleReplyOnLoop(target_loop, worker_conn_id, exec_id, ok, payload);
+            return;
+        }
+        if (self.connection_manager) |cm| {
+            cm.pushActionEvent(target_loop, .{
+                .kind = .reply,
+                .worker_conn_id = worker_conn_id,
+                .exec_id = exec_id,
+                .ok = ok,
+                .frame = frame,
+            });
+        }
+    }
+
+    /// Runs on the caller's loop. `tables[loop_id]` has a single thread, so
+    /// removal is the at-most-once claim; no mutex needed.
+    fn settleReplyOnLoop(
+        self: *ActionsService,
+        loop_id: u8,
+        worker_conn_id: u64,
+        exec_id: u64,
+        ok: bool,
+        payload: *const Payload,
+    ) void {
+        const table = &self.tables[loop_id];
+        const pending = table.map.get(exec_id) orelse return;
         if (pending.worker_conn_id != worker_conn_id) return;
+        _ = table.remove(exec_id);
+
         if (pending.deadline_ns <= nowNs(self.io)) {
-            _ = self.removePending(exec_id);
             self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(error.ActionTimeout));
             return;
         }
-        const action = self.schema.actionByIndex(pending.action_id) orelse {
-            _ = self.removePending(exec_id);
-            return;
-        };
+        const action = self.schema.actionByIndex(pending.action_id) orelse return;
 
         if (ok) {
-            const returns = action.returns orelse {
-                _ = self.removePending(exec_id);
-                return;
-            };
+            const returns = action.returns orelse return;
             validatePayload(self.allocator, returns, payload) catch {
-                _ = self.removePending(exec_id);
                 self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(error.SchemaValidationFailed));
                 return;
             };
-            _ = self.removePending(exec_id);
             const bytes = wire_encode.encodeActionOkWithValue(self.allocator, pending.req_id, payload) catch |err| {
                 std.log.err("actions: failed to encode sync reply: {}", .{err});
                 return;
@@ -523,12 +576,47 @@ pub const ActionsService = struct {
             return;
         }
 
-        _ = self.removePending(exec_id);
-        const err_pair = errorPair(payload) orelse {
-            self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(error.InternalError));
-            return;
-        };
+        const err_pair = errorPair(payload) orelse wire_errors.getWireError(error.InternalError);
         self.sendError(pending.caller_conn_id, pending.req_id, err_pair);
+    }
+
+    /// Cross-loop worker work applied on `loop_id`'s reactor during its drain.
+    /// `parse_alloc` is the drain arena (bulk-freed by the drain); settled
+    /// frames go through `sendTo`/`sendError` and drain in the same pass.
+    pub fn applyEventOnLoop(self: *ActionsService, loop_id: u8, ev: *const ActionEvent, parse_alloc: Allocator) void {
+        std.debug.assert(@as(usize, loop_id) < max_event_loop_count);
+        switch (ev.kind) {
+            .reply => {
+                const req = wire_decode.extractActionReplyFast(ev.frame, parse_alloc) catch return;
+                self.settleReplyOnLoop(loop_id, ev.worker_conn_id, req.execId, req.ok, &req.payload);
+            },
+            .worker_disconnected => self.failWorkerCallsOnLoop(&self.tables[loop_id], ev.worker_conn_id),
+        }
+    }
+
+    /// Fail a worker's calls in one loop-local table. Must run on that loop's
+    /// thread; replies/errors enqueue to that loop's send queue.
+    fn failWorkerCallsOnLoop(self: *ActionsService, table: *PendingTable, worker_conn_id: u64) void {
+        var exec_ids = std.ArrayList(u64).empty;
+        defer exec_ids.deinit(self.allocator);
+
+        var it = table.map.iterator();
+        while (it.next()) |entry| {
+            if (entry.value_ptr.worker_conn_id == worker_conn_id) {
+                exec_ids.append(self.allocator, entry.key_ptr.*) catch |err| {
+                    std.log.warn("actions: cannot collect worker exec_id: {}", .{err});
+                    break;
+                };
+            }
+        }
+
+        const now = nowNs(self.io);
+        for (exec_ids.items) |exec_id| {
+            const pending = table.remove(exec_id) orelse continue;
+            // Past its deadline the call already timed out; the sweep just has not run.
+            const err = if (pending.deadline_ns <= now) error.ActionTimeout else error.WorkerDisconnected;
+            self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(err));
+        }
     }
 
     // === Lifecycle ===
@@ -536,31 +624,47 @@ pub const ActionsService = struct {
     /// Caller disconnect drops its pending calls; worker disconnect fails the
     /// calls it was processing and removes its registrations.
     pub fn removeAllForConnection(self: *ActionsService, conn_id: u64) void {
-        self.dropStaged(conn_id);
-        self.unregister(conn_id, null);
-        self.removePatternWorkers(conn_id, null);
-
-        var caller_exec_ids = std.ArrayList(u64).empty;
-        defer caller_exec_ids.deinit(self.allocator);
-        var worker_exec_ids = std.ArrayList(u64).empty;
-        defer worker_exec_ids.deinit(self.allocator);
-
-        var it = self.pending.iterator();
-        while (it.next()) |entry| {
-            if (entry.value_ptr.caller_conn_id == conn_id) {
-                caller_exec_ids.append(self.allocator, entry.key_ptr.*) catch return;
-            } else if (entry.value_ptr.worker_conn_id == conn_id) {
-                worker_exec_ids.append(self.allocator, entry.key_ptr.*) catch return;
+        const loop_id = ConnectionManager.loopOf(conn_id);
+        var was_worker = false;
+        {
+            self.lock();
+            defer self.unlock();
+            was_worker = self.registered_workers.remove(conn_id);
+            self.dropStaged(conn_id);
+            if (was_worker) {
+                self.unregister(conn_id, null);
+                self.removePatternWorkers(conn_id, null);
             }
         }
 
-        for (caller_exec_ids.items) |exec_id| _ = self.removePending(exec_id);
-        const now = nowNs(self.io);
-        for (worker_exec_ids.items) |exec_id| {
-            const pending = self.removePending(exec_id) orelse continue;
-            // Past its deadline the call already timed out; the sweep just has not run.
-            const err = if (pending.deadline_ns <= now) error.ActionTimeout else error.WorkerDisconnected;
-            self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(err));
+        const table = &self.tables[loop_id];
+        if (table.counts.get(conn_id) != null) {
+            var caller_exec_ids = std.ArrayList(u64).empty;
+            defer caller_exec_ids.deinit(self.allocator);
+            var it = table.map.iterator();
+            while (it.next()) |entry| {
+                if (entry.value_ptr.caller_conn_id == conn_id) {
+                    caller_exec_ids.append(self.allocator, entry.key_ptr.*) catch |err| {
+                        std.log.warn("actions: cannot collect caller exec_id: {}", .{err});
+                        break;
+                    };
+                }
+            }
+            for (caller_exec_ids.items) |exec_id| _ = table.remove(exec_id);
+        }
+        if (was_worker) self.failWorkerCallsOnLoop(table, conn_id);
+
+        if (was_worker) {
+            if (self.connection_manager) |cm| {
+                for (0..max_event_loop_count) |other| {
+                    const other_loop: u8 = @intCast(other);
+                    if (other_loop == loop_id) continue;
+                    cm.pushActionEvent(other_loop, .{
+                        .kind = .worker_disconnected,
+                        .worker_conn_id = conn_id,
+                    });
+                }
+            }
         }
     }
 
@@ -569,42 +673,51 @@ pub const ActionsService = struct {
     pub fn invalidateScope(self: *ActionsService, conn_id: u64, scope: ActionScope) void {
         // Staged forwards were accepted under the old scope; deliver them
         // before the scope-change response for this connection.
-        self.flushWorker(conn_id);
-        self.unregister(conn_id, scope);
-
-        var exec_ids = std.ArrayList(u64).empty;
-        defer exec_ids.deinit(self.allocator);
-        var it = self.pending.iterator();
-        while (it.next()) |entry| {
-            if (entry.value_ptr.caller_conn_id == conn_id and entry.value_ptr.scope == scope) {
-                exec_ids.append(self.allocator, entry.key_ptr.*) catch return;
-            }
+        {
+            self.lock();
+            defer self.unlock();
+            self.flushWorker(conn_id);
+            if (self.registered_workers.contains(conn_id)) self.unregister(conn_id, scope);
         }
 
-        for (exec_ids.items) |exec_id| {
-            const pending = self.removePending(exec_id) orelse continue;
-            self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(error.RequestSuperseded));
+        const loop_id = ConnectionManager.loopOf(conn_id);
+        const table = &self.tables[loop_id];
+        if (table.counts.get(conn_id)) |_| {
+            var exec_ids = std.ArrayList(u64).empty;
+            defer exec_ids.deinit(self.allocator);
+            var it = table.map.iterator();
+            while (it.next()) |entry| {
+                if (entry.value_ptr.caller_conn_id == conn_id and entry.value_ptr.scope == scope) {
+                    exec_ids.append(self.allocator, entry.key_ptr.*) catch |err| {
+                        std.log.warn("actions: cannot collect scope exec_id: {}", .{err});
+                        break;
+                    };
+                }
+            }
+
+            for (exec_ids.items) |exec_id| {
+                const pending = table.remove(exec_id) orelse continue;
+                self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(error.RequestSuperseded));
+            }
         }
     }
 
-    /// Deliver frames already queued for the connection's reactor. Must be
-    /// called without this service's mutex held; used after invalidateScope so
-    /// the flushed forwards and superseded errors it queued precede the
-    /// scope-change response the handler sends.
+    /// Deliver frames already queued for the connection's reactor. Called on
+    /// that reactor after invalidateScope so flushed forwards and superseded
+    /// errors precede the scope-change response the handler sends.
     pub fn drainOwningLoop(self: *ActionsService, conn_id: u64) void {
         if (self.connection_manager) |cm| cm.drainOwningLoop(conn_id);
     }
 
-    /// Reject sync calls whose deadline expired. The worker may still execute.
-    pub fn sweepDeadlines(self: *ActionsService) void {
-        self.sweepDeadlinesAt(nowNs(self.io));
-    }
-
-    pub fn sweepDeadlinesAt(self: *ActionsService, now_ns: i96) void {
+    /// Reject sync calls whose deadline expired on `loop_id`'s table. Runs on
+    /// that loop's timer without the service mutex; the worker may still execute.
+    pub fn sweepDeadlinesAt(self: *ActionsService, loop_id: u8, now_ns: i96) void {
+        std.debug.assert(@as(usize, loop_id) < max_event_loop_count);
+        const table = &self.tables[loop_id];
         var expired = std.ArrayList(u64).empty;
         defer expired.deinit(self.allocator);
 
-        var it = self.pending.iterator();
+        var it = table.map.iterator();
         while (it.next()) |entry| {
             if (entry.value_ptr.deadline_ns <= now_ns) {
                 expired.append(self.allocator, entry.key_ptr.*) catch return;
@@ -612,7 +725,7 @@ pub const ActionsService = struct {
         }
 
         for (expired.items) |exec_id| {
-            const pending = self.removePending(exec_id) orelse continue;
+            const pending = table.remove(exec_id) orelse continue;
             self.sendError(pending.caller_conn_id, pending.req_id, wire_errors.getWireError(error.ActionTimeout));
         }
     }
@@ -636,6 +749,12 @@ pub const ActionsService = struct {
 
 fn nowNs(io: std.Io) i96 {
     return std.Io.Clock.awake.now(io).toNanoseconds();
+}
+
+fn execLoop(exec_id: u64) ?u8 {
+    const loop_bits = exec_id >> exec_loop_shift;
+    if (loop_bits >= max_event_loop_count) return null;
+    return @intCast(loop_bits);
 }
 
 fn scopeInfo(ctx: RequestContext, scope: ActionScope) ?ScopeInfo {
