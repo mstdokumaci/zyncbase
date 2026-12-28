@@ -7,6 +7,7 @@ const authorization_types = @import("../authorization/types.zig");
 const msgpack = @import("../msgpack_utils.zig");
 const schema_parse = @import("../schema/parse.zig");
 const schema_types = @import("../schema/types.zig");
+const thread_budget = @import("../thread_budget.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const typed = @import("../typed/types.zig");
 const service_mod = @import("service.zig");
@@ -1300,4 +1301,51 @@ test "actions service: forged exec id loop bits are discarded" {
     // High bits beyond max_event_loop_count must never index a loop table or queue.
     app.actions_service.onWorkerReply(worker.conn.id, 0xffff_0000_0000_0001, true, &params, "");
     try testing.expectEqual(@as(usize, 0), app.actions_service.tables[0].map.count());
+}
+
+test "actions service: disconnect broadcast only targets active reactors" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.initWithSchemaJSON(allocator, "actions-active-loop-broadcast", schema_json);
+    defer app.deinit();
+
+    const budget = try thread_budget.ThreadBudget.init(2);
+    app.actions_service.loop_count = @intCast(budget.event_loops);
+    const sq = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+
+    const caller = try app.setupMockConnection();
+    defer caller.deinit();
+    var capture: [512]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&capture);
+    caller.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    caller.conn.ws.test_send_observer_ctx = &recorder;
+
+    var params = try makePairs(allocator, &.{
+        .{ .index = 0, .value = try msgpack.Payload.strToPayload("cart-1", allocator) },
+    });
+    defer params.free(allocator);
+
+    for (0..3) |_| {
+        recorder.reset();
+        const worker = try openWorkerOnLoop(&app, 1);
+        try app.actions_service.register(workerContext(worker.conn), &.{0}, null);
+        try testing.expectEqual(service_mod.CallOutcome.pending, try app.actions_service.call(connectionContext(caller.conn), 1, 0, &params, null));
+        closeWorkerOnLoop(&app, worker);
+
+        // An inactive loop must never receive a broadcast or forged reply.
+        app.actions_service.onWorkerReply(caller.conn.id, (@as(u64, 2) << 48) | 999, true, &params, "");
+        try testing.expect(!sq.queues[2].hasItems());
+        try testing.expect(!sq.queues[3].hasItems());
+
+        app.connection_manager.drainSendQueue(sq, 0);
+        app.connection_manager.drainSendQueue(sq, 1);
+        try testing.expect(!sq.queues[2].hasItems());
+        try testing.expect(!sq.queues[3].hasItems());
+
+        const response = try helpers.parseResponse(allocator, recorder.bytes());
+        defer if (response.code) |code| allocator.free(code);
+        try testing.expectEqual(MessageType.@"error", response.resp_type);
+        try testing.expectEqualStrings("WORKER_DISCONNECTED", response.code.?);
+    }
+    try testing.expectEqual(@as(usize, 0), app.actions_service.tables[0].counts.get(caller.conn.id) orelse 0);
 }

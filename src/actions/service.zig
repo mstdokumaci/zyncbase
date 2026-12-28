@@ -131,6 +131,8 @@ pub const ActionsService = struct {
     schema: *const Schema,
     auth_config: *const auth_types.AuthConfig,
     connection_manager: ?*ConnectionManager = null,
+    /// Active reactor count (`thread_budget.event_loops`); bounds cross-loop fan-out.
+    loop_count: u8 = max_event_loop_count,
     registry: std.AutoHashMapUnmanaged(RegistryKey, Bucket) = .{},
     /// Pattern registrations by action id; consulted only when `registry`
     /// has no worker for the call's exact key.
@@ -404,13 +406,15 @@ pub const ActionsService = struct {
             return .accepted;
         }
 
-        const worker_conn_id = blk: {
-            self.lock();
-            defer self.unlock();
-            break :blk self.pickWorker(key) orelse
-                self.pickPatternWorker(key.action_id, info.namespace) orelse
-                return error.NoActionWorker;
-        };
+        // One critical section from worker selection through forwarding: an
+        // ActionUnregister on another loop must not drain and answer before
+        // this forward is queued. `table` is loop-local, only accessed on loop
+        // `loop_id` even while the registry lock is held.
+        self.lock();
+        defer self.unlock();
+        const worker_conn_id = self.pickWorker(key) orelse
+            self.pickPatternWorker(key.action_id, info.namespace) orelse
+            return error.NoActionWorker;
 
         const deadline_ms = if (client_timeout_ms) |t| @min(t, default_timeout_ms) else default_timeout_ms;
         try table.add(self.allocator, exec_id, .{
@@ -423,8 +427,6 @@ pub const ActionsService = struct {
         });
         // Preserve per-worker admission order: staged async forwards reach the
         // worker before this direct sync forward.
-        self.lock();
-        defer self.unlock();
         self.flushWorker(worker_conn_id);
         self.sendTo(worker_conn_id, forward);
         return .pending;
@@ -525,6 +527,7 @@ pub const ActionsService = struct {
         frame: []const u8,
     ) void {
         const target_loop = execLoop(exec_id) orelse return;
+        if (target_loop >= self.loop_count) return;
         if (target_loop == ConnectionManager.loopOf(worker_conn_id)) {
             self.settleReplyOnLoop(target_loop, worker_conn_id, exec_id, ok, payload);
             return;
@@ -656,7 +659,7 @@ pub const ActionsService = struct {
 
         if (was_worker) {
             if (self.connection_manager) |cm| {
-                for (0..max_event_loop_count) |other| {
+                for (0..@as(usize, self.loop_count)) |other| {
                     const other_loop: u8 = @intCast(other);
                     if (other_loop == loop_id) continue;
                     cm.pushActionEvent(other_loop, .{

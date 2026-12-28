@@ -257,6 +257,7 @@ pub const ZyncBaseServer = struct {
             &self.schema,
             &self.auth_config,
         );
+        self.actions_service.loop_count = @intCast(self.thread_budget.event_loops);
 
         try self.initJWT(config);
         errdefer {
