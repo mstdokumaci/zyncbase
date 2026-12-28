@@ -611,7 +611,7 @@ test "SubscriptionEngine: in/notIn operator subscribe and match" {
     }
 }
 
-test "SubscriptionEngine: unsubscribeMany" {
+test "SubscriptionEngine: unsubscribeConnection tears down one connection's subs" {
     const allocator = std.heap.smp_allocator;
     var engine = SubscriptionEngine.init(testing.io, allocator);
     defer engine.deinit();
@@ -627,37 +627,108 @@ test "SubscriptionEngine: unsubscribeMany" {
         .{ .field_index = 3, .op = .eq, .value = tth.valText("active"), .field_type = .text, .items_type = null },
     });
     defer filter.deinit(allocator);
+    var filter2 = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valText("inactive"), .field_type = .text, .items_type = null },
+    });
+    defer filter2.deinit(allocator);
 
     const table_index = (schema.table("items") orelse return error.TestExpectedValue).index;
-    const coll_key = subscription_engine.CollectionKey{ .namespace_id = 1, .table_index = table_index };
 
-    // Subscribe 4 subscribers to the same group (same conn_id, different sub_ids)
+    // Four subscribers on conn 1 (one group), two on conn 2 (distinct group).
     _ = try engine.subscribe(1, table_index, filter, 1, 100, 0);
     _ = try engine.subscribe(1, table_index, filter, 1, 200, 0);
     _ = try engine.subscribe(1, table_index, filter, 1, 300, 0);
     _ = try engine.subscribe(1, table_index, filter, 1, 400, 0);
+    _ = try engine.subscribe(1, table_index, filter2, 2, 500, 0);
+    _ = try engine.subscribe(1, table_index, filter2, 2, 600, 0);
 
-    try testing.expectEqual(@as(u32, 1), engine.groups.count());
+    try testing.expectEqual(@as(u32, 2), engine.groups.count());
+    try testing.expectEqual(@as(usize, 4), engine.subs_by_conn.get(1).?.items.len);
+    try testing.expectEqual(@as(usize, 2), engine.subs_by_conn.get(2).?.items.len);
+
+    // Unsubscribe 2 of conn 1's 4: group must survive.
+    engine.unsubscribe(1, 100);
+    engine.unsubscribe(1, 200);
+    try testing.expectEqual(@as(u32, 2), engine.groups.count());
+    try testing.expectEqual(@as(usize, 2), engine.subs_by_conn.get(1).?.items.len);
     try testing.expectEqual(@as(u32, 4), engine.active_subs.count());
 
-    // Unsubscribe 2 of 4: group must survive
-    engine.unsubscribeMany(1, &[_]u64{ 100, 200 });
+    // Tear down conn 1: its group goes away, conn 2 stays intact.
+    engine.unsubscribeConnection(1);
     try testing.expectEqual(@as(u32, 1), engine.groups.count());
+    try testing.expectEqual(@as(u32, 1), engine.groups_by_filter.count());
     try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
-    try testing.expect(engine.tries_by_collection.get(coll_key) != null);
+    try testing.expect(engine.subs_by_conn.get(1) == null);
+    try testing.expect(engine.subs_by_conn.get(2) != null);
+    try testing.expectEqual(@as(usize, 2), engine.subs_by_conn.get(2).?.items.len);
 
-    // Unsubscribe remaining 2: group must be torn down completely
-    engine.unsubscribeMany(1, &[_]u64{ 300, 400 });
+    // Missing or already-removed connections are no-ops.
+    engine.unsubscribeConnection(999);
+    engine.unsubscribeConnection(1);
+    try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
+
+    // Tear down conn 2: everything is empty.
+    engine.unsubscribeConnection(2);
     try testing.expectEqual(@as(u32, 0), engine.groups.count());
     try testing.expectEqual(@as(u32, 0), engine.groups_by_filter.count());
-    try testing.expect(engine.tries_by_collection.get(coll_key) == null);
     try testing.expectEqual(@as(u32, 0), engine.active_subs.count());
+    try testing.expectEqual(@as(u32, 0), engine.subs_by_conn.count());
+}
 
-    // Empty slice is a no-op
-    engine.unsubscribeMany(1, &[_]u64{});
+test "SubscriptionEngine: per-connection subscribe cap" {
+    const allocator = std.heap.smp_allocator;
+    var engine = SubscriptionEngine.init(testing.io, allocator);
+    defer engine.deinit();
 
-    // Non-existent IDs are no-ops
-    engine.unsubscribeMany(999, &[_]u64{ 9999, 8888 });
+    var schema = try sth.createSchema(allocator, &.{
+        schema_helpers.makeTable("items", &.{
+            schema_helpers.makeField("status", .text),
+        }),
+    });
+    defer schema.deinit();
+
+    var filter1 = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valText("active"), .field_type = .text, .items_type = null },
+    });
+    defer filter1.deinit(allocator);
+    var filter2 = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valText("inactive"), .field_type = .text, .items_type = null },
+    });
+    defer filter2.deinit(allocator);
+    var filter3 = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valText("pending"), .field_type = .text, .items_type = null },
+    });
+    defer filter3.deinit(allocator);
+
+    const table_index = (schema.table("items") orelse return error.TestExpectedValue).index;
+    engine.max_subscriptions_per_connection = 2;
+
+    _ = try engine.subscribe(1, table_index, filter1, 1, 1, 0);
+    _ = try engine.subscribe(1, table_index, filter2, 1, 2, 0);
+
+    try testing.expectError(
+        error.TooManySubscriptions,
+        engine.subscribe(1, table_index, filter3, 1, 3, 0),
+    );
+    try testing.expect(engine.active_subs.get(.{ .connection_id = 1, .id = 3 }) == null);
+    try testing.expectEqual(@as(usize, 2), engine.subs_by_conn.get(1).?.items.len);
+    try testing.expectEqual(@as(u32, 2), engine.groups.count());
+    try testing.expectEqual(@as(u32, 2), engine.groups_by_filter.count());
+    try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
+
+    // Another connection is unaffected by conn 1's cap.
+    _ = try engine.subscribe(1, table_index, filter1, 2, 1, 0);
+    try testing.expectEqual(@as(usize, 1), engine.subs_by_conn.get(2).?.items.len);
+
+    // Unsubscribing frees a slot on conn 1.
+    engine.unsubscribe(1, 1);
+    _ = try engine.subscribe(1, table_index, filter3, 1, 3, 0);
+    try testing.expectEqual(@as(usize, 2), engine.subs_by_conn.get(1).?.items.len);
+
+    engine.unsubscribeConnection(1);
+    try testing.expect(engine.subs_by_conn.get(1) == null);
+    try testing.expectEqual(@as(usize, 1), engine.subs_by_conn.get(2).?.items.len);
+    try testing.expectEqual(@as(u32, 1), engine.active_subs.count());
 }
 
 test "SubscriptionEngine: getSubscriptionQuery" {

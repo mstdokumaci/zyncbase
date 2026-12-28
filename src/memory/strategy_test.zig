@@ -99,7 +99,7 @@ test "MemoryStrategy: arena pool thread safety stress test" {
     try testing.expectEqual(@as(usize, num_threads), ctx.done.load(.acquire));
 }
 
-test "MemoryStrategy: connection pool capacity reuse" {
+test "MemoryStrategy: connection pool object reuse" {
     // Isolated GPA pinpoints leaks in this sub-block.
 
     var strategy: MemoryStrategy = undefined;
@@ -110,14 +110,6 @@ test "MemoryStrategy: connection pool capacity reuse" {
     const c1 = try strategy.acquireConnection();
     c1.activate(std.testing.io, 1, dummy_ws);
 
-    // Add some subscriptions to force allocation
-    // Must use the connection's internal allocator (from the pool)
-    // to avoid Invalid Free when the object is eventually deinitialized.
-    try c1.subscription_ids.append(c1.allocator, 101);
-    try c1.subscription_ids.append(c1.allocator, 102);
-    const cap_before = c1.subscription_ids.capacity;
-    try testing.expect(cap_before >= 2);
-
     // Release back to pool
     if (c1.release()) strategy.releaseConnection(c1);
 
@@ -126,9 +118,7 @@ test "MemoryStrategy: connection pool capacity reuse" {
     defer if (c2.release()) strategy.releaseConnection(c2);
     c2.activate(std.testing.io, 2, dummy_ws);
 
-    // Verify capacity is preserved but items are cleared
-    try testing.expect(c2.subscription_ids.items.len == 0);
-    try testing.expect(c2.subscription_ids.capacity == cap_before);
+    try testing.expectEqual(c1, c2);
 }
 
 test "MemoryStrategy: connection pool concurrent access" {

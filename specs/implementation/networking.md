@@ -183,12 +183,6 @@ Local changes that must be re-applied after that copy:
 | Burst capacity | 200 | Token bucket burst (2× rate). |
 | Violation threshold | 10 | Security violations before connection is forcibly closed. |
 
-### Connection State
-
-| Property | Value | Notes |
-|----------|-------|-------|
-| Subscription ID storage | No pre-allocation | `Connection.initPool` sets `subscription_ids = .empty`. The list grows on demand. |
-
 ### MessagePack Parse Limits
 
 | Property | Value | Notes |

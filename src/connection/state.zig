@@ -35,7 +35,6 @@ pub const Connection = struct {
     presence_namespace_id: i64,
     presence_ready: bool,
     presence_scope_seq: u64,
-    subscription_ids: std.ArrayList(u64),
     next_subscription_id: u64,
     ws: WebSocket,
     ref_count: std.atomic.Value(usize),
@@ -61,7 +60,6 @@ pub const Connection = struct {
         self.presence_namespace_id = unset_namespace_id;
         self.presence_ready = false;
         self.presence_scope_seq = 0;
-        self.subscription_ids = .empty;
         self.next_subscription_id = 1;
         self.loop_id = 0;
         self.ref_count = std.atomic.Value(usize).init(0);
@@ -101,7 +99,6 @@ pub const Connection = struct {
         self.resetStoreScopeLocked();
         self.resetPresenceScopeLocked();
         self.user_doc_id = typed_doc_id.zero;
-        self.subscription_ids.clearRetainingCapacity();
         self.next_subscription_id = 1;
     }
 
@@ -233,40 +230,6 @@ pub const Connection = struct {
         return id;
     }
 
-    /// Append a subscription ID.
-    pub fn addSubscription(self: *Connection, sub_id: u64) !void {
-        try self.subscription_ids.append(self.allocator, sub_id);
-    }
-
-    /// Remove a subscription ID.
-    pub fn removeSubscription(self: *Connection, sub_id: u64) void {
-        for (self.subscription_ids.items, 0..) |tracked_id, i| {
-            if (tracked_id == sub_id) {
-                _ = self.subscription_ids.swapRemove(i);
-                break;
-            }
-        }
-    }
-
-    pub const DetachedSubscriptions = struct {
-        ids: []u64,
-        allocated: []u64,
-
-        pub fn deinit(self: DetachedSubscriptions, allocator: Allocator) void {
-            allocator.free(self.allocated);
-        }
-    };
-
-    /// Transfer ownership of the subscription IDs buffer to the caller. Caller must hold mutex.
-    pub fn detachSubscriptionsLocked(self: *Connection) DetachedSubscriptions {
-        const result = DetachedSubscriptions{
-            .ids = self.subscription_ids.items,
-            .allocated = self.subscription_ids.allocatedSlice(),
-        };
-        self.subscription_ids = .empty;
-        return result;
-    }
-
     /// Increment the reference count.
     pub fn acquire(self: *Connection) void {
         _ = self.ref_count.fetchAdd(1, .monotonic);
@@ -289,7 +252,6 @@ pub const Connection = struct {
         if (self.pending_store_namespace) |ns| self.allocator.free(ns);
         if (self.presence_namespace) |ns| self.allocator.free(ns);
         if (self.pending_presence_namespace) |ns| self.allocator.free(ns);
-        self.subscription_ids.deinit(self.allocator);
     }
 
     /// Send a message to the client. Must be called from the event loop thread.
