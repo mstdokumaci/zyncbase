@@ -8,7 +8,7 @@ const typed_doc_id = @import("../typed/doc_id.zig");
 const tth = @import("../typed/test_helpers.zig");
 const typed = @import("../typed/types.zig");
 const sub_eng = @import("engine.zig");
-const OwnedRecordChange = @import("change_queue.zig").OwnedRecordChange;
+const ChangeJob = @import("change_queue.zig").ChangeJob;
 
 const testing = std.testing;
 const RecordChange = sub_eng.RecordChange;
@@ -58,23 +58,25 @@ test "Subscription Consistency: write-before-subscribe is captured and delivered
     try engine.flushPendingWrites();
 
     // 5) Drain captured changes and verify the queued write was captured.
-    var change_queue = ctx.test_context.change_queue orelse return error.TestExpectedValue;
-    var drain_buf = std.ArrayList(OwnedRecordChange).empty;
+    const change_queue = &(ctx.test_context.change_queue orelse return error.TestExpectedValue);
+    var jobs = std.ArrayList(ChangeJob).empty;
     defer {
-        for (drain_buf.items) |*c| c.deinit(allocator);
-        drain_buf.deinit(allocator);
+        for (jobs.items) |*job| job.deinit(allocator);
+        jobs.deinit(allocator);
     }
 
     // Drain all shards (test uses 1 shard)
-    var shard = (&change_queue).getShard(0);
-    while (shard.popTimed(0)) |job| {
-        try drain_buf.append(allocator, job.change);
+    const shard = change_queue.getShard(0);
+    while (true) {
+        try jobs.ensureUnusedCapacity(allocator, 1);
+        const job = shard.popTimed(0) orelse break;
+        jobs.appendAssumeCapacity(job);
     }
 
-    try testing.expectEqual(@as(usize, 1), drain_buf.items.len);
+    try testing.expectEqual(@as(usize, 1), jobs.items.len);
 
     // 6) Feed the captured change into subscription engine and verify delivery.
-    const captured = drain_buf.items[0];
+    const captured = jobs.items[0].change;
     const row_change = RecordChange{
         .namespace_id = captured.namespace_id,
         .table_index = captured.table_index,

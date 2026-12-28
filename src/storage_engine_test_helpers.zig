@@ -578,9 +578,13 @@ pub const EngineTestContext = struct {
     fn deinitInternal(self: *EngineTestContext, cleanup: bool) void {
         self.engine.deinit();
         self.schema.deinit();
-        // Drain and deinit send_queue before memory_strategy: the queue holds a
-        // reference to the arena backing its head node, so the pool's
-        // active_count assertion only holds once the queue is gone.
+        // change_queue.deinit() frees remaining unconsumed change jobs: leftover
+        // job fences may still publish into send_queue. Both queues hold arena
+        // handles, so they must go before memory_strategy's active_count check.
+        if (self.test_context.change_queue) |*cq| {
+            cq.deinit();
+            self.test_context.change_queue = null;
+        }
         if (self.test_context.send_queue) |*sq| {
             for (0..sq.queues.len) |loop_index| {
                 while (sq.popFrom(loop_index)) |entry| entry.deinit();
@@ -592,8 +596,6 @@ pub const EngineTestContext = struct {
         if (cleanup) {
             self.test_context.deinit();
         } else {
-            if (self.test_context.change_queue) |*cq| cq.deinit();
-            self.test_context.change_queue = null;
             self.allocator.free(self.test_context.test_dir);
         }
     }

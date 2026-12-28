@@ -3,10 +3,17 @@ const std = @import("std");
 
 const config_state = @import("../config/state.zig");
 const memory_strategy = @import("../memory/strategy.zig");
+const query_ast = @import("../query/ast.zig");
+const qth = @import("../query/test_helpers.zig");
 const schema_system = @import("../schema/system.zig");
 const schema_helpers = @import("../schema/test_helpers.zig");
 const sth = @import("../storage_engine_test_helpers.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
+const tth = @import("../typed/test_helpers.zig");
+const SendQueueType = @import("../connection/send_queue.zig").SendQueue;
+const SubscriptionEngine = @import("../subscription/engine.zig").SubscriptionEngine;
+const SubscriptionWorkerPool = @import("../subscription/worker_pool.zig").SubscriptionWorkerPool;
+const ScalarValue = @import("../typed/types.zig").ScalarValue;
 const ColumnValue = @import("sql.zig").ColumnValue;
 const WriteOp = @import("write_queue.zig").WriteOp;
 
@@ -253,4 +260,243 @@ test "WriteWorker: session resolutions commit in batches" {
     // Unbatched this is one namespace + one user commit per client (~4k fsyncs).
     const target_ms: f64 = if (builtin.sanitize_thread) 1200 else if (builtin.mode == .debug) 1000 else 600;
     try testing.expect(elapsed_ms < target_ms);
+}
+
+const FanoutFieldIndexes = struct {
+    status: usize,
+    title: usize,
+    body: usize,
+    priority: usize,
+    score: usize,
+    active_flag: usize,
+    tags: usize,
+};
+
+fn makeFanoutUpsertOp(
+    allocator: Allocator,
+    table_index: usize,
+    indexes: FanoutFieldIndexes,
+    write_idx: usize,
+    timestamp_us: i64,
+) !WriteOp {
+    const columns = try allocator.alloc(ColumnValue, 7);
+    var built: usize = 0;
+    errdefer {
+        for (columns[0..built]) |col| col.value.deinit(allocator);
+        allocator.free(columns);
+    }
+
+    {
+        const status = try allocator.dupe(u8, if (write_idx % 2 == 0) "active" else "pending");
+        columns[built] = .{ .index = indexes.status, .value = .{ .scalar = .{ .text = status } } };
+        built += 1;
+    }
+    {
+        const title = try allocator.alloc(u8, 120);
+        columns[built] = .{ .index = indexes.title, .value = .{ .scalar = .{ .text = title } } };
+        built += 1;
+        @memset(title, 't');
+        _ = try std.fmt.bufPrint(title, "title-{d}", .{write_idx});
+    }
+    {
+        const body = try allocator.alloc(u8, 300);
+        columns[built] = .{ .index = indexes.body, .value = .{ .scalar = .{ .text = body } } };
+        built += 1;
+        @memset(body, 'b');
+        _ = try std.fmt.bufPrint(body, "body-{d}", .{write_idx});
+    }
+    columns[built] = .{ .index = indexes.priority, .value = .{ .scalar = .{ .integer = @intCast(write_idx % 10) } } };
+    built += 1;
+    columns[built] = .{ .index = indexes.score, .value = .{ .scalar = .{ .integer = @intCast(write_idx) } } };
+    built += 1;
+    columns[built] = .{ .index = indexes.active_flag, .value = .{ .scalar = .{ .boolean = write_idx % 3 != 0 } } };
+    built += 1;
+    {
+        const tag_names = [_][]const u8{ "alpha", "beta", "delta", "gamma", "omega", "sigma", "theta", "zeta" };
+        var tag_scalars: [tag_names.len]ScalarValue = undefined;
+        for (&tag_scalars, tag_names) |*tag, name| tag.* = .{ .text = name };
+        columns[built] = .{ .index = indexes.tags, .value = try tth.valArray(allocator, &tag_scalars) };
+        built += 1;
+    }
+
+    return .{ .upsert = .{
+        .table_index = table_index,
+        .id = @intCast(write_idx + 1),
+        .namespace_id = 1,
+        .owner_doc_id = typed_doc_id.zero,
+        .columns = columns,
+        .timestamp = timestamp_us,
+        .ack = .{ .conn_id = 77, .loop_id = 0, .msg_id = @intCast(write_idx + 1) },
+    } };
+}
+
+const FanoutDrainState = struct {
+    send_queue: *SendQueueType,
+    stop: std.atomic.Value(bool) = .init(false),
+    outcomes_seen: std.atomic.Value(usize) = .init(0),
+    delta_deliveries: std.atomic.Value(usize) = .init(0),
+
+    fn run(self: *FanoutDrainState) void {
+        while (!self.stop.load(.acquire)) {
+            var popped = false;
+            for (0..self.send_queue.queues.len) |loop_id| {
+                while (self.send_queue.popFrom(loop_id)) |entry| {
+                    popped = true;
+                    if (entry.items) |items| {
+                        _ = self.delta_deliveries.fetchAdd(items.len, .monotonic);
+                    } else {
+                        _ = self.outcomes_seen.fetchAdd(1, .monotonic);
+                    }
+                    entry.deinit();
+                }
+            }
+            if (!popped) std.atomic.spinLoopHint();
+        }
+    }
+};
+
+test "WriteWorker: write-under-fanout end-to-end throughput" {
+    const is_debug = builtin.mode == .debug;
+    const is_tsan = builtin.sanitize_thread;
+
+    var prod_ms: MemoryStrategy = undefined;
+    try prod_ms.init();
+    defer prod_ms.deinit();
+    const allocator = prod_ms.generalAllocator();
+
+    var fields_arr = [_]sth.Field{
+        schema_helpers.makeField("status", .text),
+        schema_helpers.makeField("title", .text),
+        schema_helpers.makeField("body", .text),
+        schema_helpers.makeField("priority", .integer),
+        schema_helpers.makeField("score", .integer),
+        schema_helpers.makeField("active_flag", .boolean),
+        schema_helpers.makeField("tags", .array),
+    };
+    const wide_table = schema_helpers.makeTable("items", &fields_arr);
+    const perf_cfg = config_state.Config.PerformanceConfig{
+        .batch_writes = true,
+        .batch_size = 500,
+        .batch_timeout = 8,
+        .statement_cache_size = 100,
+    };
+    var ctx: EngineTestContext = undefined;
+    try ctx.initWithPerformance(allocator, "write_under_fanout", &.{wide_table}, perf_cfg, .{
+        .in_memory = true,
+        .reader_pool_size = 1,
+    });
+    defer ctx.deinit();
+
+    const change_queue = &(ctx.test_context.change_queue orelse return error.TestExpectedValue);
+    const send_queue = &(ctx.test_context.send_queue orelse return error.TestExpectedValue);
+    const table_metadata = try ctx.tableMetadata("items");
+    const indexes = FanoutFieldIndexes{
+        .status = table_metadata.fieldIndex("status") orelse return error.TestExpectedValue,
+        .title = table_metadata.fieldIndex("title") orelse return error.TestExpectedValue,
+        .body = table_metadata.fieldIndex("body") orelse return error.TestExpectedValue,
+        .priority = table_metadata.fieldIndex("priority") orelse return error.TestExpectedValue,
+        .score = table_metadata.fieldIndex("score") orelse return error.TestExpectedValue,
+        .active_flag = table_metadata.fieldIndex("active_flag") orelse return error.TestExpectedValue,
+        .tags = table_metadata.fieldIndex("tags") orelse return error.TestExpectedValue,
+    };
+
+    var sub_engine = SubscriptionEngine.init(testing.io, allocator);
+    defer sub_engine.deinit();
+
+    const group_count = 10;
+    const subs_per_group: usize = if (is_debug or is_tsan) 50 else 200;
+    for (0..group_count) |group| {
+        for (0..subs_per_group) |slot| {
+            const idx = group * subs_per_group + slot;
+            var filter = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+                .{
+                    .field_index = indexes.priority,
+                    .op = .eq,
+                    .value = tth.valInt(@intCast(group)),
+                    .field_type = .integer,
+                    .items_type = null,
+                },
+            });
+            defer filter.deinit(allocator);
+            try sub_engine.subscribe(1, table_metadata.index, filter, 1_000_000 + idx, idx, 0);
+        }
+    }
+    ctx.engine.write_worker.subscription_count = &sub_engine.active_count;
+
+    var drain_state = FanoutDrainState{ .send_queue = send_queue };
+    var drain_thread: ?std.Thread = try std.Thread.spawn(.{}, FanoutDrainState.run, .{&drain_state});
+    defer {
+        if (drain_thread) |thread| {
+            drain_state.stop.store(true, .release);
+            thread.join();
+        }
+    }
+
+    var pool = try SubscriptionWorkerPool.init(
+        allocator,
+        4,
+        change_queue,
+        &sub_engine,
+        &ctx.memory_strategy,
+        &ctx.schema,
+        send_queue,
+        null,
+        null,
+    );
+    defer {
+        ctx.engine.write_worker.stop();
+        pool.stop();
+        pool.deinit();
+    }
+    try pool.start();
+
+    const total_writes: usize = if (is_tsan) 600 else if (is_debug) 1_000 else 10_000;
+    const expected_deltas = total_writes * subs_per_group;
+    const ww_alloc = ctx.engine.write_worker.allocator;
+
+    const start_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
+    for (0..total_writes) |i| {
+        const op = try makeFanoutUpsertOp(
+            ww_alloc,
+            table_metadata.index,
+            indexes,
+            i,
+            std.Io.Clock.real.now(testing.io).toMicroseconds(),
+        );
+        ctx.engine.enqueueWriteOp(op) catch |err| {
+            op.deinit(ww_alloc);
+            return err;
+        };
+    }
+
+    const deadline_ns = start_ns + 60 * std.time.ns_per_s;
+    var outcomes = drain_state.outcomes_seen.load(.monotonic);
+    var deliveries = drain_state.delta_deliveries.load(.monotonic);
+    while (outcomes != total_writes or deliveries != expected_deltas) {
+        if (std.Io.Clock.awake.now(testing.io).toNanoseconds() >= deadline_ns) break;
+        try std.Thread.yield();
+        outcomes = drain_state.outcomes_seen.load(.monotonic);
+        deliveries = drain_state.delta_deliveries.load(.monotonic);
+    }
+    const end_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
+    const elapsed_ms = @as(f64, @floatFromInt(end_ns - start_ns)) / std.time.ns_per_ms;
+    const commits_per_sec = @as(f64, @floatFromInt(total_writes)) / (elapsed_ms / 1000.0);
+    std.debug.print("write-under-fanout: writes={d} fanout={d} elapsed_ms={d:.1} write_commits_per_sec={d:.1}\n", .{
+        total_writes,
+        subs_per_group,
+        elapsed_ms,
+        commits_per_sec,
+    });
+
+    // 3x baseline median (CI variance budget), measured on the pre-PR benchmark.
+    const target_ms: f64 = if (is_tsan) 750.0 else if (is_debug) 250.0 else 750.0;
+    try testing.expectEqual(total_writes, outcomes);
+    try testing.expectEqual(expected_deltas, deliveries);
+    try testing.expect(elapsed_ms < target_ms);
+
+    drain_state.stop.store(true, .release);
+    if (drain_thread) |thread| {
+        thread.join();
+        drain_thread = null;
+    }
 }

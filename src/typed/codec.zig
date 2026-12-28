@@ -150,6 +150,90 @@ pub fn fromJson(allocator: Allocator, ft: schema_types.FieldType, items_type: ?s
     };
 }
 
+fn freeJsonToken(allocator: Allocator, tok: std.json.Token) void {
+    switch (tok) {
+        .allocated_string => |s| allocator.free(s),
+        .allocated_number => |s| allocator.free(s),
+        else => {},
+    }
+}
+
+fn jsonTokenValue(tok: std.json.Token) !std.json.Value {
+    return switch (tok) {
+        .string => |s| .{ .string = s },
+        .allocated_string => |s| .{ .string = s },
+        .number => |s| .{ .number_string = s },
+        .allocated_number => |s| .{ .number_string = s },
+        .true => .{ .bool = true },
+        .false => .{ .bool = false },
+        .null => error.NullNotAllowed,
+        .object_begin, .array_begin => error.InvalidArrayElement,
+        .object_end, .array_end, .end_of_document => error.SyntaxError,
+        .partial_number, .partial_string, .partial_string_escaped_1, .partial_string_escaped_2, .partial_string_escaped_3, .partial_string_escaped_4 => error.SyntaxError,
+    };
+}
+
+/// Decodes a JSON array directly from text without building a DOM tree.
+pub fn arrayFromJsonText(allocator: Allocator, items_type: schema_types.FieldType, json_text: []const u8) !Value {
+    var count: usize = 0;
+    {
+        var scanner = std.json.Scanner.initCompleteInput(allocator, json_text);
+        defer scanner.deinit();
+        const first = try scanner.nextAllocMax(allocator, .alloc_if_needed, json_text.len);
+        defer freeJsonToken(allocator, first);
+        switch (first) {
+            .null => return .nil,
+            .array_begin => {},
+            else => return error.TypeMismatch,
+        }
+        while (true) {
+            const tok = try scanner.nextAllocMax(allocator, .alloc_if_needed, json_text.len);
+            defer freeJsonToken(allocator, tok);
+            if (tok == .array_end) break;
+            _ = try jsonTokenValue(tok);
+            count += 1;
+        }
+        const trailing = try scanner.nextAllocMax(allocator, .alloc_if_needed, json_text.len);
+        defer freeJsonToken(allocator, trailing);
+        if (trailing != .end_of_document) return error.SyntaxError;
+    }
+
+    const items = try allocator.alloc(ScalarValue, count);
+    var initialized: usize = 0;
+    errdefer {
+        for (items[0..initialized]) |item| item.deinit(allocator);
+        allocator.free(items);
+    }
+    {
+        var scanner = std.json.Scanner.initCompleteInput(allocator, json_text);
+        defer scanner.deinit();
+        const first = try scanner.nextAllocMax(allocator, .alloc_if_needed, json_text.len);
+        defer freeJsonToken(allocator, first);
+        switch (first) {
+            .array_begin => {},
+            else => return error.SyntaxError,
+        }
+        var i: usize = 0;
+        while (i < count) : (i += 1) {
+            const tok = try scanner.nextAllocMax(allocator, .alloc_if_needed, json_text.len);
+            defer freeJsonToken(allocator, tok);
+            const jv = try jsonTokenValue(tok);
+            items[i] = try scalarFromJson(allocator, items_type, jv);
+            initialized += 1;
+        }
+        const end = try scanner.nextAllocMax(allocator, .alloc_if_needed, json_text.len);
+        defer freeJsonToken(allocator, end);
+        if (end != .array_end) return error.SyntaxError;
+        const trailing = try scanner.nextAllocMax(allocator, .alloc_if_needed, json_text.len);
+        defer freeJsonToken(allocator, trailing);
+        if (trailing != .end_of_document) return error.SyntaxError;
+    }
+
+    // Write path canonicalizes arrays in fromPayload/buildArrayValue and startup
+    // validation rejects non-canonical stored arrays, so no sortedSet is needed.
+    return .{ .array = items };
+}
+
 fn scalarFromDynamicJsonItem(allocator: Allocator, item: std.json.Value) !ScalarValue {
     return switch (item) {
         .string => |s| .{ .text = try allocator.dupe(u8, s) },
