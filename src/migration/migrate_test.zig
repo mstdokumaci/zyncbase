@@ -377,6 +377,22 @@ test "migrate: the authorizer rejects DDL, pragmas, transactions, and foreign wr
     try std.testing.expectEqual(@as(i64, 0), try h.int("SELECT count(*) FROM manual"));
 }
 
+test "migrate: forbidden pragmas are not applied while checking" {
+    var h = try Harness.init();
+    defer h.deinit();
+    try seedV1(&h);
+    try h.writeMigration(m1, v1, v2,
+        \\PRAGMA writable_schema = ON;
+        \\PRAGMA ignore_check_constraints = ON;
+    ++ "\n" ++ v1_to_v2_sql);
+    try std.testing.expectError(error.MigrationSqlRejected, h.migrate(v2, .{}));
+    try h.expectDiag("line 1: PRAGMA writable_schema is not allowed");
+    try h.expectDiag("line 2: PRAGMA ignore_check_constraints is not allowed");
+    try std.testing.expectEqual(@as(i64, 0), try h.int("PRAGMA writable_schema"));
+    try std.testing.expectEqual(@as(i64, 0), try h.int("PRAGMA ignore_check_constraints"));
+    try h.expectApplied("1.0.0");
+}
+
 test "migrate: STRICT type errors point at the failing statement" {
     var h = try Harness.init();
     defer h.deinit();

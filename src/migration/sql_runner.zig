@@ -127,7 +127,11 @@ fn authorize(
             };
             return guard.violation("cannot {s} \"{s}\": migrations may only write the schema's tables and their _zync_prev_ copies", .{ verb, table });
         },
-        c.SQLITE_PRAGMA => return guard.violation("PRAGMA {s} is not allowed", .{span(arg1)}),
+        c.SQLITE_PRAGMA => {
+            _ = guard.violation("PRAGMA {s} is not allowed", .{span(arg1)});
+            // Some pragmas apply during prepare, so skip the body in check mode too.
+            return if (guard.mode == .check) c.SQLITE_IGNORE else c.SQLITE_DENY;
+        },
         c.SQLITE_TRANSACTION, c.SQLITE_SAVEPOINT => return guard.violation("transaction control is not allowed; ZyncBase runs the migration in its own transaction", .{}),
         c.SQLITE_ATTACH, c.SQLITE_DETACH => return guard.violation("ATTACH and DETACH are not allowed", .{}),
         else => return guard.violation("{s} is not allowed; ZyncBase generates all DDL from schema.json", .{actionName(action)}),
