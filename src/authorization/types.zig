@@ -22,7 +22,6 @@ pub const AuthConfig = struct {
     namespace_rules: []NamespaceRule,
     store_rules: []StoreRule,
     action_rules: []ActionRule = &.{},
-    wildcard_store_index: ?usize,
 
     pub fn deinit(self: *AuthConfig) void {
         for (self.namespace_rules) |*rule| rule.deinit(self.allocator);

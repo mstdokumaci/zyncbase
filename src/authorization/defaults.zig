@@ -50,7 +50,6 @@ pub fn implicitConfig(allocator: Allocator, schema: *const schema_types.Schema) 
         .namespace_rules = ns_rules,
         .store_rules = st_rules,
         .action_rules = ac_rules,
-        .wildcard_store_index = 0,
     };
 
     try parse.validateConfig(&config, schema, .{});

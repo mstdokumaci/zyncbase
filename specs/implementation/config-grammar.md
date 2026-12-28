@@ -25,7 +25,7 @@ This document maps configuration loading and validation to the implementation. P
 | `AuthConfig` | `jwt`, `ticket`, `service`, `google`, `anonymous`, `session` config keys | User-token, service-token, and Google OIDC login validation, ticket exchange, anonymous-auth, projected claims, and token grace periods. |
 | `SecurityConfig` | none | Allowed origins, rate limiting bounds, message caps, and violation thresholds. |
 | `LoggingConfig` | none | Output format (JSON/text) and minimum log level threshold. |
-| `PerformanceConfig` | none | Ring buffer sizes, SQL statement cache capacities, and write-batching parameters. |
+| `PerformanceConfig` | none | Write-batching parameters and SQL statement cache capacities. |
 | `StorageConfig` | none | SQLite durability mode (`synchronous`). |
 
 ---

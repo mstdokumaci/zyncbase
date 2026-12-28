@@ -66,7 +66,7 @@ test "ConfigLoader parses valid JSON config" {
     const schema_file = try std.fs.path.join(allocator, &.{ context.test_dir, "test-config-schema.json" });
     defer allocator.free(schema_file);
 
-    const final_config_content = try std.mem.concat(allocator, u8, &.{ "{ \"server\": { \"port\": 8080, \"host\": \"127.0.0.1\" }, \"dataDir\": \"", context.test_dir, "\", \"logging\": { \"level\": \"debug\", \"format\": \"text\" }, \"performance\": { \"messageBufferSize\": 2000, \"batchWrites\": false, \"batchSize\": 50, \"batchTimeout\": 20, \"presenceBatchTimeoutMs\": 16, \"presenceBatchMaxUpdates\": 64 }, \"schema\": \"", context.test_dir, "/test-config-schema.json\" }" });
+    const final_config_content = try std.mem.concat(allocator, u8, &.{ "{ \"server\": { \"port\": 8080, \"host\": \"127.0.0.1\" }, \"dataDir\": \"", context.test_dir, "\", \"logging\": { \"level\": \"debug\", \"format\": \"text\" }, \"performance\": { \"batchWrites\": false, \"batchSize\": 50, \"batchTimeout\": 20, \"presenceBatchTimeoutMs\": 16, \"presenceBatchMaxUpdates\": 64 }, \"schema\": \"", context.test_dir, "/test-config-schema.json\" }" });
     defer allocator.free(final_config_content);
 
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = temp_file, .data = final_config_content });
@@ -81,7 +81,6 @@ test "ConfigLoader parses valid JSON config" {
     try std.testing.expectEqualStrings(context.test_dir, config.data_dir);
     try std.testing.expectEqual(Config.LoggingConfig.LogLevel.debug, config.logging.level);
     try std.testing.expectEqual(Config.LoggingConfig.LogFormat.text, config.logging.format);
-    try std.testing.expectEqual(@as(usize, 2000), config.performance.message_buffer_size);
     try std.testing.expectEqual(false, config.performance.batch_writes);
     try std.testing.expectEqual(@as(usize, 50), config.performance.batch_size);
     try std.testing.expectEqual(@as(u32, 20), config.performance.batch_timeout);
@@ -211,27 +210,6 @@ test "ConfigLoader requires a complete TLS certificate and key pair" {
     defer allocator.free(key);
     try std.testing.expectEqualStrings(cert, config.server.tls_cert_file.?);
     try std.testing.expectEqualStrings(key, config.server.tls_key_file.?);
-}
-
-test "ConfigLoader validates numeric ranges" {
-    const allocator = std.heap.smp_allocator;
-
-    var context = try schema_helpers.TestContext.init(allocator, "config-buffer");
-    defer context.deinit();
-
-    const temp_file = try std.fs.path.join(allocator, &.{ context.test_dir, "test-config-invalid-buffer.json" });
-    defer allocator.free(temp_file);
-    const schema_file = try std.fs.path.join(allocator, &.{ context.test_dir, "invalid-buffer-schema.json" });
-    defer allocator.free(schema_file);
-
-    const final_config_content = try std.mem.concat(allocator, u8, &.{ "{\"performance\": {\"messageBufferSize\": 0}, \"schema\": \"", context.test_dir, "/invalid-buffer-schema.json\"}" });
-    defer allocator.free(final_config_content);
-
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = temp_file, .data = final_config_content });
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = schema_file, .data = "{}" });
-
-    const result = loadConfig(allocator, temp_file);
-    try std.testing.expectError(error.InvalidBufferSize, result);
 }
 
 test "ConfigLoader validates batch size" {
@@ -1340,7 +1318,6 @@ test "config: load - complete config" {
         \\    "format": "text"
         \\  }},
         \\  "performance": {{
-        \\    "messageBufferSize": 2000,
         \\    "batchWrites": false,
         \\    "batchSize": 50,
         \\    "batchTimeout": 20,
@@ -1382,7 +1359,6 @@ test "config: load - complete config" {
     try std.testing.expectEqual(Config.LoggingConfig.LogLevel.debug, config.logging.level);
     try std.testing.expectEqual(Config.LoggingConfig.LogFormat.text, config.logging.format);
 
-    try std.testing.expectEqual(@as(usize, 2000), config.performance.message_buffer_size);
     try std.testing.expectEqual(false, config.performance.batch_writes);
     try std.testing.expectEqual(@as(usize, 50), config.performance.batch_size);
     try std.testing.expectEqual(@as(u32, 20), config.performance.batch_timeout);
