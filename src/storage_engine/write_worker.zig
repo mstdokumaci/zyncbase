@@ -18,6 +18,7 @@ const write_queue = @import("write_queue.zig");
 const SessionResolver = @import("../authorization/session_resolver.zig").SessionResolver;
 const PerformanceConfig = @import("../config/state.zig").Config.PerformanceConfig;
 const SendQueueType = @import("../connection/send_queue.zig").SendQueue;
+const ArenaHandle = @import("../memory/strategy.zig").ArenaHandle;
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
 const managedThread = @import("../threading/managed_thread.zig").managedThread;
 const Notifier = @import("../threading/notifier.zig").Notifier;
@@ -47,16 +48,13 @@ fn rejectionFor(rejected: []const Rejection, op_idx: usize) ?anyerror {
     return null;
 }
 
-/// Classify a database error, log it, and optionally deinit an old record.
-/// Used as the catch handler in executeBatch* / handle*Entry functions.
+/// Classify and log a database error. Used as the catch handler in
+/// executeBatch* / handle*Entry functions.
 fn mapAndLogError(
     label: []const u8,
     err: anyerror,
     table_name: []const u8,
-    allocator: Allocator,
-    old_record: ?Record,
 ) anyerror {
-    if (old_record) |r| r.deinit(allocator);
     const classified_err = errors.classifyError(err);
     errors.logDatabaseError(label, classified_err, table_name);
     return classified_err;
@@ -254,6 +252,7 @@ pub const WriteWorker = struct {
 
     fn getDocumentHelper(
         self: *WriteWorker,
+        alloc: Allocator,
         table_index: usize,
         namespace_id: i64,
         id: DocId,
@@ -262,7 +261,7 @@ pub const WriteWorker = struct {
         const stmt = self.select_document_stmts[table_metadata.index] orelse return error.StatementNotPrepared;
         var mstmt = try sql.acquireStaticStmt(stmt);
         defer mstmt.release();
-        return reader.execSelectDocument(self.allocator, &self.conn, mstmt.stmt, id, namespace_id, table_metadata, null, &self.json_buf);
+        return reader.execSelectDocument(alloc, &self.conn, mstmt.stmt, id, namespace_id, table_metadata, null, &self.json_buf);
     }
 
     /// Probe whether a row matches a predicate, inside the open write
@@ -371,7 +370,7 @@ pub const WriteWorker = struct {
         var fetched: ?Record = null;
         defer if (fetched) |record| record.deinit(self.allocator);
         const existing = old_record orelse blk: {
-            fetched = try self.getDocumentHelper(table_metadata.index, namespace_id, entry.id);
+            fetched = try self.getDocumentHelper(self.allocator, table_metadata.index, namespace_id, entry.id);
             break :blk fetched;
         };
         if (existing == null) return;
@@ -400,7 +399,7 @@ pub const WriteWorker = struct {
         has_increments: bool,
     ) !?anyerror {
         const table_metadata = self.schema.tableByIndex(table_index) orelse return StorageError.UnknownTable;
-        const existing = getDocumentHelper(self, table_index, namespace_id, id) catch |err| {
+        const existing = getDocumentHelper(self, self.allocator, table_index, namespace_id, id) catch |err| {
             const classified_err = errors.classifyError(err);
             std.log.err("Write rejection probe failed: {}", .{classified_err});
             return classified_err;
@@ -425,12 +424,17 @@ pub const WriteWorker = struct {
     /// Pre-write snapshot captured only for the change queue's before-image matching.
     fn prefetchOldRecord(
         self: *WriteWorker,
+        ctx: *BatchCtx,
         comptime op_label: []const u8,
         entry: anytype,
         namespace_id: i64,
     ) ?Record {
         if (self.change_queue != null) {
-            if (getDocumentHelper(self, entry.table_index, namespace_id, entry.id)) |record| {
+            const rec_alloc = ctx.recordAllocator() catch |err| {
+                std.log.err("Failed to acquire change arena ({s}) for table index {d}: {}", .{ op_label, entry.table_index, err });
+                return null;
+            };
+            if (self.getDocumentHelper(rec_alloc, entry.table_index, namespace_id, entry.id)) |record| {
                 return record;
             } else |err| {
                 std.log.err("Failed to capture old state ({s}) for table index {d}: {}", .{ op_label, entry.table_index, err });
@@ -441,7 +445,6 @@ pub const WriteWorker = struct {
 
     fn accumulateOwnedChange(
         allocator: Allocator,
-        index_allocator: Allocator,
         pending_changes: *std.ArrayList(OwnedRecordChange),
         pending_change_index: *std.AutoHashMapUnmanaged(write_queue.OpTarget, usize),
         namespace_id: i64,
@@ -455,11 +458,9 @@ pub const WriteWorker = struct {
             .table_index = table_index,
             .id = doc_id,
         };
-        const index_entry = try pending_change_index.getOrPut(index_allocator, key);
+        const index_entry = try pending_change_index.getOrPut(allocator, key);
         if (index_entry.found_existing) {
             const change = &pending_changes.items[index_entry.value_ptr.*];
-            if (change.new_record) |record| record.deinit(allocator);
-            if (old_record) |record| record.deinit(allocator);
             change.new_record = new_record;
             return;
         }
@@ -477,26 +478,20 @@ pub const WriteWorker = struct {
 
     fn flushPendingChanges(
         self: *WriteWorker,
-        pending_changes: *std.ArrayList(OwnedRecordChange),
+        changes: []const OwnedRecordChange,
+        change_arena: ?ArenaHandle,
         fence: ?*OutcomeFence,
     ) void {
+        const arena = change_arena orelse return;
+        const cq = self.change_queue orelse return;
         var changes_pushed = false;
-        for (pending_changes.items) |raw_change| {
-            var change = raw_change;
-            if (change.old_record == null and change.new_record == null) {
-                change.deinit(self.allocator);
-                continue;
-            }
-            if (self.change_queue) |cq| {
-                if (fence) |f| f.retain();
-                cq.push(change, fence);
-                changes_pushed = true;
-            } else {
-                change.deinit(self.allocator);
-            }
+        for (changes) |change| {
+            if (change.old_record == null and change.new_record == null) continue;
+            if (fence) |f| f.retain();
+            arena.retain();
+            cq.push(change, arena, fence);
+            changes_pushed = true;
         }
-        pending_changes.clearRetainingCapacity();
-
         if (changes_pushed) {
             self.notifyChanges();
         }
@@ -529,14 +524,18 @@ pub const WriteWorker = struct {
         fail_fast: bool,
         fence: ?*OutcomeFence,
     ) !void {
-        var pending_changes = std.ArrayList(OwnedRecordChange).empty;
-        defer {
-            for (pending_changes.items) |*c| c.deinit(self.allocator);
-            pending_changes.deinit(self.allocator);
-        }
         const arena_allocator = self.batch_arena.allocator();
+        var pending_changes = std.ArrayList(OwnedRecordChange).empty;
+        defer pending_changes.deinit(arena_allocator);
         var pending_change_index = std.AutoHashMapUnmanaged(write_queue.OpTarget, usize).empty;
         defer pending_change_index.deinit(arena_allocator);
+
+        var ctx = BatchCtx{
+            .self = self,
+            .pending_changes = &pending_changes,
+            .pending_change_index = &pending_change_index,
+        };
+        defer if (ctx.change_arena) |handle| handle.release();
 
         try execTransactionControlChecked(&self.conn, "BEGIN TRANSACTION", "runTransaction BEGIN");
         tx_started.* = true;
@@ -550,15 +549,11 @@ pub const WriteWorker = struct {
             }
         }
 
-        var ctx = BatchCtx{
-            .self = self,
-            .pending_changes = &pending_changes,
-            .pending_change_index = &pending_change_index,
-        };
-
         try self.runOps(&ctx, ops, fail_fast, rejected);
 
-        try commitBatchAndApply(self, tx_started, &pending_changes, fence);
+        try execTransactionControlChecked(&self.conn, "COMMIT", "runTransaction COMMIT");
+        tx_started.* = false;
+        flushPendingChanges(self, ctx.pending_changes.items, ctx.change_arena, fence);
     }
 
     fn runOps(
@@ -624,7 +619,8 @@ pub const WriteWorker = struct {
         return err == StorageError.UniqueConstraintViolation or err == StorageError.ConstraintViolation;
     }
 
-    /// Consumes `old_record` / `new_record`, pushing the change when a row was affected.
+    /// Borrows `old_record` / `new_record` from the transaction change arena,
+    /// accumulating the change when a row was affected.
     fn pushRowChange(
         ctx: *BatchCtx,
         namespace_id: i64,
@@ -636,13 +632,8 @@ pub const WriteWorker = struct {
         if (old_record == null and new_record == null) return;
 
         const self = ctx.self;
-        errdefer {
-            if (old_record) |r| r.deinit(self.allocator);
-            if (new_record) |r| r.deinit(self.allocator);
-        }
         if (self.change_queue != null) {
             accumulateOwnedChange(
-                self.allocator,
                 self.batch_arena.allocator(),
                 ctx.pending_changes,
                 ctx.pending_change_index,
@@ -656,9 +647,6 @@ pub const WriteWorker = struct {
                 std.log.err("Failed to capture row change: {}", .{classified_err});
                 return classified_err;
             };
-        } else {
-            if (old_record) |r| r.deinit(self.allocator);
-            if (new_record) |r| r.deinit(self.allocator);
         }
     }
 
@@ -673,9 +661,10 @@ pub const WriteWorker = struct {
         table_metadata: *const schema_types.Table,
     ) !?anyerror {
         const self = ctx.self;
+        const rec_alloc = try ctx.recordAllocator();
 
-        const old_record = self.getDocumentHelper(entry.table_index, namespace_id, entry.id) catch |err| {
-            return mapAndLogError("upsertEntry read", err, table_metadata.name, self.allocator, null);
+        const old_record = self.getDocumentHelper(rec_alloc, entry.table_index, namespace_id, entry.id) catch |err| {
+            return mapAndLogError("upsertEntry read", err, table_metadata.name);
         };
         if (old_record) |record| {
             // UPDATE, not ON CONFLICT: SQLite checks NOT NULL on the INSERT
@@ -694,8 +683,8 @@ pub const WriteWorker = struct {
         if (entry.create_denial) |err| return @as(?anyerror, err);
 
         const owner_doc_id = if (table_metadata.is_users_table) entry.id else entry.owner_doc_id;
-        const maybe_new_record = executeUpsert(self, entry, namespace_id, owner_doc_id, table_metadata) catch |err| {
-            return mapAndLogError("upsertEntry", err, table_metadata.name, self.allocator, null);
+        const maybe_new_record = executeUpsert(self, entry, namespace_id, owner_doc_id, table_metadata, rec_alloc) catch |err| {
+            return mapAndLogError("upsertEntry", err, table_metadata.name);
         };
         // The INSERT branch always returns a row. None means ON CONFLICT hit
         // the id in another namespace: ids are unique per table.
@@ -711,11 +700,11 @@ pub const WriteWorker = struct {
         namespace_id: i64,
         table_metadata: *const schema_types.Table,
     ) !?anyerror {
-        const old_record = ctx.self.prefetchOldRecord("pre-UPDATE", entry, namespace_id);
+        const old_record = ctx.self.prefetchOldRecord(ctx, "pre-UPDATE", entry, namespace_id);
         return finishUpdate(ctx, entry, namespace_id, table_metadata, old_record);
     }
 
-    /// Runs the UPDATE for `entry`. Consumes `old_record`.
+    /// Runs the UPDATE for `entry`. `old_record` is borrowed from the change arena.
     fn finishUpdate(
         ctx: *BatchCtx,
         entry: anytype,
@@ -726,17 +715,17 @@ pub const WriteWorker = struct {
         const self = ctx.self;
 
         self.checkReferenceNamespacesForUpdate(entry, namespace_id, table_metadata, old_record) catch |err| {
-            return mapAndLogError("updateEntry", err, table_metadata.name, self.allocator, old_record);
+            return mapAndLogError("updateEntry", err, table_metadata.name);
         };
 
-        const maybe_new_record = executeUpdate(self, entry, namespace_id, table_metadata) catch |err| {
-            return mapAndLogError("updateEntry", err, table_metadata.name, self.allocator, old_record);
+        const rec_alloc = try ctx.recordAllocator();
+        const maybe_new_record = executeUpdate(self, entry, namespace_id, table_metadata, rec_alloc) catch |err| {
+            return mapAndLogError("updateEntry", err, table_metadata.name);
         };
 
         if (maybe_new_record == null and
             (entry.guard_predicate != null or entry.precondition_predicate != null or entry.increments.len > 0))
         {
-            if (old_record) |r| r.deinit(self.allocator);
             const guard_ptr: ?*const query_ast.FilterPredicate = if (entry.guard_predicate) |*p| p else null;
             const precondition_ptr: ?*const query_ast.FilterPredicate = if (entry.precondition_predicate) |*p| p else null;
             return try self.classifyRejectedWrite(entry.table_index, namespace_id, entry.id, guard_ptr, precondition_ptr, entry.increments.len > 0);
@@ -766,10 +755,7 @@ pub const WriteWorker = struct {
     }
 
     fn deinitReferentialChanges(allocator: Allocator, changes: *std.ArrayList(ReferentialChange)) void {
-        for (changes.items) |*change| {
-            if (change.old_record) |record| record.deinit(allocator);
-            change.old_record = null;
-        }
+        // `old_record` fields are owned by the transaction change arena.
         changes.deinit(allocator);
     }
 
@@ -814,6 +800,7 @@ pub const WriteWorker = struct {
     ) !std.ArrayList(ReferentialChange) {
         const self = ctx.self;
         const lookups = try referentialLookups(ctx);
+        const rec_alloc = try ctx.recordAllocator();
         var changes = std.ArrayList(ReferentialChange).empty;
         errdefer deinitReferentialChanges(self.allocator, &changes);
 
@@ -832,7 +819,7 @@ pub const WriteWorker = struct {
         var queue_index: usize = 0;
         while (queue_index < queue.items.len) : (queue_index += 1) {
             const parent = queue.items[queue_index];
-            try scanLookupRows(self, lookups, parent, &changes, &affected_index, &cascade_seen, &queue);
+            try scanLookupRows(self, lookups, parent, &changes, &affected_index, &cascade_seen, &queue, rec_alloc);
         }
 
         return changes;
@@ -846,6 +833,7 @@ pub const WriteWorker = struct {
         affected_index: *std.AutoHashMap(ReferentialKey, usize),
         cascade_seen: *std.AutoHashMap(ReferentialKey, void),
         queue: *std.ArrayList(ReferentialKey),
+        rec_alloc: Allocator,
     ) !void {
         const parent_metadata = self.schema.tableByIndex(parent.table_index) orelse return StorageError.UnknownTable;
 
@@ -862,7 +850,7 @@ pub const WriteWorker = struct {
                 return errors.classifyStepError(&self.conn);
             }
 
-            try collectLookupRows(self, stmt, child_table, action, changes, affected_index, cascade_seen, queue);
+            try collectLookupRows(self, stmt, child_table, action, changes, affected_index, cascade_seen, queue, rec_alloc);
         }
     }
 
@@ -875,10 +863,9 @@ pub const WriteWorker = struct {
         affected_index: *std.AutoHashMap(ReferentialKey, usize),
         cascade_seen: *std.AutoHashMap(ReferentialKey, void),
         queue: *std.ArrayList(ReferentialKey),
+        rec_alloc: Allocator,
     ) !void {
-        while (try sql.fetchRecord(self.allocator, &self.conn, stmt, child_table)) |record| {
-            var keep_record = false;
-            defer if (!keep_record) record.deinit(self.allocator);
+        while (try sql.fetchRecord(rec_alloc, &self.conn, stmt, child_table)) |record| {
             const identity = try recordIdentity(record);
             const key = ReferentialKey{ .table_index = child_table.index, .id = identity.id };
 
@@ -894,7 +881,6 @@ pub const WriteWorker = struct {
                     .action = action,
                     .old_record = record,
                 });
-                keep_record = true;
                 try affected_index.put(key, changes.items.len - 1);
             }
 
@@ -920,14 +906,12 @@ pub const WriteWorker = struct {
         ctx: *BatchCtx,
         changes: *std.ArrayList(ReferentialChange),
     ) !void {
+        const rec_alloc = try ctx.recordAllocator();
         for (changes.items) |*change| {
             const table_metadata = self.schema.tableByIndex(change.table_index) orelse return StorageError.UnknownTable;
-            const new_record = try self.getDocumentHelper(change.table_index, change.namespace_id, change.id);
+            const new_record = try self.getDocumentHelper(rec_alloc, change.table_index, change.namespace_id, change.id);
             switch (change.action) {
-                .delete => if (new_record) |record| {
-                    record.deinit(self.allocator);
-                    return error.ForeignKeyReconciliationFailed;
-                },
+                .delete => if (new_record != null) return error.ForeignKeyReconciliationFailed,
                 .set_null => if (new_record == null) return error.ForeignKeyReconciliationFailed,
             }
 
@@ -956,8 +940,9 @@ pub const WriteWorker = struct {
 
         // executeDelete returns the old row via RETURNING (or null if nothing
         // matched), so no pre-fetch is needed here.
-        const maybe_old_record = executeDelete(self, entry, namespace_id, table_metadata) catch |err| {
-            return mapAndLogError("deleteEntry", err, table_metadata.name, self.allocator, null);
+        const rec_alloc = try ctx.recordAllocator();
+        const maybe_old_record = executeDelete(self, entry, namespace_id, table_metadata, rec_alloc) catch |err| {
+            return mapAndLogError("deleteEntry", err, table_metadata.name);
         };
 
         if (maybe_old_record == null and
@@ -1192,6 +1177,14 @@ pub const WriteWorker = struct {
         pending_changes: *std.ArrayList(OwnedRecordChange),
         pending_change_index: *std.AutoHashMapUnmanaged(write_queue.OpTarget, usize),
         referential_lookups: ?[]const ReferentialLookup = null,
+        change_arena: ?ArenaHandle = null,
+
+        fn recordAllocator(self: *BatchCtx) !Allocator {
+            if (self.change_arena == null) {
+                self.change_arena = try self.self.memory_strategy.acquireArenaDeferred();
+            }
+            return self.change_arena.?.allocator();
+        }
     };
 
     fn bindValueSlice(
@@ -1245,17 +1238,6 @@ pub const WriteWorker = struct {
         self.runTransaction(entries, &tx_started, &rejected, true, self.orderedFence(fence)) catch |err| { // zwanzig-disable-line: swallowed-error
             final_err = err;
         };
-    }
-
-    fn commitBatchAndApply(
-        self: *WriteWorker,
-        tx_started: *bool,
-        pending_changes: *std.ArrayList(OwnedRecordChange),
-        fence: ?*OutcomeFence,
-    ) !void {
-        try execTransactionControlChecked(&self.conn, "COMMIT", "executeBatchOp COMMIT");
-        tx_started.* = false;
-        flushPendingChanges(self, pending_changes, fence);
     }
 
     const ResolutionResult = struct {
@@ -1984,6 +1966,7 @@ pub const WriteWorker = struct {
         namespace_id: i64,
         owner_id: DocId,
         table_metadata: *const schema_types.Table,
+        record_alloc: Allocator,
     ) !?Record {
         const arena_alloc = self.batch_arena.allocator();
         try self.checkReferenceNamespaces(table_metadata, namespace_id, op.id, op.columns);
@@ -2023,7 +2006,7 @@ pub const WriteWorker = struct {
             try self.bindValueSlice(stmt, &bind_idx, rg.values);
         }
 
-        return try sql.fetchRecord(self.allocator, &self.conn, stmt, table_metadata);
+        return try sql.fetchRecord(record_alloc, &self.conn, stmt, table_metadata);
     }
 
     fn executeUpdate(
@@ -2031,6 +2014,7 @@ pub const WriteWorker = struct {
         op: anytype,
         namespace_id: i64,
         table_metadata: *const schema_types.Table,
+        record_alloc: Allocator,
     ) !?Record {
         const arena_alloc = self.batch_arena.allocator();
 
@@ -2081,7 +2065,7 @@ pub const WriteWorker = struct {
             if (constraints.maximum) |bound| try self.bindBound(stmt, &bind_idx, bound);
         }
 
-        return try sql.fetchRecord(self.allocator, &self.conn, stmt, table_metadata);
+        return try sql.fetchRecord(record_alloc, &self.conn, stmt, table_metadata);
     }
 
     fn bindInt(
@@ -2116,6 +2100,7 @@ pub const WriteWorker = struct {
         op: anytype,
         namespace_id: i64,
         table_metadata: *const schema_types.Table,
+        record_alloc: Allocator,
     ) !?Record {
         const arena_alloc = self.batch_arena.allocator();
 
@@ -2148,6 +2133,6 @@ pub const WriteWorker = struct {
             try self.bindValueSlice(stmt, &bind_idx, rp.values);
         }
 
-        return try sql.fetchRecord(self.allocator, &self.conn, stmt, table_metadata);
+        return try sql.fetchRecord(record_alloc, &self.conn, stmt, table_metadata);
     }
 };

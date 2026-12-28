@@ -13,6 +13,7 @@ const reader_mod = @import("storage_engine/reader.zig");
 const sql = @import("storage_engine/sql.zig");
 const typed_codec = @import("typed/codec.zig");
 const typed_doc_id = @import("typed/doc_id.zig");
+const tth = @import("typed/test_helpers.zig");
 const typed = @import("typed/types.zig");
 const ColumnValue = @import("storage_engine.zig").ColumnValue;
 
@@ -325,4 +326,81 @@ test "cursor query binds do not reprepare a reused statement" {
     }
 
     try testing.expectEqual(@as(c_int, 0), sqlite.c.sqlite3_stmt_status(stmt, sqlite.c.SQLITE_STMTSTATUS_REPREPARE, 0));
+}
+
+fn makeBinaryArrayForTest(allocator: std.mem.Allocator, chunks: []const []const u8) !Value {
+    const items = try allocator.alloc(typed.ScalarValue, chunks.len);
+    var initialized: usize = 0;
+    errdefer {
+        for (items[0..initialized]) |item| item.deinit(allocator);
+        allocator.free(items);
+    }
+    for (chunks, 0..) |chunk, i| {
+        items[i] = .{ .binary = try allocator.dupe(u8, chunk) };
+        initialized += 1;
+    }
+    return .{ .array = items };
+}
+
+test "typedValueFromColumn decodes JSONB-stored arrays" {
+    const allocator = testing.allocator;
+
+    var db = try sqlite.Db.init(.{
+        .mode = sqlite.Db.Mode{ .Memory = {} },
+        .open_flags = .{ .write = true },
+        .threading_mode = .MultiThread,
+    });
+    defer db.deinit();
+
+    try db.exec("CREATE TABLE t (tags BLOB, ids BLOB, bs BLOB)", .{}, .{});
+
+    var tags_scalars = [_]typed.ScalarValue{ .{ .text = "alpha" }, .{ .text = "beta" } };
+    var tags_val = try tth.valArray(allocator, &tags_scalars);
+    defer tags_val.deinit(allocator);
+
+    const ids_items = try allocator.alloc(typed.ScalarValue, 2);
+    ids_items[0] = .{ .doc_id = 1 };
+    ids_items[1] = .{ .doc_id = 2 };
+    var ids_val = Value{ .array = ids_items };
+    defer ids_val.deinit(allocator);
+
+    var bs_val = try makeBinaryArrayForTest(allocator, &.{ "\x00\x01", "\xfe\xff" });
+    defer bs_val.deinit(allocator);
+
+    var json_buf = sql.JsonBuf.init(allocator);
+    defer json_buf.deinit();
+
+    var insert_stmt_opt: ?*sqlite.c.sqlite3_stmt = null;
+    const insert_sql = "INSERT INTO t (tags, ids, bs) VALUES (jsonb(?), jsonb(?), jsonb(?))";
+    try testing.expectEqual(@as(c_int, sqlite.c.SQLITE_OK), sqlite.c.sqlite3_prepare_v2(db.db, insert_sql, -1, &insert_stmt_opt, null));
+    const insert_stmt = insert_stmt_opt orelse return error.TestUnexpectedResult;
+    defer _ = sqlite.c.sqlite3_finalize(insert_stmt);
+    try sql.bindValue(tags_val, &db, insert_stmt, 1, &json_buf);
+    try sql.bindValue(ids_val, &db, insert_stmt, 2, &json_buf);
+    try sql.bindValue(bs_val, &db, insert_stmt, 3, &json_buf);
+    try testing.expectEqual(@as(c_int, sqlite.c.SQLITE_DONE), sqlite.c.sqlite3_step(insert_stmt));
+
+    var select_stmt_opt: ?*sqlite.c.sqlite3_stmt = null;
+    const select_sql = "SELECT json(tags), json(ids), json(bs) FROM t";
+    try testing.expectEqual(@as(c_int, sqlite.c.SQLITE_OK), sqlite.c.sqlite3_prepare_v2(db.db, select_sql, -1, &select_stmt_opt, null));
+    const select_stmt = select_stmt_opt orelse return error.TestUnexpectedResult;
+    defer _ = sqlite.c.sqlite3_finalize(select_stmt);
+    try testing.expectEqual(@as(c_int, sqlite.c.SQLITE_ROW), sqlite.c.sqlite3_step(select_stmt));
+
+    const tags_field = schema_helpers.makeField("tags", .array);
+    var ids_field = schema_helpers.makeField("ids", .array);
+    ids_field.items_type = .doc_id;
+    var bs_field = schema_helpers.makeField("bs", .array);
+    bs_field.items_type = .bytes;
+
+    const read_tags = try sql.typedValueFromColumn(allocator, select_stmt, 0, tags_field);
+    defer read_tags.deinit(allocator);
+    const read_ids = try sql.typedValueFromColumn(allocator, select_stmt, 1, ids_field);
+    defer read_ids.deinit(allocator);
+    const read_bs = try sql.typedValueFromColumn(allocator, select_stmt, 2, bs_field);
+    defer read_bs.deinit(allocator);
+
+    try testing.expect(read_tags.eql(tags_val));
+    try testing.expect(read_ids.eql(ids_val));
+    try testing.expect(read_bs.eql(bs_val));
 }

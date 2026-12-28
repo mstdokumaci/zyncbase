@@ -7,6 +7,7 @@ const sth = @import("../storage_engine_test_helpers.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const tth = @import("../typed/test_helpers.zig");
 const typed = @import("../typed/types.zig");
+const sub_test_helpers = @import("test_helpers.zig");
 const SendQueueType = @import("../connection/send_queue.zig").SendQueue;
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
 const ChangeQueue = @import("change_queue.zig").ChangeQueue;
@@ -102,6 +103,7 @@ test "SubscriptionWorkerPool: matching change is processed and pushed to send_qu
     // Push a matching change (status = "active")
     const doc_id: typed_doc_id.DocId = 42;
     const new_record = try makeRecordWithId(allocator, doc_id, "active");
+    defer new_record.deinit(allocator);
 
     const change = OwnedRecordChange{
         .table_index = table.index,
@@ -110,7 +112,7 @@ test "SubscriptionWorkerPool: matching change is processed and pushed to send_qu
         .old_record = null,
         .new_record = new_record,
     };
-    ctx.change_queue.push(change, null);
+    try sub_test_helpers.pushChange(&ctx.change_queue, &ctx.memory_strategy, change, null);
 
     // stop() shuts down the queue and joins the worker after its final drain.
     pool.stop();
@@ -163,6 +165,7 @@ test "SubscriptionWorkerPool: non-matching change does not push to send_queue" {
     // Push a non-matching change (status = "inactive")
     const doc_id: typed_doc_id.DocId = 43;
     const new_record = try makeRecordWithId(allocator, doc_id, "inactive");
+    defer new_record.deinit(allocator);
 
     const change = OwnedRecordChange{
         .table_index = table.index,
@@ -171,7 +174,7 @@ test "SubscriptionWorkerPool: non-matching change does not push to send_queue" {
         .old_record = null,
         .new_record = new_record,
     };
-    ctx.change_queue.push(change, null);
+    try sub_test_helpers.pushChange(&ctx.change_queue, &ctx.memory_strategy, change, null);
 
     // stop() is the production drain acknowledgment for a non-notifying job.
     pool.stop();

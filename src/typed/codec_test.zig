@@ -651,3 +651,70 @@ test "fromPayload and writeMsgPack: bytes field" {
     try testing.expect(decoded_payload == .bin);
     try testing.expectEqualStrings(raw_data, decoded_payload.bin.value());
 }
+
+test "arrayFromJsonText matches fromJson across item types" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var id_buf: [32]u8 = undefined;
+    const id_hex = doc_id.hexSlice(0x0123456789abcdef0123456789abcdef, &id_buf);
+    const doc_id_json = try std.fmt.allocPrint(allocator, "[\"{s}\"]", .{id_hex});
+
+    const cases = [_]struct { items_type: schema_types.FieldType, json_text: []const u8, count: usize }{
+        .{ .items_type = .text, .json_text = "[\"\\u0041\\u00e9\",\"a\\\"b\\nc\"]", .count = 2 },
+        .{ .items_type = .doc_id, .json_text = doc_id_json, .count = 1 },
+        .{ .items_type = .bytes, .json_text = "[\"\",\"000102feff42\"]", .count = 2 },
+        .{ .items_type = .integer, .json_text = "[-42,0,9223372036854775807]", .count = 3 },
+        .{ .items_type = .real, .json_text = "[-3.25,1,2.5]", .count = 3 },
+        .{ .items_type = .boolean, .json_text = "[false,true]", .count = 2 },
+    };
+    for (cases) |case| {
+        const result = try typed.arrayFromJsonText(allocator, case.items_type, case.json_text);
+        const parsed = try std.json.parseFromSlice(std.json.Value, allocator, case.json_text, .{});
+        defer parsed.deinit();
+        const expected = try typed.fromJson(allocator, .array, case.items_type, parsed.value);
+        try testing.expect(result == .array);
+        try testing.expectEqual(case.count, result.array.len);
+        try testing.expect(result.eql(expected));
+    }
+}
+
+fn expectArrayDecodeError(
+    allocator: std.mem.Allocator,
+    items_type: schema_types.FieldType,
+    json_text: []const u8,
+    allowed: []const anyerror,
+) !void {
+    const result = typed.arrayFromJsonText(allocator, items_type, json_text);
+    if (result) |value| {
+        value.deinit(allocator);
+        return error.TestExpectedError;
+    } else |err| {
+        for (allowed) |candidate| {
+            if (err == candidate) return;
+        }
+        return err;
+    }
+}
+
+test "arrayFromJsonText: errors and edge cases" {
+    const allocator = testing.allocator;
+
+    const nil_result = try typed.arrayFromJsonText(allocator, .text, "null");
+    try testing.expect(nil_result == .nil);
+
+    try testing.expectError(error.TypeMismatch, typed.arrayFromJsonText(allocator, .text, "5"));
+    try testing.expectError(error.TypeMismatch, typed.arrayFromJsonText(allocator, .text, "{}"));
+    try expectArrayDecodeError(allocator, .text, "", &.{ error.TypeMismatch, error.SyntaxError, error.UnexpectedEndOfInput });
+
+    try testing.expectError(error.NullNotAllowed, typed.arrayFromJsonText(allocator, .integer, "[1,null]"));
+    try testing.expectError(error.InvalidArrayElement, typed.arrayFromJsonText(allocator, .integer, "[[1]]"));
+    try testing.expectError(error.InvalidArrayElement, typed.arrayFromJsonText(allocator, .text, "[{}]"));
+    try testing.expectError(error.TypeMismatch, typed.arrayFromJsonText(allocator, .text, "[\"a\", 1]"));
+    try testing.expectError(error.TypeMismatch, typed.arrayFromJsonText(allocator, .bytes, "[\"a\"]"));
+    try testing.expectError(error.TypeMismatch, typed.arrayFromJsonText(allocator, .bytes, "[\"zz\"]"));
+    try testing.expectError(error.SyntaxError, typed.arrayFromJsonText(allocator, .text, "[] []"));
+    try testing.expectError(error.SyntaxError, typed.arrayFromJsonText(allocator, .text, "[\"a\"] 5"));
+    try expectArrayDecodeError(allocator, .text, "[\"a\"", &.{ error.UnexpectedEndOfInput, error.SyntaxError });
+}

@@ -258,7 +258,7 @@ pub fn bindDocIdNamespace(
     if (sqlite.c.sqlite3_bind_int64(stmt, index + 1, namespace_id) != sqlite.c.SQLITE_OK) return errors.classifyStepError(db);
 }
 
-pub fn typedValueFromColumn(allocator: Allocator, stmt: *sqlite.c.sqlite3_stmt, i: c_int, field: schema_types.Field) !typed.Value {
+pub fn typedValueFromColumn(allocator: Allocator, stmt: *sqlite.c.sqlite3_stmt, i: c_int, field: schema_types.Field) !typed.Value { // zwanzig-disable-line: unused-parameter
     const col_type = sqlite.c.sqlite3_column_type(stmt, i);
     return switch (col_type) {
         sqlite.c.SQLITE_BLOB => blk: {
@@ -285,9 +285,8 @@ pub fn typedValueFromColumn(allocator: Allocator, stmt: *sqlite.c.sqlite3_stmt, 
             const len: usize = @intCast(sqlite.c.sqlite3_column_bytes(stmt, i));
             if (field.storage_type == .array) {
                 const s = if (ptr != null) ptr[0..len] else "[]";
-                const parsed = try std.json.parseFromSlice(std.json.Value, allocator, s, .{});
-                defer parsed.deinit();
-                break :blk typed_codec.fromJson(allocator, field.storage_type, field.items_type, parsed.value);
+                const it = field.items_type orelse break :blk error.TypeMismatch;
+                break :blk try typed_codec.arrayFromJsonText(allocator, it, s);
             } else {
                 const s = if (ptr != null) ptr[0..len] else "";
                 break :blk typed.Value{ .scalar = .{ .text = try allocator.dupe(u8, s) } };

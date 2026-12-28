@@ -1,6 +1,11 @@
 const std = @import("std");
 
 const typed_doc_id = @import("../typed/doc_id.zig");
+const sub_test_helpers = @import("test_helpers.zig");
+const SendQueueType = @import("../connection/send_queue.zig").SendQueue;
+const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
+const OutcomeFence = @import("../storage_engine/outcome_fence.zig").OutcomeFence;
+const Notifier = @import("../threading/notifier.zig").Notifier;
 const ChangeQueue = @import("change_queue.zig").ChangeQueue;
 const OwnedRecordChange = @import("change_queue.zig").OwnedRecordChange;
 
@@ -8,6 +13,9 @@ const testing = std.testing;
 
 test "ChangeQueue: computeShard determinism and range" {
     const alloc = std.heap.smp_allocator;
+    var ms: MemoryStrategy = undefined;
+    try ms.init();
+    defer ms.deinit();
     var queue = try ChangeQueue.init(testing.io, alloc, 8);
     defer queue.deinit();
 
@@ -23,7 +31,7 @@ test "ChangeQueue: computeShard determinism and range" {
         .old_record = null,
         .new_record = null,
     };
-    queue.push(change1, null);
+    try sub_test_helpers.pushChange(&queue, &ms, change1, null);
 
     // Verify item is in exactly one shard
     var found_shard: ?usize = null;
@@ -42,6 +50,9 @@ test "ChangeQueue: computeShard determinism and range" {
 test "ChangeQueue: computeShard distribution across shards" {
     const alloc = std.heap.smp_allocator;
     const num_shards = 8;
+    var ms: MemoryStrategy = undefined;
+    try ms.init();
+    defer ms.deinit();
     var queue = try ChangeQueue.init(testing.io, alloc, num_shards);
     defer queue.deinit();
 
@@ -56,7 +67,7 @@ test "ChangeQueue: computeShard distribution across shards" {
             .old_record = null,
             .new_record = null,
         };
-        queue.push(change, null);
+        try sub_test_helpers.pushChange(&queue, &ms, change, null);
     }
 
     // Count which shards received items
@@ -79,6 +90,9 @@ test "ChangeQueue: computeShard distribution across shards" {
 
 test "ChangeQueue: push routes to correct shard" {
     const alloc = std.heap.smp_allocator;
+    var ms: MemoryStrategy = undefined;
+    try ms.init();
+    defer ms.deinit();
     var queue = try ChangeQueue.init(testing.io, alloc, 4);
     defer queue.deinit();
 
@@ -94,7 +108,7 @@ test "ChangeQueue: push routes to correct shard" {
         .new_record = null,
     };
 
-    queue.push(change, null);
+    try sub_test_helpers.pushChange(&queue, &ms, change, null);
 
     // Pop from all shards and verify exactly one has the item with correct data
     var found = false;
@@ -118,6 +132,9 @@ test "ChangeQueue: multi-shard init and deinit" {
 
     // Test various shard counts
     for ([_]usize{ 1, 2, 4, 8, 16 }) |num_shards| {
+        var ms: MemoryStrategy = undefined;
+        try ms.init();
+        defer ms.deinit();
         var queue = try ChangeQueue.init(testing.io, alloc, num_shards);
         defer queue.deinit();
         try testing.expectEqual(num_shards, queue.shardCount());
@@ -132,4 +149,39 @@ test "ChangeQueue: multi-shard init and deinit" {
             }
         }
     }
+}
+
+test "ChangeQueue: deinit releases unconsumed job arenas and fences" {
+    const alloc = std.heap.smp_allocator;
+    var ms: MemoryStrategy = undefined;
+    try ms.init();
+    defer ms.deinit();
+    var send_queue = try SendQueueType.init(ms.generalAllocator());
+    defer {
+        while (send_queue.popFrom(0)) |entry| entry.deinit();
+        send_queue.deinit();
+    }
+    const baseline_active = ms.arena_pool.active_count.load(.acquire);
+
+    var queue = try ChangeQueue.init(testing.io, alloc, 1);
+    var queue_alive = true;
+    defer if (queue_alive) queue.deinit();
+
+    const fence = try OutcomeFence.create(&ms, &send_queue, Notifier{});
+    for (0..5) |i| {
+        const change = OwnedRecordChange{
+            .table_index = 0,
+            .namespace_id = 1,
+            .doc_id = @intCast(i + 1),
+            .old_record = null,
+            .new_record = null,
+        };
+        try sub_test_helpers.pushChange(&queue, &ms, change, if (i < 3) fence else null);
+    }
+    fence.release();
+
+    queue.deinit();
+    queue_alive = false;
+    while (send_queue.popFrom(0)) |entry| entry.deinit();
+    try testing.expectEqual(baseline_active, ms.arena_pool.active_count.load(.acquire));
 }
