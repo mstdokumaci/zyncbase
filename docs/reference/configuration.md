@@ -152,7 +152,7 @@ ZyncBase validates external identity material and issues short-lived tickets for
 | Property | Type | Default | Validation and behavior |
 |---|---|---|---|
 | `authentication.jwt.secret` | string | omitted | Shared signing secret for HMAC JWTs. Must be at least as long as the hash output (RFC 7518 §3.2): 32 bytes for `HS256` and non-HMAC algorithms, 48 for `HS384`, 64 for `HS512`. A shorter secret fails startup with `JwtSecretTooShort`. |
-| `authentication.jwt.jwksUrl` | string | omitted | JWKS endpoint for public-key JWT verification. |
+| `authentication.jwt.jwksUrl` | string | omitted | JWKS endpoint for public-key JWT verification. Must use `https`; `http` is allowed only for loopback hosts (`localhost`, `127.0.0.1`, `[::1]`). Otherwise startup fails with `InvalidJwksUrl`. |
 | `authentication.jwt.algorithm` | string | `"HS256"` | Expected signing algorithm of user tokens. The token's algorithm must match this value. |
 | `authentication.jwt.issuer` | string | omitted | If set, the JWT `iss` claim must match. |
 | `authentication.jwt.audience` | string | omitted | If set, the JWT `aud` claim must match. |
@@ -177,7 +177,7 @@ Enables built-in Google OIDC login at `POST /auth/google` without requiring `aut
 | `authentication.google.clientId` | string | required | Public Google OAuth 2.0 Web Client ID matched against the Google `id_token` `aud` claim. Must be non-empty and contain no `${`. |
 | `authentication.google.secret` | string | required | Secret used to sign and verify ZyncBase Google session tokens (`HS256`, full secret length). Must be at least 32 bytes (`GoogleSecretTooShort`), contain no `${`, and differ from `authentication.service.secret` and `authentication.jwt.secret`. |
 | `authentication.google.sessionTtlSeconds` | integer | `604800` | Session lifetime in seconds (default 7 days). Must be between `60` and `2592000` (30 days); otherwise fails startup with `InvalidGoogleSessionTtl`. |
-| `authentication.google.jwksUrl` | string | `"https://www.googleapis.com/oauth2/v3/certs"` | JWKS endpoint used to verify Google `id_token`s. Must be non-empty and contain no `${`. |
+| `authentication.google.jwksUrl` | string | `"https://www.googleapis.com/oauth2/v3/certs"` | JWKS endpoint used to verify Google `id_token`s. Must be non-empty, contain no `${`, and use `https` (`http` is allowed only for loopback hosts); otherwise fails startup with `InvalidJwksUrl`. |
 
 If `authentication.google` is omitted or `null`, `/auth/google` is not registered and Google session tokens are rejected. Google session claims (`email`, `hd`, `name`, `picture`) are projected into `$session` through `authentication.session.claims` just like user JWT claims; `email` is included only when Google marks `email_verified: true`.
 
