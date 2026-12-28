@@ -720,16 +720,19 @@ test "checkpoint: incomplete checkpoint keeps size-based recovery enabled" {
     try fixture.flush();
     try testing.expect(try ctx.storage_engine.getWalSize() >= threshold);
 
-    try manager.spawn();
-
-    // Passive leaves frames behind and the truncate escalation cannot finish;
-    // the size trigger must stay armed instead of latching on the failed pass.
-    try waitForCheckpointCount(manager, 1, 5000);
+    // Run the passive pass synchronously while the reader pins the WAL: the
+    // size trigger must stay armed because frames remain above the threshold.
+    const passive = try manager.performCheckpointWithRetry(.passive, 1);
+    try testing.expect(passive.frames_checkpointed < passive.frames_in_wal);
+    try testing.expect(passive.wal_size_after >= threshold);
     try testing.expect(!manager.size_trigger_latched.load(.acquire));
-    const count_while_pinned = manager.getMetrics().checkpoint_count;
 
-    // Once the reader releases the snapshot, the next interval retries via size.
+    const count_before_release = manager.getMetrics().checkpoint_count;
     try reader.exec("COMMIT", .{}, .{});
     reader_tx_open = false;
-    try waitForCheckpointCount(manager, count_while_pinned + 1, 5000);
+
+    // Spawn only after the snapshot is released so the count increase below
+    // can only come from a background checkpoint that ran post-release.
+    try manager.spawn();
+    try waitForCheckpointCount(manager, count_before_release + 1, 5000);
 }
