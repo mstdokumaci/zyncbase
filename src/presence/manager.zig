@@ -67,13 +67,14 @@ pub const PresenceManager = struct {
     pending_user_updates: std.ArrayList(PendingUserUpdate),
     pending_shared_updates: std.ArrayList(PendingSharedUpdate),
 
+    pub const Kind = enum { join, update, leave };
+
     pub const PendingUserUpdate = struct {
         namespace_id: i64,
         user_id: typed_doc_id.DocId,
-        patch: msgpack.Payload, // .nil = leave (or transferred to batch)
-        is_new_user: bool, // true = join event, false = update event
-        joined_at: i64, // actual join timestamp (0 for non-join)
-        is_leave: bool = false, // true = explicit leave event (not a transferred update)
+        patch: msgpack.Payload, // .nil for leave
+        kind: Kind,
+        joined_at: i64, // non-zero only for join
     };
 
     pub const PendingSharedUpdate = struct {
@@ -161,7 +162,7 @@ pub const PresenceManager = struct {
                 _ = user.conns.remove(conn_id);
             };
             try user.record.mergeFromPayload(self.allocator, self.user_fields, patch);
-            try self.queueUserUpdate(namespace_id, user_id, patch, false, 0);
+            try self.queueUserUpdate(namespace_id, user_id, patch, .update, 0);
         } else {
             var user = UserPresence{
                 .record = try PresenceRecord.init(self.allocator, self.user_fields.len),
@@ -171,7 +172,7 @@ pub const PresenceManager = struct {
             try user.record.mergeFromPayload(self.allocator, self.user_fields, patch);
             try user.conns.put(self.allocator, conn_id, {});
             try ns.users.ensureUnusedCapacity(self.allocator, 1);
-            try self.queueUserUpdate(namespace_id, user_id, patch, true, now);
+            try self.queueUserUpdate(namespace_id, user_id, patch, .join, now);
             ns.users.putAssumeCapacityNoClobber(user_id, user);
         }
 
@@ -183,11 +184,11 @@ pub const PresenceManager = struct {
         namespace_id: i64,
         user_id: typed_doc_id.DocId,
         patch: msgpack.Payload,
-        is_new_user: bool,
+        kind: Kind,
         now: i64,
     ) !void {
         if (self.findPendingUserUpdateIndex(namespace_id, user_id)) |idx| {
-            try self.coalescePendingUpdate(&self.pending_user_updates.items[idx], patch, is_new_user, now);
+            try self.coalescePendingUpdate(&self.pending_user_updates.items[idx], patch, kind, now);
             return;
         }
         const cloned_patch = try patch.deepClone(self.allocator);
@@ -196,8 +197,8 @@ pub const PresenceManager = struct {
             .namespace_id = namespace_id,
             .user_id = user_id,
             .patch = cloned_patch,
-            .is_new_user = is_new_user,
-            .joined_at = if (is_new_user) now else 0,
+            .kind = kind,
+            .joined_at = if (kind == .join) now else 0,
         });
     }
 
@@ -205,7 +206,7 @@ pub const PresenceManager = struct {
         self: *PresenceManager,
         existing: *PendingUserUpdate,
         patch: msgpack.Payload,
-        is_new_user: bool,
+        kind: Kind,
         now: i64,
     ) !void {
         if (existing.patch != .nil) {
@@ -213,10 +214,9 @@ pub const PresenceManager = struct {
         } else {
             existing.patch = try patch.deepClone(self.allocator);
         }
-        existing.is_leave = false;
-        if (!existing.is_new_user) {
-            existing.is_new_user = is_new_user;
-            if (is_new_user) existing.joined_at = now;
+        if (existing.kind != .join) {
+            existing.kind = kind;
+            if (kind == .join) existing.joined_at = now;
         }
     }
 
@@ -304,16 +304,15 @@ pub const PresenceManager = struct {
 
         if (self.findPendingUserUpdateIndex(namespace_id, user_id)) |idx| {
             var existing = &self.pending_user_updates.items[idx];
-            if (existing.patch == .nil and existing.is_leave) return;
-            if (existing.is_new_user) {
+            if (existing.kind == .leave) return;
+            if (existing.kind == .join) {
                 existing.patch.free(self.allocator);
                 _ = self.pending_user_updates.orderedRemove(idx);
                 return;
             }
             existing.patch.free(self.allocator);
             existing.patch = .nil;
-            existing.is_new_user = false;
-            existing.is_leave = true;
+            existing.kind = .leave;
             return;
         }
 
@@ -321,9 +320,8 @@ pub const PresenceManager = struct {
             .namespace_id = namespace_id,
             .user_id = user_id,
             .patch = .nil,
-            .is_new_user = false,
+            .kind = .leave,
             .joined_at = 0,
-            .is_leave = true,
         });
     }
 
@@ -416,19 +414,9 @@ pub const PresenceManager = struct {
     }
 
     /// Subscribe to user presence updates in a namespace (idempotent per connection).
-    /// Returns a snapshot of current users.
+    /// Returns a snapshot of current users and optionally reports whether the
+    /// connection was already subscribed before this call.
     pub fn onSubscribeUser(
-        self: *PresenceManager,
-        namespace_id: i64,
-        conn_id: u64,
-        loop_id: u8,
-    ) !UserSnapshot {
-        return self.onSubscribeUserTracked(namespace_id, conn_id, loop_id, null);
-    }
-
-    /// Same as `onSubscribeUser`, additionally reporting whether the connection
-    /// was already subscribed before this call.
-    pub fn onSubscribeUserTracked(
         self: *PresenceManager,
         namespace_id: i64,
         conn_id: u64,
@@ -466,19 +454,9 @@ pub const PresenceManager = struct {
     }
 
     /// Subscribe to shared state updates in a namespace (idempotent per connection).
-    /// Returns the current shared state (may be null).
+    /// Returns the current shared state (may be null) and optionally reports
+    /// whether the connection was already subscribed before this call.
     pub fn onSubscribeShared(
-        self: *PresenceManager,
-        namespace_id: i64,
-        conn_id: u64,
-        loop_id: u8,
-    ) !?PresenceRecord {
-        return self.onSubscribeSharedTracked(namespace_id, conn_id, loop_id, null);
-    }
-
-    /// Same as `onSubscribeShared`, additionally reporting whether the connection
-    /// was already subscribed before this call.
-    pub fn onSubscribeSharedTracked(
         self: *PresenceManager,
         namespace_id: i64,
         conn_id: u64,
@@ -554,17 +532,37 @@ pub const PresenceManager = struct {
     // --- Public API for Dispatcher ---
 
     /// Batch of user presence updates for a single namespace.
+    /// `updates` borrows from `DrainedBatches.user_updates`; `subscribers` borrows from
+    /// `Namespace.user_subs.values()`. Both stay valid for the presence worker's flush pass.
     pub const UserUpdateBatch = struct {
         namespace_id: i64,
-        updates: std.ArrayList(PendingUserUpdate),
-        subscribers: std.ArrayList(Subscriber),
+        updates: []const PendingUserUpdate,
+        subscribers: []const Subscriber,
     };
 
     /// Batch of shared state updates for a single namespace.
     pub const SharedUpdateBatch = struct {
         namespace_id: i64,
-        updates: std.ArrayList(PendingSharedUpdate),
-        subscribers: std.ArrayList(Subscriber),
+        updates: []const PendingSharedUpdate,
+        subscribers: []const Subscriber,
+    };
+
+    /// Owned pending updates plus per-namespace batch descriptors from one drain.
+    /// Caller must call `deinit` exactly once.
+    pub const DrainedBatches = struct {
+        user_updates: std.ArrayList(PendingUserUpdate),
+        shared_updates: std.ArrayList(PendingSharedUpdate),
+        user: std.ArrayList(UserUpdateBatch),
+        shared: std.ArrayList(SharedUpdateBatch),
+
+        pub fn deinit(self: *DrainedBatches, allocator: Allocator) void {
+            for (self.user_updates.items) |*update| update.patch.free(allocator);
+            for (self.shared_updates.items) |*update| update.patch.free(allocator);
+            self.user_updates.deinit(allocator);
+            self.shared_updates.deinit(allocator);
+            self.user.deinit(allocator);
+            self.shared.deinit(allocator);
+        }
     };
 
     /// Number of user + shared updates awaiting the next broadcast.
@@ -576,85 +574,60 @@ pub const PresenceManager = struct {
 
     /// Drains pending updates and returns them grouped by namespace with their subscribers.
     /// Caller owns the returned batches and must deinit them.
-    pub fn drainPendingBatches(
-        self: *PresenceManager,
-        user_batches: *std.ArrayList(UserUpdateBatch),
-        shared_batches: *std.ArrayList(SharedUpdateBatch),
-    ) !void {
+    pub fn drainPendingBatches(self: *PresenceManager) !DrainedBatches {
         self.data_mutex.lockUncancelable(self.io);
         defer self.data_mutex.unlock(self.io);
 
-        compactPending(PendingUserUpdate, &self.pending_user_updates, isDroppableUser);
-        compactPending(PendingSharedUpdate, &self.pending_shared_updates, isDroppableShared);
-
-        var success = false;
-        defer if (success) {
-            for (self.pending_user_updates.items) |*update| update.patch.free(self.allocator);
-            for (self.pending_shared_updates.items) |*update| update.patch.free(self.allocator);
-            self.pending_user_updates.clearRetainingCapacity();
-            self.pending_shared_updates.clearRetainingCapacity();
+        // Move ownership infallibly; manager pending lists are empty from here on.
+        var result = DrainedBatches{
+            .user_updates = self.pending_user_updates,
+            .shared_updates = self.pending_shared_updates,
+            .user = .empty,
+            .shared = .empty,
         };
-
-        std.mem.sort(PendingUserUpdate, self.pending_user_updates.items, {}, lessNamespace(PendingUserUpdate));
-        std.mem.sort(PendingSharedUpdate, self.pending_shared_updates.items, {}, lessNamespace(PendingSharedUpdate));
-
-        try self.groupIntoBatches(PendingUserUpdate, UserUpdateBatch, false, &self.pending_user_updates, user_batches);
-        try self.groupIntoBatches(PendingSharedUpdate, SharedUpdateBatch, true, &self.pending_shared_updates, shared_batches);
-
-        success = true;
-    }
-
-    fn isDroppableUser(u: *const PresenceManager.PendingUserUpdate) bool {
-        return u.patch == .nil and !u.is_leave;
-    }
-
-    fn isDroppableShared(u: *const PresenceManager.PendingSharedUpdate) bool {
-        return u.patch == .nil;
-    }
-
-    fn compactPending(comptime T: type, items: *std.ArrayList(T), comptime is_drop: fn (*const T) bool) void {
-        var write: usize = 0;
-        for (items.items, 0..) |_, read_idx| {
-            if (is_drop(&items.items[read_idx])) continue;
-            if (write != read_idx) items.items[write] = items.items[read_idx];
-            write += 1;
+        self.pending_user_updates = .empty;
+        self.pending_shared_updates = .empty;
+        errdefer {
+            self.pending_user_updates = result.user_updates;
+            self.pending_shared_updates = result.shared_updates;
+            result.user.deinit(self.allocator);
+            result.shared.deinit(self.allocator);
         }
-        items.shrinkRetainingCapacity(write);
-    }
 
-    fn groupIntoBatches(
-        self: *const PresenceManager,
-        comptime T: type,
-        comptime BatchT: type,
-        comptime is_shared: bool,
-        pending: *std.ArrayList(T),
-        out: *std.ArrayList(BatchT),
-    ) !void {
+        if (result.user_updates.items.len > 1) {
+            std.mem.sort(PendingUserUpdate, result.user_updates.items, {}, lessNamespace(PendingUserUpdate));
+        }
+        if (result.shared_updates.items.len > 1) {
+            std.mem.sort(PendingSharedUpdate, result.shared_updates.items, {}, lessNamespace(PendingSharedUpdate));
+        }
+
         var i: usize = 0;
-        while (i < pending.items.len) {
-            const namespace_id = pending.items[i].namespace_id;
-            const range_start = i;
-
-            while (i < pending.items.len and pending.items[i].namespace_id == namespace_id) : (i += 1) {}
-
-            var batch = BatchT{
+        while (i < result.user_updates.items.len) {
+            const namespace_id = result.user_updates.items[i].namespace_id;
+            const start = i;
+            while (i < result.user_updates.items.len and result.user_updates.items[i].namespace_id == namespace_id) : (i += 1) {}
+            const subscribers: []const Subscriber = if (self.namespaces.getPtr(namespace_id)) |ns| ns.user_subs.values() else &.{};
+            try result.user.append(self.allocator, .{
                 .namespace_id = namespace_id,
-                .updates = std.ArrayList(T).empty,
-                .subscribers = std.ArrayList(Subscriber).empty,
-            };
-            errdefer {
-                batch.updates.deinit(self.allocator);
-                batch.subscribers.deinit(self.allocator);
-            }
-
-            try batch.updates.appendSlice(self.allocator, pending.items[range_start..i]);
-            if (self.namespaces.getPtr(namespace_id)) |ns| {
-                const subs = if (is_shared) ns.shared_subs.values() else ns.user_subs.values();
-                try batch.subscribers.appendSlice(self.allocator, subs);
-            }
-            try out.append(self.allocator, batch);
-            for (pending.items[range_start..i]) |*update| update.patch = .nil;
+                .updates = result.user_updates.items[start..i],
+                .subscribers = subscribers,
+            });
         }
+
+        i = 0;
+        while (i < result.shared_updates.items.len) {
+            const namespace_id = result.shared_updates.items[i].namespace_id;
+            const start = i;
+            while (i < result.shared_updates.items.len and result.shared_updates.items[i].namespace_id == namespace_id) : (i += 1) {}
+            const subscribers: []const Subscriber = if (self.namespaces.getPtr(namespace_id)) |ns| ns.shared_subs.values() else &.{};
+            try result.shared.append(self.allocator, .{
+                .namespace_id = namespace_id,
+                .updates = result.shared_updates.items[start..i],
+                .subscribers = subscribers,
+            });
+        }
+
+        return result;
     }
 
     pub fn evictExpiredGracePeriods(self: *PresenceManager) void {

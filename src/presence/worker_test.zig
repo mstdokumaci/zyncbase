@@ -92,9 +92,9 @@ test "PresenceWorker: set_user op produces broadcast to send_queue" {
     const namespace_id: i64 = 1;
 
     // Subscribe synchronously so the worker has subscribers to broadcast to
-    var snapshot_a = try presence_manager.onSubscribeUser(namespace_id, conn_a, 0);
+    var snapshot_a = try presence_manager.onSubscribeUser(namespace_id, conn_a, 0, null);
     defer snapshot_a.deinit(allocator);
-    var snapshot_b = try presence_manager.onSubscribeUser(namespace_id, conn_b, 0);
+    var snapshot_b = try presence_manager.onSubscribeUser(namespace_id, conn_b, 0, null);
     defer snapshot_b.deinit(allocator);
 
     const worker = try setupWorker(allocator, &memory_strategy, &presence_manager, &send_queue, &notifier);
@@ -185,7 +185,7 @@ test "PresenceWorker: no ops enqueued does not push to send_queue" {
     var notifier: TestNotifier = .{};
 
     // Add a subscriber but enqueue no ops
-    var snapshot = try presence_manager.onSubscribeUser(1, 100, 0);
+    var snapshot = try presence_manager.onSubscribeUser(1, 100, 0, null);
     defer snapshot.deinit(allocator);
 
     const worker = try setupWorker(allocator, &memory_strategy, &presence_manager, &send_queue, &notifier);
@@ -289,7 +289,7 @@ test "PresenceWorker: multiple ops batched into single flush" {
     const user_id: typed.DocId = 42;
 
     // Subscribe synchronously
-    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, 0);
+    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, 0, null);
     defer snapshot.deinit(allocator);
 
     const worker = try allocator.create(PresenceWorker);
@@ -393,7 +393,7 @@ test "PresenceWorker: pending-update cap splits broadcasts" {
     const conn_id: u64 = 100;
     const namespace_id: i64 = 1;
 
-    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, 0);
+    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, 0, null);
     defer snapshot.deinit(allocator);
 
     // Only the count cap and age window can flush; every op targets a distinct
@@ -479,7 +479,7 @@ test "PresenceWorker: window absorbs ops that arrive across producer gaps" {
     const conn_id: u64 = 100;
     const namespace_id: i64 = 1;
 
-    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, 0);
+    var snapshot = try presence_manager.onSubscribeUser(namespace_id, conn_id, 0, null);
     defer snapshot.deinit(allocator);
 
     // A generous window makes the 5 ms producer gaps land well inside it.
@@ -550,7 +550,7 @@ test "PresenceWorker: zero timeout flushes after every op" {
     var notifier: TestNotifier = .{};
     const namespace_id: i64 = 1;
 
-    var snapshot = try presence_manager.onSubscribeUser(namespace_id, 100, 0);
+    var snapshot = try presence_manager.onSubscribeUser(namespace_id, 100, 0, null);
     defer snapshot.deinit(allocator);
 
     const worker = try allocator.create(PresenceWorker);
@@ -632,11 +632,11 @@ test "PresenceWorker: dispatchBatches shares one encoded buffer across all subsc
 
     const namespace_id: i64 = 1;
 
-    var s1 = try presence_manager.onSubscribeUser(namespace_id, 10, 0);
+    var s1 = try presence_manager.onSubscribeUser(namespace_id, 10, 0, null);
     defer s1.deinit(allocator);
-    var s2 = try presence_manager.onSubscribeUser(namespace_id, 20, 0);
+    var s2 = try presence_manager.onSubscribeUser(namespace_id, 20, 0, null);
     defer s2.deinit(allocator);
-    var s3 = try presence_manager.onSubscribeUser(namespace_id, 30, 0);
+    var s3 = try presence_manager.onSubscribeUser(namespace_id, 30, 0, null);
     defer s3.deinit(allocator);
 
     const patch = try makePresencePatch(allocator, &.{

@@ -247,7 +247,7 @@ pub const PresenceWorker = struct {
 
     fn processSubscribeUser(self: *PresenceWorker, sub: anytype) void {
         var was_subscribed = false;
-        var snapshot = self.presence_manager.onSubscribeUserTracked(
+        var snapshot = self.presence_manager.onSubscribeUser(
             sub.namespace_id,
             sub.conn_id,
             sub.loop_id,
@@ -275,7 +275,7 @@ pub const PresenceWorker = struct {
 
     fn processSubscribeShared(self: *PresenceWorker, sub: anytype) void {
         var was_subscribed = false;
-        var shared = self.presence_manager.onSubscribeSharedTracked(
+        var shared = self.presence_manager.onSubscribeShared(
             sub.namespace_id,
             sub.conn_id,
             sub.loop_id,
@@ -328,29 +328,24 @@ pub const PresenceWorker = struct {
     fn flush(self: *PresenceWorker) void {
         const pm = self.presence_manager;
 
-        var user_batches = std.ArrayList(PresenceManager.UserUpdateBatch).empty;
-        defer deinitBatches(PresenceManager.UserUpdateBatch, &user_batches, pm.allocator);
-
-        var shared_batches = std.ArrayList(PresenceManager.SharedUpdateBatch).empty;
-        defer deinitBatches(PresenceManager.SharedUpdateBatch, &shared_batches, pm.allocator);
-
-        pm.drainPendingBatches(&user_batches, &shared_batches) catch |err| {
+        var batches = pm.drainPendingBatches() catch |err| {
             std.log.err("PresenceWorker drain failed: {}", .{err});
             pm.evictExpiredGracePeriods();
             return;
         };
+        defer batches.deinit(pm.allocator);
 
         pm.evictExpiredGracePeriods();
 
-        if (user_batches.items.len == 0 and shared_batches.items.len == 0) return;
+        if (batches.user.items.len == 0 and batches.shared.items.len == 0) return;
 
         const pushed_user = self.dispatchBatches(
-            user_batches.items,
+            batches.user.items,
             wire_encode.encodePresenceBroadcast,
             "user",
         );
         const pushed_shared = self.dispatchBatches(
-            shared_batches.items,
+            batches.shared.items,
             wire_encode.encodeSharedStateBroadcast,
             "shared",
         );
@@ -358,15 +353,6 @@ pub const PresenceWorker = struct {
         if (pushed_user or pushed_shared) {
             self.notifier.notify();
         }
-    }
-
-    fn deinitBatches(comptime BatchT: type, batches: *std.ArrayList(BatchT), allocator: Allocator) void {
-        for (batches.items) |*batch| {
-            for (batch.updates.items) |*update| update.patch.free(allocator);
-            batch.updates.deinit(allocator);
-            batch.subscribers.deinit(allocator);
-        }
-        batches.deinit(allocator);
     }
 
     pub fn dispatchBatches(
@@ -386,14 +372,14 @@ pub const PresenceWorker = struct {
         const alloc = handle.allocator();
 
         for (batches) |batch| {
-            if (batch.subscribers.items.len == 0) continue;
+            if (batch.subscribers.len == 0) continue;
 
-            const msg = encode_fn(alloc, batch.updates.items) catch |err| {
+            const msg = encode_fn(alloc, batch.updates) catch |err| {
                 std.log.err("PresenceWorker encode {s} broadcast failed: {}", .{ log_label, err });
                 continue;
             };
 
-            for (batch.subscribers.items) |subscriber| {
+            for (batch.subscribers) |subscriber| {
                 // Reserve a ref for this entry BEFORE pushing so the consumer can never
                 // observe the refcount dropping to zero before the entry is visible.
                 handle.retain();
