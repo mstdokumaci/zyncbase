@@ -4,7 +4,6 @@ const typed_doc_id = @import("../typed/doc_id.zig");
 const typed = @import("../typed/types.zig");
 const spmcBlockingQueue = @import("../queues/spmc_blocking_queue.zig").spmcBlockingQueue;
 const OutcomeFence = @import("../storage_engine/outcome_fence.zig").OutcomeFence;
-const RecordChange = @import("engine.zig").RecordChange;
 
 const Allocator = std.mem.Allocator;
 const Record = typed.Record;
@@ -13,11 +12,8 @@ pub const OwnedRecordChange = struct {
     table_index: usize,
     namespace_id: i64,
     doc_id: typed_doc_id.DocId,
-    operation: Operation,
     old_record: ?Record,
     new_record: ?Record,
-
-    pub const Operation = RecordChange.Operation;
 
     pub fn deinit(self: *OwnedRecordChange, allocator: Allocator) void {
         if (self.old_record) |r| r.deinit(allocator);
@@ -27,12 +23,11 @@ pub const OwnedRecordChange = struct {
 
 pub const ChangeJob = struct {
     change: OwnedRecordChange,
-    allocator: Allocator,
     /// Outcomes of the change's transaction, held until its deltas are pushed.
     fence: ?*OutcomeFence = null,
 
-    pub fn deinit(self: *ChangeJob, _: std.mem.Allocator) void {
-        self.change.deinit(self.allocator);
+    pub fn deinit(self: *ChangeJob, allocator: std.mem.Allocator) void {
+        self.change.deinit(allocator);
         // Last: workers deinit a job only after pushing its deltas.
         if (self.fence) |fence| fence.release();
     }
@@ -57,12 +52,12 @@ pub const ChangeQueue = struct {
     }
 
     /// Takes ownership of `change` and of one `fence` reference.
-    pub fn push(self: *ChangeQueue, change: OwnedRecordChange, writer_allocator: Allocator, fence: ?*OutcomeFence) void {
+    pub fn push(self: *ChangeQueue, change: OwnedRecordChange, fence: ?*OutcomeFence) void {
         const shard = computeShard(change.namespace_id, change.table_index, change.doc_id, self.shards.len);
-        var job = ChangeJob{ .change = change, .allocator = writer_allocator, .fence = fence };
+        var job = ChangeJob{ .change = change, .fence = fence };
         self.shards[shard].push(job) catch |err| {
             std.log.err("ChangeQueue push failed (shard {d}): {}", .{ shard, err });
-            job.deinit(writer_allocator);
+            job.deinit(self.allocator);
         };
     }
 

@@ -142,7 +142,7 @@ pub const SubscriptionWorker = struct {
 
     fn processChange(self: *SubscriptionWorker, job: ChangeJob) void {
         var job_mut = job;
-        defer job_mut.deinit(job_mut.allocator);
+        defer job_mut.deinit(self.memory_strategy.generalAllocator());
 
         const change = job_mut.change;
         const table_metadata = self.schema.tableByIndex(change.table_index) orelse {
@@ -153,7 +153,6 @@ pub const SubscriptionWorker = struct {
         const record_change = RecordChange{
             .namespace_id = change.namespace_id,
             .table_index = change.table_index,
-            .operation = change.operation,
             .new_record = change.new_record,
             .old_record = change.old_record,
         };

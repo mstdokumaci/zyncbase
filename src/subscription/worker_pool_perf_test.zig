@@ -119,7 +119,6 @@ test "SubscriptionWorkerPool: dispatch fanout performance" {
     const change = RecordChange{
         .namespace_id = 1,
         .table_index = table.index,
-        .operation = .insert,
         .new_record = new_record,
         .old_record = null,
     };
