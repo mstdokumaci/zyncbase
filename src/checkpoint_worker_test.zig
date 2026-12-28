@@ -1,5 +1,7 @@
 const std = @import("std");
 
+const sqlite = @import("sqlite");
+
 const checkpoint_helpers = @import("checkpoint_test_helpers.zig");
 const storage_mod = @import("storage_engine.zig");
 const sth = @import("storage_engine_test_helpers.zig");
@@ -597,4 +599,140 @@ test "checkpoint: empty passive checkpoint does not escalate" {
 
     try testing.expect(result.success);
     try testing.expect(result.mode == .passive);
+}
+
+fn waitForCheckpointCount(manager: *CheckpointWorker, min_count: u64, timeout_ms: u64) !void {
+    const deadline = std.Io.Clock.awake.now(testing.io).toMilliseconds() + @as(i64, @intCast(timeout_ms));
+    while (std.Io.Clock.awake.now(testing.io).toMilliseconds() < deadline) {
+        if (manager.getMetrics().checkpoint_count >= min_count) return;
+        try testing.io.sleep(.fromMilliseconds(20), .awake);
+    }
+    return error.CheckpointNotTriggered;
+}
+
+test "checkpoint: background loop refreshes WAL size and does not spin on a latched size" {
+    const allocator = std.heap.smp_allocator;
+
+    var ctx: checkpoint_helpers.Context = undefined;
+    try ctx.initWithOptions(allocator, .{
+        .time_threshold_sec = 300,
+        .check_interval_sec = 1,
+        .checkpoint_mode = .passive,
+    }, false);
+    defer ctx.deinit();
+
+    const manager = &ctx.manager;
+    // Threshold above the WAL size cached at init: only real growth can trip it.
+    const cached_at_init = manager.getMetrics().wal_size_bytes;
+    const threshold = cached_at_init + 16384;
+    manager.config.wal_size_threshold = threshold;
+
+    const table_metadata = ctx.schema.table("items") orelse return error.MissingItemsTable;
+    const fixture = sth.TableFixture{
+        .engine = &ctx.storage_engine,
+        .metadata = table_metadata,
+    };
+
+    const payload = try allocator.alloc(u8, 2048);
+    defer allocator.free(payload);
+    @memset(payload, 'x');
+
+    // Grow the on-disk WAL past the threshold after the worker cached its initial size.
+    for (1..20) |i| {
+        try fixture.insertText(@intCast(i), 1, "name", payload);
+    }
+    try fixture.flush();
+
+    const disk_wal_size = try ctx.storage_engine.getWalSize();
+    try testing.expect(disk_wal_size >= threshold);
+    try testing.expect(manager.getMetrics().wal_size_bytes < threshold);
+
+    try manager.spawn();
+
+    // A passive checkpoint backfills frames but leaves the file >= threshold on disk.
+    try waitForCheckpointCount(manager, 1, 5000);
+    try testing.expect(try ctx.storage_engine.getWalSize() >= threshold);
+    try testing.expectEqual(disk_wal_size, manager.getMetrics().wal_size_bytes);
+
+    // The size trigger must not re-fire every interval once the clean checkpoint latched it.
+    try testing.io.sleep(.fromMilliseconds(3200), .awake);
+    try testing.expectEqual(@as(u64, 1), manager.getMetrics().checkpoint_count);
+
+    // Truncate via the engine so the background loop itself must observe the
+    // smaller WAL and clear the latch before new growth can re-arm the trigger.
+    _ = try ctx.storage_engine.executeCheckpoint(.truncate);
+    try testing.expect(try ctx.storage_engine.getWalSize() < threshold);
+    const clear_deadline = std.Io.Clock.awake.now(testing.io).toMilliseconds() + 5000;
+    while (manager.getMetrics().wal_size_bytes >= threshold) {
+        if (std.Io.Clock.awake.now(testing.io).toMilliseconds() >= clear_deadline) return error.LatchNotCleared;
+        try testing.io.sleep(.fromMilliseconds(20), .awake);
+    }
+    const count_before_regrowth = manager.getMetrics().checkpoint_count;
+
+    for (20..40) |i| {
+        try fixture.insertText(@intCast(i), 1, "name", payload);
+    }
+    try fixture.flush();
+    try testing.expect(try ctx.storage_engine.getWalSize() >= threshold);
+
+    try waitForCheckpointCount(manager, count_before_regrowth + 1, 5000);
+}
+
+test "checkpoint: incomplete checkpoint keeps size-based recovery enabled" {
+    const allocator = std.heap.smp_allocator;
+
+    var ctx: checkpoint_helpers.Context = undefined;
+    try ctx.initWithOptions(allocator, .{
+        .time_threshold_sec = 300,
+        .check_interval_sec = 1,
+        .checkpoint_mode = .passive,
+        .max_attempts = 1,
+    }, false);
+    defer ctx.deinit();
+
+    const manager = &ctx.manager;
+    const threshold = manager.getMetrics().wal_size_bytes + 16384;
+    manager.config.wal_size_threshold = threshold;
+
+    // A second connection with an open read transaction pins WAL frames.
+    var reader = try sqlite.Db.init(.{
+        .mode = .{ .File = ctx.storage_engine.write_worker.db_path },
+        .open_flags = .{ .write = false },
+    });
+    defer reader.deinit();
+    try reader.exec("BEGIN", .{}, .{});
+    _ = try reader.one(i64, "SELECT count(*) FROM sqlite_master", .{}, .{});
+    var reader_tx_open = true;
+    defer if (reader_tx_open) reader.exec("ROLLBACK", .{}, .{}) catch |err| std.log.warn("reader rollback failed: {}", .{err});
+
+    const table_metadata = ctx.schema.table("items") orelse return error.MissingItemsTable;
+    const fixture = sth.TableFixture{
+        .engine = &ctx.storage_engine,
+        .metadata = table_metadata,
+    };
+    const payload = try allocator.alloc(u8, 2048);
+    defer allocator.free(payload);
+    @memset(payload, 'x');
+
+    for (1..20) |i| {
+        try fixture.insertText(@intCast(i), 1, "name", payload);
+    }
+    try fixture.flush();
+    try testing.expect(try ctx.storage_engine.getWalSize() >= threshold);
+
+    // Run the passive pass synchronously while the reader pins the WAL: the
+    // size trigger must stay armed because frames remain above the threshold.
+    const passive = try manager.performCheckpointWithRetry(.passive, 1);
+    try testing.expect(passive.frames_checkpointed < passive.frames_in_wal);
+    try testing.expect(passive.wal_size_after >= threshold);
+    try testing.expect(!manager.size_trigger_latched.load(.acquire));
+
+    const count_before_release = manager.getMetrics().checkpoint_count;
+    try reader.exec("COMMIT", .{}, .{});
+    reader_tx_open = false;
+
+    // Spawn only after the snapshot is released so the count increase below
+    // can only come from a background checkpoint that ran post-release.
+    try manager.spawn();
+    try waitForCheckpointCount(manager, count_before_release + 1, 5000);
 }

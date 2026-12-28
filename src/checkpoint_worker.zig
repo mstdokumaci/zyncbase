@@ -19,6 +19,9 @@ pub const CheckpointWorker = struct {
     config: Config,
     last_checkpoint: std.atomic.Value(i64),
     wal_size: std.atomic.Value(usize),
+    /// A clean checkpoint left the WAL file >= threshold on disk (passive cannot
+    /// shrink it), so the size trigger must wait for the file to drop below it.
+    size_trigger_latched: std.atomic.Value(bool),
     checkpoint_count: std.atomic.Value(u64),
     failed_checkpoint_count: std.atomic.Value(u64),
     last_checkpoint_duration_ms: std.atomic.Value(u64),
@@ -96,6 +99,7 @@ pub const CheckpointWorker = struct {
             .config = config,
             .last_checkpoint = std.atomic.Value(i64).init(now),
             .wal_size = std.atomic.Value(usize).init(0),
+            .size_trigger_latched = std.atomic.Value(bool).init(false),
             .checkpoint_count = std.atomic.Value(u64).init(0),
             .failed_checkpoint_count = std.atomic.Value(u64).init(0),
             .last_checkpoint_duration_ms = std.atomic.Value(u64).init(0),
@@ -130,7 +134,8 @@ pub const CheckpointWorker = struct {
         const current_wal_size = self.wal_size.load(.acquire);
 
         // Check WAL size threshold
-        const size_exceeded = current_wal_size >= self.config.wal_size_threshold;
+        const size_exceeded = !self.size_trigger_latched.load(.acquire) and
+            current_wal_size >= self.config.wal_size_threshold;
 
         // Check time threshold
         if (now <= last_checkpoint) return size_exceeded;
@@ -154,11 +159,19 @@ pub const CheckpointWorker = struct {
             // Log error
             std.log.err("Checkpoint failed with mode {s}: {}", .{ @tagName(mode), err });
 
+            var wal_size_after_failure = wal_size_before;
+            if (self.storage_engine.getWalSize()) |measured| {
+                wal_size_after_failure = measured;
+            } else |size_err| {
+                std.log.warn("Failed to read WAL size after checkpoint failure: {}", .{size_err});
+            }
+            self.wal_size.store(wal_size_after_failure, .release);
+
             return CheckpointResult{
                 .mode = mode,
                 .duration_ms = elapsedMilliseconds(start_time, std.Io.Clock.real.now(self.io).toMilliseconds()),
                 .wal_size_before = wal_size_before,
-                .wal_size_after = wal_size_before,
+                .wal_size_after = wal_size_after_failure,
                 .success = false,
             };
         };
@@ -178,6 +191,10 @@ pub const CheckpointWorker = struct {
         // Report the sizes and frames measured by the checkpoint itself; the
         // cached atomic can be stale while a checkpoint runs.
         self.wal_size.store(stats.wal_size_after, .release);
+        // Only a clean pass (not busy, no frames left) over a >= threshold file
+        // latches the size trigger; incomplete attempts must retry next interval.
+        const completed_cleanly = !stats.busy and stats.frames_checkpointed >= stats.frames_in_wal;
+        self.size_trigger_latched.store(completed_cleanly and stats.wal_size_after >= self.config.wal_size_threshold, .release);
 
         std.log.info("Checkpoint completed: mode={s}, duration={}ms, busy={}, frames_checkpointed={}, frames_in_wal={}, wal_before={}, wal_after={}", .{
             @tagName(mode),
@@ -294,6 +311,17 @@ pub const CheckpointWorker = struct {
         while (!self.thread.isRequested()) {
             const r = self.thread.waitForWorkTimed(self.config.check_interval_sec * std.time.ns_per_s);
             if (r == .stop) break;
+
+            // Refresh the cached size from disk; the cached atomic only changes
+            // at init and after a checkpoint, so growth in between is invisible.
+            if (self.storage_engine.getWalSize()) |measured_wal_size| {
+                if (measured_wal_size < self.config.wal_size_threshold) {
+                    self.size_trigger_latched.store(false, .release);
+                }
+                self.wal_size.store(measured_wal_size, .release);
+            } else |err| {
+                std.log.warn("Failed to read WAL size: {}", .{err});
+            }
 
             // Check if checkpoint is needed
             if (self.shouldCheckpoint()) {

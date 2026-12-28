@@ -15,6 +15,10 @@ pub const Context = struct {
     manager: CheckpointWorker,
 
     pub fn init(self: *Context, allocator: std.mem.Allocator, config: CheckpointWorker.Config) !void {
+        try self.initWithOptions(allocator, config, true);
+    }
+
+    pub fn initWithOptions(self: *Context, allocator: std.mem.Allocator, config: CheckpointWorker.Config, in_memory: bool) !void {
         self.allocator = allocator;
 
         self.schema = try schema_helpers.createTestSchema(allocator, &.{
@@ -28,7 +32,10 @@ pub const Context = struct {
         try self.memory_strategy.initWithAllocator(allocator);
         errdefer self.memory_strategy.deinit();
 
-        self.test_context = try schema_helpers.TestContext.initInMemory(allocator);
+        self.test_context = if (in_memory)
+            try schema_helpers.TestContext.initInMemory(allocator)
+        else
+            try schema_helpers.TestContext.init(allocator, "checkpoint");
         errdefer self.test_context.deinit();
 
         try schema_helpers.setupTestEngine(
@@ -37,7 +44,7 @@ pub const Context = struct {
             &self.memory_strategy,
             &self.test_context,
             &self.schema,
-            .{ .in_memory = true, .reader_pool_size = 1 },
+            .{ .in_memory = in_memory, .reader_pool_size = 1 },
         );
         errdefer self.storage_engine.deinit();
 
