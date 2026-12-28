@@ -778,6 +778,52 @@ test "config: validation - short HMAC secrets" {
     }
 }
 
+test "config: jwksUrl requires https except loopback" {
+    const allocator = std.heap.smp_allocator;
+
+    var context = try schema_helpers.TestContext.init(allocator, "config-jwks-url");
+    defer context.deinit();
+
+    const schema_file_path = try std.fs.path.join(allocator, &.{ context.test_dir, "test-schema-jwks-url.json" });
+    defer allocator.free(schema_file_path);
+
+    const secret_32 = "0123456789abcdef0123456789abcdef";
+    const client_id = "test-client-id.apps.googleusercontent.com";
+    const cases = [_]struct { auth: []const u8, expected: ?anyerror }{
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ "\", \"jwksUrl\": \"https://idp.example/certs\" }", .expected = null },
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ "\", \"jwksUrl\": \"http://127.0.0.1:9999/certs\" }", .expected = null },
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ "\", \"jwksUrl\": \"http://[::1]:9999/certs\" }", .expected = null },
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ "\", \"jwksUrl\": \"HTTP://LOCALHOST/certs\" }", .expected = null },
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ "\", \"jwksUrl\": \"http://idp.example/certs\" }", .expected = error.InvalidJwksUrl },
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ "\", \"jwksUrl\": \"http://127.0.0.1.evil.example/certs\" }", .expected = error.InvalidJwksUrl },
+        .{ .auth = "\"jwt\": { \"secret\": \"" ++ secret_32 ++ "\", \"jwksUrl\": \"ws://idp.example/certs\" }", .expected = error.InvalidJwksUrl },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ secret_32 ++ "\", \"jwksUrl\": \"http://idp.example/certs\" }", .expected = error.InvalidJwksUrl },
+        .{ .auth = "\"google\": { \"clientId\": \"" ++ client_id ++ "\", \"secret\": \"" ++ secret_32 ++ "\", \"jwksUrl\": \"http://127.0.0.1:9999/certs\" }", .expected = null },
+    };
+
+    for (cases, 0..) |case, i| {
+        const config_content = try std.fmt.allocPrint(allocator,
+            \\{{
+            \\  "authentication": {{ {s} }},
+            \\  "schema": "{s}"
+            \\}}
+        , .{ case.auth, schema_file_path });
+        defer allocator.free(config_content);
+
+        const name = try std.fmt.allocPrint(allocator, "config-jwks-url-{d}.json", .{i});
+        defer allocator.free(name);
+        const temp_file_path = try writeConfigWithSchema(allocator, context.test_dir, name, schema_file_path, config_content);
+        defer allocator.free(temp_file_path);
+
+        if (case.expected) |expected| {
+            try std.testing.expectError(expected, loadConfig(allocator, temp_file_path));
+        } else {
+            var config = try loadConfig(allocator, temp_file_path);
+            config.deinit();
+        }
+    }
+}
+
 test "config: service secret and reserved authentication names" {
     const allocator = std.heap.smp_allocator;
     var context = try schema_helpers.TestContext.init(allocator, "config-service-auth");

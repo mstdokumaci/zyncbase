@@ -539,6 +539,9 @@ pub const ConfigLoader = struct {
                     return diagnostics.fail(diag, error.JwtSecretTooShort, "authentication.jwt.secret must be at least {d} bytes for {s}", .{ min_len, config.authentication.jwt_algorithm });
                 }
             }
+            if (config.authentication.jwt_jwks_url) |url| {
+                try validateJwksUrl(diag, url, "authentication.jwt.jwksUrl");
+            }
 
             // Tickets are signed with HMAC-SHA256.
             if (config.authentication.ticket_secret) |secret| {
@@ -568,6 +571,7 @@ pub const ConfigLoader = struct {
                 if (google.jwks_url.len == 0 or std.mem.indexOf(u8, google.jwks_url, "${") != null) {
                     return diagnostics.fail(diag, error.InvalidGoogleConfig, "authentication.google.jwksUrl must be non-empty and contain no unresolved placeholder", .{});
                 }
+                try validateJwksUrl(diag, google.jwks_url, "authentication.google.jwksUrl");
                 if (google.secret.len == 0 or std.mem.indexOf(u8, google.secret, "${") != null) {
                     return diagnostics.fail(diag, error.InvalidGoogleConfig, "authentication.google.secret must be non-empty and contain no unresolved placeholder", .{});
                 }
@@ -604,5 +608,24 @@ pub const ConfigLoader = struct {
         if (std.mem.eql(u8, algorithm, "HS384")) return 48;
         if (std.mem.eql(u8, algorithm, "HS512")) return 64;
         return 32;
+    }
+
+    fn validateJwksUrl(diag: *Diagnostics, url: []const u8, key: []const u8) !void {
+        const uri = std.Uri.parse(url) catch {
+            return diagnostics.fail(diag, error.InvalidJwksUrl, "{s} must be a valid HTTP(S) URL", .{key});
+        };
+        const is_https = std.ascii.eqlIgnoreCase(uri.scheme, "https");
+        if (!is_https and !(std.ascii.eqlIgnoreCase(uri.scheme, "http") and isLoopbackJwksHost(uri))) {
+            return diagnostics.fail(diag, error.InvalidJwksUrl, "{s} must use https (http is allowed only for loopback hosts)", .{key});
+        }
+    }
+
+    fn isLoopbackJwksHost(uri: std.Uri) bool {
+        const host = uri.host orelse return false;
+        var buf: [std.Io.net.HostName.max_len]u8 = undefined;
+        const raw = host.toRaw(&buf) catch return false;
+        return std.ascii.eqlIgnoreCase(raw, "localhost") or
+            std.ascii.eqlIgnoreCase(raw, "127.0.0.1") or
+            std.ascii.eqlIgnoreCase(raw, "[::1]");
     }
 };
