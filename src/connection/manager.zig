@@ -15,6 +15,7 @@ const Notifier = @import("../threading/notifier.zig").Notifier;
 const MessageType = @import("../uwebsockets_wrapper.zig").MessageType;
 const WebSocket = @import("../uwebsockets_wrapper.zig").WebSocket;
 const c = @import("../uwebsockets_wrapper.zig").c;
+const ActionEvent = @import("send_queue.zig").ActionEvent;
 const SendQueueType = @import("send_queue.zig").SendQueue;
 const Connection = @import("state.zig").Connection;
 const WakeRegistry = @import("wake_registry.zig").WakeRegistry;
@@ -138,7 +139,7 @@ pub const ConnectionManager = struct {
         if (self.wake_registry) |registry| registry.wake(loop_id);
     }
 
-    fn loopOf(conn_id: u64) u8 {
+    pub fn loopOf(conn_id: u64) u8 {
         return @intCast(conn_id >> loop_id_shift);
     }
 
@@ -495,6 +496,35 @@ pub const ConnectionManager = struct {
         self.wakeLoop(loop_id);
     }
 
+    /// Queue cross-loop worker action work for `loop_id`'s owning reactor. Safe
+    /// from any thread; no-op once `send_queue` is unwired during shutdown.
+    pub fn pushActionEvent(self: *ConnectionManager, loop_id: u8, event: ActionEvent) void {
+        const send_queue = self.send_queue orelse return;
+        const handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
+            std.log.warn("pushActionEvent: arena acquire failed: {}", .{err});
+            return;
+        };
+        defer handle.release();
+        const alloc = handle.allocator();
+        const stored = alloc.create(ActionEvent) catch return;
+        stored.* = event;
+        if (event.frame.len > 0) {
+            stored.frame = alloc.dupe(u8, event.frame) catch return;
+        }
+        handle.retain();
+        send_queue.push(loop_id, .{
+            .conn_id = event.worker_conn_id,
+            .data = &.{},
+            .arena = handle,
+            .action_event = stored,
+        }) catch |err| {
+            std.log.warn("pushActionEvent: queue push failed for worker {}: {}", .{ event.worker_conn_id, err });
+            handle.release();
+            return;
+        };
+        self.wakeLoop(loop_id);
+    }
+
     /// Deliver everything already queued for the connection's reactor. Must be
     /// called on that reactor. Used to put earlier frames ahead of a direct
     /// response the caller is about to send.
@@ -552,6 +582,10 @@ pub const ConnectionManager = struct {
                 const bytes = self.message_handler.applyResolutionOutcome(conn, apply, alloc);
                 if (conn.release()) self.memory_strategy.releaseConnection(conn);
                 if (bytes) |b| appendToGroup(alloc, &groups, entry.conn_id, b);
+            } else if (entry.action_event) |ev| {
+                // Applied on this loop's local pending tables; settled frames
+                // enqueue to this loop's send queue and drain in this same pass.
+                self.message_handler.applyActionEvent(@intCast(loop_id), ev, alloc);
             } else {
                 appendToGroup(alloc, &groups, entry.conn_id, entry.data);
             }

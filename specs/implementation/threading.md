@@ -21,7 +21,7 @@ owning reactor.
 | `src/subscription/engine.zig` | Subscription records carry owning loop. |
 | `src/subscription/worker_pool.zig` | Batched fanout split by owning loop. |
 | `src/presence/worker.zig` | Presence deliveries routed to owning loop. |
-| `src/actions/service.zig` | Shared action state guarded by a mutex; deliveries routed by loop. |
+| `src/actions/service.zig` | Pending sync calls per caller loop (lock-free on owning loop); worker registry and outbox under one mutex; deliveries routed by loop. |
 | `src/threading/notifier.zig` | Wake callback used by background producers. |
 
 ## Important Types
@@ -66,7 +66,7 @@ all of them before final checkpoint/deinit.
 | `read_request_queue` | all active reactors | reader pool | SPMC blocking queue; push is mutex-guarded; requests carry target loop |
 | `ChangeQueue` | writer | subscription workers | Sharded SPMC; one worker per shard |
 | Presence input queue | all active reactors | presence worker | Producers serialized by the worker's work mutex |
-| Actions state | all active reactors | shared | One mutex around external entry points, an atomic staged guard for post-handler flushes; deliveries go through target send queues |
+| Actions state | all active reactors | shared | Pending tables owned by caller loop; one internal mutex around registry, outbox and worker set; cross-loop worker replies/disconnects route via target send-queue action events |
 
 Subscription fanout:
 
@@ -89,7 +89,7 @@ Subscription fanout:
 | Notification fanout | Sharded by change; each worker evaluates its shard; deltas route by loop. |
 | Subscriptions | Thread-safe registration/matching; disconnect detaches all connection-owned subscriptions. |
 | Presence | Presence worker is sole mutator; reactors only enqueue operations. |
-| Actions | External entry points lock the ActionsService mutex; replies/forwards route to target loops. |
+| Actions | Pending tables mutate only on the caller's loop; `ActionsService.mutex` is internal to the service; cross-loop replies and worker disconnects route via target send queues and settle during drain. |
 | Shutdown | Loop 0 flushes staged action forwards; each reactor drains its queue, disconnects its connections and closes; the main thread joins every spawned reactor. |
 
 ## Invariants

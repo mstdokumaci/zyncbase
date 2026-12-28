@@ -29,6 +29,18 @@ pub const ResolutionApply = struct {
     /// Authorization failures clear the pending scope; DB-resolution failures leave it.
     reset_on_error: bool = false,
 };
+/// Worker-originated action work applied on the target loop's local pending
+/// table during its send-queue drain instead of sending `data`. The struct and
+/// `frame` bytes live inside the entry's arena like `resolution`.
+pub const ActionEvent = struct {
+    pub const Kind = enum { reply, worker_disconnected };
+
+    kind: Kind,
+    worker_conn_id: u64,
+    exec_id: u64 = 0,
+    ok: bool = false,
+    frame: []const u8 = &.{},
+};
 
 pub const Entry = struct {
     conn_id: u64,
@@ -37,6 +49,9 @@ pub const Entry = struct {
     /// Non-null for a session-resolution entry; applied on the owning loop
     /// instead of sending `data`.
     resolution: ?*ResolutionApply = null,
+    /// Non-null for cross-loop worker action work; applied on the owning loop
+    /// instead of sending `data`.
+    action_event: ?*ActionEvent = null,
     /// Non-null for a batched subscription-fanout entry. The `data` slices in
     /// `items` point into the same arena and use the same lifetime as `data`.
     items: ?[]const Delivery = null,

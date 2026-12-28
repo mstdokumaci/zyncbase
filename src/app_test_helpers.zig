@@ -100,7 +100,7 @@ pub fn destroyMockWebSocket(allocator: Allocator, ws: *WebSocket) void {
 
 /// Test-only helper to set a connection's store scope, inlined from Connection
 /// to keep test accommodations out of the production codebase.
-fn setStoreScopeForNamespace(conn: *Connection, namespace: []const u8, namespace_id: i64, user_doc_id: typed_doc_id.DocId) !void {
+pub fn setStoreScopeForNamespace(conn: *Connection, namespace: []const u8, namespace_id: i64, user_doc_id: typed_doc_id.DocId) !void {
     const namespace_owned = try conn.allocator.dupe(u8, namespace);
     errdefer conn.allocator.free(namespace_owned);
 

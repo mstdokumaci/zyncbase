@@ -17,6 +17,7 @@ const wire_message_type = @import("wire/message_type.zig");
 const JwtValidator = @import("authentication/jwt_validator.zig").JwtValidator;
 const SecurityConfig = @import("config/state.zig").Config.SecurityConfig;
 const RequestContext = @import("connection/request_context.zig").RequestContext;
+const ActionEvent = @import("connection/send_queue.zig").ActionEvent;
 const ResolutionApply = @import("connection/send_queue.zig").ResolutionApply;
 const ViolationTracker = @import("connection/violations.zig").ConnectionViolationTracker;
 const MemoryStrategy = @import("memory/strategy.zig").MemoryStrategy;
@@ -313,11 +314,7 @@ pub const MessageHandler = struct {
         const detached = conn.detachSubscriptionsLocked();
         conn.resetSessionLocked();
         self.unsubscribeDetached(conn, detached);
-        {
-            self.actions_service.lock();
-            defer self.actions_service.unlock();
-            self.actions_service.removeAllForConnection(conn.id);
-        }
+        self.actions_service.removeAllForConnection(conn.id);
 
         if (presence_ns != connection_mod.unset_namespace_id) {
             self.presence_service.removeAllForConnection(presence_ns, presence_user, conn.id);
@@ -334,12 +331,8 @@ pub const MessageHandler = struct {
         transferred = true;
         const scope_seq = conn.scope_seq;
         self.unsubscribeDetached(conn, detached);
-        {
-            self.actions_service.lock();
-            defer self.actions_service.unlock();
-            self.actions_service.invalidateScope(conn.id, .store);
-        }
-        // Drain after releasing the mutex, before the caller sends the response.
+        self.actions_service.invalidateScope(conn.id, .store);
+        // Drain queued forwards and superseded errors before the response.
         self.actions_service.drainOwningLoop(conn.id);
         return scope_seq;
     }
@@ -363,6 +356,11 @@ pub const MessageHandler = struct {
             std.log.err("applyResolutionOutcome: failed to encode scope success: {}", .{err});
             return null;
         };
+    }
+
+    /// Cross-loop worker action work applied on the owning loop during its drain.
+    pub fn applyActionEvent(self: *MessageHandler, loop_id: u8, ev: *const ActionEvent, parse_alloc: Allocator) void {
+        self.actions_service.applyEventOnLoop(loop_id, ev, parse_alloc);
     }
 
     fn unsubscribeDetached(self: *MessageHandler, conn: *Connection, detached: Connection.DetachedSubscriptions) void {
@@ -906,12 +904,8 @@ pub const MessageHandler = struct {
         if (old_ns != connection_mod.unset_namespace_id) {
             self.presence_service.removeAllForConnection(old_ns, old_user, conn.id);
         }
-        {
-            self.actions_service.lock();
-            defer self.actions_service.unlock();
-            self.actions_service.invalidateScope(conn.id, .presence);
-        }
-        // Drain after releasing the mutex, before the caller sends the response.
+        self.actions_service.invalidateScope(conn.id, .presence);
+        // Drain queued forwards and superseded errors before the response.
         self.actions_service.drainOwningLoop(conn.id);
 
         return scope_seq;
@@ -929,8 +923,6 @@ pub const MessageHandler = struct {
         const req = try wire_decode.extractActionCallFast(message, arena_allocator);
         const ctx = try requireActionCtx(conn);
 
-        self.actions_service.lock();
-        defer self.actions_service.unlock();
         const outcome = try self.actions_service.call(ctx, msg_id, req.action_id, &req.params, req.timeoutMs);
         return switch (outcome) {
             .accepted => try wire_encode.encodeSuccess(arena_allocator, msg_id),
@@ -948,8 +940,6 @@ pub const MessageHandler = struct {
         const req = try wire_decode.extractActionRegisterFast(message, arena_allocator);
         const action_ids = try actionIdList(arena_allocator, req.action_ids);
 
-        self.actions_service.lock();
-        defer self.actions_service.unlock();
         try self.actions_service.register(try requireActionCtx(conn), action_ids, req.pattern);
         return try wire_encode.encodeSuccess(arena_allocator, msg_id);
     }
@@ -965,11 +955,7 @@ pub const MessageHandler = struct {
         if (!authentication_subject.isService(subject)) return error.PermissionDenied;
         const req = try wire_decode.extractActionUnregisterFast(message, arena_allocator);
         const action_ids = if (req.action_ids) |payload| try actionIdList(arena_allocator, payload) else null;
-        {
-            self.actions_service.lock();
-            defer self.actions_service.unlock();
-            try self.actions_service.unregisterActions(conn.id, action_ids);
-        }
+        try self.actions_service.unregisterActions(conn.id, action_ids);
         // Deliver forwards already queued for this worker ahead of the `ok`.
         self.actions_service.drainOwningLoop(conn.id);
         if (!conn.isOpen()) return null;
@@ -994,9 +980,7 @@ pub const MessageHandler = struct {
     ) !?[]const u8 {
         _ = msg_id;
         const req = try wire_decode.extractActionReplyFast(message, arena_allocator);
-        self.actions_service.lock();
-        defer self.actions_service.unlock();
-        self.actions_service.resolveReply(conn.id, req.execId, req.ok, &req.payload);
+        self.actions_service.onWorkerReply(conn.id, req.execId, req.ok, &req.payload, message);
         return null;
     }
 
