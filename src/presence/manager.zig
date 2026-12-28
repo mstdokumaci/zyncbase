@@ -587,7 +587,12 @@ pub const PresenceManager = struct {
         };
         self.pending_user_updates = .empty;
         self.pending_shared_updates = .empty;
-        errdefer result.deinit(self.allocator);
+        errdefer {
+            self.pending_user_updates = result.user_updates;
+            self.pending_shared_updates = result.shared_updates;
+            result.user.deinit(self.allocator);
+            result.shared.deinit(self.allocator);
+        }
 
         if (result.user_updates.items.len > 1) {
             std.mem.sort(PendingUserUpdate, result.user_updates.items, {}, lessNamespace(PendingUserUpdate));
