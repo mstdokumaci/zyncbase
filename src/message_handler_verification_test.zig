@@ -197,8 +197,9 @@ test "Verification: StoreLoadMore uses subscription state and returns requested 
     const sub_id_payload = (try msgpack.getMapValue(subscribe_decoded, "subId")) orelse return error.TestExpectedError;
     try testing.expect(sub_id_payload == .uint);
     const sub_id = sub_id_payload.uint;
-    try testing.expectEqual(@as(usize, 1), conn.subscription_ids.items.len);
-    try testing.expectEqual(sub_id, conn.subscription_ids.items[0]);
+    const conn_sub_ids = (app.subscription_engine.subs_by_conn.get(conn.id) orelse return error.TestExpectedValue).items;
+    try testing.expectEqual(@as(usize, 1), conn_sub_ids.len);
+    try testing.expectEqual(sub_id, conn_sub_ids[0]);
 
     const next_cursor_payload = (try msgpack.getMapValue(subscribe_decoded, "nextCursor")) orelse return error.TestExpectedError;
     try testing.expect(next_cursor_payload == .str);

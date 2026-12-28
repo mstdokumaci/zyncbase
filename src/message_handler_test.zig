@@ -41,27 +41,7 @@ test "Connection - init and deinit" {
     try testing.expectEqualStrings(helpers.test_external_user_id, state.getExternalUserId() orelse return error.TestExpectedValue);
     try testing.expectEqual(@as(i64, 1), state.namespace_id);
     try testing.expect(state.store_ready);
-    try testing.expectEqual(@as(usize, 0), state.subscription_ids.items.len);
-}
-
-test "Connection - add subscription IDs" {
-    const allocator = std.heap.smp_allocator;
-    var app: AppTestContext = undefined;
-    try app.init(allocator, "conn-subs", &.{});
-    defer app.deinit();
-
-    const sc = try app.setupMockConnection();
-    defer sc.deinit();
-    const state = sc.conn;
-
-    try state.subscription_ids.append(state.allocator, 100);
-    try state.subscription_ids.append(state.allocator, 200);
-    try state.subscription_ids.append(state.allocator, 300);
-
-    try testing.expectEqual(@as(usize, 3), state.subscription_ids.items.len);
-    try testing.expectEqual(@as(u64, 100), state.subscription_ids.items[0]);
-    try testing.expectEqual(@as(u64, 200), state.subscription_ids.items[1]);
-    try testing.expectEqual(@as(u64, 300), state.subscription_ids.items[2]);
+    try testing.expect(app.subscription_engine.subs_by_conn.get(state.id) == null);
 }
 
 test "MessageHandler: oversized rate limit does not divide by zero" {
@@ -1629,18 +1609,15 @@ test "StoreSubscribe: per-connection and server caps answer RESOURCE_EXHAUSTED" 
     // Server cap: the second subscription anywhere is one too many.
     app.handler.security_config.max_subscriptions = 1;
     try app.handler.handleMessage(sc.conn, first);
-    try testing.expectEqual(@as(usize, 1), sc.conn.subscription_ids.items.len);
+    try testing.expectEqual(@as(usize, 1), app.subscription_engine.subs_by_conn.get(sc.conn.id).?.items.len);
     try app.handler.handleMessage(sc.conn, second);
     try expectErrorCode(allocator, recorder.bytes(), "RESOURCE_EXHAUSTED");
-    try testing.expectEqual(@as(usize, 1), sc.conn.subscription_ids.items.len);
+    try testing.expectEqual(@as(usize, 1), app.subscription_engine.subs_by_conn.get(sc.conn.id).?.items.len);
 
-    // Connection cap: placeholder ids fill the list without registering subscriptions.
+    // Connection cap: one real subscription is already active, so a cap of 1 rejects the next.
     app.handler.security_config.max_subscriptions = 1_000_000;
-    const real_ids = sc.conn.subscription_ids.items.len;
-    while (sc.conn.subscription_ids.items.len < message_handler.max_subscriptions_per_connection) {
-        try sc.conn.addSubscription(1_000_000 + sc.conn.subscription_ids.items.len);
-    }
-    defer sc.conn.subscription_ids.shrinkRetainingCapacity(real_ids);
+    app.subscription_engine.max_subscriptions_per_connection = 1;
+    defer app.subscription_engine.max_subscriptions_per_connection = message_handler.max_subscriptions_per_connection;
     recorder.reset();
     try app.handler.handleMessage(sc.conn, second);
     try expectErrorCode(allocator, recorder.bytes(), "RESOURCE_EXHAUSTED");
@@ -1701,6 +1678,72 @@ test "StoreSubscribe: a failed snapshot unregisters the subscription" {
     try testing.expectEqual(@as(usize, 0), app.subscription_engine.active_count.load(.acquire));
 }
 
+test "StoreSubscribe: failed snapshots do not leak per-connection cap slots" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    // 16 bytes: an empty snapshot fits the reader's byte budget but not the encoded limit.
+    try app.initWithOptions(allocator, "subscribe-cap-leak", &.{
+        .{ .name = "tasks", .fields = &.{"title"} },
+    }, .{ .in_memory = true, .reader_pool_size = 1, .max_query_response_size = 16 });
+    defer app.deinit();
+
+    const sc = try app.setupMockConnection();
+    defer sc.deinit();
+
+    var captured: [256]u8 = undefined;
+    var recorder = helpers.SendRecorder.init(&captured);
+    sc.conn.ws.test_send_observer = helpers.sendRecorderObserver;
+    sc.conn.ws.test_send_observer_ctx = &recorder;
+
+    var filter = msgpack.Payload.mapPayload(allocator);
+    defer filter.free(allocator);
+    const tasks = try app.tableMetadata("tasks");
+    const message = try store_helpers.createStoreSubscribeMessage(allocator, 1, 0, tasks.index, filter, 0);
+    defer allocator.free(message);
+
+    // Fill the per-connection cap with subscriptions whose snapshots all fail.
+    app.handler.security_config.max_messages_per_second = 0;
+    const cap = message_handler.max_subscriptions_per_connection;
+    for (0..cap) |_| {
+        try app.handler.handleMessage(sc.conn, message);
+    }
+    try testing.expectEqual(@as(usize, 0), recorder.bytes().len);
+
+    const sq = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    var drained: usize = 0;
+    var attempts: usize = 0;
+    while (drained < cap and attempts < 60_000) : (attempts += 1) {
+        if (sq.popFrom(0)) |entry| {
+            defer entry.deinit();
+            try expectErrorCode(allocator, entry.data, "RESPONSE_TOO_LARGE");
+            drained += 1;
+        } else {
+            try testing.io.sleep(.fromNanoseconds(100 * std.time.ns_per_us), .awake);
+        }
+    }
+    try testing.expectEqual(cap, drained);
+    try testing.expectEqual(@as(usize, 0), app.subscription_engine.active_count.load(.acquire));
+
+    // A fresh subscribe must still be accepted; the cap slot must not be stale.
+    recorder.reset();
+    try app.handler.handleMessage(sc.conn, message);
+    try testing.expectEqual(@as(usize, 0), recorder.bytes().len);
+
+    var got_snapshot_error = false;
+    attempts = 0;
+    while (!got_snapshot_error and attempts < 60_000) : (attempts += 1) {
+        if (sq.popFrom(0)) |entry| {
+            defer entry.deinit();
+            try expectErrorCode(allocator, entry.data, "RESPONSE_TOO_LARGE");
+            got_snapshot_error = true;
+        } else {
+            try testing.io.sleep(.fromNanoseconds(100 * std.time.ns_per_us), .awake);
+        }
+    }
+    try testing.expect(got_snapshot_error);
+    try testing.expectEqual(@as(usize, 0), app.subscription_engine.active_count.load(.acquire));
+}
+
 test "StoreSubscribe: non-namespaced collection registers under the global namespace" {
     const allocator = std.heap.smp_allocator;
     const schema_json =
@@ -1729,10 +1772,10 @@ test "StoreSubscribe: non-namespaced collection registers under the global names
     defer allocator.free(globals_message);
     if (try routeWithArenaOptional(&app.handler, allocator, sc.conn, globals_message)) |response| allocator.free(response);
 
-    try testing.expectEqual(@as(usize, 1), sc.conn.subscription_ids.items.len);
+    try testing.expectEqual(@as(usize, 1), app.subscription_engine.subs_by_conn.get(sc.conn.id).?.items.len);
     var globals_query = (try app.subscription_engine.getSubscriptionQuery(allocator, .{
         .connection_id = sc.conn.id,
-        .id = sc.conn.subscription_ids.items[0],
+        .id = app.subscription_engine.subs_by_conn.get(sc.conn.id).?.items[0],
     })) orelse return error.TestExpectedValue;
     defer globals_query.deinit(allocator);
     try testing.expectEqual(schema_system.global_namespace_id, globals_query.namespace_id);
@@ -1745,10 +1788,10 @@ test "StoreSubscribe: non-namespaced collection registers under the global names
     defer allocator.free(tasks_message);
     if (try routeWithArenaOptional(&app.handler, allocator, sc.conn, tasks_message)) |response| allocator.free(response);
 
-    try testing.expectEqual(@as(usize, 2), sc.conn.subscription_ids.items.len);
+    try testing.expectEqual(@as(usize, 2), app.subscription_engine.subs_by_conn.get(sc.conn.id).?.items.len);
     var tasks_query = (try app.subscription_engine.getSubscriptionQuery(allocator, .{
         .connection_id = sc.conn.id,
-        .id = sc.conn.subscription_ids.items[1],
+        .id = app.subscription_engine.subs_by_conn.get(sc.conn.id).?.items[1],
     })) orelse return error.TestExpectedValue;
     defer tasks_query.deinit(allocator);
     try testing.expectEqual(session_namespace_id, tasks_query.namespace_id);

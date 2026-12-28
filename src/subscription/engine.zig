@@ -169,6 +169,10 @@ pub const SubscriptionEngine = struct {
     tries_by_collection: std.AutoHashMapUnmanaged(CollectionKey, PredicateTrie) = .empty,
     /// (conn_id, sub_id) -> group_id
     active_subs: std.AutoHashMapUnmanaged(SubscriptionGroup.SubscriberKey, u64) = .empty,
+    /// conn_id -> active subscription ids owned by that connection
+    subs_by_conn: std.AutoHashMapUnmanaged(u64, std.ArrayList(u64)) = .empty,
+    /// Per-connection subscription cap enforced inside subscribe(); unlimited by default for unit tests.
+    max_subscriptions_per_connection: usize = std.math.maxInt(usize),
     /// `active_subs.count()`, readable without the lock. The writer skips
     /// outcome fences while it is zero.
     active_count: std.atomic.Value(usize) = .init(0),
@@ -194,6 +198,9 @@ pub const SubscriptionEngine = struct {
         }
         self.groups.deinit(self.allocator);
         self.active_subs.deinit(self.allocator);
+        var it_conns = self.subs_by_conn.valueIterator();
+        while (it_conns.next()) |list| list.deinit(self.allocator);
+        self.subs_by_conn.deinit(self.allocator);
     }
 
     /// Creates a new subscription group, clones the filter, and inserts into all indexes.
@@ -275,6 +282,10 @@ pub const SubscriptionEngine = struct {
         // Check if subscriber already active
         if (self.active_subs.contains(sub_key)) return error.AlreadySubscribed;
 
+        if (self.subs_by_conn.get(conn_id)) |list| {
+            if (list.items.len >= self.max_subscriptions_per_connection) return error.TooManySubscriptions;
+        }
+
         const coll_key = CollectionKey{ .namespace_id = namespace_id, .table_index = table_index };
 
         var group_id: u64 = 0;
@@ -301,7 +312,21 @@ pub const SubscriptionEngine = struct {
             }
         }
 
-        try self.active_subs.put(self.allocator, sub_key, group_id);
+        const conn_gop = try self.subs_by_conn.getOrPut(self.allocator, conn_id);
+        var created_conn_list = false;
+        if (!conn_gop.found_existing) {
+            conn_gop.value_ptr.* = .empty;
+            created_conn_list = true;
+        }
+        errdefer if (created_conn_list) {
+            conn_gop.value_ptr.deinit(self.allocator);
+            _ = self.subs_by_conn.remove(conn_id);
+        };
+        try conn_gop.value_ptr.ensureUnusedCapacity(self.allocator, 1);
+        try self.active_subs.ensureUnusedCapacity(self.allocator, 1);
+
+        self.active_subs.putAssumeCapacity(sub_key, group_id);
+        conn_gop.value_ptr.appendAssumeCapacity(sub_id);
         _ = self.active_count.fetchAdd(1, .release);
     }
 
@@ -334,16 +359,35 @@ pub const SubscriptionEngine = struct {
         self.removeSubscriberLocked(.{ .connection_id = conn_id, .id = sub_id });
     }
 
-    pub fn unsubscribeMany(self: *SubscriptionEngine, conn_id: u64, sub_ids: []const u64) void {
+    pub fn unsubscribeConnection(self: *SubscriptionEngine, conn_id: u64) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        for (sub_ids) |sub_id| {
+
+        const kv = self.subs_by_conn.fetchRemove(conn_id) orelse return;
+        var list = kv.value;
+        defer list.deinit(self.allocator);
+        for (list.items) |sub_id| {
             self.removeSubscriberLocked(.{ .connection_id = conn_id, .id = sub_id });
+        }
+    }
+
+    fn removeSubFromConnIndexLocked(self: *SubscriptionEngine, conn_id: u64, sub_id: u64) void {
+        const list = self.subs_by_conn.getPtr(conn_id) orelse return;
+        for (list.items, 0..) |sid, i| {
+            if (sid == sub_id) {
+                _ = list.swapRemove(i);
+                break;
+            }
+        }
+        if (list.items.len == 0) {
+            list.deinit(self.allocator);
+            _ = self.subs_by_conn.remove(conn_id);
         }
     }
 
     fn removeSubscriberLocked(self: *SubscriptionEngine, sub_key: SubscriptionGroup.SubscriberKey) void {
         const group_id = self.active_subs.fetchRemove(sub_key) orelse return;
+        self.removeSubFromConnIndexLocked(sub_key.connection_id, sub_key.id);
         _ = self.active_count.fetchSub(1, .release);
 
         var group = self.groups.getPtr(group_id.value) orelse unreachable;

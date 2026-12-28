@@ -186,7 +186,6 @@ pub const ReadWorker = struct {
     /// A subscription whose initial snapshot failed is dead for the client, so
     /// drop its registration. Safe only because `(conn_id, sub_id)` is never
     /// reused: a later connection cannot own the same pair.
-    /// shortcut: the reactor's conn.subscription_ids keeps the stale id until unsubscribe/teardown (counts toward the per-connection cap); prune if clients hit the cap
     fn dropFailedSubscribe(self: *ReadWorker, request: ReadRequest) void {
         if (!request.is_subscribe) return;
         const engine = self.subscription_engine orelse return;

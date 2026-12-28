@@ -101,6 +101,7 @@ pub const MessageHandler = struct {
             .session_claims_mapping = session_claims_mapping,
             .metrics = null,
         };
+        subscription_engine.max_subscriptions_per_connection = max_subscriptions_per_connection;
     }
 
     /// Clean up message handler resources
@@ -311,9 +312,8 @@ pub const MessageHandler = struct {
         const presence_ns = conn.presence_namespace_id;
         const presence_user = conn.user_doc_id;
 
-        const detached = conn.detachSubscriptionsLocked();
         conn.resetSessionLocked();
-        self.unsubscribeDetached(conn, detached);
+        self.subscription_engine.unsubscribeConnection(conn.id);
         self.actions_service.removeAllForConnection(conn.id);
 
         if (presence_ns != connection_mod.unset_namespace_id) {
@@ -326,11 +326,10 @@ pub const MessageHandler = struct {
         var transferred = false;
         errdefer if (!transferred) conn.allocator.free(namespace_owned);
 
-        const detached = conn.detachSubscriptionsLocked();
         conn.beginStoreScopeResolutionLocked(namespace_owned);
         transferred = true;
         const scope_seq = conn.scope_seq;
-        self.unsubscribeDetached(conn, detached);
+        self.subscription_engine.unsubscribeConnection(conn.id);
         self.actions_service.invalidateScope(conn.id, .store);
         // Drain queued forwards and superseded errors before the response.
         self.actions_service.drainOwningLoop(conn.id);
@@ -361,13 +360,6 @@ pub const MessageHandler = struct {
     /// Cross-loop worker action work applied on the owning loop during its drain.
     pub fn applyActionEvent(self: *MessageHandler, loop_id: u8, ev: *const ActionEvent, parse_alloc: Allocator) void {
         self.actions_service.applyEventOnLoop(loop_id, ev, parse_alloc);
-    }
-
-    fn unsubscribeDetached(self: *MessageHandler, conn: *Connection, detached: Connection.DetachedSubscriptions) void {
-        defer detached.deinit(conn.allocator);
-        if (detached.ids.len > 0) {
-            self.subscription_engine.unsubscribeMany(conn.id, detached.ids);
-        }
     }
 
     pub fn sendError(self: *MessageHandler, allocator: std.mem.Allocator, conn: *Connection, msg_id: ?u64, wire_err: wire_errors.WireError) !void {
@@ -480,7 +472,6 @@ pub const MessageHandler = struct {
         const req = try wire_decode.extractStoreUnsubscribeFast(message);
 
         self.subscription_engine.unsubscribe(conn.id, req.subId);
-        conn.removeSubscription(req.subId);
 
         return try wire_encode.encodeSuccess(arena_allocator, msg_id);
     }
@@ -582,14 +573,12 @@ pub const MessageHandler = struct {
     ) !?[]const u8 {
         const req = try wire_decode.extractStoreSubscribeFast(message, arena_allocator);
 
-        // Each reactor checks before registering, so the server cap can overshoot by one per reactor.
-        if (conn.subscription_ids.items.len >= max_subscriptions_per_connection or
-            self.subscription_engine.active_count.load(.acquire) >= self.security_config.max_subscriptions)
-        {
+        // Global cap is approximate across reactors; the exact per-connection cap is enforced inside subscribe().
+        if (self.subscription_engine.active_count.load(.acquire) >= self.security_config.max_subscriptions) {
             return error.TooManySubscriptions;
         }
 
-        const sub_id = generateSubscriptionId(conn) catch return error.SubscriptionIdGenerationFailed;
+        const sub_id = conn.allocateSubscriptionId() catch return error.SubscriptionIdGenerationFailed;
         const ctx = try requireStoreCtx(conn);
 
         var read_req = try self.store_service.prepareQueryRead(.{
@@ -613,8 +602,6 @@ pub const MessageHandler = struct {
             conn.loop_id,
         );
         errdefer self.subscription_engine.unsubscribe(conn.id, sub_id);
-        try conn.addSubscription(sub_id);
-        errdefer conn.removeSubscription(sub_id);
 
         try self.store_service.enqueueRead(read_req);
         return null;
@@ -994,10 +981,6 @@ pub const MessageHandler = struct {
         } else |err| {
             std.log.warn("Failed to send ServerDisconnect to connection {}: {}", .{ conn.id, err });
         }
-    }
-
-    fn generateSubscriptionId(conn: *Connection) !u64 {
-        return conn.allocateSubscriptionId();
     }
 };
 

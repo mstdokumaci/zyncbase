@@ -79,12 +79,7 @@ test "connection: state deallocation on close" {
         const state = try app.connection_manager.acquireConnection(conn_id);
         defer if (state.release()) app.releaseConnection(state);
 
-        // Add some subscription IDs
-        try state.subscription_ids.append(state.allocator, 100);
-        try state.subscription_ids.append(state.allocator, 200);
-        try state.subscription_ids.append(state.allocator, 300);
-
-        // Remove connection - should deallocate state including subscription list
+        // Remove connection - should deallocate state
         app.connection_manager.onClose(&dummy_ws, 1000, "");
 
         // Verify connection is removed
@@ -133,10 +128,6 @@ test "connection: state deallocation on close" {
             const state = try app.connection_manager.acquireConnection(conn_id);
             defer if (state.release()) app.releaseConnection(state);
 
-            // Add some subscriptions
-            try state.subscription_ids.append(state.allocator, conn_id * 10);
-            try state.subscription_ids.append(state.allocator, conn_id * 10 + 1);
-
             // Immediately remove
             app.connection_manager.onClose(&dummy_ws, 1000, "");
         }
@@ -159,8 +150,6 @@ test "connection: state deallocation on close" {
                     const conn_id = dummy_ws.getConnId();
 
                     const state = ctx.connection_manager.acquireConnection(conn_id) catch unreachable; // zwanzig-disable-line: swallowed-error
-                    state.subscription_ids.append(state.allocator, conn_id * 100) catch unreachable; // zwanzig-disable-line: swallowed-error
-                    state.subscription_ids.append(state.allocator, conn_id * 100 + 1) catch unreachable; // zwanzig-disable-line: swallowed-error
                     if (state.release()) ctx.releaseConnection(state);
 
                     // Remove immediately
@@ -190,12 +179,11 @@ test "connection: state deallocation on close" {
         const gpa = deinit_app.memory_strategy.generalAllocator();
         const num_connections = 8;
         var websockets: [num_connections]WebSocket = undefined;
-        for (&websockets, 0..) |*ws, i| {
+        for (&websockets) |*ws| {
             ws.* = createMockWebSocket(gpa);
             try deinit_app.connection_manager.onOpen(ws);
             const state = try deinit_app.connection_manager.acquireConnection(ws.getConnId());
             defer if (state.release()) deinit_app.releaseConnection(state);
-            try state.subscription_ids.append(state.allocator, i * 10);
         }
         // Deinit should deallocate all remaining connections
         deinit_app.deinit();
@@ -218,7 +206,7 @@ test "connection: state deallocation edge cases" {
         destroyMockWebSocket(gpa, &dummy_ws);
     }
 
-    // Test: Connection with empty subscription list
+    // Test: Connection closed immediately after open
     {
         var app: AppTestContext = undefined;
         try app.init(allocator, "state-e2", &.{});
@@ -227,11 +215,10 @@ test "connection: state deallocation edge cases" {
         const gpa = app.memory_strategy.generalAllocator();
         var dummy_ws = createMockWebSocket(gpa);
         try app.connection_manager.onOpen(&dummy_ws);
-        // Don't add any subscriptions
         app.connection_manager.onClose(&dummy_ws, 1000, "");
     }
 
-    // Test: Connection with large subscription list
+    // Test: Connection with outstanding reference closes cleanly
     {
         var app: AppTestContext = undefined;
         try app.init(allocator, "state-e3", &.{});
@@ -244,11 +231,6 @@ test "connection: state deallocation edge cases" {
         const state = try app.connection_manager.acquireConnection(conn_id);
         defer if (state.release()) app.releaseConnection(state);
 
-        // Add many subscriptions
-        var i: u64 = 0;
-        while (i < 128) : (i += 1) {
-            try state.subscription_ids.append(state.allocator, i);
-        }
         app.connection_manager.onClose(&dummy_ws, 1000, "");
     }
 }
