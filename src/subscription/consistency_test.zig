@@ -8,7 +8,7 @@ const typed_doc_id = @import("../typed/doc_id.zig");
 const tth = @import("../typed/test_helpers.zig");
 const typed = @import("../typed/types.zig");
 const sub_eng = @import("engine.zig");
-const ChangeJob = @import("change_queue.zig").ChangeJob;
+const ChangeBatch = @import("change_queue.zig").ChangeBatch;
 
 const testing = std.testing;
 const RecordChange = sub_eng.RecordChange;
@@ -59,7 +59,7 @@ test "Subscription Consistency: write-before-subscribe is captured and delivered
 
     // 5) Drain captured changes and verify the queued write was captured.
     const change_queue = &(ctx.test_context.change_queue orelse return error.TestExpectedValue);
-    var jobs = std.ArrayList(ChangeJob).empty;
+    var jobs = std.ArrayList(ChangeBatch).empty;
     defer {
         for (jobs.items) |*job| job.deinit(allocator);
         jobs.deinit(allocator);
@@ -76,13 +76,21 @@ test "Subscription Consistency: write-before-subscribe is captured and delivered
     try testing.expectEqual(@as(usize, 1), jobs.items.len);
 
     // 6) Feed the captured change into subscription engine and verify delivery.
-    const captured = jobs.items[0].change;
-    const row_change = RecordChange{
-        .namespace_id = captured.namespace_id,
-        .table_index = captured.table_index,
-        .new_record = captured.new_record,
-        .old_record = captured.old_record,
-    };
+    var captured: ?RecordChange = null;
+    var changes_seen: usize = 0;
+    for (jobs.items) |job| {
+        for (job.changes) |change| {
+            changes_seen += 1;
+            captured = .{
+                .namespace_id = change.namespace_id,
+                .table_index = change.table_index,
+                .new_record = change.new_record,
+                .old_record = change.old_record,
+            };
+        }
+    }
+    try testing.expectEqual(@as(usize, 1), changes_seen);
+    const row_change = captured orelse return error.TestExpectedValue;
 
     const matches = try sub_engine.handleRecordChange(row_change, allocator);
     defer allocator.free(matches);

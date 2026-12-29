@@ -5,6 +5,7 @@ const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
 const OutcomeFence = @import("../storage_engine/outcome_fence.zig").OutcomeFence;
 const ChangeQueue = @import("change_queue.zig").ChangeQueue;
 const OwnedRecordChange = @import("change_queue.zig").OwnedRecordChange;
+const computeShard = @import("change_queue.zig").computeShard;
 
 const Allocator = std.mem.Allocator;
 
@@ -24,7 +25,9 @@ pub fn pushChange(cq: *ChangeQueue, ms: *MemoryStrategy, change: OwnedRecordChan
     };
     if (change.old_record) |record| arena_change.old_record = try cloneRecord(alloc, record);
     if (change.new_record) |record| arena_change.new_record = try cloneRecord(alloc, record);
-    cq.push(arena_change, handle, fence);
+    const slice = try alloc.alloc(OwnedRecordChange, 1);
+    slice[0] = arena_change;
+    cq.push(computeShard(change.namespace_id, change.table_index, change.doc_id, cq.shardCount()), slice, handle, fence);
 }
 
 fn cloneRecord(alloc: Allocator, record: typed.Record) !typed.Record {

@@ -464,8 +464,8 @@ fn drainChangeCount(ctx: *sth.EngineTestContext) usize {
     for (ctx.test_context.change_queue.?.shards) |*shard| {
         while (shard.popTimed(0)) |job| {
             var owned = job;
-            owned.deinit(ctx.engine.allocator);
-            change_count += 1;
+            defer owned.deinit(ctx.engine.allocator);
+            change_count += owned.changes.len;
         }
     }
     return change_count;

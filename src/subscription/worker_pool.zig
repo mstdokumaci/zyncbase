@@ -12,7 +12,7 @@ const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
 const managedThread = @import("../threading/managed_thread.zig").managedThread;
 const Notifier = @import("../threading/notifier.zig").Notifier;
 const workerPool = @import("../threading/worker_pool.zig").workerPool;
-const ChangeJob = @import("change_queue.zig").ChangeJob;
+const ChangeBatch = @import("change_queue.zig").ChangeBatch;
 const ChangeQueue = @import("change_queue.zig").ChangeQueue;
 const OwnedRecordChange = @import("change_queue.zig").OwnedRecordChange;
 const RecordChange = @import("engine.zig").RecordChange;
@@ -131,67 +131,70 @@ pub const SubscriptionWorker = struct {
         const shard = self.change_queue.getShard(shard_idx);
 
         while (!self.thread.isRequested()) {
-            const job = shard.pop() orelse break;
-            self.processChange(job);
+            const batch = shard.pop() orelse break;
+            self.processBatch(batch);
         }
 
-        while (shard.popTimed(0)) |job| {
-            self.processChange(job);
+        while (shard.popTimed(0)) |batch| {
+            self.processBatch(batch);
         }
     }
 
-    fn processChange(self: *SubscriptionWorker, job: ChangeJob) void {
-        var job_mut = job;
-        defer job_mut.deinit(self.memory_strategy.generalAllocator());
+    fn processBatch(self: *SubscriptionWorker, batch: ChangeBatch) void {
+        // LIFO: scratch freed first, then the output arena producer hold, then
+        // the change arena and fence (fence last, after all deltas are queued).
+        var batch_mut = batch;
+        defer batch_mut.deinit(self.memory_strategy.generalAllocator());
 
-        const change = job_mut.change;
-        const table_metadata = self.schema.tableByIndex(change.table_index) orelse {
-            std.log.err("SubscriptionWorker skipping delta for unknown table index {d}", .{change.table_index});
-            return;
-        };
-
-        const record_change = RecordChange{
-            .namespace_id = change.namespace_id,
-            .table_index = change.table_index,
-            .new_record = change.new_record,
-            .old_record = change.old_record,
-        };
-
-        const record = (change.new_record orelse change.old_record) orelse {
-            std.log.err("SubscriptionWorker skipping delta for namespace {d}, table {d} because record has no id", .{ change.namespace_id, change.table_index });
-            return;
-        };
-        if (record.values.len <= schema_system.id_field_index) {
-            std.log.err("SubscriptionWorker skipping delta for namespace {d}, table {d} because record has no id", .{ change.namespace_id, change.table_index });
-            return;
-        }
-        const id_val = record.values[schema_system.id_field_index];
-
-        const handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
+        const out_handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
             std.log.err("SubscriptionWorker acquireArenaDeferred failed: {}", .{err});
             return;
         };
-        const alloc = handle.allocator();
+        defer out_handle.release();
 
-        const matches = self.subscription_engine.handleRecordChange(record_change, alloc) catch |err| {
-            std.log.err("SubscriptionWorker handleRecordChange failed: {}", .{err});
-            handle.release();
-            return;
-        };
+        var scratch_arena = std.heap.ArenaAllocator.init(self.memory_strategy.generalAllocator());
+        defer scratch_arena.deinit();
 
-        if (matches.len == 0) {
-            handle.release();
-            return;
+        for (batch_mut.changes) |change| {
+            _ = scratch_arena.reset(.{ .retain_with_limit = MemoryStrategy.arena_retain_limit });
+
+            const table_metadata = self.schema.tableByIndex(change.table_index) orelse {
+                std.log.err("SubscriptionWorker skipping delta for unknown table index {d}", .{change.table_index});
+                continue;
+            };
+
+            const record_change = RecordChange{
+                .namespace_id = change.namespace_id,
+                .table_index = change.table_index,
+                .new_record = change.new_record,
+                .old_record = change.old_record,
+            };
+
+            const record = (change.new_record orelse change.old_record) orelse {
+                std.log.err("SubscriptionWorker skipping delta for namespace {d}, table {d} because record has no id", .{ change.namespace_id, change.table_index });
+                continue;
+            };
+            if (record.values.len <= schema_system.id_field_index) {
+                std.log.err("SubscriptionWorker skipping delta for namespace {d}, table {d} because record has no id", .{ change.namespace_id, change.table_index });
+                continue;
+            }
+            const id_val = record.values[schema_system.id_field_index];
+
+            const matches = self.subscription_engine.handleRecordChange(record_change, scratch_arena.allocator()) catch |err| {
+                std.log.err("SubscriptionWorker handleRecordChange failed: {}", .{err});
+                continue;
+            };
+            if (matches.len == 0) continue;
+
+            var set_suffix: ?[]const u8 = null;
+            var remove_suffix: ?[]const u8 = null;
+            if (!encodeDeltaSuffixes(matches, change, table_metadata, id_val, out_handle.allocator(), &set_suffix, &remove_suffix)) {
+                continue;
+            }
+
+            out_handle.retain();
+            dispatchDeltasToMatches(self, matches, set_suffix, remove_suffix, out_handle);
         }
-
-        var set_suffix: ?[]const u8 = null;
-        var remove_suffix: ?[]const u8 = null;
-        if (!encodeDeltaSuffixes(matches, change, table_metadata, id_val, alloc, &set_suffix, &remove_suffix)) {
-            handle.release();
-            return;
-        }
-
-        dispatchDeltasToMatches(self, matches, set_suffix, remove_suffix, handle);
     }
 
     pub fn dispatchDeltasToMatches(

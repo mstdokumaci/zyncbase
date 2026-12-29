@@ -12,6 +12,7 @@ const SendQueueType = @import("../connection/send_queue.zig").SendQueue;
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
 const ChangeQueue = @import("change_queue.zig").ChangeQueue;
 const OwnedRecordChange = @import("change_queue.zig").OwnedRecordChange;
+const computeShard = @import("change_queue.zig").computeShard;
 const SubscriptionEngine = @import("engine.zig").SubscriptionEngine;
 const SubscriptionWorkerPool = @import("worker_pool.zig").SubscriptionWorkerPool;
 
@@ -184,4 +185,135 @@ test "SubscriptionWorkerPool: non-matching change does not push to send_queue" {
 
     // Verify notifier was NOT called
     try testing.expectEqual(@as(u32, 0), ctx.notifier_called.load(.monotonic));
+}
+
+test "SubscriptionWorkerPool: multi-change batch delivers each change independently" {
+    const allocator = std.heap.smp_allocator;
+    var ctx: TestContext = undefined;
+    try ctx.init(allocator);
+    defer ctx.deinit();
+
+    var filter = try qth.makeDefaultFilter(allocator);
+    defer filter.deinit(allocator);
+
+    const table = ctx.schema.table("items") orelse return error.TestExpectedValue;
+    _ = try ctx.subscription_engine.subscribe(1, table.index, filter, 1, 100, 0);
+    _ = try ctx.subscription_engine.subscribe(1, table.index, filter, 2, 100, 0);
+
+    var pool = try SubscriptionWorkerPool.init(
+        allocator,
+        1,
+        &ctx.change_queue,
+        &ctx.subscription_engine,
+        &ctx.memory_strategy,
+        &ctx.schema,
+        &ctx.send_queue,
+        TestContext.notifierFn,
+        &ctx.notifier_called,
+    );
+    defer pool.deinit();
+    defer pool.stop();
+    try pool.start();
+
+    const entries = [_]struct { id: typed_doc_id.DocId, status: []const u8 }{
+        .{ .id = 42, .status = "doc-42" },
+        .{ .id = 43, .status = "doc-43" },
+    };
+    const handle = try ctx.memory_strategy.acquireArenaDeferred();
+    defer handle.release();
+    const changes = try handle.allocator().alloc(OwnedRecordChange, entries.len);
+    for (changes, entries) |*change, entry| {
+        change.* = .{
+            .table_index = table.index,
+            .namespace_id = 1,
+            .doc_id = entry.id,
+            .old_record = null,
+            .new_record = try makeRecordWithId(handle.allocator(), entry.id, entry.status),
+        };
+    }
+    handle.retain();
+    ctx.change_queue.push(computeShard(1, table.index, entries[0].id, ctx.change_queue.shardCount()), changes, handle, null);
+
+    pool.stop();
+
+    var seen = [_][2]usize{ .{ 0, 0 }, .{ 0, 0 } };
+    var deliveries: usize = 0;
+    while (ctx.send_queue.popFrom(0)) |queue_entry| {
+        defer queue_entry.deinit();
+        const items = queue_entry.items orelse return error.TestExpectedValue;
+        for (items) |item| {
+            deliveries += 1;
+            const conn_idx: usize = item.conn_id - 1;
+            try testing.expect(conn_idx < seen.len);
+            for (entries, 0..) |entry, doc_idx| {
+                if (std.mem.indexOf(u8, item.data, entry.status) != null) seen[conn_idx][doc_idx] += 1;
+            }
+        }
+    }
+    try testing.expectEqual(@as(usize, 4), deliveries);
+    for (seen) |conn_seen| {
+        try testing.expectEqual(@as(usize, 1), conn_seen[0]);
+        try testing.expectEqual(@as(usize, 1), conn_seen[1]);
+    }
+}
+
+test "SubscriptionWorkerPool: mixed matching and non-matching changes in one batch" {
+    const allocator = std.heap.smp_allocator;
+    var ctx: TestContext = undefined;
+    try ctx.init(allocator);
+    defer ctx.deinit();
+
+    var filter = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valText("active"), .field_type = .text, .items_type = null },
+    });
+    defer filter.deinit(allocator);
+
+    const table = ctx.schema.table("items") orelse return error.TestExpectedValue;
+    _ = try ctx.subscription_engine.subscribe(1, table.index, filter, 1, 100, 0);
+
+    var pool = try SubscriptionWorkerPool.init(
+        allocator,
+        1,
+        &ctx.change_queue,
+        &ctx.subscription_engine,
+        &ctx.memory_strategy,
+        &ctx.schema,
+        &ctx.send_queue,
+        TestContext.notifierFn,
+        &ctx.notifier_called,
+    );
+    defer pool.deinit();
+    defer pool.stop();
+    try pool.start();
+
+    const entries = [_]struct { id: typed_doc_id.DocId, status: []const u8 }{
+        .{ .id = 1, .status = "active" },
+        .{ .id = 2, .status = "inactive" },
+        .{ .id = 3, .status = "active" },
+    };
+    const handle = try ctx.memory_strategy.acquireArenaDeferred();
+    defer handle.release();
+    const changes = try handle.allocator().alloc(OwnedRecordChange, entries.len);
+    for (changes, entries) |*change, entry| {
+        change.* = .{
+            .table_index = table.index,
+            .namespace_id = 1,
+            .doc_id = entry.id,
+            .old_record = null,
+            .new_record = try makeRecordWithId(handle.allocator(), entry.id, entry.status),
+        };
+    }
+    handle.retain();
+    ctx.change_queue.push(computeShard(1, table.index, entries[0].id, ctx.change_queue.shardCount()), changes, handle, null);
+
+    pool.stop();
+
+    var deliveries: usize = 0;
+    while (ctx.send_queue.popFrom(0)) |queue_entry| {
+        defer queue_entry.deinit();
+        const items = queue_entry.items orelse return error.TestExpectedValue;
+        deliveries += items.len;
+    }
+    try testing.expectEqual(@as(usize, 2), deliveries);
+    try testing.expectEqual(@as(u32, 2), ctx.notifier_called.load(.monotonic));
 }

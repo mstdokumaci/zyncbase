@@ -1102,35 +1102,36 @@ test "StoreService: batchWrite coalesces transaction changes to first-old and la
         while (shard.popTimed(0)) |job| {
             var owned = job;
             defer owned.deinit(app.storage_engine.allocator);
-            const change = owned.change;
-            const id: usize = @intCast(change.doc_id);
-            try testing.expect(id > 0 and id < seen.len);
-            try testing.expect(!seen[id]);
-            seen[id] = true;
-            change_count += 1;
+            for (owned.changes) |change| {
+                const id: usize = @intCast(change.doc_id);
+                try testing.expect(id > 0 and id < seen.len);
+                try testing.expect(!seen[id]);
+                seen[id] = true;
+                change_count += 1;
 
-            switch (id) {
-                1 => {
-                    try testing.expectEqualStrings("seed-1", change.old_record.?.values[status_index].scalar.text);
-                    try testing.expectEqualStrings("final-1", change.new_record.?.values[status_index].scalar.text);
-                },
-                2 => {
-                    try testing.expect(change.old_record == null);
-                    try testing.expectEqualStrings("final-2", change.new_record.?.values[status_index].scalar.text);
-                },
-                3 => {
-                    try testing.expectEqualStrings("seed-3", change.old_record.?.values[status_index].scalar.text);
-                    try testing.expect(change.new_record == null);
-                },
-                4 => {
-                    try testing.expectEqualStrings("seed-4", change.old_record.?.values[status_index].scalar.text);
-                    try testing.expectEqualStrings("final-4", change.new_record.?.values[status_index].scalar.text);
-                },
-                6 => {
-                    try testing.expect(change.old_record == null);
-                    try testing.expectEqualStrings("final-6", change.new_record.?.values[status_index].scalar.text);
-                },
-                else => return error.TestUnexpectedResult,
+                switch (id) {
+                    1 => {
+                        try testing.expectEqualStrings("seed-1", change.old_record.?.values[status_index].scalar.text);
+                        try testing.expectEqualStrings("final-1", change.new_record.?.values[status_index].scalar.text);
+                    },
+                    2 => {
+                        try testing.expect(change.old_record == null);
+                        try testing.expectEqualStrings("final-2", change.new_record.?.values[status_index].scalar.text);
+                    },
+                    3 => {
+                        try testing.expectEqualStrings("seed-3", change.old_record.?.values[status_index].scalar.text);
+                        try testing.expect(change.new_record == null);
+                    },
+                    4 => {
+                        try testing.expectEqualStrings("seed-4", change.old_record.?.values[status_index].scalar.text);
+                        try testing.expectEqualStrings("final-4", change.new_record.?.values[status_index].scalar.text);
+                    },
+                    6 => {
+                        try testing.expect(change.old_record == null);
+                        try testing.expectEqualStrings("final-6", change.new_record.?.values[status_index].scalar.text);
+                    },
+                    else => return error.TestUnexpectedResult,
+                }
             }
         }
     }

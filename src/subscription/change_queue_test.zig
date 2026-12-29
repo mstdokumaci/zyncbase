@@ -8,6 +8,7 @@ const OutcomeFence = @import("../storage_engine/outcome_fence.zig").OutcomeFence
 const Notifier = @import("../threading/notifier.zig").Notifier;
 const ChangeQueue = @import("change_queue.zig").ChangeQueue;
 const OwnedRecordChange = @import("change_queue.zig").OwnedRecordChange;
+const computeShard = @import("change_queue.zig").computeShard;
 
 const testing = std.testing;
 
@@ -116,9 +117,55 @@ test "ChangeQueue: push routes to correct shard" {
         const shard = queue.getShard(i);
         if (shard.popTimed(0)) |job| {
             try testing.expect(!found); // Should only find in one shard
-            try testing.expectEqual(namespace_id, job.change.namespace_id);
-            try testing.expectEqual(table_index, job.change.table_index);
-            try testing.expectEqual(doc_id, job.change.doc_id);
+            try testing.expectEqual(@as(usize, 1), job.changes.len);
+            try testing.expectEqual(namespace_id, job.changes[0].namespace_id);
+            try testing.expectEqual(table_index, job.changes[0].table_index);
+            try testing.expectEqual(doc_id, job.changes[0].doc_id);
+            found = true;
+            var mut_job = job;
+            mut_job.deinit(alloc);
+        }
+    }
+    try testing.expect(found);
+}
+
+test "ChangeQueue: multi-change batch lands in one shard in commit order" {
+    const alloc = std.heap.smp_allocator;
+    var ms: MemoryStrategy = undefined;
+    try ms.init();
+    defer ms.deinit();
+    const shard_count = 4;
+    var queue = try ChangeQueue.init(testing.io, alloc, shard_count);
+    defer queue.deinit();
+
+    const handle = try ms.acquireArenaDeferred();
+    defer handle.release();
+    const slice = try handle.allocator().alloc(OwnedRecordChange, 3);
+    var count: usize = 0;
+    var doc_id: typed_doc_id.DocId = 1;
+    while (count < slice.len) : (doc_id += 1) {
+        if (computeShard(1, 0, doc_id, shard_count) != 2) continue;
+        slice[count] = .{
+            .table_index = 0,
+            .namespace_id = 1,
+            .doc_id = doc_id,
+            .old_record = null,
+            .new_record = null,
+        };
+        count += 1;
+    }
+    handle.retain();
+    queue.push(2, slice, handle, null);
+
+    var found = false;
+    for (0..queue.shardCount()) |i| {
+        const shard = queue.getShard(i);
+        if (shard.popTimed(0)) |job| {
+            try testing.expect(!found);
+            try testing.expectEqual(@as(usize, 3), job.changes.len);
+            for (slice, job.changes) |expected, actual| {
+                try testing.expectEqual(expected.doc_id, actual.doc_id);
+            }
             found = true;
             var mut_job = job;
             mut_job.deinit(alloc);
