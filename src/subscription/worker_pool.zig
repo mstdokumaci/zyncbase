@@ -141,16 +141,10 @@ pub const SubscriptionWorker = struct {
     }
 
     fn processBatch(self: *SubscriptionWorker, batch: ChangeBatch) void {
-        // LIFO: scratch freed first, then the output arena producer hold, then
-        // the change arena and fence (fence last, after all deltas are queued).
+        // LIFO: scratch freed first, then the change arena and fence (fence
+        // last, after all deltas are queued).
         var batch_mut = batch;
         defer batch_mut.deinit(self.memory_strategy.generalAllocator());
-
-        const out_handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
-            std.log.err("SubscriptionWorker acquireArenaDeferred failed: {}", .{err});
-            return;
-        };
-        defer out_handle.release();
 
         var scratch_arena = std.heap.ArenaAllocator.init(self.memory_strategy.generalAllocator());
         defer scratch_arena.deinit();
@@ -186,13 +180,17 @@ pub const SubscriptionWorker = struct {
             };
             if (matches.len == 0) continue;
 
+            const out_handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
+                std.log.err("SubscriptionWorker acquireArenaDeferred failed: {}", .{err});
+                continue;
+            };
             var set_suffix: ?[]const u8 = null;
             var remove_suffix: ?[]const u8 = null;
             if (!encodeDeltaSuffixes(matches, change, table_metadata, id_val, out_handle.allocator(), &set_suffix, &remove_suffix)) {
+                out_handle.release();
                 continue;
             }
 
-            out_handle.retain();
             dispatchDeltasToMatches(self, matches, set_suffix, remove_suffix, out_handle);
         }
     }
