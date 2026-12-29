@@ -2,6 +2,7 @@ const std = @import("std");
 
 const msgpack_test_helpers = @import("../msgpack_test_helpers.zig");
 const msgpack = @import("../msgpack_utils.zig");
+const th = @import("../presence/test_helpers.zig");
 const query_ast = @import("../query/ast.zig");
 const query_parser = @import("../query/parser.zig");
 const schema_parse = @import("../schema/parse.zig");
@@ -14,8 +15,7 @@ const wire_encode = @import("encode.zig");
 const wire_errors = @import("errors.zig");
 const msgpack_skip = @import("msgpack_skip_test_helpers.zig");
 const helpers = @import("test_helpers.zig");
-const PendingSharedUpdate = @import("../presence/manager.zig").PresenceManager.PendingSharedUpdate;
-const PendingUserUpdate = @import("../presence/manager.zig").PresenceManager.PendingUserUpdate;
+const PresenceManager = @import("../presence/manager.zig").PresenceManager;
 const DeltaOp = @import("message_type.zig").DeltaOp;
 const MessageType = @import("message_type.zig").MessageType;
 const PresenceEventTag = @import("message_type.zig").PresenceEventTag;
@@ -359,27 +359,61 @@ fn assembleBroadcast(
     return buf.toOwnedSlice();
 }
 
-test "encodePresenceBroadcast - compact tuples preserve mixed entry order" {
+fn findUserEntry(entries: msgpack.Payload, user_id: typed_doc_id.DocId) ?msgpack.Payload {
+    const id_bytes = typed_doc_id.toBytes(user_id);
+    for (entries.arr) |entry| {
+        if (entry != .arr or entry.arr.len < 1) continue;
+        const id = entry.arr[0];
+        if (id == .bin and std.mem.eql(u8, id.bin.value(), &id_bytes)) return entry;
+    }
+    return null;
+}
+
+test "encodePresenceBroadcast - compact tuples encode join/update/leave entries" {
     const allocator = std.heap.smp_allocator;
 
-    var join_patch = msgpack.Payload{ .arr = try allocator.alloc(msgpack.Payload, 2) };
-    defer join_patch.free(allocator);
-    join_patch.arr[0] = msgpack.Payload.uintToPayload(0);
-    join_patch.arr[1] = msgpack.Payload{ .float = 100.5 };
+    const user_fields = try th.makeTestUserFields(allocator);
+    defer th.freeTestFields(allocator, user_fields);
+    const shared_fields = try th.makeTestSharedFields(allocator);
+    defer th.freeTestFields(allocator, shared_fields);
 
-    var update_patch = msgpack.Payload{ .arr = try allocator.alloc(msgpack.Payload, 2) };
-    defer update_patch.free(allocator);
-    update_patch.arr[0] = msgpack.Payload.uintToPayload(1);
-    update_patch.arr[1] = msgpack.Payload.uintToPayload(7);
+    var manager: PresenceManager = undefined;
+    manager.init(testing.io, allocator, user_fields, shared_fields);
+    defer manager.deinit();
 
-    const user_ids = [_]typed_doc_id.DocId{ 1, 2, 3 };
-    const updates = [_]PendingUserUpdate{
-        .{ .namespace_id = 1, .user_id = user_ids[0], .patch = join_patch, .kind = .join, .joined_at = 1_700_000_000_123 },
-        .{ .namespace_id = 1, .user_id = user_ids[1], .patch = update_patch, .kind = .update, .joined_at = 0 },
-        .{ .namespace_id = 1, .user_id = user_ids[2], .patch = .nil, .kind = .leave, .joined_at = 0 },
-    };
+    // Watcher keeps the namespace alive after user 3 leaves.
+    _ = try manager.onSubscribeUser(1, 999, 0);
 
-    const bytes = try wire_encode.encodePresenceBroadcast(allocator, &updates);
+    var seed_user2 = try th.makePresencePatch(allocator, &.{
+        .{ .idx = 0, .value = .{ .float = 1.0 } },
+    });
+    defer seed_user2.free(allocator);
+    var leave_user3 = try th.makePresencePatch(allocator, &.{
+        .{ .idx = 0, .value = .{ .float = 1.0 } },
+    });
+    defer leave_user3.free(allocator);
+    try manager.setUser(1, 3, 31, leave_user3);
+    manager.clearUserPending(1);
+
+    try manager.setUser(1, 2, 21, seed_user2);
+    manager.clearUserPending(1);
+
+    var update_user2 = try th.makePresencePatch(allocator, &.{
+        .{ .idx = 1, .value = .{ .float = 7.0 } },
+    });
+    defer update_user2.free(allocator);
+    try manager.setUser(1, 2, 21, update_user2);
+
+    var join_user1 = try th.makePresencePatch(allocator, &.{
+        .{ .idx = 0, .value = .{ .float = 100.5 } },
+    });
+    defer join_user1.free(allocator);
+    try manager.setUser(1, 1, 11, join_user1);
+
+    try manager.removeConnection(1, 3, 31);
+
+    const ns = manager.namespaces.getPtr(1) orelse return error.TestExpectedValue;
+    const bytes = try wire_encode.encodePresenceBroadcast(allocator, ns);
     defer allocator.free(bytes);
 
     var reader: std.Io.Reader = .fixed(bytes);
@@ -393,59 +427,54 @@ test "encodePresenceBroadcast - compact tuples preserve mixed entry order" {
     try testing.expect(entries == .arr);
     try testing.expectEqual(@as(usize, 3), entries.arr.len);
 
-    const join = entries.arr[0];
-    try testing.expect(join == .arr);
+    const join = findUserEntry(entries, 1) orelse return error.TestExpectedValue;
     try testing.expectEqual(@as(usize, 4), join.arr.len);
-    try testing.expect(join.arr[0] == .bin);
-    try testing.expectEqual(@as(usize, 16), join.arr[0].bin.value().len);
-    const join_id = typed_doc_id.toBytes(user_ids[0]);
-    try testing.expectEqualSlices(u8, &join_id, join.arr[0].bin.value());
     try testing.expectEqual(@as(u64, @backingInt(PresenceEventTag.join)), join.arr[1].uint);
     try testing.expectEqual(@as(usize, 2), join.arr[2].arr.len);
     try testing.expectEqual(@as(u64, 0), join.arr[2].arr[0].uint);
     try testing.expectEqual(@as(f64, 100.5), join.arr[2].arr[1].float);
-    try testing.expectEqual(@as(i64, 1_700_000_000_123), try msgpack.payloadToInt(join.arr[3]));
+    try testing.expect((try msgpack.payloadToInt(join.arr[3])) > 0);
 
-    const update = entries.arr[1];
-    try testing.expect(update == .arr);
+    const update = findUserEntry(entries, 2) orelse return error.TestExpectedValue;
     try testing.expectEqual(@as(usize, 3), update.arr.len);
-    try testing.expect(update.arr[0] == .bin);
-    try testing.expectEqual(@as(usize, 16), update.arr[0].bin.value().len);
-    const update_id = typed_doc_id.toBytes(user_ids[1]);
-    try testing.expectEqualSlices(u8, &update_id, update.arr[0].bin.value());
     try testing.expectEqual(@as(u64, @backingInt(PresenceEventTag.update)), update.arr[1].uint);
+    try testing.expectEqual(@as(usize, 2), update.arr[2].arr.len);
     try testing.expectEqual(@as(u64, 1), update.arr[2].arr[0].uint);
-    try testing.expectEqual(@as(u64, 7), update.arr[2].arr[1].uint);
+    try testing.expectEqual(@as(f64, 7.0), update.arr[2].arr[1].float);
 
-    const leave = entries.arr[2];
-    try testing.expect(leave == .arr);
+    const leave = findUserEntry(entries, 3) orelse return error.TestExpectedValue;
     try testing.expectEqual(@as(usize, 2), leave.arr.len);
-    try testing.expect(leave.arr[0] == .bin);
-    try testing.expectEqual(@as(usize, 16), leave.arr[0].bin.value().len);
-    const leave_id = typed_doc_id.toBytes(user_ids[2]);
-    try testing.expectEqualSlices(u8, &leave_id, leave.arr[0].bin.value());
     try testing.expectEqual(@as(u64, @backingInt(PresenceEventTag.leave)), leave.arr[1].uint);
 }
 
-test "encodeSharedStateBroadcast - compact tuple preserves patch order" {
+test "encodeSharedStateBroadcast - single coalesced patch in patches array" {
     const allocator = std.heap.smp_allocator;
 
-    var first_patch = msgpack.Payload{ .arr = try allocator.alloc(msgpack.Payload, 2) };
+    const user_fields = try th.makeTestUserFields(allocator);
+    defer th.freeTestFields(allocator, user_fields);
+    const shared_fields = try th.makeTestSharedFields(allocator);
+    defer th.freeTestFields(allocator, shared_fields);
+
+    var manager: PresenceManager = undefined;
+    manager.init(testing.io, allocator, user_fields, shared_fields);
+    defer manager.deinit();
+
+    var first_patch = try th.makePresencePatch(allocator, &.{
+        .{ .idx = 0, .value = .{ .uint = 7 } },
+        .{ .idx = 1, .value = .{ .bool = true } },
+    });
     defer first_patch.free(allocator);
-    first_patch.arr[0] = msgpack.Payload.uintToPayload(0);
-    first_patch.arr[1] = msgpack.Payload{ .float = 7.25 };
+    try manager.setShared(1, first_patch, 1);
 
-    var second_patch = msgpack.Payload{ .arr = try allocator.alloc(msgpack.Payload, 2) };
+    var second_patch = try th.makePresencePatch(allocator, &.{
+        .{ .idx = 0, .value = .{ .uint = 9 } },
+    });
     defer second_patch.free(allocator);
-    second_patch.arr[0] = msgpack.Payload.uintToPayload(1);
-    second_patch.arr[1] = msgpack.Payload.uintToPayload(9);
+    try manager.setShared(1, second_patch, 2);
 
-    const updates = [_]PendingSharedUpdate{
-        .{ .namespace_id = 1, .patch = first_patch },
-        .{ .namespace_id = 1, .patch = second_patch },
-    };
-
-    const bytes = try wire_encode.encodeSharedStateBroadcast(allocator, &updates);
+    const ns = manager.namespaces.getPtr(1) orelse return error.TestExpectedValue;
+    const shared = ns.shared orelse return error.TestExpectedValue;
+    const bytes = try wire_encode.encodeSharedStateBroadcast(allocator, &shared);
     defer allocator.free(bytes);
 
     var reader: std.Io.Reader = .fixed(bytes);
@@ -457,11 +486,12 @@ test "encodeSharedStateBroadcast - compact tuple preserves patch order" {
     try testing.expectEqual(@as(u64, @backingInt(MessageType.shared_state_broadcast)), decoded.arr[0].uint);
     const patches = decoded.arr[1];
     try testing.expect(patches == .arr);
-    try testing.expectEqual(@as(usize, 2), patches.arr.len);
+    try testing.expectEqual(@as(usize, 1), patches.arr.len);
+    try testing.expectEqual(@as(usize, 4), patches.arr[0].arr.len);
     try testing.expectEqual(@as(u64, 0), patches.arr[0].arr[0].uint);
-    try testing.expectEqual(@as(f64, 7.25), patches.arr[0].arr[1].float);
-    try testing.expectEqual(@as(u64, 1), patches.arr[1].arr[0].uint);
-    try testing.expectEqual(@as(u64, 9), patches.arr[1].arr[1].uint);
+    try testing.expectEqual(@as(u64, 9), patches.arr[0].arr[1].uint);
+    try testing.expectEqual(@as(u64, 1), patches.arr[0].arr[2].uint);
+    try testing.expectEqual(true, patches.arr[0].arr[3].bool);
 }
 
 test "encodeSchemaSync: carries the schema version, and fieldFlags match bit encoding rules" {
