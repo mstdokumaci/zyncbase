@@ -28,6 +28,7 @@ const OutcomeFence = @import("outcome_fence.zig").OutcomeFence;
 const Allocator = std.mem.Allocator;
 const ChangeQueue = change_queue_mod.ChangeQueue;
 const OwnedRecordChange = change_queue_mod.OwnedRecordChange;
+const computeShard = change_queue_mod.computeShard;
 const DocId = typed_doc_id.DocId;
 const Record = typed.Record;
 const StorageError = errors.StorageError;
@@ -35,6 +36,15 @@ const StatementCache = sql.StatementCache;
 const WriteAck = write_queue.WriteAck;
 const WriteOp = write_queue.WriteOp;
 const write_queue_type = write_queue.write_queue_type;
+
+/// Amortizes queue/fence/arena refs by up to 32x while bounding job size and
+/// leaving multi-worker-per-shard parallelism (64-op rounds split into chunks).
+const max_changes_per_change_batch: usize = 32;
+
+const PreparedChangeBatch = struct {
+    shard_index: usize,
+    changes: []const OwnedRecordChange,
+};
 
 const Rejection = struct {
     index: usize,
@@ -476,23 +486,50 @@ pub const WriteWorker = struct {
         index_entry.value_ptr.* = pending_changes.items.len - 1;
     }
 
-    fn flushPendingChanges(
+    /// Partitions coalesced changes by shard in commit order and copies bounded
+    /// chunks into the transaction arena. All allocations happen before COMMIT so
+    /// OOM still rolls back cleanly.
+    fn prepareShardBatches(self: *WriteWorker, ctx: *BatchCtx) ![]PreparedChangeBatch {
+        const cq = self.change_queue orelse return &.{};
+        const arena_handle = ctx.change_arena orelse return &.{};
+        if (ctx.pending_changes.items.len == 0) return &.{};
+
+        const queue_alloc = self.batch_arena.allocator();
+        const buckets = try queue_alloc.alloc(std.ArrayListUnmanaged(OwnedRecordChange), cq.shardCount());
+        for (buckets) |*bucket| bucket.* = .empty;
+        for (ctx.pending_changes.items) |change| {
+            if (change.old_record == null and change.new_record == null) continue;
+            const shard = computeShard(change.namespace_id, change.table_index, change.doc_id, buckets.len);
+            try buckets[shard].append(queue_alloc, change);
+        }
+
+        var prepared = std.ArrayListUnmanaged(PreparedChangeBatch).empty;
+        for (buckets, 0..) |bucket, shard_index| {
+            var start: usize = 0;
+            while (start < bucket.items.len) {
+                const end = @min(start + max_changes_per_change_batch, bucket.items.len);
+                const slice = try arena_handle.allocator().dupe(OwnedRecordChange, bucket.items[start..end]);
+                try prepared.append(queue_alloc, .{ .shard_index = shard_index, .changes = slice });
+                start = end;
+            }
+        }
+        return prepared.toOwnedSlice(queue_alloc);
+    }
+
+    fn pushPreparedBatches(
         self: *WriteWorker,
-        changes: []const OwnedRecordChange,
+        prepared: []const PreparedChangeBatch,
         change_arena: ?ArenaHandle,
         fence: ?*OutcomeFence,
     ) void {
         const arena = change_arena orelse return;
         const cq = self.change_queue orelse return;
-        var changes_pushed = false;
-        for (changes) |change| {
-            if (change.old_record == null and change.new_record == null) continue;
-            if (fence) |f| f.retain();
+        for (prepared) |batch| {
             arena.retain();
-            cq.push(change, arena, fence);
-            changes_pushed = true;
+            if (fence) |f| f.retain();
+            cq.push(batch.shard_index, batch.changes, arena, fence);
         }
-        if (changes_pushed) {
+        if (prepared.len > 0) {
             self.notifyChanges();
         }
     }
@@ -550,10 +587,11 @@ pub const WriteWorker = struct {
         }
 
         try self.runOps(&ctx, ops, fail_fast, rejected);
+        const prepared = try self.prepareShardBatches(&ctx);
 
         try execTransactionControlChecked(&self.conn, "COMMIT", "runTransaction COMMIT");
         tx_started.* = false;
-        flushPendingChanges(self, ctx.pending_changes.items, ctx.change_arena, fence);
+        self.pushPreparedBatches(prepared, ctx.change_arena, fence);
     }
 
     fn runOps(

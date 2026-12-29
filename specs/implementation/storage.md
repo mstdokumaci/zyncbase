@@ -31,10 +31,10 @@ The storage layer persists store data in SQLite with WAL mode. It owns schema-to
 | Type | Dependencies | Responsibility |
 |------|--------------|----------------|
 | `StorageEngine` | SQLite, schema, memory strategy, write worker | Main persistence API for store service and server lifecycle. |
-| `WriteWorker` | `managedThread`, `spscQueue(WriteOp, IndexPool)`, `WaitGroup`, `Notifier`, SQLite writer connection, schema, caches | Sole writer thread; executes mutations, emits `ChangeJob` entries to `ChangeQueue`, encodes write outcomes into an `OutcomeFence`. |
+| `WriteWorker` | `managedThread`, `spscQueue(WriteOp, IndexPool)`, `WaitGroup`, `Notifier`, SQLite writer connection, schema, caches | Sole writer thread; executes mutations, emits `ChangeBatch` entries to `ChangeQueue`, encodes write outcomes into an `OutcomeFence`. |
 | `write_queue_type` | `spscQueue(WriteOp, IndexPool)` | Type alias for the SPSC write op queue. `IndexPool` provides zero-allocation pooled nodes. |
 | `ReadWorkerPool` / `ReadWorker` | `workerPool`, `managedThread`, `read_request_queue`, per-loop send queue, `Notifier` | Pool of dedicated reader threads; each `ReadWorker` owns an exclusive `ReaderNode` (SQLite connection + statement cache). |
-| `ChangeJob` | `OwnedRecordChange`, `ArenaHandle`, `?*OutcomeFence` | Arena-backed committed record change holding one shared arena reference and optional fence reference; `deinit` releases arena then fence without per-field freeing. |
+| `ChangeBatch` | `[]const OwnedRecordChange`, `ArenaHandle`, `?*OutcomeFence` | Arena-backed slice of coalesced row changes sharing one arena reference and optional fence reference; `deinit` releases arena then fence without per-field freeing. |
 | `ColumnValue` | typed values | Represents values bound into SQLite statements. |
 | `DDLGenerator` | `Schema` | Produces table/index DDL from loaded schema. |
 
@@ -77,9 +77,9 @@ Document timestamps are server-generated Unix microseconds. Before worker thread
 2. Mutation is enqueued through the single-writer path (SPSC write queue).
 3. `WriteWorker` applies schema validation, ownership checks, and conflict semantics. An unconditional set reads its row inside the transaction, so it sees every earlier write. An existing row takes the UPDATE path. A missing row fails with the set's create denial (missing required fields, or a write rule that rejects the candidate) when it has one, and otherwise INSERTs. An INSERT that returns no row hit the id in another namespace and fails with `UNIQUE_CONSTRAINT_VIOLATED`.
 4. SQLite enforces referenced-row existence and `restrict`, `cascade`, or `set_null` actions. Cascades are database integrity operations and do not run child authorization checks.
-5. Before a parent delete, `WriteWorker` snapshots rows reachable through cascade/set-null edges. After SQLite applies the actions, those rows flow through the normal `ChangeJob` bookkeeping; all effects remain invisible until commit. SQLite-driven `set_null` does not modify `updated_at`.
-6. During the transaction, successful row effects accumulate by canonical `(namespace_id, table_index, doc_id)`, retaining the first old record and last new record. Old/new change records live in a per-transaction deferred arena owned collectively by that transaction's `ChangeJob`s. After commit, the writer pushes at most one endpoint `ChangeJob` per key to `ChangeQueue`; an absent-to-absent endpoint is suppressed.
-7. Every client write carries a `WriteAck` (`conn_id`, request `msg_id`); internal writes carry none. After the transaction outcome is known, the writer encodes `WriteCommitted` or `WriteError` with the request id into the transaction's `OutcomeFence`. Every `ChangeJob` the commit pushes holds a fence reference, released after its deltas are pushed. The thread that drops the last reference, a subscription worker or the writer, pushes the outcomes to the origin loop's send queue and wakes the owning reactor, so a connection gets the transaction's deltas first (ADR-018). Without active subscriptions no job holds the fence.
+5. Before a parent delete, `WriteWorker` snapshots rows reachable through cascade/set-null edges. After SQLite applies the actions, those rows flow through the normal change bookkeeping; all effects remain invisible until commit. SQLite-driven `set_null` does not modify `updated_at`.
+6. During the transaction, successful row effects accumulate by canonical `(namespace_id, table_index, doc_id)`, retaining the first old record and last new record. Old/new change records live in a per-transaction deferred arena owned collectively by that transaction's `ChangeBatch`es. After commit, the writer suppresses absent-to-absent endpoints, partitions the coalesced changes by existing shard hash in commit order, and pushes contiguous chunks of at most 32 changes as one `ChangeBatch` per chunk to `ChangeQueue`; all batch slices are allocated in the transaction's arena before COMMIT.
+7. Every client write carries a `WriteAck` (`conn_id`, request `msg_id`); internal writes carry none. After the transaction outcome is known, the writer encodes `WriteCommitted` or `WriteError` with the request id into the transaction's `OutcomeFence`. Every `ChangeBatch` the commit pushes holds one fence reference (and one arena reference), released after all of its deltas are pushed. The thread that drops the last reference, a subscription worker or the writer, pushes the outcomes to the origin loop's send queue and wakes the owning reactor, so a connection gets the transaction's deltas first (ADR-018). Without active subscriptions no batch holds the fence.
 
 ### Conditional Writes and Increments
 
@@ -154,7 +154,7 @@ Reader OS threads consuming from an SPMC blocking work queue. Each reader thread
 
 | Buffer | Capacity | Notes |
 |--------|----------|-------|
-| Change queue | Sharded linked-list SPMC | Writer pushes committed record changes by `(namespace_id, table_index, doc_id)` shard for subscription workers. |
+| Change queue | Sharded linked-list SPMC | Writer pushes batched committed record changes by `(namespace_id, table_index, doc_id)` shard for subscription workers. |
 | Session resolution delivery | Per-loop send queue | The writer batches `resolve_session` ops. The writer pushes each `ResolutionApply` outcome to the origin loop's send queue. The owning reactor applies the outcome. |
 | Read request queue | Bounded at 65,536 requests (`max_pending_reads`) | SPMC blocking queue for async read requests. The queue rejects a request when the queue is full. |
 
@@ -162,17 +162,17 @@ Reader OS threads consuming from an SPMC blocking work queue. Each reader thread
 
 | Subsystem | Thread | Synchronization | Ownership Boundary |
 |-----------|--------|-----------------|-------------------|
-| `WriteWorker` | Dedicated writer thread | `managedThread` mutex/condvar + `WaitGroup` (`flush_wg`) + atomics | Sole consumer of the write queue; produces `ChangeJob` entries, session resolutions, and per-loop outcome messages. |
+| `WriteWorker` | Dedicated writer thread | `managedThread` mutex/condvar + `WaitGroup` (`flush_wg`) + atomics | Sole consumer of the write queue; produces `ChangeBatch` entries, session resolutions, and per-loop outcome messages. |
 | Write queue | All active reactors (loops 0 to 3; up to 4) (producers) + writer thread (consumer) | Lock-free SPSC queue whose producer push is serialized by the writer's work mutex | One producer at a time; total write order is the serialized commit order. |
 | `ReadWorkerPool` | Dedicated reader threads (1–4) | SPMC blocking queue (mutex + CV) for requests; per-loop send queue for owned encoded responses | Each `ReadWorker` owns its `ReaderNode` (SQLite conn + stmt cache) exclusively; requests/responses carry the target loop. |
-| `ChangeQueue` | Writer thread (producer) → `SubscriptionWorkerPool` (consumers) | Sharded SPMC blocking queue (mutex + CV per shard); shard selected by `(namespace_id, table_index, doc_id)` hash | Writer pushes non-blocking; each subscription worker blocks on its own shard. |
+| `ChangeQueue` | Writer thread (producer) → `SubscriptionWorkerPool` (consumers) | Sharded SPMC blocking queue (mutex + CV per shard); shard selected by `(namespace_id, table_index, doc_id)` hash | Writer pushes bounded `ChangeBatch` chunks non-blocking; each subscription worker blocks on its own shard, preserving per-document commit order via shard order in production's 1-worker-per-shard model. |
 | Session resolution delivery | Writer thread (producer) → connection's owning reactor (consumer) | Per-loop send queue; resolution carries target loop | Outcomes route directly to the origin reactor. |
 | Write outcome delivery | Writer or subscription worker (producer) → connection's owning reactor (consumer) | `OutcomeFence` + per-loop MPSC send queue | Writer encodes `WriteCommitted`/`WriteError` into the fence; the thread that drops its last reference pushes them to the target loop. |
 | Send queue drain | Each uWS reactor (one consumer per queue) | Reactor drains its own queue and delivers encoded messages via `ConnectionManager.drainSendQueue(loop_id)`. | Runs in the owning reactor's post-handler. |
 
 **Key invariants**:
 - All durable writes enter through the single-writer path; bypassing it breaks write ordering.
-- Write outcome encoding happens on the writer thread after the transaction outcome is known. Outcomes reach the origin loop's send queue only after every delta of the transaction's change jobs.
+- Write outcome encoding happens on the writer thread after the transaction outcome is known. Outcomes reach the origin loop's send queue only after every delta of the transaction's change batches.
 - Background producers call `us_wakeup_loop()` after successful enqueue so the owning reactor processes queued work promptly.
 - Reader threads execute SQLite queries on dedicated connections and do not contend with the owning reactor or writer thread.
 - StoreSubscribe registration happens in `MessageHandler` before the read request is enqueued to the reader pool.

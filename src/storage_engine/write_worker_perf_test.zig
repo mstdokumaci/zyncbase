@@ -54,7 +54,7 @@ fn runBatchSweep(
     seed_rows: usize,
     iterations: usize,
     ctx: *EngineTestContext,
-) !struct { avg_flush: f64, avg_drain: f64, change_jobs: usize } {
+) !struct { avg_flush: f64, avg_drain: f64, change_count: usize } {
     std.debug.assert(distinct_doc_count > 0 and distinct_doc_count <= batch_len);
     const table_metadata = try ctx.tableMetadata("items");
     const table_index = table_metadata.index;
@@ -131,13 +131,13 @@ fn runBatchSweep(
         // Stage D: drains shard 0 of the ChangeQueue (num_shards=1 in tests).
         // In production, changes are sharded across N shards by (namespace_id,
         // table_index, doc_id) hash. D measures the single-shard happy path.
-        var change_jobs: usize = 0;
+        var change_count: usize = 0;
         while (change_queue.shards[0].popTimed(0)) |job| {
             var j = job;
-            j.deinit(allocator);
-            change_jobs += 1;
+            defer j.deinit(allocator);
+            change_count += j.changes.len;
         }
-        try testing.expectEqual(distinct_doc_count, change_jobs);
+        try testing.expectEqual(distinct_doc_count, change_count);
         now_ns = std.Io.Clock.awake.now(std.testing.io).toNanoseconds();
         total_drain += @intCast(now_ns - last_ns);
 
@@ -149,7 +149,7 @@ fn runBatchSweep(
     return .{
         .avg_flush = @as(f64, @floatFromInt(total_flush)) / 1e6 * inv_iters,
         .avg_drain = @as(f64, @floatFromInt(total_drain)) / 1e6 * inv_iters,
-        .change_jobs = distinct_doc_count,
+        .change_count = distinct_doc_count,
     };
 }
 
@@ -193,7 +193,7 @@ test "WriteWorker: flushBatch throughput" {
     std.debug.print("flushBatch (batch_len=200, seed_rows=512) [ms]: flush={d:.3} drain={d:.3}\n", .{ r200.avg_flush, r200.avg_drain });
 
     const r200_hot = try runBatchSweep(allocator, 200, 10, 512, if (is_debug) 5 else if (is_release_safe) 10 else 20, &ctx);
-    std.debug.print("flushBatch (batch_len=200, distinct_docs=10) [ms]: flush={d:.3} drain={d:.3} jobs={d}\n", .{ r200_hot.avg_flush, r200_hot.avg_drain, r200_hot.change_jobs });
+    std.debug.print("flushBatch (batch_len=200, distinct_docs=10) [ms]: flush={d:.3} drain={d:.3} changes={d}\n", .{ r200_hot.avg_flush, r200_hot.avg_drain, r200_hot.change_count });
 
     // 3x local median (CI variance budget), release bucket sized for ReleaseSafe;
     // 0.01 ms floor where the stage is below timer noise.

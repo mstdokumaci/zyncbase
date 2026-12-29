@@ -1125,10 +1125,12 @@ test "StorageEngine: mixed flush batch commits passing op and rejects guarded op
         while (shard.popTimed(0)) |job| {
             var owned = job;
             defer owned.deinit(ctx.engine.allocator);
-            change_count += 1;
-            try testing.expectEqual(doc_ok, owned.change.doc_id);
-            try testing.expect(owned.change.old_record != null);
-            try testing.expect(owned.change.new_record != null);
+            for (owned.changes) |change| {
+                change_count += 1;
+                try testing.expectEqual(doc_ok, change.doc_id);
+                try testing.expect(change.old_record != null);
+                try testing.expect(change.new_record != null);
+            }
         }
     }
     try testing.expectEqual(@as(usize, 1), change_count);
@@ -1149,8 +1151,8 @@ fn drainChangeCount(ctx: *sth.EngineTestContext) usize {
     for (ctx.test_context.change_queue.?.shards) |*shard| {
         while (shard.popTimed(0)) |job| {
             var owned = job;
-            owned.deinit(ctx.engine.allocator);
-            change_count += 1;
+            defer owned.deinit(ctx.engine.allocator);
+            change_count += owned.changes.len;
         }
     }
     return change_count;
@@ -2249,9 +2251,9 @@ fn drainForeignKeyChanges(app: *app_test_helpers.AppTestContext) usize {
     const queue = &app.test_context.change_queue.?;
     var change_count: usize = 0;
     while (queue.shards[0].popTimed(0)) |job| {
-        change_count += 1;
         var owned = job;
-        owned.deinit(app.storage_engine.allocator);
+        defer owned.deinit(app.storage_engine.allocator);
+        change_count += owned.changes.len;
     }
     return change_count;
 }
@@ -2352,15 +2354,17 @@ test "foreign key writes enforce restrict cascade set null and reconcile runtime
         while (queue.shards[0].popTimed(0)) |job| {
             var owned = job;
             defer owned.deinit(app.storage_engine.allocator);
-            if (owned.change.new_record == null) {
-                delete_count += 1;
-            } else {
-                if (owned.change.old_record == null) return error.TestUnexpectedResult;
-                update_count += 1;
-                try testing.expectEqual(nullable.metadata.index, owned.change.table_index);
-                const parent_field_index = nullable.metadata.fieldIndex("parent_id") orelse return error.TestExpectedValue;
-                try testing.expectEqual(@as(u128, 2), owned.change.old_record.?.values[parent_field_index].scalar.doc_id);
-                try testing.expect(owned.change.new_record.?.values[parent_field_index] == .nil);
+            for (owned.changes) |change| {
+                if (change.new_record == null) {
+                    delete_count += 1;
+                } else {
+                    if (change.old_record == null) return error.TestUnexpectedResult;
+                    update_count += 1;
+                    try testing.expectEqual(nullable.metadata.index, change.table_index);
+                    const parent_field_index = nullable.metadata.fieldIndex("parent_id") orelse return error.TestExpectedValue;
+                    try testing.expectEqual(@as(u128, 2), change.old_record.?.values[parent_field_index].scalar.doc_id);
+                    try testing.expect(change.new_record.?.values[parent_field_index] == .nil);
+                }
             }
         }
         try testing.expectEqual(@as(usize, 3), delete_count);
@@ -2400,12 +2404,14 @@ test "foreign key writes enforce restrict cascade set null and reconcile runtime
             while (shard.popTimed(0)) |job| {
                 var owned = job;
                 defer owned.deinit(app.storage_engine.allocator);
-                change_count += 1;
-                try testing.expectEqual(nullable.metadata.index, owned.change.table_index);
-                try testing.expectEqual(@as(u128, 66), owned.change.doc_id);
-                try testing.expect(owned.change.old_record == null);
-                const parent_field_index = nullable.metadata.fieldIndex("parent_id") orelse return error.TestExpectedValue;
-                try testing.expect(owned.change.new_record.?.values[parent_field_index] == .nil);
+                for (owned.changes) |change| {
+                    change_count += 1;
+                    try testing.expectEqual(nullable.metadata.index, change.table_index);
+                    try testing.expectEqual(@as(u128, 66), change.doc_id);
+                    try testing.expect(change.old_record == null);
+                    const parent_field_index = nullable.metadata.fieldIndex("parent_id") orelse return error.TestExpectedValue;
+                    try testing.expect(change.new_record.?.values[parent_field_index] == .nil);
+                }
             }
         }
         try testing.expectEqual(@as(usize, 1), change_count);

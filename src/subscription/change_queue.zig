@@ -9,7 +9,7 @@ const OutcomeFence = @import("../storage_engine/outcome_fence.zig").OutcomeFence
 const Allocator = std.mem.Allocator;
 const Record = typed.Record;
 
-/// Records borrow storage from the owning ChangeJob arena; never deinit individually.
+/// Records borrow storage from the owning ChangeBatch arena; never deinit individually.
 pub const OwnedRecordChange = struct {
     table_index: usize,
     namespace_id: i64,
@@ -18,20 +18,21 @@ pub const OwnedRecordChange = struct {
     new_record: ?Record,
 };
 
-pub const ChangeJob = struct {
-    change: OwnedRecordChange,
+/// `changes` and every record slice it points to must be backed by `arena`.
+pub const ChangeBatch = struct {
+    changes: []const OwnedRecordChange,
     arena: ArenaHandle,
-    /// Outcomes of the change's transaction, held until its deltas are pushed.
+    /// Outcomes of the changes' transaction, held until all deltas are pushed.
     fence: ?*OutcomeFence = null,
 
-    pub fn deinit(self: *ChangeJob, _: std.mem.Allocator) void {
+    pub fn deinit(self: *ChangeBatch, _: std.mem.Allocator) void {
         self.arena.release();
-        // Last: workers deinit a job only after pushing its deltas.
+        // Last: workers deinit a batch only after pushing all of its deltas.
         if (self.fence) |fence| fence.release();
     }
 };
 
-const shard_queue_type = spmcBlockingQueue(ChangeJob);
+const shard_queue_type = spmcBlockingQueue(ChangeBatch);
 
 pub const ChangeQueue = struct {
     io: std.Io,
@@ -50,12 +51,23 @@ pub const ChangeQueue = struct {
     }
 
     /// Takes ownership of one arena reference and one fence reference on both success and failure.
-    pub fn push(self: *ChangeQueue, change: OwnedRecordChange, arena: ArenaHandle, fence: ?*OutcomeFence) void {
-        const shard = computeShard(change.namespace_id, change.table_index, change.doc_id, self.shards.len);
-        var job = ChangeJob{ .change = change, .arena = arena, .fence = fence };
-        self.shards[shard].push(job) catch |err| {
-            std.log.err("ChangeQueue push failed (shard {d}): {}", .{ shard, err });
-            job.deinit(self.allocator);
+    /// `changes` must be non-empty, homogeneous to `shard_index`, and arena-owned.
+    pub fn push(
+        self: *ChangeQueue,
+        shard_index: usize,
+        changes: []const OwnedRecordChange,
+        arena: ArenaHandle,
+        fence: ?*OutcomeFence,
+    ) void {
+        std.debug.assert(shard_index < self.shards.len);
+        std.debug.assert(changes.len > 0);
+        for (changes) |change| {
+            std.debug.assert(computeShard(change.namespace_id, change.table_index, change.doc_id, self.shards.len) == shard_index);
+        }
+        var batch = ChangeBatch{ .changes = changes, .arena = arena, .fence = fence };
+        self.shards[shard_index].push(batch) catch |err| {
+            std.log.err("ChangeQueue push failed (shard {d}): {}", .{ shard_index, err });
+            batch.deinit(self.allocator);
         };
     }
 
@@ -77,7 +89,7 @@ pub const ChangeQueue = struct {
     }
 };
 
-fn computeShard(namespace_id: i64, table_index: usize, doc_id: typed_doc_id.DocId, num_shards: usize) usize {
+pub fn computeShard(namespace_id: i64, table_index: usize, doc_id: typed_doc_id.DocId, num_shards: usize) usize {
     var hasher = std.hash.Wyhash.init(0);
     hasher.update(std.mem.asBytes(&namespace_id));
     hasher.update(std.mem.asBytes(&table_index));
