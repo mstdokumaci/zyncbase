@@ -48,6 +48,12 @@ fn conditionTier(op: Operator) u8 {
     };
 }
 
+fn hasResidualOr(filter: *const QueryFilter) bool {
+    if (filter.predicate.state != .conditional) return false;
+    const clauses = filter.predicate.or_clauses orelse return false;
+    return clauses.len > 0;
+}
+
 fn pathConditionLessThan(_: void, a: Condition, b: Condition) bool {
     const ta = conditionTier(a.op);
     const tb = conditionTier(b.op);
@@ -113,6 +119,8 @@ pub const Node = struct {
 pub const PredicateTrie = struct {
     allocator: Allocator,
     root: Node = .{},
+    /// Count of inserted groups whose predicate has residual OR clauses.
+    or_group_count: usize = 0,
 
     pub fn init(allocator: Allocator) PredicateTrie {
         return .{ .allocator = allocator };
@@ -148,7 +156,10 @@ pub const PredicateTrie = struct {
         for (path_buf.items) |step| {
             node = try self.getOrCreateChild(node, step);
         }
-        try node.leaf_groups.put(self.allocator, group_id, {});
+        if (!node.leaf_groups.contains(group_id)) {
+            try node.leaf_groups.put(self.allocator, group_id, {});
+            if (hasResidualOr(filter)) self.or_group_count += 1;
+        }
         return true;
     }
 
@@ -163,7 +174,15 @@ pub const PredicateTrie = struct {
             .conditional => {},
         }
 
-        const conds = filter.predicate.conditions orelse return;
+        const conds = filter.predicate.conditions orelse &.{};
+        if (conds.len == 0) {
+            // Empty AND path lands in root.leaf_groups (pure residual-OR groups).
+            if (self.root.leaf_groups.remove(group_id) and hasResidualOr(filter)) {
+                std.debug.assert(self.or_group_count > 0);
+                self.or_group_count -= 1;
+            }
+            return;
+        }
         var stack_buf: [16]Condition = undefined;
         const path = if (conds.len <= stack_buf.len)
             stack_buf[0..conds.len]
@@ -173,7 +192,12 @@ pub const PredicateTrie = struct {
 
         @memcpy(path, conds);
         std.mem.sort(Condition, path, {}, pathConditionLessThan);
-        _ = removeAlongPath(self.allocator, &self.root, path, 0, group_id);
+        var removed_leaf = false;
+        _ = removeAlongPath(self.allocator, &self.root, path, 0, group_id, &removed_leaf);
+        if (removed_leaf and hasResidualOr(filter)) {
+            std.debug.assert(self.or_group_count > 0);
+            self.or_group_count -= 1;
+        }
     }
 
     /// Collect group ids whose AND path is satisfied by `record`.
@@ -249,9 +273,10 @@ fn removeAlongPath(
     path: []const Condition,
     index: usize,
     group_id: u64,
+    removed_leaf: *bool,
 ) bool {
     if (index == path.len) {
-        _ = node.leaf_groups.remove(group_id);
+        removed_leaf.* = node.leaf_groups.remove(group_id);
         return node.isEmpty();
     }
 
@@ -261,7 +286,7 @@ fn removeAlongPath(
         const value_map_ptr = node.eq_branches.getPtr(step.field_index) orelse return node.isEmpty();
         const child = value_map_ptr.get(value) orelse return node.isEmpty();
 
-        const child_empty = removeAlongPath(allocator, child, path, index + 1, group_id);
+        const child_empty = removeAlongPath(allocator, child, path, index + 1, group_id, removed_leaf);
         if (child_empty) {
             if (value_map_ptr.fetchRemove(value)) |kv| {
                 var key = kv.key;
@@ -278,7 +303,7 @@ fn removeAlongPath(
     }
 
     const child = node.cond_branches.get(step) orelse return node.isEmpty();
-    const child_empty = removeAlongPath(allocator, child, path, index + 1, group_id);
+    const child_empty = removeAlongPath(allocator, child, path, index + 1, group_id, removed_leaf);
     if (child_empty) {
         if (node.cond_branches.fetchRemove(step)) |kv| {
             var key = kv.key;

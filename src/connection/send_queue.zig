@@ -90,6 +90,22 @@ pub const SendQueue = struct {
         if (item.items) |items| return self.pushBatch(item, items);
         return self.queues[loop_id].push(item);
     }
+    /// Push pre-bucketed deliveries that all belong to `loop_id` without re-splitting.
+    /// Takes one new arena reference for the queued entry; caller keeps its own ref.
+    pub fn pushLoopBatch(self: *@This(), loop_id: u8, items: []const Delivery, arena: ArenaHandle) !void {
+        std.debug.assert(loop_id < max_event_loop_count);
+        std.debug.assert(items.len > 0);
+        arena.retain();
+        self.queues[loop_id].push(.{
+            .conn_id = items[0].conn_id,
+            .data = &.{},
+            .items = items,
+            .arena = arena,
+        }) catch |err| {
+            arena.release();
+            return err;
+        };
+    }
     fn pushBatch(self: *@This(), item: Entry, items: []const Delivery) !void {
         std.debug.assert(items.len > 0);
         var per_loop: [max_event_loop_count]usize = @splat(0);

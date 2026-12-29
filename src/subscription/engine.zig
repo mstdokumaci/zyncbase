@@ -420,7 +420,7 @@ pub const SubscriptionEngine = struct {
         defer self.mutex.unlockShared(self.io);
 
         const group_id = self.active_subs.get(sub_key) orelse return null;
-        const group = self.groups.get(group_id) orelse return null;
+        const group = self.groups.getPtr(group_id) orelse return null;
 
         var filter_copy = try group.filter.clone(allocator);
         errdefer filter_copy.deinit(allocator);
@@ -450,7 +450,7 @@ pub const SubscriptionEngine = struct {
         matches: *std.ArrayList(Match),
     ) !void {
         for (matched_after) |gid| {
-            const group = self.groups.get(gid) orelse continue;
+            const group = self.groups.getPtr(gid) orelse continue;
             var sub_it = group.subscribers.iterator();
             while (sub_it.next()) |entry| {
                 const sub = entry.key_ptr.*;
@@ -471,7 +471,7 @@ pub const SubscriptionEngine = struct {
 
         for (matched_before) |gid| {
             if (after_set.contains(gid)) continue;
-            const group = self.groups.get(gid) orelse continue;
+            const group = self.groups.getPtr(gid) orelse continue;
             var sub_it = group.subscribers.iterator();
             while (sub_it.next()) |entry| {
                 const sub = entry.key_ptr.*;
@@ -506,11 +506,11 @@ pub const SubscriptionEngine = struct {
 
         if (change.old_record) |old| {
             try trie.collectMatches(&old, &matched_before, allocator);
-            try self.filterResidualMatches(&matched_before, &old);
+            if (trie.or_group_count > 0) try self.filterResidualMatches(&matched_before, &old);
         }
         if (change.new_record) |new| {
             try trie.collectMatches(&new, &matched_after, allocator);
-            try self.filterResidualMatches(&matched_after, &new);
+            if (trie.or_group_count > 0) try self.filterResidualMatches(&matched_after, &new);
         }
 
         try self.appendSubscriberMatches(allocator, matched_before.items, matched_after.items, &matches);
@@ -526,11 +526,12 @@ pub const SubscriptionEngine = struct {
     ) !void {
         var write: usize = 0;
         for (candidates.items) |gid| {
-            const group = self.groups.get(gid) orelse continue; // drop missing
-            if (try predicate_trie.residualMatches(&group.filter.predicate, record)) {
-                candidates.items[write] = gid;
-                write += 1;
+            const group = self.groups.getPtr(gid) orelse continue; // drop missing
+            if (group.filter.predicate.or_clauses) |clauses| {
+                if (clauses.len > 0 and !(try predicate_trie.residualMatches(&group.filter.predicate, record))) continue;
             }
+            candidates.items[write] = gid;
+            write += 1;
         }
         candidates.items = candidates.items[0..write];
     }

@@ -111,3 +111,40 @@ test "SendQueue: a single-loop batch stays one entry" {
 
     try testing.expect(!queue.hasItems());
 }
+
+test "SendQueue: pushLoopBatch pushes pre-bucketed items directly to target loop" {
+    var ms: MemoryStrategy = undefined;
+    try ms.init();
+    defer ms.deinit();
+
+    var queue = try SendQueue.init(ms.generalAllocator());
+    const baseline_active = ms.arena_pool.active_count.load(.acquire);
+    var deliveries_ptr: [*]const Delivery = undefined;
+
+    {
+        const handle = try ms.acquireArenaDeferred();
+        const deliveries = try handle.allocator().alloc(Delivery, 3);
+        deliveries[0] = try dupeDelivery(handle, 11, 2, "a");
+        deliveries[1] = try dupeDelivery(handle, 22, 2, "b");
+        deliveries[2] = try dupeDelivery(handle, 33, 2, "c");
+        deliveries_ptr = deliveries.ptr;
+        try queue.pushLoopBatch(2, deliveries, handle);
+        handle.release(); // producer hold; the queued entry keeps its own ref
+    }
+
+    try testing.expect(queue.popFrom(0) == null);
+    try testing.expect(queue.popFrom(1) == null);
+    try testing.expect(queue.popFrom(3) == null);
+    const e = queue.popFrom(2) orelse return error.TestExpectedValue;
+    try testing.expect(e.items != null);
+    try testing.expectEqual(deliveries_ptr, e.items.?.ptr);
+    try testing.expectEqual(@as(usize, 3), e.items.?.len);
+    try testing.expectEqual(@as(u64, 11), e.conn_id);
+    try testing.expectEqual(@as(usize, 0), e.data.len);
+    try testing.expect(queue.popFrom(2) == null);
+    e.deinit();
+
+    try testing.expect(!queue.hasItems());
+    queue.deinit();
+    try testing.expectEqual(baseline_active, ms.arena_pool.active_count.load(.acquire));
+}

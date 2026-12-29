@@ -9,6 +9,7 @@ const typed = @import("../typed/types.zig");
 const subscription_engine = @import("engine.zig");
 
 const testing = std.testing;
+const Condition = query_ast.Condition;
 const SubscriptionEngine = subscription_engine.SubscriptionEngine;
 
 test "SubscriptionEngine: basic subscribe and match" {
@@ -1276,4 +1277,90 @@ test "SubscriptionEngine: OR clause leave/enter on update" {
         defer allocator.free(matches);
         try testing.expectEqual(@as(usize, 0), matches.len);
     }
+}
+
+test "SubscriptionEngine: OR-only and mixed filters with residual skip" {
+    const allocator = std.heap.smp_allocator;
+    var engine = SubscriptionEngine.init(testing.io, allocator);
+    defer engine.deinit();
+
+    var or_only = try qth.makeFilterWithOrClauses(allocator, &.{}, &[_][]const Condition{
+        &[_]Condition{
+            .{ .field_index = 4, .op = .eq, .value = tth.valInt(1), .field_type = .integer, .items_type = null },
+        },
+    });
+    defer or_only.deinit(allocator);
+    var eq_or = try qth.makeFilterWithOrClauses(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valText("active"), .field_type = .text, .items_type = null },
+    }, &[_][]const Condition{
+        &[_]Condition{
+            .{ .field_index = 4, .op = .eq, .value = tth.valInt(2), .field_type = .integer, .items_type = null },
+        },
+    });
+    defer eq_or.deinit(allocator);
+    var plain_eq = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valText("active"), .field_type = .text, .items_type = null },
+    });
+    defer plain_eq.deinit(allocator);
+
+    const subs = [_]struct { conn_id: u64, sub_id: u64, filter: *query_ast.QueryFilter }{
+        .{ .conn_id = 1, .sub_id = 101, .filter = &or_only },
+        .{ .conn_id = 2, .sub_id = 102, .filter = &eq_or },
+        .{ .conn_id = 3, .sub_id = 103, .filter = &plain_eq },
+    };
+    for (subs) |s| _ = try engine.subscribe(1, 0, s.filter.*, s.conn_id, s.sub_id, 0);
+    try testing.expectEqual(@as(usize, 2), engine.tries_by_collection.get(.{ .namespace_id = 1, .table_index = 0 }).?.or_group_count);
+
+    var rec_a = try tth.recordFromValues(allocator, &.{ tth.valText("active"), tth.valInt(1) });
+    defer rec_a.deinit(allocator);
+    var rec_b = try tth.recordFromValues(allocator, &.{ tth.valText("active"), tth.valInt(2) });
+    defer rec_b.deinit(allocator);
+    var rec_c = try tth.recordFromValues(allocator, &.{ tth.valText("draft"), tth.valInt(1) });
+    defer rec_c.deinit(allocator);
+
+    const Key = struct { conn_id: u64, sub_id: u64, op: SubscriptionEngine.MatchOp };
+    const scenarios = [_]struct { old_record: ?*const typed.Record, new_record: ?*const typed.Record }{
+        .{ .old_record = null, .new_record = &rec_a },
+        .{ .old_record = &rec_a, .new_record = &rec_b },
+        .{ .old_record = &rec_b, .new_record = &rec_c },
+        .{ .old_record = &rec_c, .new_record = null },
+    };
+    for (scenarios) |scenario| {
+        const old_record: ?typed.Record = if (scenario.old_record) |r| r.* else null;
+        const new_record: ?typed.Record = if (scenario.new_record) |r| r.* else null;
+        const matches = try engine.handleRecordChange(.{
+            .namespace_id = 1,
+            .table_index = 0,
+            .old_record = old_record,
+            .new_record = new_record,
+        }, allocator);
+        defer allocator.free(matches);
+
+        var expected: std.AutoHashMapUnmanaged(Key, usize) = .empty;
+        defer expected.deinit(allocator);
+        for (subs) |s| {
+            const before = if (old_record) |r| try qth.evaluatePredicate(&s.filter.predicate, &r) else false;
+            const after = if (new_record) |r| try qth.evaluatePredicate(&s.filter.predicate, &r) else false;
+            const op: ?SubscriptionEngine.MatchOp = if (after) .set_op else if (before) .remove else null;
+            if (op) |o| try expected.put(allocator, .{ .conn_id = s.conn_id, .sub_id = s.sub_id, .op = o }, 1);
+        }
+
+        var actual: std.AutoHashMapUnmanaged(Key, usize) = .empty;
+        defer actual.deinit(allocator);
+        for (matches) |m| {
+            const gop = try actual.getOrPut(allocator, .{ .conn_id = m.connection_id, .sub_id = m.subscription_id, .op = m.op });
+            if (!gop.found_existing) gop.value_ptr.* = 0;
+            gop.value_ptr.* += 1;
+        }
+
+        try testing.expectEqual(expected.count(), actual.count());
+        var it = expected.iterator();
+        while (it.next()) |entry| {
+            try testing.expectEqual(@as(usize, 1), actual.get(entry.key_ptr.*) orelse 0);
+        }
+    }
+
+    for (subs) |s| engine.unsubscribe(s.conn_id, s.sub_id);
+    try testing.expectEqual(@as(usize, 0), engine.active_count.load(.acquire));
+    try testing.expect(engine.tries_by_collection.get(.{ .namespace_id = 1, .table_index = 0 }) == null);
 }
