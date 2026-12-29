@@ -1,3 +1,4 @@
+const builtin = @import("builtin");
 const std = @import("std");
 
 const query_ast = @import("../query/ast.zig");
@@ -43,8 +44,10 @@ const TestContext = struct {
 
     fn deinit(self: *TestContext) void {
         self.schema.deinit();
-        while (self.send_queue.popFrom(0)) |entry| {
-            entry.deinit();
+        for (0..4) |loop| {
+            while (self.send_queue.popFrom(loop)) |entry| {
+                entry.deinit();
+            }
         }
         self.send_queue.deinit();
         self.subscription_engine.deinit();
@@ -123,7 +126,6 @@ test "SubscriptionWorkerPool: dispatch fanout performance" {
         .old_record = null,
     };
 
-    const builtin = @import("builtin");
     const is_debug = builtin.mode == .debug;
     const is_tsan = builtin.sanitize_thread;
 
@@ -218,6 +220,166 @@ test "SubscriptionWorkerPool: dispatch fanout performance" {
     const target_c: f64 = if (is_tsan) 2.4 else if (is_debug) 0.54 else 0.21;
     const target_d: f64 = if (is_tsan) 0.02 else 0.01;
     const target_total: f64 = if (is_tsan) 10 else if (is_debug) 2.3 else 0.33;
+
+    try testing.expect(avg_a < target_a);
+    try testing.expect(avg_b < target_b);
+    try testing.expect(avg_c < target_c);
+    try testing.expect(avg_d < target_d);
+    try testing.expect(avg_total < target_total);
+}
+
+// Same workload as the 1-loop test above, with all 4 event loops in play:
+// every matching group splits its 20 subscribers across the 4 loops so each
+// change produces 4 queue entries instead of 1.
+test "SubscriptionWorkerPool: 4-loop fanout performance" {
+    const allocator = std.heap.smp_allocator;
+    var ctx: TestContext = undefined;
+    try ctx.init(allocator);
+    defer ctx.deinit();
+
+    const table = ctx.schema.table("items") orelse return error.TestExpectedValue;
+
+    const group_count = 500;
+    const subs_per_group = 20;
+
+    for (0..group_count) |i| {
+        const match_val: i64 = if (i % 2 == 0) 0 else 999;
+        var filter = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+            .{ .field_index = 3, .op = .eq, .value = tth.valInt(match_val), .field_type = .integer, .items_type = null },
+        });
+        defer filter.deinit(allocator);
+
+        for (0..subs_per_group) |j| {
+            _ = try ctx.subscription_engine.subscribe(
+                1,
+                table.index,
+                filter,
+                @as(u64, @intCast(i + 1)),
+                @as(u64, @intCast(j + 1)),
+                @intCast((i + j) % 4),
+            );
+        }
+    }
+
+    var worker = SubscriptionWorker.init(
+        0,
+        &ctx.change_queue,
+        &ctx.subscription_engine,
+        &ctx.memory_strategy,
+        &ctx.schema,
+        &ctx.send_queue,
+        TestContext.notifierFn,
+        &ctx.notifier_called,
+    );
+
+    const doc_id: typed_doc_id.DocId = 42;
+    var new_record = try tth.recordFromValues(allocator, &.{tth.valInt(0)});
+    defer new_record.deinit(allocator);
+    new_record.values[0].deinit(allocator);
+    new_record.values[0] = .{ .scalar = .{ .doc_id = doc_id } };
+
+    const change = RecordChange{
+        .namespace_id = 1,
+        .table_index = table.index,
+        .new_record = new_record,
+        .old_record = null,
+    };
+
+    const is_debug = builtin.mode == .debug;
+    const is_tsan = builtin.sanitize_thread;
+
+    const iterations: usize = 500;
+    const warmup: usize = 5;
+
+    for (0..warmup) |_| {
+        const handle = try ctx.memory_strategy.acquireArenaDeferred();
+        errdefer handle.release();
+        const alloc = handle.allocator();
+        const matches = try ctx.subscription_engine.handleRecordChange(change, alloc);
+        try testing.expectEqual(@as(usize, 5000), matches.len);
+        const set_suffix = try wire_encode.encodeSetDeltaSuffix(alloc, table.index, new_record, table);
+        const notifies_before = ctx.notifier_called.load(.monotonic);
+        worker.dispatchDeltasToMatches(matches, set_suffix, null, handle);
+        try testing.expectEqual(notifies_before + 1, ctx.notifier_called.load(.monotonic));
+
+        var unique_messages: std.AutoHashMapUnmanaged(usize, void) = .empty;
+        defer unique_messages.deinit(allocator);
+        var deliveries: usize = 0;
+        for (0..4) |loop| {
+            while (ctx.send_queue.popFrom(loop)) |entry| {
+                if (entry.items) |items| {
+                    for (items) |delivery| {
+                        try unique_messages.put(allocator, @intFromPtr(delivery.data.ptr), {});
+                        deliveries += 1;
+                    }
+                } else {
+                    try unique_messages.put(allocator, @intFromPtr(entry.data.ptr), {});
+                    deliveries += 1;
+                }
+                entry.deinit();
+            }
+        }
+        try testing.expectEqual(@as(u32, subs_per_group), unique_messages.count());
+        try testing.expectEqual(@as(usize, 5000), deliveries);
+    }
+
+    var total_a: u64 = 0;
+    var total_b: u64 = 0;
+    var total_c: u64 = 0;
+    var total_d: u64 = 0;
+
+    for (0..iterations) |_| {
+        const handle = try ctx.memory_strategy.acquireArenaDeferred();
+        errdefer handle.release();
+        const alloc = handle.allocator();
+
+        var last_ns = std.Io.Clock.awake.now(std.testing.io).toNanoseconds();
+        const matches = try ctx.subscription_engine.handleRecordChange(change, alloc);
+        var now_ns = std.Io.Clock.awake.now(std.testing.io).toNanoseconds();
+        total_a += @intCast(now_ns - last_ns);
+        last_ns = now_ns;
+
+        const set_suffix = try wire_encode.encodeSetDeltaSuffix(alloc, table.index, new_record, table);
+        now_ns = std.Io.Clock.awake.now(std.testing.io).toNanoseconds();
+        total_b += @intCast(now_ns - last_ns);
+        last_ns = now_ns;
+
+        worker.dispatchDeltasToMatches(matches, set_suffix, null, handle);
+        now_ns = std.Io.Clock.awake.now(std.testing.io).toNanoseconds();
+        total_c += @intCast(now_ns - last_ns);
+        last_ns = now_ns;
+
+        // Draining 4 queues sequentially understates real reactor parallelism
+        // and contention, just as the 1-loop test's same-thread drain does.
+        for (0..4) |loop| {
+            while (ctx.send_queue.popFrom(loop)) |entry| {
+                entry.deinit();
+            }
+        }
+        now_ns = std.Io.Clock.awake.now(std.testing.io).toNanoseconds();
+        total_d += @intCast(now_ns - last_ns);
+    }
+
+    const inv_iters: f64 = 1.0 / @as(f64, @floatFromInt(iterations));
+    const avg_a = @as(f64, @floatFromInt(total_a)) / 1e6 * inv_iters;
+    const avg_b = @as(f64, @floatFromInt(total_b)) / 1e6 * inv_iters;
+    const avg_c = @as(f64, @floatFromInt(total_c)) / 1e6 * inv_iters;
+    const avg_d = @as(f64, @floatFromInt(total_d)) / 1e6 * inv_iters;
+    const avg_total = avg_a + avg_b + avg_c + avg_d;
+
+    std.debug.print(
+        "4-loop Fanout (10k subs / 5k matches) per stage [ms]: matching(A)={d:.3} suffix(B)={d:.6} dispatch(C)={d:.3} drain(D)={d:.3} total={d:.3}\n",
+        .{ avg_a, avg_b, avg_c, avg_d, avg_total },
+    );
+
+    // Local medians [ms] A/B/C/D/total: ReleaseSafe 0.053/0.00042/0.070/0.000/0.124,
+    // Debug 0.453/0.0016/0.259/0.001/0.714, TSan 6.887/0.028/2.643/0.015/9.573.
+    // Budgets ~3x median, 0.01 ms floor below timer noise.
+    const target_a: f64 = if (is_tsan) 21 else if (is_debug) 1.4 else 0.17;
+    const target_b: f64 = if (is_tsan) 0.09 else 0.01;
+    const target_c: f64 = if (is_tsan) 8 else if (is_debug) 0.8 else 0.22;
+    const target_d: f64 = if (is_tsan) 0.05 else 0.01;
+    const target_total: f64 = if (is_tsan) 30 else if (is_debug) 2.2 else 0.4;
 
     try testing.expect(avg_a < target_a);
     try testing.expect(avg_b < target_b);

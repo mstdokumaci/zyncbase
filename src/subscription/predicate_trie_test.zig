@@ -247,3 +247,49 @@ test "PredicateTrie: +0.0 and -0.0 share hash bucket" {
     trie.removeGroup(1, &filter);
     try testing.expect(trie.isEmpty());
 }
+
+test "PredicateTrie: or_group_count tracks residual OR groups" {
+    const allocator = std.testing.allocator;
+    var trie = PredicateTrie.init(allocator);
+    defer trie.deinit();
+
+    var f1 = try qth.makeFilterWithOrClauses(allocator, &.{}, &[_][]const Condition{
+        &[_]Condition{
+            .{ .field_index = 4, .op = .eq, .value = tth.valInt(1), .field_type = .integer, .items_type = null },
+        },
+    });
+    defer f1.deinit(allocator);
+    var f2 = try qth.makeFilterWithOrClauses(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valText("active"), .field_type = .text, .items_type = null },
+    }, &[_][]const Condition{
+        &[_]Condition{
+            .{ .field_index = 4, .op = .eq, .value = tth.valInt(2), .field_type = .integer, .items_type = null },
+        },
+    });
+    defer f2.deinit(allocator);
+    var f3 = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valText("active"), .field_type = .text, .items_type = null },
+    });
+    defer f3.deinit(allocator);
+
+    try testing.expect(try trie.insertGroup(1, &f1));
+    try testing.expectEqual(@as(usize, 1), trie.or_group_count);
+    try testing.expectEqual(@as(u32, 1), trie.root.leaf_groups.count());
+
+    try testing.expect(try trie.insertGroup(2, &f2));
+    try testing.expectEqual(@as(usize, 2), trie.or_group_count);
+
+    try testing.expect(try trie.insertGroup(3, &f3));
+    try testing.expectEqual(@as(usize, 2), trie.or_group_count);
+
+    trie.removeGroup(3, &f3);
+    try testing.expectEqual(@as(usize, 2), trie.or_group_count);
+    trie.removeGroup(999, &f2);
+    try testing.expectEqual(@as(usize, 2), trie.or_group_count);
+
+    trie.removeGroup(1, &f1);
+    try testing.expectEqual(@as(usize, 1), trie.or_group_count);
+    trie.removeGroup(2, &f2);
+    try testing.expectEqual(@as(usize, 0), trie.or_group_count);
+    try testing.expect(trie.isEmpty());
+}

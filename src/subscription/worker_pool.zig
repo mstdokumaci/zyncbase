@@ -3,6 +3,7 @@ const std = @import("std");
 const msgpack = @import("../msgpack_utils.zig");
 const schema_system = @import("../schema/system.zig");
 const schema_types = @import("../schema/types.zig");
+const thread_budget = @import("../thread_budget.zig");
 const typed = @import("../typed/types.zig");
 const wire_encode = @import("../wire/encode.zig");
 const Delivery = @import("../connection/send_queue.zig").Delivery;
@@ -21,6 +22,7 @@ const MessageCache = @import("message_cache.zig").MessageCache;
 
 const Allocator = std.mem.Allocator;
 const Payload = msgpack.Payload;
+const max_event_loop_count = thread_budget.max_event_loop_count;
 const MatchOp = SubscriptionEngine.MatchOp;
 
 pub const SubscriptionWorkerPool = struct {
@@ -195,6 +197,7 @@ pub const SubscriptionWorker = struct {
         }
     }
 
+    /// Takes ownership of one `handle` reference on entry (released on all exit paths).
     pub fn dispatchDeltasToMatches(
         self: *SubscriptionWorker,
         matches: []const SubscriptionEngine.Match,
@@ -202,83 +205,88 @@ pub const SubscriptionWorker = struct {
         remove_suffix: ?[]const u8,
         handle: ArenaHandle,
     ) void {
+        defer handle.release();
         const alloc = handle.allocator();
         var messages: MessageCache = .{};
 
-        const items = alloc.alloc(Delivery, matches.len) catch |err| {
-            std.log.err("SubscriptionWorker failed to allocate delivery batch: {}", .{err});
-            handle.release();
-            return;
-        };
-        var count: usize = 0;
-
+        var counts: [max_event_loop_count]usize = @splat(0);
         for (matches) |match| {
-            const suffix = switch (match.op) {
-                MatchOp.set_op => set_suffix orelse continue,
-                MatchOp.remove => remove_suffix orelse continue,
-            };
-            const owned_msg = messages.get(match.subscription_id, match.op) orelse message: {
-                // Exact-size single pass (mirrors PresenceWorker.dispatchBatches):
-                // header + subId + shared suffix into one arena segment.
-                const total = wire_encode.store_delta_header.len + encodedUintSize(match.subscription_id) + suffix.len;
-                const buf = alloc.alloc(u8, total) catch |err| {
-                    std.log.err("SubscriptionWorker failed to alloc delta: {}", .{err});
-                    continue;
-                };
-                var fixed: std.Io.Writer = .fixed(buf);
-                fixed.writeAll(&wire_encode.store_delta_header) catch |err| {
-                    std.log.err("SubscriptionWorker failed to write header: {}", .{err});
-                    continue;
-                };
-                msgpack.encode(Payload.uintToPayload(match.subscription_id), &fixed) catch |err| {
-                    std.log.err("SubscriptionWorker failed to encode subId {}: {}", .{ match.subscription_id, err });
-                    continue;
-                };
-                fixed.writeAll(suffix) catch |err| {
-                    std.log.err("SubscriptionWorker failed to append suffix: {}", .{err});
-                    continue;
-                };
+            if (matchSuffix(match.op, set_suffix, remove_suffix) == null) continue;
+            std.debug.assert(match.loop_id < max_event_loop_count);
+            counts[match.loop_id] += 1;
+        }
 
-                const msg = buf[0..fixed.end];
-                messages.put(match.subscription_id, match.op, msg);
-                break :message msg;
+        var slices: [max_event_loop_count][]Delivery = undefined;
+        var active_loops: [max_event_loop_count]usize = undefined;
+        var active_count: usize = 0;
+        for (0..max_event_loop_count) |i| {
+            if (counts[i] == 0) continue;
+            slices[i] = alloc.alloc(Delivery, counts[i]) catch |err| {
+                std.log.err("SubscriptionWorker failed to allocate delivery batch: {}", .{err});
+                return;
             };
+            active_loops[active_count] = i;
+            active_count += 1;
+        }
 
-            items[count] = .{
+        var filled: [max_event_loop_count]usize = @splat(0);
+        for (matches) |match| {
+            const suffix = matchSuffix(match.op, set_suffix, remove_suffix) orelse continue;
+            const owned_msg = encodeMatchMessage(alloc, &messages, match.subscription_id, match.op, suffix) orelse continue;
+            const idx: usize = match.loop_id;
+            slices[idx][filled[idx]] = .{
                 .conn_id = match.connection_id,
                 .data = owned_msg,
                 .loop_id = match.loop_id,
             };
-            count += 1;
+            filled[idx] += 1;
         }
 
-        if (count == 0) {
-            handle.release();
-            return;
+        var pushed_any = false;
+        for (active_loops[0..active_count]) |i| {
+            const slice = slices[i][0..filled[i]];
+            if (slice.len == 0) continue;
+            self.send_queue.pushLoopBatch(@intCast(i), slice, handle) catch |err| {
+                std.log.warn("SubscriptionWorker failed to push fanout batch for loop {}: {}", .{ i, err });
+                continue;
+            };
+            pushed_any = true;
         }
-
-        // One queue entry and one arena reference for the whole change. The
-        // queue owns a second ref while the batch is visible; the consumer
-        // releases that ref once after all deliveries are sent.
-        handle.retain();
-        self.send_queue.push(0, .{
-            .conn_id = 0,
-            .data = &.{},
-            .items = items[0..count],
-            .arena = handle,
-        }) catch |err| {
-            std.log.err("SubscriptionWorker failed to push to SendQueue: {}", .{err});
-            handle.release();
-            handle.release();
-            return;
-        };
-        self.notifier.notify();
-
-        // Drop the producer hold. If the consumer has already drained the batch,
-        // this releases the arena now; otherwise the consumer's final release does.
-        handle.release();
+        if (pushed_any) self.notifier.notify();
     }
 };
+
+inline fn matchSuffix(op: MatchOp, set_suffix: ?[]const u8, remove_suffix: ?[]const u8) ?[]const u8 {
+    return switch (op) {
+        .set_op => set_suffix,
+        .remove => remove_suffix,
+    };
+}
+
+fn encodeMatchMessage(alloc: Allocator, messages: *MessageCache, sub_id: u64, op: MatchOp, suffix: []const u8) ?[]const u8 {
+    if (messages.get(sub_id, op)) |cached| return cached;
+    const total = wire_encode.store_delta_header.len + encodedUintSize(sub_id) + suffix.len;
+    const buf = alloc.alloc(u8, total) catch |err| {
+        std.log.err("SubscriptionWorker failed to alloc delta: {}", .{err});
+        return null;
+    };
+    var fixed: std.Io.Writer = .fixed(buf);
+    fixed.writeAll(&wire_encode.store_delta_header) catch |err| {
+        std.log.err("SubscriptionWorker failed to write header: {}", .{err});
+        return null;
+    };
+    msgpack.encode(Payload.uintToPayload(sub_id), &fixed) catch |err| {
+        std.log.err("SubscriptionWorker failed to encode subId {}: {}", .{ sub_id, err });
+        return null;
+    };
+    fixed.writeAll(suffix) catch |err| {
+        std.log.err("SubscriptionWorker failed to append suffix: {}", .{err});
+        return null;
+    };
+    const msg = buf[0..fixed.end];
+    messages.put(sub_id, op, msg);
+    return msg;
+}
 
 inline fn encodedUintSize(v: u64) usize {
     if (v <= 0x7F) return 1;
