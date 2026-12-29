@@ -138,11 +138,13 @@ test "SubscriptionWorkerPool: dispatch fanout performance" {
     // would silently measure a 0-match fast-path and pass all timing thresholds trivially.
     for (0..warmup) |_| {
         const handle = try ctx.memory_strategy.acquireArenaDeferred();
-        errdefer handle.release();
+        var owns_handle = true;
+        errdefer if (owns_handle) handle.release();
         const alloc = handle.allocator();
         const matches = try ctx.subscription_engine.handleRecordChange(change, alloc);
         try testing.expectEqual(@as(usize, 5000), matches.len);
         const set_suffix = try wire_encode.encodeSetDeltaSuffix(alloc, table.index, new_record, table);
+        owns_handle = false;
         worker.dispatchDeltasToMatches(matches, set_suffix, null, handle);
         // dispatchDeltasToMatches owns the arena; the final pop in this drain releases it.
         var unique_messages: std.AutoHashMapUnmanaged(usize, void) = .empty;
@@ -293,12 +295,14 @@ test "SubscriptionWorkerPool: 4-loop fanout performance" {
 
     for (0..warmup) |_| {
         const handle = try ctx.memory_strategy.acquireArenaDeferred();
-        errdefer handle.release();
+        var owns_handle = true;
+        errdefer if (owns_handle) handle.release();
         const alloc = handle.allocator();
         const matches = try ctx.subscription_engine.handleRecordChange(change, alloc);
         try testing.expectEqual(@as(usize, 5000), matches.len);
         const set_suffix = try wire_encode.encodeSetDeltaSuffix(alloc, table.index, new_record, table);
         const notifies_before = ctx.notifier_called.load(.monotonic);
+        owns_handle = false;
         worker.dispatchDeltasToMatches(matches, set_suffix, null, handle);
         try testing.expectEqual(notifies_before + 1, ctx.notifier_called.load(.monotonic));
 
@@ -330,7 +334,8 @@ test "SubscriptionWorkerPool: 4-loop fanout performance" {
 
     for (0..iterations) |_| {
         const handle = try ctx.memory_strategy.acquireArenaDeferred();
-        errdefer handle.release();
+        var owns_handle = true;
+        errdefer if (owns_handle) handle.release();
         const alloc = handle.allocator();
 
         var last_ns = std.Io.Clock.awake.now(std.testing.io).toNanoseconds();
@@ -344,6 +349,7 @@ test "SubscriptionWorkerPool: 4-loop fanout performance" {
         total_b += @intCast(now_ns - last_ns);
         last_ns = now_ns;
 
+        owns_handle = false;
         worker.dispatchDeltasToMatches(matches, set_suffix, null, handle);
         now_ns = std.Io.Clock.awake.now(std.testing.io).toNanoseconds();
         total_c += @intCast(now_ns - last_ns);
