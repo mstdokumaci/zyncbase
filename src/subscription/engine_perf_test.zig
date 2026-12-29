@@ -134,8 +134,8 @@ test "SubscriptionEngine: non-eq in matching performance" {
         .new_record = rec,
     }, expected, "non-eq in");
 
-    // Medians [ms] ReleaseSafe 0.156 / Debug 0.832 / TSan 11.227; budget ~3x.
-    const target: f64 = if (is_tsan) 35 else if (is_debug) 2.6 else 0.5;
+    // Medians [ms] ReleaseSafe 0.004 / Debug 0.055 / TSan 0.494; budget ~3x (release floor).
+    const target: f64 = if (is_tsan) 1.5 else if (is_debug) 0.17 else 0.05;
     try testing.expect(avg < target);
 }
 
@@ -170,8 +170,8 @@ test "SubscriptionEngine: non-eq 1D selective range matching performance" {
         .new_record = rec,
     }, expected, "non-eq 1D selective range");
 
-    // Medians [ms] ReleaseSafe 0.130 / Debug 0.840 / TSan 10.747; budget ~3x.
-    const target: f64 = if (is_tsan) 33 else if (is_debug) 2.6 else 0.42;
+    // Medians [ms] ReleaseSafe 0.013 / Debug 0.165 / TSan 1.477; budget ~3x (release floor).
+    const target: f64 = if (is_tsan) 4.5 else if (is_debug) 0.5 else 0.05;
     try testing.expect(avg < target);
 }
 
@@ -214,8 +214,8 @@ test "SubscriptionEngine: non-eq 2-bound window matching performance" {
         .new_record = rec,
     }, expected, "non-eq 2-bound window");
 
-    // Medians [ms] ReleaseSafe 0.314 / Debug 1.402 / TSan 18.039; budget ~3x.
-    const target: f64 = if (is_tsan) 55 else if (is_debug) 4.3 else 1.0;
+    // Medians [ms] ReleaseSafe 0.160 / Debug 0.716 / TSan 11.027; budget ~3x.
+    const target: f64 = if (is_tsan) 34 else if (is_debug) 2.2 else 0.5;
     try testing.expect(avg < target);
 }
 
@@ -244,8 +244,8 @@ test "SubscriptionEngine: non-eq ne self-exclusion baseline performance" {
         .new_record = rec,
     }, expected, "non-eq ne self-exclusion");
 
-    // Medians [ms] ReleaseSafe 1.076 / Debug 7.332 / TSan 63.891; budget ~3x.
-    const target: f64 = if (is_tsan) 195 else if (is_debug) 22 else 3.3;
+    // Medians [ms] ReleaseSafe 1.017 / Debug 6.352 / TSan 48.675; budget ~3x.
+    const target: f64 = if (is_tsan) 160 else if (is_debug) 20 else 3.1;
     try testing.expect(avg < target);
 }
 

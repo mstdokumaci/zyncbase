@@ -11,6 +11,7 @@ const FilterPredicate = query_ast.FilterPredicate;
 const Operator = query_ast.Operator;
 const QueryFilter = query_ast.QueryFilter;
 const Record = typed.Record;
+const ScalarValue = typed.ScalarValue;
 const Value = typed.Value;
 
 /// Hash/eq context for owned `Value` keys in equality branches.
@@ -73,17 +74,194 @@ const ValueMap = std.HashMapUnmanaged(Value, *Node, ValueContext, 80);
 const CondMap = std.HashMapUnmanaged(Condition, *Node, ConditionContext, 80);
 const FieldEqMap = std.AutoHashMapUnmanaged(usize, ValueMap);
 
+/// Hash/eq for ScalarValue keys matching ScalarValue.order (handles +0.0/-0.0).
+const ScalarValueContext = struct {
+    pub fn hash(_: ScalarValueContext, v: ScalarValue) u64 {
+        var hasher = std.hash.Wyhash.init(0);
+        hash_context.hashScalarValue(&hasher, v);
+        return hasher.final();
+    }
+
+    pub fn eql(_: ScalarValueContext, a: ScalarValue, b: ScalarValue) bool {
+        return a.order(b) == .eq;
+    }
+};
+
+pub const max_indexed_in_items: usize = 128;
+
+const InPostingsMap = std.HashMapUnmanaged(ScalarValue, std.ArrayListUnmanaged(*Node), ScalarValueContext, 80);
+
+const RangeEdge = struct {
+    key: ScalarValue, // Owned clone; freed via key.deinit(allocator).
+    child: *Node,
+};
+
+const FieldRanges = struct {
+    gt: std.ArrayListUnmanaged(RangeEdge) = .empty,
+    gte: std.ArrayListUnmanaged(RangeEdge) = .empty,
+    lt: std.ArrayListUnmanaged(RangeEdge) = .empty,
+    lte: std.ArrayListUnmanaged(RangeEdge) = .empty,
+
+    fn isEmpty(self: *const FieldRanges) bool {
+        return self.gt.items.len == 0 and self.gte.items.len == 0 and
+            self.lt.items.len == 0 and self.lte.items.len == 0;
+    }
+
+    fn listFor(self: *FieldRanges, op: Operator) ?*std.ArrayListUnmanaged(RangeEdge) {
+        return switch (op) {
+            .gt => &self.gt,
+            .gte => &self.gte,
+            .lt => &self.lt,
+            .lte => &self.lte,
+            else => null,
+        };
+    }
+
+    /// Destroys owned keys and child nodes, then frees list buffers.
+    /// Call only while items are still live (NonEqBranches.deinit).
+    fn destroyItemsAndDeinit(self: *FieldRanges, allocator: Allocator) void {
+        destroyEdgeListItems(allocator, &self.gt);
+        destroyEdgeListItems(allocator, &self.gte);
+        destroyEdgeListItems(allocator, &self.lt);
+        destroyEdgeListItems(allocator, &self.lte);
+    }
+
+    /// Frees list buffers only (never touches child nodes). Call after edges
+    /// were individually removed, or on empty buffers during OOM cleanup.
+    fn deinitBuffers(self: *FieldRanges, allocator: Allocator) void {
+        self.gt.deinit(allocator);
+        self.gte.deinit(allocator);
+        self.lt.deinit(allocator);
+        self.lte.deinit(allocator);
+    }
+};
+
+fn destroyEdgeListItems(allocator: Allocator, list: *std.ArrayListUnmanaged(RangeEdge)) void {
+    for (list.items) |*e| {
+        e.child.deinit(allocator);
+        allocator.destroy(e.child);
+        var k = e.key;
+        k.deinit(allocator);
+    }
+    list.deinit(allocator);
+}
+
+/// Non-equality edges owned by a node.
+///
+/// Ownership invariant: each edge belongs to exactly one owner container —
+/// `.in_indexed` to `in_edges`, `.range_indexed` to one `FieldRanges` list,
+/// `.residual` to `cond_branches`. `in_postings` only borrows child pointers
+/// from `in_edges` (it owns its ScalarValue keys and list buffers).
+const NonEqBranches = struct {
+    edge_count: usize = 0,
+    cond_branches: CondMap = .empty,
+    in_edges: CondMap = .empty,
+    in_postings: std.AutoHashMapUnmanaged(usize, InPostingsMap) = .empty,
+    range_by_field: std.AutoHashMapUnmanaged(usize, FieldRanges) = .empty,
+
+    fn deinit(self: *NonEqBranches, allocator: Allocator) void {
+        var c_it = self.cond_branches.iterator();
+        while (c_it.next()) |e| {
+            e.value_ptr.*.deinit(allocator);
+            allocator.destroy(e.value_ptr.*);
+            var k = e.key_ptr.*;
+            k.deinit(allocator);
+        }
+        self.cond_branches.deinit(allocator);
+
+        var i_it = self.in_edges.iterator();
+        while (i_it.next()) |e| {
+            e.value_ptr.*.deinit(allocator);
+            allocator.destroy(e.value_ptr.*);
+            var k = e.key_ptr.*;
+            k.deinit(allocator);
+        }
+        self.in_edges.deinit(allocator);
+
+        var r_it = self.range_by_field.valueIterator();
+        while (r_it.next()) |fr| {
+            fr.destroyItemsAndDeinit(allocator);
+        }
+        self.range_by_field.deinit(allocator);
+
+        // Postings own only ScalarValue keys and ArrayList buffers — never child pointers.
+        var p_it = self.in_postings.valueIterator();
+        while (p_it.next()) |m| {
+            var kv_it = m.iterator();
+            while (kv_it.next()) |kv| {
+                var sk = kv.key_ptr.*;
+                sk.deinit(allocator);
+                kv.value_ptr.deinit(allocator);
+            }
+            m.deinit(allocator);
+        }
+        self.in_postings.deinit(allocator);
+    }
+};
+
+const EdgeKind = enum { eq, in_indexed, range_indexed, residual };
+
+/// Pure function of step — guarantees insert and remove route identically.
+fn edgeKindFor(step: Condition) EdgeKind {
+    switch (step.op) {
+        .eq => return .eq,
+        .in => {
+            const v = step.value orelse return .residual;
+            if (v != .array) return .residual;
+            if (v.array.len == 0 or v.array.len > max_indexed_in_items) return .residual;
+            return .in_indexed;
+        },
+        .gt, .gte, .lt, .lte => {
+            const v = step.value orelse return .residual;
+            if (v != .scalar) return .residual;
+            return .range_indexed;
+        },
+        else => return .residual,
+    }
+}
+
+/// First index where items[i].key >= target (i.e. not items[i].key < target).
+fn lowerBoundEdge(items: []const RangeEdge, target: ScalarValue) usize {
+    var lo: usize = 0;
+    var hi: usize = items.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (items[mid].key.order(target) == .lt) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/// First index where items[i].key > target.
+fn upperBoundEdge(items: []const RangeEdge, target: ScalarValue) usize {
+    var lo: usize = 0;
+    var hi: usize = items.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (items[mid].key.order(target) != .gt) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
 /// One node in the per-collection condition-prefix trie.
 pub const Node = struct {
     /// Groups whose full AND path ends at this node.
     leaf_groups: std.AutoHashMapUnmanaged(u64, void) = .empty,
     /// Equality multi-way branches: field_index → (value → child).
     eq_branches: FieldEqMap = .empty,
-    /// Non-equality condition edges: full condition → child (pass only).
-    cond_branches: CondMap = .empty,
+    /// Non-equality edges; null for pure-equality nodes.
+    non_eq: ?*NonEqBranches = null,
 
     fn isEmpty(self: *const Node) bool {
-        return self.leaf_groups.count() == 0 and self.eq_branches.count() == 0 and self.cond_branches.count() == 0;
+        const non_eq_empty = if (self.non_eq) |ne| ne.edge_count == 0 else true;
+        return self.leaf_groups.count() == 0 and self.eq_branches.count() == 0 and non_eq_empty;
     }
 
     fn deinit(self: *Node, allocator: Allocator) void {
@@ -102,14 +280,11 @@ pub const Node = struct {
         }
         self.eq_branches.deinit(allocator);
 
-        var cond_it = self.cond_branches.iterator();
-        while (cond_it.next()) |cond_entry| {
-            cond_entry.value_ptr.*.deinit(allocator);
-            allocator.destroy(cond_entry.value_ptr.*);
-            var key = cond_entry.key_ptr.*;
-            key.deinit(allocator);
+        if (self.non_eq) |ne| {
+            ne.deinit(allocator);
+            allocator.destroy(ne);
+            self.non_eq = null;
         }
-        self.cond_branches.deinit(allocator);
     }
 };
 
@@ -236,25 +411,197 @@ pub const PredicateTrie = struct {
             return child;
         }
 
-        if (parent.cond_branches.get(step)) |existing| return existing;
-
-        const child = try self.allocator.create(Node);
-        child.* = .{};
+        const ne = try self.getOrCreateNonEq(parent);
         errdefer {
-            child.deinit(self.allocator);
-            self.allocator.destroy(child);
+            if (parent.non_eq) |existing| {
+                if (existing.edge_count == 0) {
+                    existing.deinit(self.allocator);
+                    self.allocator.destroy(existing);
+                    parent.non_eq = null;
+                }
+            }
         }
 
-        const owned_cond = try step.clone(self.allocator);
-        errdefer {
-            var c = owned_cond;
-            c.deinit(self.allocator);
-        }
+        switch (edgeKindFor(step)) {
+            .eq => unreachable,
+            .residual => {
+                if (ne.cond_branches.get(step)) |existing| return existing;
 
-        try parent.cond_branches.put(self.allocator, owned_cond, child);
-        return child;
+                const child = try self.allocator.create(Node);
+                child.* = .{};
+                errdefer {
+                    child.deinit(self.allocator);
+                    self.allocator.destroy(child);
+                }
+
+                var owned_cond = try step.clone(self.allocator);
+                var cond_owned = true;
+                errdefer if (cond_owned) owned_cond.deinit(self.allocator);
+
+                try ne.cond_branches.put(self.allocator, owned_cond, child);
+                cond_owned = false;
+                ne.edge_count += 1;
+                return child;
+            },
+            .in_indexed => {
+                if (ne.in_edges.get(step)) |existing| return existing;
+
+                const field_index = step.field_index;
+                const value = step.value orelse return error.MissingConditionValue;
+                if (value != .array) return error.InvalidConditionValue;
+                const arr = value.array;
+
+                const child = try self.allocator.create(Node);
+                child.* = .{};
+                errdefer {
+                    child.deinit(self.allocator);
+                    self.allocator.destroy(child);
+                }
+                errdefer removeFromPostings(self.allocator, ne, field_index, arr, child);
+
+                for (arr, 0..) |elem, k| {
+                    var dup = false;
+                    for (arr[0..k]) |prev| {
+                        if (prev.order(elem) == .eq) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (dup) continue;
+
+                    const field_gop = try ne.in_postings.getOrPut(self.allocator, field_index);
+                    if (!field_gop.found_existing) field_gop.value_ptr.* = .empty;
+                    const field_map = ne.in_postings.getPtr(field_index) orelse return error.MissingInPostingsField;
+                    try addInPosting(self.allocator, field_map, elem, child);
+                }
+
+                var owned_cond = try step.clone(self.allocator);
+                var cond_owned = true;
+                errdefer if (cond_owned) owned_cond.deinit(self.allocator);
+
+                try ne.in_edges.put(self.allocator, owned_cond, child);
+                cond_owned = false;
+                ne.edge_count += 1;
+                return child;
+            },
+            .range_indexed => {
+                const field_index = step.field_index;
+                const value = step.value orelse return error.MissingConditionValue;
+                if (value != .scalar) return error.InvalidConditionValue;
+                const key_scalar = value.scalar;
+                const field_gop = try ne.range_by_field.getOrPut(self.allocator, field_index);
+                if (!field_gop.found_existing) field_gop.value_ptr.* = .{};
+                const fr = ne.range_by_field.getPtr(field_index) orelse return error.MissingRangeField;
+                const list = fr.listFor(step.op) orelse return error.InvalidRangeOperator;
+                const pos = lowerBoundEdge(list.items, key_scalar);
+                if (pos < list.items.len and list.items[pos].key.order(key_scalar) == .eq) {
+                    return list.items[pos].child;
+                }
+
+                errdefer {
+                    if (ne.range_by_field.getPtr(field_index)) |existing_ranges| {
+                        if (existing_ranges.isEmpty()) {
+                            if (ne.range_by_field.fetchRemove(field_index)) |rkv| {
+                                var rv = rkv.value;
+                                rv.deinitBuffers(self.allocator);
+                            }
+                        }
+                    }
+                }
+
+                var key_clone = try key_scalar.clone(self.allocator);
+                var key_owned = true;
+                errdefer if (key_owned) key_clone.deinit(self.allocator);
+
+                const child = try self.allocator.create(Node);
+                child.* = .{};
+                errdefer {
+                    child.deinit(self.allocator);
+                    self.allocator.destroy(child);
+                }
+
+                try list.insert(self.allocator, pos, .{ .key = key_clone, .child = child });
+                key_owned = false;
+                ne.edge_count += 1;
+                return child;
+            },
+        }
+    }
+
+    fn getOrCreateNonEq(self: *PredicateTrie, parent: *Node) !*NonEqBranches {
+        if (parent.non_eq) |ne| return ne;
+        const ne = try self.allocator.create(NonEqBranches);
+        ne.* = .{};
+        parent.non_eq = ne;
+        return ne;
     }
 };
+
+/// Removes the non-owning `child` pointer from every posting bucket for the
+/// unique elements of `arr`. Empty buckets and field maps are freed.
+fn removeFromPostings(
+    allocator: Allocator,
+    ne: *NonEqBranches,
+    field_index: usize,
+    arr: []const ScalarValue,
+    child: *Node,
+) void {
+    const field_map = ne.in_postings.getPtr(field_index) orelse return;
+    for (arr, 0..) |elem, k| {
+        var dup = false;
+        for (arr[0..k]) |prev| {
+            if (prev.order(elem) == .eq) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
+
+        if (field_map.getPtr(elem)) |list| {
+            for (list.items, 0..) |ptr, idx| {
+                if (ptr == child) {
+                    _ = list.swapRemove(idx);
+                    break;
+                }
+            }
+            if (list.items.len == 0) {
+                if (field_map.fetchRemove(elem)) |kv| {
+                    var sk = kv.key;
+                    sk.deinit(allocator);
+                    var lv = kv.value;
+                    lv.deinit(allocator);
+                }
+            }
+        }
+    }
+    if (field_map.count() == 0) {
+        field_map.deinit(allocator);
+        _ = ne.in_postings.remove(field_index);
+    }
+}
+
+/// Adds `child` to the posting bucket for `elem`. On failure the caller's
+/// `removeFromPostings` rollback owns bucket cleanup.
+fn addInPosting(
+    allocator: Allocator,
+    field_map: *InPostingsMap,
+    elem: ScalarValue,
+    child: *Node,
+) !void {
+    var key_clone = try elem.clone(allocator);
+    var key_consumed = false;
+    errdefer if (!key_consumed) key_clone.deinit(allocator);
+
+    const gop = try field_map.getOrPut(allocator, key_clone);
+    if (gop.found_existing) {
+        key_consumed = true;
+        key_clone.deinit(allocator);
+    } else {
+        gop.value_ptr.* = .empty;
+        key_consumed = true; // map owns key_clone now
+    }
+    try gop.value_ptr.append(allocator, child);
+}
 
 fn buildPath(
     allocator: Allocator,
@@ -302,15 +649,75 @@ fn removeAlongPath(
         return node.isEmpty();
     }
 
-    const child = node.cond_branches.get(step) orelse return node.isEmpty();
+    const ne = node.non_eq orelse return node.isEmpty();
+    const kind = edgeKindFor(step);
+    // SAFETY: every switch arm assigns `child` before it is read.
+    var child: *Node = undefined;
+    var range_pos: usize = 0;
+
+    switch (kind) {
+        .eq => unreachable,
+        .residual => child = ne.cond_branches.get(step) orelse return node.isEmpty(),
+        .in_indexed => child = ne.in_edges.get(step) orelse return node.isEmpty(),
+        .range_indexed => {
+            const fr = ne.range_by_field.getPtr(step.field_index) orelse return node.isEmpty();
+            const list = fr.listFor(step.op) orelse return node.isEmpty();
+            const key_value = step.value orelse return node.isEmpty();
+            if (key_value != .scalar) return node.isEmpty();
+            const key = key_value.scalar;
+            const pos = lowerBoundEdge(list.items, key);
+            if (pos >= list.items.len or list.items[pos].key.order(key) != .eq) return node.isEmpty();
+            child = list.items[pos].child;
+            range_pos = pos;
+        },
+    }
+
     const child_empty = removeAlongPath(allocator, child, path, index + 1, group_id, removed_leaf);
-    if (child_empty) {
-        if (node.cond_branches.fetchRemove(step)) |kv| {
-            var key = kv.key;
-            key.deinit(allocator);
-            child.deinit(allocator);
-            allocator.destroy(child);
-        }
+    if (!child_empty) return node.isEmpty();
+
+    switch (kind) {
+        .eq => unreachable,
+        .residual => {
+            if (ne.cond_branches.fetchRemove(step)) |kv| {
+                var k = kv.key;
+                k.deinit(allocator);
+                child.deinit(allocator);
+                allocator.destroy(child);
+            }
+        },
+        .in_indexed => {
+            const value = step.value orelse return node.isEmpty();
+            if (value != .array) return node.isEmpty();
+            removeFromPostings(allocator, ne, step.field_index, value.array, child);
+            if (ne.in_edges.fetchRemove(step)) |kv| {
+                var k = kv.key;
+                k.deinit(allocator);
+                child.deinit(allocator);
+                allocator.destroy(child);
+            }
+        },
+        .range_indexed => {
+            const fr = ne.range_by_field.getPtr(step.field_index) orelse return node.isEmpty();
+            const list = fr.listFor(step.op) orelse return node.isEmpty();
+            const removed = list.orderedRemove(range_pos);
+            var k = removed.key;
+            k.deinit(allocator);
+            removed.child.deinit(allocator);
+            allocator.destroy(removed.child);
+            if (fr.isEmpty()) {
+                if (ne.range_by_field.fetchRemove(step.field_index)) |rkv| {
+                    var rv = rkv.value;
+                    rv.deinitBuffers(allocator);
+                }
+            }
+        },
+    }
+
+    ne.edge_count -= 1;
+    if (ne.edge_count == 0) {
+        ne.deinit(allocator);
+        allocator.destroy(ne);
+        node.non_eq = null;
     }
     return node.isEmpty();
 }
@@ -336,7 +743,53 @@ fn collectFromNode(
         }
     }
 
-    var cond_it = node.cond_branches.iterator();
+    const ne = node.non_eq orelse return;
+
+    var in_it = ne.in_postings.iterator();
+    while (in_it.next()) |field_entry| {
+        const field_index = field_entry.key_ptr.*;
+        if (field_index >= record.values.len) continue;
+        const val = record.values[field_index];
+        if (val != .scalar) continue;
+        if (field_entry.value_ptr.get(val.scalar)) |children| {
+            for (children.items) |child| {
+                try collectFromNode(child, record, out, allocator);
+            }
+        }
+    }
+
+    var range_it = ne.range_by_field.iterator();
+    while (range_it.next()) |field_entry| {
+        const field_index = field_entry.key_ptr.*;
+        if (field_index >= record.values.len) continue;
+        const val = record.values[field_index];
+        if (val != .scalar) continue;
+        const target = val.scalar;
+        const fr = field_entry.value_ptr;
+
+        if (fr.gt.items.len > 0) {
+            for (fr.gt.items[0..lowerBoundEdge(fr.gt.items, target)]) |edge| {
+                try collectFromNode(edge.child, record, out, allocator);
+            }
+        }
+        if (fr.gte.items.len > 0) {
+            for (fr.gte.items[0..upperBoundEdge(fr.gte.items, target)]) |edge| {
+                try collectFromNode(edge.child, record, out, allocator);
+            }
+        }
+        if (fr.lt.items.len > 0) {
+            for (fr.lt.items[upperBoundEdge(fr.lt.items, target)..]) |edge| {
+                try collectFromNode(edge.child, record, out, allocator);
+            }
+        }
+        if (fr.lte.items.len > 0) {
+            for (fr.lte.items[lowerBoundEdge(fr.lte.items, target)..]) |edge| {
+                try collectFromNode(edge.child, record, out, allocator);
+            }
+        }
+    }
+
+    var cond_it = ne.cond_branches.iterator();
     while (cond_it.next()) |cond_entry| {
         if (try query_eval.evaluateCondition(cond_entry.key_ptr, record)) {
             try collectFromNode(cond_entry.value_ptr.*, record, out, allocator);

@@ -7,6 +7,7 @@ const sth = @import("../storage_engine_test_helpers.zig");
 const tth = @import("../typed/test_helpers.zig");
 const typed = @import("../typed/types.zig");
 const subscription_engine = @import("engine.zig");
+const predicate_trie = @import("predicate_trie.zig");
 
 const testing = std.testing;
 const Condition = query_ast.Condition;
@@ -1363,4 +1364,416 @@ test "SubscriptionEngine: OR-only and mixed filters with residual skip" {
     for (subs) |s| engine.unsubscribe(s.conn_id, s.sub_id);
     try testing.expectEqual(@as(usize, 0), engine.active_count.load(.acquire));
     try testing.expect(engine.tries_by_collection.get(.{ .namespace_id = 1, .table_index = 0 }) == null);
+}
+
+fn expectMatchConnIds(allocator: std.mem.Allocator, matches: []const SubscriptionEngine.Match, expected: []const u64) !void {
+    const actual = try allocator.alloc(u64, matches.len);
+    defer allocator.free(actual);
+    for (matches, 0..) |m, i| actual[i] = m.connection_id;
+    const exp = try allocator.dupe(u64, expected);
+    defer allocator.free(exp);
+    std.mem.sort(u64, actual, {}, std.sort.asc(u64));
+    std.mem.sort(u64, exp, {}, std.sort.asc(u64));
+    try testing.expectEqualSlices(u64, exp, actual);
+}
+
+fn rawIntArray(allocator: std.mem.Allocator, ints: []const i64) !typed.Value {
+    const arr = try allocator.alloc(typed.ScalarValue, ints.len);
+    for (ints, 0..) |v, i| arr[i] = .{ .integer = v };
+    return .{ .array = arr };
+}
+
+test "SubscriptionEngine: duplicate in operands emit one match per subscriber" {
+    const allocator = std.testing.allocator;
+    var engine = SubscriptionEngine.init(testing.io, allocator);
+    defer engine.deinit();
+
+    var dup_in = try rawIntArray(allocator, &.{ 5, 5 });
+    defer dup_in.deinit(allocator);
+    var filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .in, .value = dup_in, .field_type = .integer, .items_type = null },
+    });
+    defer filter.deinit(allocator);
+
+    _ = try engine.subscribe(1, 0, filter, 1, 100, 0);
+
+    var rec = try tth.recordFromValues(allocator, &.{tth.valInt(5)});
+    defer rec.deinit(allocator);
+    const matches = try engine.handleRecordChange(.{
+        .namespace_id = 1,
+        .table_index = 0,
+        .old_record = rec,
+        .new_record = rec,
+    }, allocator);
+    defer allocator.free(matches);
+
+    try testing.expectEqual(@as(usize, 1), matches.len);
+    try testing.expectEqual(@as(u64, 1), matches[0].connection_id);
+    try testing.expectEqual(@as(u64, 100), matches[0].subscription_id);
+    try testing.expectEqual(SubscriptionEngine.MatchOp.set_op, matches[0].op);
+}
+
+test "SubscriptionEngine: indexed operators preserve NULL and absent-field semantics" {
+    const allocator = std.testing.allocator;
+    var engine = SubscriptionEngine.init(testing.io, allocator);
+    defer engine.deinit();
+
+    var in_vals = try rawIntArray(allocator, &.{ 1, 2 });
+    defer in_vals.deinit(allocator);
+    var in_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .in, .value = in_vals, .field_type = .integer, .items_type = null },
+    });
+    defer in_filter.deinit(allocator);
+    var gt_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .gt, .value = tth.valInt(1), .field_type = .integer, .items_type = null },
+    });
+    defer gt_filter.deinit(allocator);
+    var gte_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .gte, .value = tth.valInt(1), .field_type = .integer, .items_type = null },
+    });
+    defer gte_filter.deinit(allocator);
+    var lt_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .lt, .value = tth.valInt(5), .field_type = .integer, .items_type = null },
+    });
+    defer lt_filter.deinit(allocator);
+    var lte_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .lte, .value = tth.valInt(5), .field_type = .integer, .items_type = null },
+    });
+    defer lte_filter.deinit(allocator);
+    var ne_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .ne, .value = tth.valInt(1), .field_type = .integer, .items_type = null },
+    });
+    defer ne_filter.deinit(allocator);
+    var is_null_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .isNull, .value = null, .field_type = .integer, .items_type = null },
+    });
+    defer is_null_filter.deinit(allocator);
+
+    const subs = [_]struct { conn_id: u64, filter: *query_ast.QueryFilter }{
+        .{ .conn_id = 1, .filter = &in_filter },
+        .{ .conn_id = 2, .filter = &gt_filter },
+        .{ .conn_id = 3, .filter = &gte_filter },
+        .{ .conn_id = 4, .filter = &lt_filter },
+        .{ .conn_id = 5, .filter = &lte_filter },
+        .{ .conn_id = 6, .filter = &ne_filter },
+        .{ .conn_id = 7, .filter = &is_null_filter },
+    };
+    for (subs) |s| _ = try engine.subscribe(1, 0, s.filter.*, s.conn_id, 1, 0);
+
+    var nil_rec = try tth.recordFromValues(allocator, &.{tth.valNil()});
+    defer nil_rec.deinit(allocator);
+    const nil_matches = try engine.handleRecordChange(.{
+        .namespace_id = 1,
+        .table_index = 0,
+        .old_record = nil_rec,
+        .new_record = nil_rec,
+    }, allocator);
+    defer allocator.free(nil_matches);
+    try expectMatchConnIds(allocator, nil_matches, &.{7});
+
+    // Absent field: only isNull matches.
+    var short_values = [_]typed.Value{ .nil, .nil };
+    const absent_rec = typed.Record{ .values = short_values[0..] };
+    const absent_matches = try engine.handleRecordChange(.{
+        .namespace_id = 1,
+        .table_index = 0,
+        .old_record = absent_rec,
+        .new_record = absent_rec,
+    }, allocator);
+    defer allocator.free(absent_matches);
+    try expectMatchConnIds(allocator, absent_matches, &.{7});
+
+    var one_rec = try tth.recordFromValues(allocator, &.{tth.valInt(1)});
+    defer one_rec.deinit(allocator);
+    const one_matches = try engine.handleRecordChange(.{
+        .namespace_id = 1,
+        .table_index = 0,
+        .old_record = one_rec,
+        .new_record = one_rec,
+    }, allocator);
+    defer allocator.free(one_matches);
+    // in [1,2], gte 1, lt 5, lte 5; gt 1 and ne 1 are false.
+    try expectMatchConnIds(allocator, one_matches, &.{ 1, 3, 4, 5 });
+}
+
+test "SubscriptionEngine: indexed in and range boundaries include signed zero" {
+    const allocator = std.testing.allocator;
+    var engine = SubscriptionEngine.init(testing.io, allocator);
+    defer engine.deinit();
+
+    var zero_in_arr = try allocator.alloc(typed.ScalarValue, 1);
+    zero_in_arr[0] = .{ .real = 0.0 };
+    var zero_in = typed.Value{ .array = zero_in_arr };
+    defer zero_in.deinit(allocator);
+
+    var in_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .in, .value = zero_in, .field_type = .real, .items_type = null },
+    });
+    defer in_filter.deinit(allocator);
+    var eq_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valReal(0.0), .field_type = .real, .items_type = null },
+    });
+    defer eq_filter.deinit(allocator);
+    var gte_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 4, .op = .gte, .value = tth.valInt(5), .field_type = .integer, .items_type = null },
+    });
+    defer gte_filter.deinit(allocator);
+    var gt_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 4, .op = .gt, .value = tth.valInt(5), .field_type = .integer, .items_type = null },
+    });
+    defer gt_filter.deinit(allocator);
+    var lte_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 4, .op = .lte, .value = tth.valInt(5), .field_type = .integer, .items_type = null },
+    });
+    defer lte_filter.deinit(allocator);
+    var lt_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
+        .{ .field_index = 4, .op = .lt, .value = tth.valInt(5), .field_type = .integer, .items_type = null },
+    });
+    defer lt_filter.deinit(allocator);
+
+    const subs = [_]struct { conn_id: u64, filter: *query_ast.QueryFilter }{
+        .{ .conn_id = 1, .filter = &in_filter },
+        .{ .conn_id = 2, .filter = &eq_filter },
+        .{ .conn_id = 3, .filter = &gte_filter },
+        .{ .conn_id = 4, .filter = &gt_filter },
+        .{ .conn_id = 5, .filter = &lte_filter },
+        .{ .conn_id = 6, .filter = &lt_filter },
+    };
+    for (subs) |s| _ = try engine.subscribe(1, 0, s.filter.*, s.conn_id, 1, 0);
+
+    var rec = try tth.recordFromValues(allocator, &.{ tth.valReal(-0.0), tth.valInt(5) });
+    defer rec.deinit(allocator);
+    const matches = try engine.handleRecordChange(.{
+        .namespace_id = 1,
+        .table_index = 0,
+        .old_record = rec,
+        .new_record = rec,
+    }, allocator);
+    defer allocator.free(matches);
+
+    // -0.0 matches in/eq +0.0; x=5 satisfies gte and lte, not gt/lt.
+    try expectMatchConnIds(allocator, matches, &.{ 1, 2, 3, 5 });
+}
+
+fn scalarLessThan(_: void, a: typed.ScalarValue, b: typed.ScalarValue) bool {
+    return a.order(b) == .lt;
+}
+
+fn randomIntArray(allocator: std.mem.Allocator, rng: std.Random, len: usize) ![]typed.ScalarValue {
+    const arr = try allocator.alloc(typed.ScalarValue, len);
+    for (arr) |*s| s.* = .{ .integer = rng.intRangeAtMost(i64, -2, 8) };
+    std.mem.sort(typed.ScalarValue, arr, {}, scalarLessThan);
+    return arr;
+}
+
+fn randomCondition(allocator: std.mem.Allocator, rng: std.Random, forced_in_len: ?usize) !Condition {
+    if (forced_in_len) |len| {
+        const arr = try allocator.alloc(typed.ScalarValue, len);
+        for (arr, 0..) |*s, i| s.* = .{ .integer = @as(i64, @intCast(i + 1)) };
+        return .{ .field_index = 3, .op = .in, .value = .{ .array = arr }, .field_type = .integer, .items_type = null };
+    }
+
+    const field_choice = rng.intRangeAtMost(u8, 0, 3);
+    if (field_choice < 3) {
+        const field_index = 3 + @as(usize, field_choice);
+        const int_ops = [_]query_ast.Operator{ .eq, .ne, .gt, .gte, .lt, .lte, .in };
+        const op = int_ops[rng.intRangeLessThan(usize, 0, int_ops.len)];
+        if (op == .in) {
+            const len: usize = switch (rng.intRangeAtMost(u8, 0, 2)) {
+                0 => 1,
+                1 => 3,
+                else => 5,
+            };
+            return .{
+                .field_index = field_index,
+                .op = .in,
+                .value = .{ .array = try randomIntArray(allocator, rng, len) },
+                .field_type = .integer,
+                .items_type = null,
+            };
+        }
+        return .{
+            .field_index = field_index,
+            .op = op,
+            .value = .{ .scalar = .{ .integer = rng.intRangeAtMost(i64, -2, 8) } },
+            .field_type = .integer,
+            .items_type = null,
+        };
+    }
+
+    const text_ops = [_]query_ast.Operator{ .eq, .ne, .startsWith, .endsWith, .contains, .in };
+    const text_choices = [_][]const u8{ "a", "b", "ab", "abc", "" };
+    const op = text_ops[rng.intRangeLessThan(usize, 0, text_ops.len)];
+    if (op == .in) {
+        const len = rng.intRangeAtMost(usize, 1, 3);
+        const arr = try allocator.alloc(typed.ScalarValue, len);
+        for (arr) |*s| s.* = .{ .text = text_choices[rng.intRangeLessThan(usize, 0, text_choices.len)] };
+        std.mem.sort(typed.ScalarValue, arr, {}, scalarLessThan);
+        return .{
+            .field_index = 6,
+            .op = .in,
+            .value = .{ .array = arr },
+            .field_type = .text,
+            .items_type = null,
+        };
+    }
+    return .{
+        .field_index = 6,
+        .op = op,
+        .value = .{ .scalar = .{ .text = text_choices[rng.intRangeLessThan(usize, 0, text_choices.len)] } },
+        .field_type = .text,
+        .items_type = null,
+    };
+}
+
+fn makeRandomFilter(allocator: std.mem.Allocator, rng: std.Random, index: usize) !query_ast.QueryFilter {
+    var scratch = std.heap.ArenaAllocator.init(allocator);
+    defer scratch.deinit();
+    const scratch_alloc = scratch.allocator();
+
+    const pure_or = index % 17 == 0;
+    const and_count = if (pure_or) 0 else rng.intRangeAtMost(usize, 1, 3);
+    const conds = try scratch_alloc.alloc(Condition, and_count);
+    for (conds, 0..) |*c, i| {
+        const forced_in_len: ?usize = if (index == 1 and i == 0)
+            predicate_trie.max_indexed_in_items
+        else if (index == 2 and i == 0)
+            predicate_trie.max_indexed_in_items + 1
+        else
+            null;
+        c.* = try randomCondition(scratch_alloc, rng, forced_in_len);
+    }
+
+    const with_or = pure_or or rng.intRangeAtMost(u8, 0, 2) == 0;
+    if (!with_or) return qth.makeFilterWithConditions(allocator, conds);
+
+    const clause_count = rng.intRangeAtMost(usize, 1, 2);
+    const clauses = try scratch_alloc.alloc([]const Condition, clause_count);
+    for (clauses) |*clause| {
+        const clause_len = rng.intRangeAtMost(usize, 1, 2);
+        const cond_slice = try scratch_alloc.alloc(Condition, clause_len);
+        for (cond_slice) |*c| c.* = try randomCondition(scratch_alloc, rng, null);
+        clause.* = cond_slice;
+    }
+    return qth.makeFilterWithOrClauses(allocator, conds, clauses);
+}
+
+fn randomRecord(allocator: std.mem.Allocator, rng: std.Random) !typed.Record {
+    const x = if (rng.intRangeAtMost(u8, 0, 5) == 0)
+        tth.valNil()
+    else
+        tth.valInt(rng.intRangeAtMost(i64, -2, 8));
+    const room = if (rng.intRangeAtMost(u8, 0, 5) == 0)
+        tth.valNil()
+    else
+        tth.valInt(rng.intRangeAtMost(i64, -2, 8));
+    const sender = if (rng.intRangeAtMost(u8, 0, 5) == 0)
+        tth.valNil()
+    else
+        tth.valInt(rng.intRangeAtMost(i64, -2, 8));
+    const tag_choices = [_][]const u8{ "a", "b", "ab", "abc", "" };
+    const tag = if (rng.intRangeAtMost(u8, 0, 5) == 0)
+        tth.valNil()
+    else
+        tth.valText(tag_choices[rng.intRangeLessThan(usize, 0, tag_choices.len)]);
+    return tth.recordFromValues(allocator, &.{ x, room, sender, tag });
+}
+
+test "SubscriptionEngine: indexed in and range deltas agree with reference predicate" {
+    const allocator = std.testing.allocator;
+    var engine = SubscriptionEngine.init(testing.io, allocator);
+    defer engine.deinit();
+
+    const Entry = struct {
+        conn_id: u64,
+        sub_id: u64,
+        filter: query_ast.QueryFilter,
+        active: bool,
+    };
+    var entries: std.ArrayList(Entry) = .empty;
+    defer {
+        for (entries.items) |*e| e.filter.deinit(allocator);
+        entries.deinit(allocator);
+    }
+
+    var prng = std.Random.DefaultPrng.init(0xB302);
+    const rng = prng.random();
+
+    for (0..300) |i| {
+        const filter = try makeRandomFilter(allocator, rng, i);
+        try entries.append(allocator, .{
+            .conn_id = i + 1,
+            .sub_id = 1,
+            .filter = filter,
+            .active = true,
+        });
+        _ = try engine.subscribe(1, 0, entries.items[i].filter, i + 1, 1, @intCast(i % 4));
+    }
+
+    const Key = struct { conn_id: u64, sub_id: u64, op: SubscriptionEngine.MatchOp };
+
+    for (0..200) |iteration| {
+        if (iteration == 100) {
+            for (entries.items) |*e| {
+                if (e.active and e.conn_id % 3 == 0) {
+                    engine.unsubscribe(e.conn_id, e.sub_id);
+                    e.active = false;
+                }
+            }
+            for (0..100) |j| {
+                const idx = entries.items.len;
+                const filter = try makeRandomFilter(allocator, rng, idx);
+                try entries.append(allocator, .{
+                    .conn_id = 1000 + j,
+                    .sub_id = 1,
+                    .filter = filter,
+                    .active = true,
+                });
+                _ = try engine.subscribe(1, 0, entries.items[idx].filter, 1000 + @as(u64, @intCast(j)), 1, @intCast(j % 4));
+            }
+        }
+
+        const old_record: ?typed.Record = if (iteration % 19 == 0) null else try randomRecord(allocator, rng);
+        const new_record: ?typed.Record = if (iteration % 17 == 0) null else try randomRecord(allocator, rng);
+        defer if (old_record) |r| r.deinit(allocator);
+        defer if (new_record) |r| r.deinit(allocator);
+
+        const matches = try engine.handleRecordChange(.{
+            .namespace_id = 1,
+            .table_index = 0,
+            .old_record = old_record,
+            .new_record = new_record,
+        }, allocator);
+        defer allocator.free(matches);
+
+        var expected: std.AutoHashMapUnmanaged(Key, usize) = .empty;
+        defer expected.deinit(allocator);
+        for (entries.items) |*e| {
+            if (!e.active) continue;
+            const before = if (old_record) |r| try qth.evaluatePredicate(&e.filter.predicate, &r) else false;
+            const after = if (new_record) |r| try qth.evaluatePredicate(&e.filter.predicate, &r) else false;
+            const op: ?SubscriptionEngine.MatchOp = if (after) .set_op else if (before) .remove else null;
+            if (op) |o| try expected.put(allocator, .{ .conn_id = e.conn_id, .sub_id = e.sub_id, .op = o }, 1);
+        }
+
+        var actual: std.AutoHashMapUnmanaged(Key, usize) = .empty;
+        defer actual.deinit(allocator);
+        for (matches) |m| {
+            const gop = try actual.getOrPut(allocator, .{ .conn_id = m.connection_id, .sub_id = m.subscription_id, .op = m.op });
+            if (!gop.found_existing) gop.value_ptr.* = 0;
+            gop.value_ptr.* += 1;
+        }
+
+        try testing.expectEqual(expected.count(), actual.count());
+        var it = expected.iterator();
+        while (it.next()) |entry| {
+            try testing.expectEqual(@as(usize, 1), actual.get(entry.key_ptr.*) orelse 0);
+        }
+    }
+
+    for (entries.items) |*e| {
+        if (e.active) engine.unsubscribe(e.conn_id, e.sub_id);
+    }
+    try testing.expectEqual(@as(usize, 0), engine.active_count.load(.acquire));
+    try testing.expectEqual(@as(usize, 0), engine.groups.count());
 }
