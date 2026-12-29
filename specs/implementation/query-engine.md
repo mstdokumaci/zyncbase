@@ -16,7 +16,7 @@ The query engine converts SDK query requests into a typed AST, validates them ag
 | `src/storage_engine/reader.zig` | Query execution and row decoding. |
 | `src/query/eval.zig` | In-memory predicate evaluation for subscription matching. |
 | `src/subscription/engine.zig` | Subscription grouping, query retention, and record-change matching. |
-| `src/subscription/predicate_trie.zig` | Trie-based equality-condition index used by subscription matching. |
+| `src/subscription/predicate_trie.zig` | Trie-based equality, bounded membership, and range index used by subscription matching. |
 | `src/store_service.zig` | Store-facing query, subscribe, and load-more operations. |
 
 ## Important Types
@@ -31,7 +31,7 @@ The query engine converts SDK query requests into a typed AST, validates them ag
 | `ParserError` | wire/schema validation | Internal parser failure set mapped through public error taxonomy. |
 | `RenderedPredicate` | SQL fragment, bound values | Result of lowering AST predicates for SQLite. |
 | `SubscriptionEngine` | `QueryFilter`, `RecordChange` | Keeps active queries and evaluates committed changes. |
-| `PredicateTrie` | normalized `Condition` keys | Indexes AND equality conditions so committed changes can prune candidate subscriptions before residual evaluation. |
+| `PredicateTrie` | normalized `Condition` keys | Indexes AND equality, bounded IN membership, and 1D range conditions so committed changes can prune candidate subscriptions before residual evaluation. |
 | `CursorResult` | records, next cursor | Store-service result for paginated reads. |
 
 ## Responsibilities
@@ -94,7 +94,7 @@ The vectors in `sdk/typescript/client/src/filter_eval.vectors.ts` are the confor
 |----------|-------|-------|
 | Batch write ops limit | 500 | Maximum operations in a single `StoreBatch` call. |
 | Cursor overfetch | +1 row | `LIMIT` is overfetched by 1 for accurate `hasMore` detection. |
-| Subscription condition matching | Predicate trie + residual evaluation | AND equality branches are indexed; OR/range/residual conditions are evaluated through the query evaluator. |
+| Subscription condition matching | Predicate trie + residual evaluation | AND equality branches and bounded IN (up to 128 items) and 1D scalar range boundaries are indexed; OR clauses, NE, NOT IN, string operators, and oversized IN lists are evaluated through the query evaluator. |
 | Default query limit | None, capped at 10000 rows | A query without `limit` that matches more than 10000 rows returns `RESPONSE_TOO_LARGE`; it has no cursor to page with. |
 | Max query `limit` | 10000 | `limit` must be an integer in 1..10000; `null` means no limit. Out of range is `INVALID_MESSAGE`; page larger sets with `after`. |
 | Max filter conditions | 64 | Client `conditions` plus `orConditions`. Authorization guards are merged after parsing and do not count. Over the cap is `MESSAGE_TOO_LARGE`. |
