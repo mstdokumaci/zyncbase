@@ -3,7 +3,6 @@ const std = @import("std");
 
 const msgpack = @import("../msgpack_utils.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
-const wire_encode = @import("../wire/encode.zig");
 const th = @import("test_helpers.zig");
 const SendQueueType = @import("../connection/send_queue.zig").SendQueue;
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
@@ -40,24 +39,26 @@ const LatencyNotifier = struct {
 
 const IterationResult = struct {
     update_ns: u64,
-    batch_ns: u64,
-    dispatch_ns: u64,
+    flush_ns: u64,
     drain_ns: u64,
-    batch_count: usize,
-    batch_namespace_id: i64,
-    shared_batch_count: usize,
-    update_count: usize,
-    subscriber_count: usize,
-    message_count: usize,
+    queue_entries: usize,
+    deliveries: usize,
 };
 
-fn discardPending(manager: *PresenceManager) !void {
-    var drained = try manager.drainPendingBatches();
-    defer drained.deinit(manager.allocator);
+fn drainQueue(send_queue: *SendQueueType) struct { queue_entries: usize, deliveries: usize } {
+    var queue_entries: usize = 0;
+    var deliveries: usize = 0;
+    for (0..4) |loop| {
+        while (send_queue.popFrom(loop)) |entry| {
+            queue_entries += 1;
+            deliveries += if (entry.items) |items| items.len else 1;
+            entry.deinit();
+        }
+    }
+    return .{ .queue_entries = queue_entries, .deliveries = deliveries };
 }
 
 fn runIteration(
-    allocator: std.mem.Allocator,
     worker: *PresenceWorker,
     manager: *PresenceManager,
     send_queue: *SendQueueType,
@@ -72,68 +73,26 @@ fn runIteration(
     const update_ns: u64 = @intCast(now_ns - last_ns);
     last_ns = now_ns;
 
-    manager.evictExpiredGracePeriods();
-
-    var drained = try manager.drainPendingBatches();
+    worker.flush();
     now_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
-    const batch_ns: u64 = @intCast(now_ns - last_ns);
+    const flush_ns: u64 = @intCast(now_ns - last_ns);
     last_ns = now_ns;
-    var drained_owned = true;
-    defer if (drained_owned) drained.deinit(allocator);
 
-    const batch_count = drained.user.items.len;
-    const batch_namespace_id = if (batch_count == 1) drained.user.items[0].namespace_id else 0;
-    const shared_batch_count = drained.shared.items.len;
-    const drained_update_count = if (batch_count == 1) drained.user.items[0].updates.len else 0;
-    const drained_subscriber_count = if (batch_count == 1) drained.user.items[0].subscribers.len else 0;
-
-    const pushed_user = worker.dispatchBatches(
-        drained.user.items,
-        wire_encode.encodePresenceBroadcast,
-        "user",
-    );
-    const pushed_shared = worker.dispatchBatches(
-        drained.shared.items,
-        wire_encode.encodeSharedStateBroadcast,
-        "shared",
-    );
-    if (pushed_user or pushed_shared) worker.notifier.notify();
-    now_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
-    const dispatch_ns: u64 = @intCast(now_ns - last_ns);
-
-    drained.deinit(allocator);
-    drained_owned = false;
-    // Batch cleanup follows production ordering but is excluded from stage timings.
-    last_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
-
-    var message_count: usize = 0;
-    while (send_queue.popFrom(0)) |entry| {
-        entry.deinit();
-        message_count += 1;
-    }
+    const drained = drainQueue(send_queue);
     now_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
 
     return .{
         .update_ns = update_ns,
-        .batch_ns = batch_ns,
-        .dispatch_ns = dispatch_ns,
+        .flush_ns = flush_ns,
         .drain_ns = @intCast(now_ns - last_ns),
-        .batch_count = batch_count,
-        .batch_namespace_id = batch_namespace_id,
-        .shared_batch_count = shared_batch_count,
-        .update_count = drained_update_count,
-        .subscriber_count = drained_subscriber_count,
-        .message_count = message_count,
+        .queue_entries = drained.queue_entries,
+        .deliveries = drained.deliveries,
     };
 }
 
 fn expectWorkload(result: IterationResult) !void {
-    try testing.expectEqual(@as(usize, 1), result.batch_count);
-    try testing.expectEqual(namespace_id, result.batch_namespace_id);
-    try testing.expectEqual(@as(usize, 0), result.shared_batch_count);
-    try testing.expectEqual(update_count, result.update_count);
-    try testing.expectEqual(subscriber_count, result.subscriber_count);
-    try testing.expectEqual(subscriber_count, result.message_count);
+    try testing.expectEqual(subscriber_count, result.deliveries);
+    try testing.expectEqual(@as(usize, 1), result.queue_entries);
 }
 
 test "PresenceWorker: batched user update fanout throughput" {
@@ -153,7 +112,7 @@ test "PresenceWorker: batched user update fanout throughput" {
 
     var send_queue = try SendQueueType.init(allocator);
     defer {
-        while (send_queue.popFrom(0)) |entry| entry.deinit();
+        _ = drainQueue(&send_queue);
         send_queue.deinit();
     }
 
@@ -163,8 +122,7 @@ test "PresenceWorker: batched user update fanout throughput" {
     defer worker.deinit();
 
     for (0..subscriber_count) |i| {
-        var snapshot = try manager.onSubscribeUser(namespace_id, @intCast(i + 1), 0, null);
-        snapshot.deinit(allocator);
+        _ = try manager.onSubscribeUser(namespace_id, @intCast(i + 1), 0);
     }
 
     var patch = try makePresencePatch(allocator, &.{
@@ -174,60 +132,192 @@ test "PresenceWorker: batched user update fanout throughput" {
     });
     defer patch.free(allocator);
 
-    // Seed users, then discard their join batch so timed iterations exercise updates.
+    // Seed users, then flush and drain their join batch so timed iterations
+    // exercise updates. Reset the notifier so only timed flushes count.
     for (0..update_count) |i| {
         try manager.setUser(namespace_id, @intCast(i + 1), 1, patch);
     }
-    try discardPending(&manager);
+    worker.flush();
+    _ = drainQueue(&send_queue);
+    notifier.called.store(0, .monotonic);
 
     for (0..5) |_| {
-        const result = try runIteration(allocator, &worker, &manager, &send_queue, patch);
+        const result = try runIteration(&worker, &manager, &send_queue, patch);
         try expectWorkload(result);
     }
 
     const iterations: usize = if (builtin.sanitize_thread) 50 else if (builtin.mode == .debug) 100 else 500;
     var total_update: u64 = 0;
-    var total_batch: u64 = 0;
-    var total_dispatch: u64 = 0;
+    var total_flush: u64 = 0;
     var total_drain: u64 = 0;
 
     for (0..iterations) |_| {
-        const result = try runIteration(allocator, &worker, &manager, &send_queue, patch);
+        const result = try runIteration(&worker, &manager, &send_queue, patch);
         try expectWorkload(result);
         total_update += result.update_ns;
-        total_batch += result.batch_ns;
-        total_dispatch += result.dispatch_ns;
+        total_flush += result.flush_ns;
         total_drain += result.drain_ns;
     }
     try testing.expectEqual(@as(u32, @intCast(iterations + 5)), notifier.called.load(.monotonic));
 
     const inv_iterations = 1.0 / @as(f64, @floatFromInt(iterations));
     const avg_update = @as(f64, @floatFromInt(total_update)) / 1e6 * inv_iterations;
-    const avg_batch = @as(f64, @floatFromInt(total_batch)) / 1e6 * inv_iterations;
-    const avg_dispatch = @as(f64, @floatFromInt(total_dispatch)) / 1e6 * inv_iterations;
+    const avg_flush = @as(f64, @floatFromInt(total_flush)) / 1e6 * inv_iterations;
     const avg_drain = @as(f64, @floatFromInt(total_drain)) / 1e6 * inv_iterations;
-    const avg_total = avg_update + avg_batch + avg_dispatch + avg_drain;
+    const avg_total = avg_update + avg_flush + avg_drain;
 
     std.debug.print(
-        "Presence fanout (1k subscribers / 10 updates) per stage [ms]: update(A)={d:.3} batch(B)={d:.3} dispatch(C)={d:.3} drain(D)={d:.3} total={d:.3}\n",
-        .{ avg_update, avg_batch, avg_dispatch, avg_drain, avg_total },
+        "Presence fanout (1k subscribers / 10 updates) per stage [ms]: update(A)={d:.3} flush(B)={d:.3} drain(C)={d:.3} total={d:.3}\n",
+        .{ avg_update, avg_flush, avg_drain, avg_total },
     );
 
     const is_debug = builtin.mode == .debug;
     const is_tsan = builtin.sanitize_thread;
     // 3x local median (CI variance budget), release bucket sized for ReleaseSafe.
     // TSan targets sized for Docker-on-macOS TSan overhead (~3x native).
-    const target_update: f64 = if (is_tsan) 0.9 else if (is_debug) 0.12 else 0.022;
-    const target_batch: f64 = if (is_tsan) 0.89 else if (is_debug) 0.69 else 0.29;
-    const target_dispatch: f64 = if (is_tsan) 23 else if (is_debug) 4.9 else 0.84;
-    const target_drain: f64 = if (is_tsan) 3.0 else if (is_debug) 0.26 else 0.058;
-    const target_total: f64 = if (is_tsan) 27 else if (is_debug) 5.3 else 1.2;
+    const target_update: f64 = if (is_tsan) 0.8 else if (is_debug) 0.08 else 0.012;
+    const target_flush: f64 = if (is_tsan) 1.3 else if (is_debug) 0.12 else 0.025;
+    const target_drain: f64 = if (is_tsan) 0.03 else if (is_debug) 0.01 else 0.005;
+    const target_total: f64 = if (is_tsan) 2.2 else if (is_debug) 0.25 else 0.05;
 
     try testing.expect(avg_update < target_update);
-    try testing.expect(avg_batch < target_batch);
-    try testing.expect(avg_dispatch < target_dispatch);
+    try testing.expect(avg_flush < target_flush);
     try testing.expect(avg_drain < target_drain);
     try testing.expect(avg_total < target_total);
+}
+
+test "PresenceWorker: high-density multi-loop fanout (500 writers x 2 ticks, 5k subscribers)" {
+    var memory_strategy: MemoryStrategy = undefined;
+    try memory_strategy.init();
+    defer memory_strategy.deinit();
+    const allocator = memory_strategy.generalAllocator();
+
+    const user_fields = try makeTestUserFields(allocator);
+    defer freeTestFields(allocator, user_fields);
+    const shared_fields = try makeTestSharedSingleField(allocator);
+    defer freeTestFields(allocator, shared_fields);
+
+    var manager: PresenceManager = undefined;
+    manager.init(testing.io, allocator, user_fields, shared_fields);
+    defer manager.deinit();
+
+    var send_queue = try SendQueueType.init(allocator);
+    defer {
+        _ = drainQueue(&send_queue);
+        send_queue.deinit();
+    }
+
+    var notifier: TestNotifier = .{};
+    var worker: PresenceWorker = undefined;
+    try worker.init(allocator, &memory_strategy, &manager, &send_queue, .{}, TestNotifier.notify, &notifier);
+    defer worker.deinit();
+
+    for (0..5_000) |i| {
+        _ = try manager.onSubscribeUser(namespace_id, @intCast(i + 1), @intCast(i % 4));
+    }
+
+    var seed_patch = try makePresencePatch(allocator, &.{
+        .{ .idx = 0, .value = .{ .float = 1.0 } },
+    });
+    defer seed_patch.free(allocator);
+    for (0..500) |i| {
+        try manager.setUser(namespace_id, @intCast(i + 1), 1, seed_patch);
+    }
+    worker.flush();
+    _ = drainQueue(&send_queue);
+    notifier.called.store(0, .monotonic);
+
+    const iterations: usize = if (builtin.sanitize_thread) 5 else if (builtin.mode == .debug) 10 else 50;
+    var total_update: u64 = 0;
+    var total_flush: u64 = 0;
+    var total_drain: u64 = 0;
+
+    for (0..iterations) |_| {
+        var last_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
+        for (0..500) |j| {
+            const user_id: typed_doc_id.DocId = @intCast((j % 500) + 1);
+            var patch_a = try makePresencePatch(allocator, &.{
+                .{ .idx = 0, .value = .{ .float = @floatFromInt(j + 1) } },
+            });
+            defer patch_a.free(allocator);
+            try manager.setUser(namespace_id, user_id, 1, patch_a);
+            var patch_b = try makePresencePatch(allocator, &.{
+                .{ .idx = 1, .value = .{ .float = @floatFromInt(j + 2) } },
+            });
+            defer patch_b.free(allocator);
+            try manager.setUser(namespace_id, user_id, 1, patch_b);
+        }
+        var now_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
+        total_update += @intCast(now_ns - last_ns);
+        last_ns = now_ns;
+
+        worker.flush();
+        now_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
+        total_flush += @intCast(now_ns - last_ns);
+        last_ns = now_ns;
+
+        const drained = drainQueue(&send_queue);
+        now_ns = std.Io.Clock.awake.now(testing.io).toNanoseconds();
+        total_drain += @intCast(now_ns - last_ns);
+        try testing.expectEqual(@as(usize, 5_000), drained.deliveries);
+        try testing.expectEqual(@as(usize, 4), drained.queue_entries);
+    }
+
+    const inv_iterations = 1.0 / @as(f64, @floatFromInt(iterations));
+    const avg_update = @as(f64, @floatFromInt(total_update)) / 1e6 * inv_iterations;
+    const avg_flush = @as(f64, @floatFromInt(total_flush)) / 1e6 * inv_iterations;
+    const avg_drain = @as(f64, @floatFromInt(total_drain)) / 1e6 * inv_iterations;
+    const avg_total = avg_update + avg_flush + avg_drain;
+
+    std.debug.print(
+        "Presence high-density fanout (5k subscribers / 500 writers x 2 ticks) per stage [ms]: update(A)={d:.3} flush(B)={d:.3} drain(C)={d:.3} total={d:.3}\n",
+        .{ avg_update, avg_flush, avg_drain, avg_total },
+    );
+
+    const is_debug = builtin.mode == .debug;
+    const is_tsan = builtin.sanitize_thread;
+    const target_update: f64 = if (is_tsan) 60.0 else if (is_debug) 6.0 else 1.0;
+    const target_flush: f64 = if (is_tsan) 25.0 else if (is_debug) 2.5 else 0.5;
+    const target_drain: f64 = if (is_tsan) 0.8 else if (is_debug) 0.05 else 0.02;
+    const target_total: f64 = if (is_tsan) 85.0 else if (is_debug) 9.0 else 1.6;
+
+    try testing.expect(avg_update < target_update);
+    try testing.expect(avg_flush < target_flush);
+    try testing.expect(avg_drain < target_drain);
+    try testing.expect(avg_total < target_total);
+
+    // One untimed pass to decode a delivery and confirm coalescing: 1,000
+    // setUser calls collapse to exactly 500 unique-user entries.
+    for (0..500) |j| {
+        const user_id: typed_doc_id.DocId = @intCast((j % 500) + 1);
+        var patch_a = try makePresencePatch(allocator, &.{
+            .{ .idx = 0, .value = .{ .float = @floatFromInt(j + 1) } },
+        });
+        defer patch_a.free(allocator);
+        try manager.setUser(namespace_id, user_id, 1, patch_a);
+        var patch_b = try makePresencePatch(allocator, &.{
+            .{ .idx = 1, .value = .{ .float = @floatFromInt(j + 2) } },
+        });
+        defer patch_b.free(allocator);
+        try manager.setUser(namespace_id, user_id, 1, patch_b);
+    }
+    worker.flush();
+
+    var validated = false;
+    for (0..4) |loop| {
+        while (send_queue.popFrom(loop)) |entry| {
+            defer entry.deinit();
+            if (validated) continue;
+            const items = entry.items orelse continue;
+            if (items.len == 0) continue;
+            var reader: std.Io.Reader = .fixed(items[0].data);
+            const decoded = try msgpack.decode(allocator, &reader);
+            defer decoded.free(allocator);
+            try testing.expectEqual(@as(usize, 500), decoded.arr[1].arr.len);
+            validated = true;
+        }
+    }
+    try testing.expect(validated);
 }
 
 test "PresenceWorker: sparse update latency" {
@@ -247,12 +337,11 @@ test "PresenceWorker: sparse update latency" {
 
     var send_queue = try SendQueueType.init(allocator);
     defer {
-        while (send_queue.popFrom(0)) |entry| entry.deinit();
+        _ = drainQueue(&send_queue);
         send_queue.deinit();
     }
 
-    var snapshot = try manager.onSubscribeUser(namespace_id, 1, 0, null);
-    defer snapshot.deinit(allocator);
+    _ = try manager.onSubscribeUser(namespace_id, 1, 0);
 
     // Sparse updates flush at the age-window boundary: the window (not the
     // old fixed 2 ms tick) governs how long a lone update waits for company.
@@ -292,12 +381,9 @@ test "PresenceWorker: sparse update latency" {
         try notifier.completion.waitTimeout(testing.io, timeout);
         sample.* = @intCast(std.Io.Clock.awake.now(testing.io).toNanoseconds() - started_ns);
 
-        var message_count: usize = 0;
-        while (send_queue.popFrom(0)) |entry| {
-            entry.deinit();
-            message_count += 1;
-        }
-        try testing.expectEqual(@as(usize, 1), message_count);
+        const drained = drainQueue(&send_queue);
+        try testing.expectEqual(@as(usize, 1), drained.deliveries);
+        try testing.expectEqual(@as(usize, 1), drained.queue_entries);
     }
 
     std.mem.sort(u64, &samples, {}, comptime std.sort.asc(u64));

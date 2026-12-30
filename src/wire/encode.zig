@@ -12,8 +12,6 @@ const comptimeEncodeKey = @import("comptime.zig").comptimeEncodeKey;
 const WireError = @import("errors.zig").WireError;
 
 const Allocator = std.mem.Allocator;
-const PresenceManager = presence_mgr.PresenceManager;
-const UserEntry = presence_mgr.UserEntry;
 const DeltaOp = wire_message_type.DeltaOp;
 const MessageType = wire_message_type.MessageType;
 const PresenceEventTag = wire_message_type.PresenceEventTag;
@@ -579,35 +577,28 @@ pub fn encodeServerDisconnect(allocator: Allocator, code: []const u8, message: [
 
 // === Presence encoding ===
 
-fn encodeUserUpdate(writer: anytype, update: PresenceManager.PendingUserUpdate) !void {
-    const event: PresenceEventTag = switch (update.kind) {
-        .join => .join,
-        .update => .update,
-        .leave => .leave,
-    };
-    try msgpack.encodeArrayHeader(writer, switch (event) {
-        .join => 4,
-        .update => 3,
-        .leave => 2,
-    });
-
-    const id_bytes = typed_doc_id.toBytes(update.user_id);
-    try msgpack.writeMsgPackBin(writer, &id_bytes);
-    try msgpack.encode(msgpack.Payload.uintToPayload(@backingInt(event)), writer);
-
-    if (event != .leave) {
-        try msgpack.encode(update.patch, writer);
-
-        if (event == .join) {
-            try msgpack.encode(msgpack.Payload{ .int = update.joined_at }, writer);
+fn encodePresenceRecordFields(writer: anytype, record: PresenceRecord, comptime only_dirty: bool) !void {
+    var count: usize = 0;
+    for (record.values, 0..) |slot, idx| {
+        if (only_dirty and !record.dirty[idx]) continue;
+        if (slot != null) count += 1;
+    }
+    try msgpack.encodeArrayHeader(writer, count * 2);
+    for (record.values, 0..) |slot, idx| {
+        if (only_dirty and !record.dirty[idx]) continue;
+        if (slot) |value| {
+            try msgpack.encode(msgpack.Payload.uintToPayload(idx), writer);
+            try typed_codec.writeMsgPack(value, writer);
         }
     }
 }
 
-/// Encode a PresenceBroadcast tuple `[0x28, entries]`.
+/// Encode a PresenceBroadcast tuple `[0x28, entries]` from namespace pending
+/// leaves + dirty users. Callers only invoke this when user pending entries
+/// exist; entries are unordered by contract.
 pub fn encodePresenceBroadcast(
     allocator: Allocator,
-    updates: []const PresenceManager.PendingUserUpdate,
+    ns: *const presence_mgr.Namespace,
 ) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     errdefer output.deinit();
@@ -615,19 +606,37 @@ pub fn encodePresenceBroadcast(
 
     try msgpack.encodeArrayHeader(writer, 2);
     try writer.writeByte(@backingInt(MessageType.presence_broadcast));
-    try msgpack.encodeArrayHeader(writer, updates.len);
+    try msgpack.encodeArrayHeader(writer, ns.leaves.items.len + ns.dirty_users.items.len);
 
-    for (updates) |update| {
-        try encodeUserUpdate(writer, update);
+    for (ns.leaves.items) |user_id| {
+        try msgpack.encodeArrayHeader(writer, 2);
+        const id_bytes = typed_doc_id.toBytes(user_id);
+        try msgpack.writeMsgPackBin(writer, &id_bytes);
+        try msgpack.encode(msgpack.Payload.uintToPayload(@backingInt(PresenceEventTag.leave)), writer);
+    }
+
+    for (ns.dirty_users.items) |user_id| {
+        const user = ns.users.get(user_id) orelse return error.MissingUserPresence;
+        const is_join = user.broadcast == .join;
+        try msgpack.encodeArrayHeader(writer, if (is_join) 4 else 3);
+        const id_bytes = typed_doc_id.toBytes(user_id);
+        try msgpack.writeMsgPackBin(writer, &id_bytes);
+        const event: PresenceEventTag = if (is_join) .join else .update;
+        try msgpack.encode(msgpack.Payload.uintToPayload(@backingInt(event)), writer);
+        try encodePresenceRecordFields(writer, user.record, true);
+        if (is_join) {
+            try msgpack.encode(msgpack.Payload{ .int = user.joined_at }, writer);
+        }
     }
 
     return output.toOwnedSlice();
 }
 
-/// Encode a SharedStateBroadcast tuple `[0x29, patches]`.
+/// Encode a SharedStateBroadcast tuple `[0x29, [patch]]` for one namespace's
+/// coalesced dirty fields.
 pub fn encodeSharedStateBroadcast(
     allocator: Allocator,
-    updates: []const PresenceManager.PendingSharedUpdate,
+    record: *const PresenceRecord,
 ) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     errdefer output.deinit();
@@ -635,10 +644,8 @@ pub fn encodeSharedStateBroadcast(
 
     try msgpack.encodeArrayHeader(writer, 2);
     try writer.writeByte(@backingInt(MessageType.shared_state_broadcast));
-    try msgpack.encodeArrayHeader(writer, updates.len);
-    for (updates) |update| {
-        try msgpack.encode(update.patch, writer);
-    }
+    try msgpack.encodeArrayHeader(writer, 1);
+    try encodePresenceRecordFields(writer, record.*, true);
 
     return output.toOwnedSlice();
 }
@@ -647,7 +654,7 @@ pub fn encodeSharedStateBroadcast(
 pub fn encodePresenceUserSnapshot(
     allocator: Allocator,
     msg_id: u64,
-    users: []const UserEntry,
+    ns: *const presence_mgr.Namespace,
 ) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     errdefer output.deinit();
@@ -658,18 +665,16 @@ pub fn encodePresenceUserSnapshot(
     try writeOkResponseHeader(writer, msg_id);
 
     try writer.writeAll(Keys.users);
-    try msgpack.encodeArrayHeader(writer, users.len);
+    try msgpack.encodeArrayHeader(writer, ns.users.count());
 
-    for (users) |user| {
+    var it = ns.users.iterator();
+    while (it.next()) |e| {
         // Each user: [userId bin16, data, joinedAt]
         try msgpack.encodeArrayHeader(writer, 3);
-
-        const id_bytes = typed_doc_id.toBytes(user.user_id);
+        const id_bytes = typed_doc_id.toBytes(e.key_ptr.*);
         try msgpack.writeMsgPackBin(writer, &id_bytes);
-
-        try encodePresenceRecord(writer, user.data);
-
-        try msgpack.encode(msgpack.Payload{ .int = user.joined_at }, writer);
+        try encodePresenceRecordFields(writer, e.value_ptr.record, false);
+        try msgpack.encode(msgpack.Payload{ .int = e.value_ptr.joined_at }, writer);
     }
 
     return output.toOwnedSlice();
@@ -691,26 +696,9 @@ pub fn encodePresenceSharedSnapshot(
 
     try writeOptional(writer, Keys.shared, shared, struct {
         fn encode(w: anytype, record: *const PresenceRecord) !void {
-            try encodePresenceRecord(w, record.*);
+            try encodePresenceRecordFields(w, record.*, false);
         }
     }.encode, true);
 
     return output.toOwnedSlice();
-}
-
-/// Encode a PresenceRecord as a flat sparse field array of `[field_index, value, ...]`.
-fn encodePresenceRecord(writer: anytype, record: PresenceRecord) !void {
-    var count: usize = 0;
-    for (record.values) |slot| {
-        if (slot != null) count += 1;
-    }
-
-    try msgpack.encodeArrayHeader(writer, count * 2);
-
-    for (record.values, 0..) |slot, idx| {
-        if (slot) |value| {
-            try msgpack.encode(msgpack.Payload.uintToPayload(idx), writer);
-            try typed_codec.writeMsgPack(value, writer);
-        }
-    }
 }

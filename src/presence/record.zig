@@ -14,6 +14,9 @@ const Allocator = std.mem.Allocator;
 /// is created, mutated in place via merge.
 pub const PresenceRecord = struct {
     values: []?typed.Value,
+    /// Same length as `values`; true iff the field was touched since the last
+    /// `clearDirty()`. Drives window broadcast coalescing.
+    dirty: []bool,
 
     pub fn validatePayload(
         fields: []const schema_types.PresenceField,
@@ -42,8 +45,11 @@ pub const PresenceRecord = struct {
     /// Allocate a new record with all-null slots.
     pub fn init(allocator: Allocator, field_count: usize) !PresenceRecord {
         const values = try allocator.alloc(?typed.Value, field_count);
+        errdefer allocator.free(values);
         @memset(values, null);
-        return .{ .values = values };
+        const dirty = try allocator.alloc(bool, field_count);
+        @memset(dirty, false);
+        return .{ .values = values, .dirty = dirty };
     }
 
     pub fn deinit(self: *PresenceRecord, allocator: Allocator) void {
@@ -52,23 +58,12 @@ pub const PresenceRecord = struct {
         }
         allocator.free(self.values);
         self.values = &.{};
+        allocator.free(self.dirty);
+        self.dirty = &.{};
     }
 
-    /// Deep-clone the record for snapshot/broadcast use.
-    pub fn clone(self: *const PresenceRecord, allocator: Allocator) !PresenceRecord {
-        const cloned = try allocator.alloc(?typed.Value, self.values.len);
-        var i: usize = 0;
-        errdefer {
-            for (cloned[0..i]) |*slot| {
-                if (slot.*) |value| value.deinit(allocator);
-            }
-            allocator.free(cloned);
-        }
-        for (self.values) |slot| {
-            cloned[i] = if (slot) |value| try value.clone(allocator) else null;
-            i += 1;
-        }
-        return .{ .values = cloned };
+    pub fn clearDirty(self: *PresenceRecord) void {
+        @memset(self.dirty, false);
     }
 
     /// Iterate only the sparse entries in the wire Payload patch.
@@ -113,6 +108,7 @@ pub const PresenceRecord = struct {
         for (temp_updates.items) |update| {
             if (self.values[update.idx]) |*old| old.deinit(allocator);
             self.values[update.idx] = update.value;
+            self.dirty[update.idx] = true;
         }
         temp_updates.clearRetainingCapacity();
     }

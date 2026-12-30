@@ -48,6 +48,31 @@ test "PresenceRecord - mergeFromPayload applies sparse patch" {
     try testing.expectEqualStrings("active", record.values[2].?.scalar.text);
 }
 
+test "PresenceRecord - dirty flags track merged fields and clearDirty resets them" {
+    const allocator = std.testing.allocator;
+    const fields = try makeTestUserFields(allocator);
+    defer freeTestFields(allocator, fields);
+
+    var record = try PresenceRecord.init(allocator, fields.len);
+    defer record.deinit(allocator);
+
+    for (record.dirty) |is_dirty| try testing.expect(!is_dirty);
+
+    var patch = try makePresencePatch(allocator, &.{
+        .{ .idx = 0, .value = .{ .float = 1.0 } },
+        .{ .idx = 2, .value = try msgpack.Payload.strToPayload("active", allocator) },
+    });
+    defer patch.free(allocator);
+    try record.mergeFromPayload(allocator, fields, patch);
+
+    try testing.expect(record.dirty[0]);
+    try testing.expect(!record.dirty[1]);
+    try testing.expect(record.dirty[2]);
+
+    record.clearDirty();
+    for (record.dirty) |is_dirty| try testing.expect(!is_dirty);
+}
+
 test "PresenceRecord - mergeFromPayload rejects out-of-bounds field index" {
     const allocator = std.testing.allocator;
     const fields = try makeTestUserFields(allocator);
@@ -90,29 +115,6 @@ test "PresenceRecord - mergeFromPayload rejects odd-length sparse array" {
     defer patch.free(allocator);
 
     try testing.expectError(error.InvalidPayload, record.mergeFromPayload(allocator, fields, patch));
-}
-
-test "PresenceRecord - clone deep copies values" {
-    const allocator = std.testing.allocator;
-    const fields = try makeTestUserFields(allocator);
-    defer freeTestFields(allocator, fields);
-
-    var record = try PresenceRecord.init(allocator, fields.len);
-    defer record.deinit(allocator);
-
-    var patch = try makePresencePatch(allocator, &.{
-        .{ .idx = 0, .value = .{ .float = 10.0 } },
-    });
-    defer patch.free(allocator);
-    try record.mergeFromPayload(allocator, fields, patch);
-
-    var cloned = try record.clone(allocator);
-    defer cloned.deinit(allocator);
-
-    try testing.expectEqual(record.values.len, cloned.values.len);
-    try testing.expect(cloned.values[0] != null);
-    try testing.expectEqual(@as(f64, 10.0), cloned.values[0].?.scalar.real);
-    try testing.expect(cloned.values[1] == null);
 }
 
 test "PresenceRecord - mergeFromPayload overwrites existing value" {

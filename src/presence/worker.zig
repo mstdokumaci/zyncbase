@@ -4,14 +4,16 @@ const msgpack = @import("../msgpack_utils.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const wire_encode = @import("../wire/encode.zig");
 const wire_errors = @import("../wire/errors.zig");
+const Delivery = @import("../connection/send_queue.zig").Delivery;
 const SendQueueType = @import("../connection/send_queue.zig").SendQueue;
 const ArenaHandle = @import("../memory/strategy.zig").ArenaHandle;
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
 const spscQueue = @import("../queues/spsc_queue.zig").spscQueue;
 const managedThread = @import("../threading/managed_thread.zig").managedThread;
 const Notifier = @import("../threading/notifier.zig").Notifier;
+const Namespace = @import("manager.zig").Namespace;
 const PresenceManager = @import("manager.zig").PresenceManager;
-const UserEntry = @import("manager.zig").UserEntry;
+const Subscriber = @import("manager.zig").Subscriber;
 const PresenceRecord = @import("record.zig").PresenceRecord;
 
 const Allocator = std.mem.Allocator;
@@ -28,6 +30,9 @@ pub const BatchConfig = struct {
     /// Max pending updates per broadcast. `0` disables the cap.
     max_updates: usize = 512,
 };
+
+/// Retry cadence for flushes that retained pending state after a failure.
+const flush_retry_ns: u64 = 10 * std.time.ns_per_ms;
 
 /// A presence operation enqueued by the event loop for the dispatcher thread.
 /// The `allocator` field owns any heap-allocated data inside `op` (e.g. cloned
@@ -158,9 +163,19 @@ pub const PresenceWorker = struct {
             const first = self.work_queue.pop() orelse {
                 self.thread.lockWork();
                 if (!self.thread.isRequested() and !self.work_queue.hasItems()) {
-                    self.thread.waitForWork();
+                    if (self.presence_manager.pendingUpdateCount() != 0) {
+                        // A previous flush retained pending state after a
+                        // transient failure; retry on a bounded cadence.
+                        _ = self.thread.waitForWorkTimed(flush_retry_ns);
+                    } else {
+                        self.thread.waitForWork();
+                    }
                 }
                 self.thread.unlockWork();
+
+                if (!self.thread.isRequested() and self.presence_manager.pendingUpdateCount() != 0) {
+                    self.flush();
+                }
                 continue;
             };
 
@@ -246,48 +261,42 @@ pub const PresenceWorker = struct {
     }
 
     fn processSubscribeUser(self: *PresenceWorker, sub: anytype) void {
-        var was_subscribed = false;
-        var snapshot = self.presence_manager.onSubscribeUser(
+        const info = self.presence_manager.onSubscribeUser(
             sub.namespace_id,
             sub.conn_id,
             sub.loop_id,
-            &was_subscribed,
         ) catch |err| {
             self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
             return;
         };
-        defer snapshot.deinit(self.allocator);
 
-        self.sendUserSnapshot(sub, snapshot.users.items) catch |err| {
+        self.sendUserSnapshot(sub, info.ns) catch |err| {
             // Only roll back a registration created by this attempt.
-            if (!was_subscribed) self.presence_manager.onUnsubscribeUser(sub.namespace_id, sub.conn_id);
+            if (!info.was_subscribed) self.presence_manager.onUnsubscribeUser(sub.namespace_id, sub.conn_id);
             self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
         };
     }
 
-    fn sendUserSnapshot(self: *PresenceWorker, sub: anytype, users: []const UserEntry) !void {
+    fn sendUserSnapshot(self: *PresenceWorker, sub: anytype, ns: *const Namespace) !void {
         const handle = try self.memory_strategy.acquireArenaDeferred();
         defer handle.release();
 
-        const msg = try wire_encode.encodePresenceUserSnapshot(handle.allocator(), sub.msg_id, users);
+        const msg = try wire_encode.encodePresenceUserSnapshot(handle.allocator(), sub.msg_id, ns);
         try self.pushToSendQueue(sub.conn_id, sub.loop_id, msg, handle);
     }
 
     fn processSubscribeShared(self: *PresenceWorker, sub: anytype) void {
-        var was_subscribed = false;
-        var shared = self.presence_manager.onSubscribeShared(
+        const info = self.presence_manager.onSubscribeShared(
             sub.namespace_id,
             sub.conn_id,
             sub.loop_id,
-            &was_subscribed,
         ) catch |err| {
             self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
             return;
         };
-        defer if (shared) |*s| s.deinit(self.allocator);
 
-        self.sendSharedSnapshot(sub, if (shared) |*s| s else null) catch |err| {
-            if (!was_subscribed) self.presence_manager.onUnsubscribeShared(sub.namespace_id, sub.conn_id);
+        self.sendSharedSnapshot(sub, if (info.ns.shared) |*rec| rec else null) catch |err| {
+            if (!info.was_subscribed) self.presence_manager.onUnsubscribeShared(sub.namespace_id, sub.conn_id);
             self.sendError(sub.conn_id, sub.loop_id, sub.msg_id, wire_errors.getWireError(err));
         };
     }
@@ -325,72 +334,112 @@ pub const PresenceWorker = struct {
         };
     }
 
-    fn flush(self: *PresenceWorker) void {
-        const pm = self.presence_manager;
+    const FlushOutcome = struct {
+        cleared: bool,
+        pushed: bool,
+    };
 
-        var batches = pm.drainPendingBatches() catch |err| {
-            std.log.err("PresenceWorker drain failed: {}", .{err});
+    fn flushUserNamespace(self: *PresenceWorker, ns: *Namespace, alloc: Allocator, handle: ArenaHandle) FlushOutcome {
+        if (ns.user_subs.count() == 0) return .{ .cleared = true, .pushed = false };
+        const msg = wire_encode.encodePresenceBroadcast(alloc, ns) catch |err| {
+            std.log.warn("PresenceWorker encode user broadcast failed: {}", .{err});
+            return .{ .cleared = false, .pushed = false };
+        };
+        const pushed = self.pushBatchToSubscribers(ns.user_subs.values(), msg, handle);
+        return .{ .cleared = pushed, .pushed = pushed };
+    }
+
+    fn flushSharedNamespace(self: *PresenceWorker, ns: *Namespace, alloc: Allocator, handle: ArenaHandle) FlushOutcome {
+        if (ns.shared_subs.count() == 0) return .{ .cleared = true, .pushed = false };
+        const rec = if (ns.shared) |*r| r else return .{ .cleared = true, .pushed = false };
+        const msg = wire_encode.encodeSharedStateBroadcast(alloc, rec) catch |err| {
+            std.log.warn("PresenceWorker encode shared broadcast failed: {}", .{err});
+            return .{ .cleared = false, .pushed = false };
+        };
+        const pushed = self.pushBatchToSubscribers(ns.shared_subs.values(), msg, handle);
+        return .{ .cleared = pushed, .pushed = pushed };
+    }
+
+    fn pushBatchToSubscribers(self: *PresenceWorker, subs: []const Subscriber, msg: []const u8, handle: ArenaHandle) bool {
+        if (subs.len == 0) return false;
+        const deliveries = handle.allocator().alloc(Delivery, subs.len) catch |err| {
+            std.log.warn("PresenceWorker alloc deliveries failed: {}", .{err});
+            return false;
+        };
+        for (subs, 0..) |sub, i| {
+            deliveries[i] = .{ .conn_id = sub.conn_id, .data = msg, .loop_id = sub.loop_id };
+        }
+
+        // SendQueue.push routes items -> pushBatch, which hands one caller ref to the first
+        // split entry and retains for each additional loop (send_queue.zig:109-163).
+        handle.retain();
+        self.send_queue.push(subs[0].loop_id, .{
+            .conn_id = subs[0].conn_id,
+            .data = &.{},
+            .items = deliveries,
+            .arena = handle,
+        }) catch |err| {
+            handle.release();
+            std.log.warn("PresenceWorker push batch failed: {}", .{err});
+            return false;
+        };
+        return true;
+    }
+
+    pub fn flush(self: *PresenceWorker) void {
+        const pm = self.presence_manager;
+        if (pm.pendingUpdateCount() == 0) {
             pm.evictExpiredGracePeriods();
             return;
+        }
+
+        const handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
+            std.log.warn("PresenceWorker flush acquire arena failed: {}", .{err});
+            return;
         };
-        defer batches.deinit(pm.allocator);
+        defer handle.release();
+        const alloc = handle.allocator();
+
+        // Collect pending namespace ids first so namespace removals during clear*Pending never
+        // invalidate a namespaces.iterator() mid-pass. At most one namespace id per pending entry.
+        var ns_ids = alloc.alloc(i64, pm.pendingUpdateCount()) catch |err| {
+            std.log.warn("PresenceWorker flush alloc namespace ids failed: {}", .{err});
+            return;
+        };
+        var write_idx: usize = 0;
+        var it = pm.namespaces.iterator();
+        while (it.next()) |entry| {
+            if (entry.value_ptr.leaves.items.len > 0 or
+                entry.value_ptr.dirty_users.items.len > 0 or
+                entry.value_ptr.shared_pending)
+            {
+                ns_ids[write_idx] = entry.key_ptr.*;
+                write_idx += 1;
+            }
+        }
+        ns_ids = ns_ids[0..write_idx];
+
+        var pushed_any = false;
+        for (ns_ids) |ns_id| {
+            const ns = pm.namespaces.getPtr(ns_id) orelse continue;
+
+            const user_outcome = if (ns.leaves.items.len > 0 or ns.dirty_users.items.len > 0)
+                self.flushUserNamespace(ns, alloc, handle)
+            else
+                FlushOutcome{ .cleared = false, .pushed = false };
+            const shared_outcome = if (ns.shared_pending)
+                self.flushSharedNamespace(ns, alloc, handle)
+            else
+                FlushOutcome{ .cleared = false, .pushed = false };
+
+            if (shared_outcome.cleared) pm.clearSharedPending(ns_id);
+            if (user_outcome.cleared) pm.clearUserPending(ns_id);
+            pushed_any = pushed_any or user_outcome.pushed or shared_outcome.pushed;
+            // ns pointer must NOT be used again in this iteration after clear*Pending.
+        }
 
         pm.evictExpiredGracePeriods();
 
-        if (batches.user.items.len == 0 and batches.shared.items.len == 0) return;
-
-        const pushed_user = self.dispatchBatches(
-            batches.user.items,
-            wire_encode.encodePresenceBroadcast,
-            "user",
-        );
-        const pushed_shared = self.dispatchBatches(
-            batches.shared.items,
-            wire_encode.encodeSharedStateBroadcast,
-            "shared",
-        );
-
-        if (pushed_user or pushed_shared) {
-            self.notifier.notify();
-        }
-    }
-
-    pub fn dispatchBatches(
-        self: *PresenceWorker,
-        batches: anytype,
-        comptime encode_fn: anytype,
-        comptime log_label: []const u8,
-    ) bool {
-        var pushed_any = false;
-
-        const handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
-            std.log.err("PresenceWorker dispatchBatches acquire arena failed: {}", .{err});
-            return false;
-        };
-        defer handle.release();
-
-        const alloc = handle.allocator();
-
-        for (batches) |batch| {
-            if (batch.subscribers.len == 0) continue;
-
-            const msg = encode_fn(alloc, batch.updates) catch |err| {
-                std.log.err("PresenceWorker encode {s} broadcast failed: {}", .{ log_label, err });
-                continue;
-            };
-
-            for (batch.subscribers) |subscriber| {
-                // Reserve a ref for this entry BEFORE pushing so the consumer can never
-                // observe the refcount dropping to zero before the entry is visible.
-                handle.retain();
-                self.send_queue.push(subscriber.loop_id, .{ .conn_id = subscriber.conn_id, .data = msg, .arena = handle }) catch |err| {
-                    std.log.err("PresenceWorker push {s} broadcast failed: {}", .{ log_label, err });
-                    handle.release();
-                    continue;
-                };
-                pushed_any = true;
-            }
-        }
-        return pushed_any;
+        if (pushed_any) self.notifier.notify();
     }
 };

@@ -9,9 +9,9 @@ Presence is an in-memory, typed, two-tier system. User presence is keyed by reso
 | File | Responsibility |
 |------|----------------|
 | `src/presence/service.zig` | Event-loop facade that validates/enqueues presence operations and cleanup requests. |
-| `src/presence/manager.zig` | Per-namespace presence state, user/shared snapshots, writes, removals, and connection-keyed subscriber sets. |
-| `src/presence/record.zig` | Typed presence record encoding/decoding and field validation. |
-| `src/presence/worker.zig` | Dedicated `PresenceWorker` OS thread; SPSC input queue of `PresenceOp`; drains ops, mutates `PresenceManager`, encodes snapshots and broadcasts, pushes owned bytes to per-loop send queue. |
+| `src/presence/manager.zig` | Per-namespace presence state, user/shared records with per-field window dirty flags, pending leave lists, and connection-keyed subscriber sets; single-threaded, owned by `PresenceWorker`. |
+| `src/presence/record.zig` | Typed presence record encoding/decoding, field validation, and per-field window dirty flags. |
+| `src/presence/worker.zig` | Dedicated `PresenceWorker` OS thread; SPSC input queue of `PresenceOp`; drains ops, mutates `PresenceManager`, encodes borrowed snapshots and per-namespace broadcasts, pushes batched per-loop deliveries to the send queue. |
 | `src/message_handler.zig` | Presence route handling and scoped presence session gates. |
 | `src/wire/decode.zig` | Presence request extractors. |
 | `src/wire/encode.zig` | Presence snapshot and broadcast encoders. |
@@ -22,11 +22,11 @@ Presence is an in-memory, typed, two-tier system. User presence is keyed by reso
 
 | Type | Dependencies | Responsibility |
 |------|--------------|----------------|
-| `PresenceManager` | schema, typed values, subscribers | Owns in-memory user/shared presence state and snapshot construction. |
+| `PresenceManager` | schema, typed values, subscribers | Owns in-memory user/shared presence state, per-field window dirty tracking, pending leave lists, and snapshot construction; single-threaded, owned by `PresenceWorker`. |
 | `PresenceService` | `PresenceWorker`, authorization, connection ids | Accepts reactor requests and enqueues typed `PresenceOp` work for the dedicated worker. |
-| `PresenceWorker` | `managedThread(PresenceWorker)`, `spscQueue(PresenceOp, AllocPool)`, `PresenceManager`, per-loop send queue, `Notifier` | Dedicated OS thread; drains `PresenceOp` queue, mutates `PresenceManager`, encodes snapshots/broadcasts, pushes owned bytes to per-loop send queue. |
+| `PresenceWorker` | `managedThread(PresenceWorker)`, `spscQueue(PresenceOp, AllocPool)`, `PresenceManager`, per-loop send queue, `Notifier` | Dedicated OS thread; drains `PresenceOp` queue, mutates `PresenceManager`, encodes borrowed snapshots/broadcasts, pushes batched per-loop `Delivery` slices (`Entry.items`) to the send queue. |
 | `PresenceOp` | `Allocator` | Typed union of presence operations: `set_user`, `set_shared`, `remove_user`, `subscribe_user`, `subscribe_shared`, `unsubscribe_user`, `unsubscribe_shared`, `remove_all_for_connection`. Each op carries an allocator for correct teardown. |
-| `PresenceRecord` | `Schema.PresenceField`, `typed.Value` | Validates and stores typed presence field values. |
+| `PresenceRecord` | `Schema.PresenceField`, `typed.Value` | Validates and stores typed presence field values; a same-length `dirty` flag array tracks fields touched in the current broadcast window. |
 | `Subscriber` | connection id, loop id | Identifies one presence subscription target (at most one user and one shared subscription per connection). |
 | `PresenceField` | schema parser | Defines allowed presence fields and field ids. |
 | `PresenceSetRequest` / `PresenceSetSharedRequest` | wire decoder | Carries user/shared presence patches from clients. |
@@ -89,16 +89,17 @@ New arrivals wake the worker so their state is applied immediately, but they nev
 
 | Subsystem | Thread | Synchronization | Ownership Boundary |
 |-----------|--------|-----------------|-------------------|
-| `PresenceManager` | `PresenceWorker` thread | `data_mutex: std.Io.Mutex` | All mutable presence state is behind a single mutex; `PresenceWorker` is the sole mutator. |
+| `PresenceManager` | `PresenceWorker` thread | None (single-threaded ownership; no mutex) | All mutable presence state is owned and accessed exclusively by `PresenceWorker` after init and before stop/deinit. |
 | `PresenceWorker` input queue | `PresenceWorker` thread (consumer) + all active reactors (up to 4) (producers via `enqueue()`) | `managedThread` mutex + condvar; SPSC queue whose producers are serialized by the mutex | One producer at a time; `enqueue()` holds `thread.mutex` while pushing and signals `thread.cond`. |
-| Send path | `PresenceWorker` thread (producer) | Per-loop MPSC send queues | Worker encodes snapshots/broadcasts, pushes owned `{conn_id, encoded_bytes}` to the subscriber's owning loop, and wakes the reactors. |
+| Send path | `PresenceWorker` thread (producer) | Per-loop MPSC send queues | Worker encodes borrowed snapshots as single entries and each namespace's user/shared broadcast once per flush, then pushes one batched `Delivery` slice (`Entry.items`) per loop sharing the namespace's arena buffer. |
 
 **Key invariants**:
 - `PresenceWorker` is the sole consumer of its SPSC work queue and the sole mutator of `PresenceManager` state.
 - The owning reactor enqueues `PresenceOp` values via `PresenceWorker.enqueue()`, which holds `thread.mutex` during push and signals `thread.cond`.
 - `PresenceWorker` waits indefinitely when idle. The worker uses a timed wait only for the remainder of an active batch window (default 8 ms). Enqueue signals wake either wait. Enqueue signals do not extend the batch deadline.
 - The active deadline is checked after every operation so sustained input cannot starve broadcasts; queued work after a flush begins a new window.
-- Presence broadcasts and snapshots are encoded by the `PresenceWorker` thread and delivered through the subscriber's owning-loop send queue; reactors do not directly call presence sends.
+- Presence broadcasts and snapshots are encoded by the `PresenceWorker` thread and delivered through the subscriber's owning-loop send queue; reactors do not directly call presence sends. Snapshots encode borrowed namespace records directly on the worker; each namespace broadcast is encoded once per flush and fanned out as one batched `Entry.items` slice per loop, sharing one arena buffer.
+- Pending broadcasts are tracked on `PresenceManager` by per-field `dirty` flags, per-user window kind (`join`/`update`), and namespace leave lists; `PresenceWorker` is the sole mutator and clears them after a successful encode/push.
 - Presence cleanup on disconnect must be idempotent and handled through `PresenceOp.remove_all_for_connection` enqueued by the owning reactor.
 
 ## Related Specifications
