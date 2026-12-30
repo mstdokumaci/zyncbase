@@ -190,6 +190,12 @@ pub const PresenceManager = struct {
             try new_user.conns.put(self.allocator, conn_id, {});
             try ns.users.ensureUnusedCapacity(self.allocator, 1);
             try ns.dirty_users.ensureUnusedCapacity(self.allocator, 1);
+            // Removal must stay infallible: reserve leave capacity for every
+            // user while the operation can still report OOM.
+            try ns.leaves.ensureTotalCapacity(
+                self.allocator,
+                ns.users.count() + ns.leaves.items.len + 1,
+            );
 
             // Infallible commit.
             if (std.mem.indexOfScalar(typed_doc_id.DocId, ns.leaves.items, user_id)) |idx| {
@@ -262,15 +268,10 @@ pub const PresenceManager = struct {
         const prev_broadcast = user.broadcast;
         const prev_pos = user.dirty_pos;
 
-        // Reserve before mutating so an OOM aborts the leave with the
-        // connection and user state still intact.
-        if (user.conns.count() == 1 and prev_broadcast != .join) {
-            try ns.leaves.ensureUnusedCapacity(self.allocator, 1);
-        }
-
+        // Leave capacity was reserved when the user was added, so this append
+        // cannot fail.
         _ = user.conns.remove(conn_id);
         if (user.conns.count() > 0) return;
-
         const removed = ns.users.fetchRemove(user_id) orelse return;
         var u = removed.value;
         u.deinit(self.allocator);

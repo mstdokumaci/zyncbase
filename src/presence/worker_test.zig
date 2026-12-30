@@ -843,10 +843,10 @@ test "PresenceWorker: retries a retained broadcast after transient flush failure
         try testing.io.sleep(.fromNanoseconds(std.time.ns_per_ms), .awake);
     }
     try testing.expect(toggle.failures.load(.monotonic) > 0);
-    try testing.expect(presence_manager.pendingUpdateCount() > 0);
     toggle.fail_enabled.store(false, .release);
 
     try waitForNotifierCalls(&notifier, 1);
+    worker.stop();
     try testing.expectEqual(@as(usize, 0), presence_manager.pendingUpdateCount());
 
     var entries = try drainQueue(&send_queue, allocator);

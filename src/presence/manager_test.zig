@@ -238,47 +238,6 @@ test "PresenceManager - removeConnection drops empty namespace without shared st
     try testing.expect(manager.namespaces.get(1) == null);
 }
 
-test "PresenceManager - failed leave reservation preserves user and pending state" {
-    const allocator = std.testing.allocator;
-    const user_fields = try makeTestUserFields(allocator);
-    defer freeTestFields(allocator, user_fields);
-    const shared_fields = try makeTestSharedFields(allocator);
-    defer freeTestFields(allocator, shared_fields);
-
-    var failing = std.testing.FailingAllocator.init(allocator, .{});
-    var manager: PresenceManager = undefined;
-    manager.init(testing.io, failing.allocator(), user_fields, shared_fields);
-    defer manager.deinit();
-
-    _ = try manager.onSubscribeUser(1, 500, 0);
-
-    var patch = try makePresencePatch(allocator, &.{
-        .{ .idx = 0, .value = .{ .float = 1.0 } },
-    });
-    defer patch.free(allocator);
-    try manager.setUser(1, zeroDocId, 1, patch);
-    manager.clearSharedPending(1);
-    manager.clearUserPending(1);
-
-    // The next allocation is the leaves reservation for a `.none` user.
-    failing.fail_index = failing.allocations;
-    try testing.expectError(error.OutOfMemory, manager.removeConnection(1, zeroDocId, 1));
-
-    const ns = manager.namespaces.getPtr(1) orelse return error.TestExpectedValue;
-    const user = ns.users.getPtr(zeroDocId) orelse return error.TestExpectedValue;
-    try testing.expect(user.conns.contains(1));
-    try testing.expect(user.broadcast == .none);
-    try testing.expectEqual(@as(usize, 0), ns.leaves.items.len);
-    try testing.expectEqual(@as(usize, 0), manager.pendingUpdateCount());
-
-    // Retrying after the transient failure completes the leave normally.
-    failing.fail_index = std.math.maxInt(usize);
-    try manager.removeConnection(1, zeroDocId, 1);
-    try testing.expectEqual(@as(usize, 0), ns.users.count());
-    try testing.expectEqual(@as(usize, 1), ns.leaves.items.len);
-    try testing.expectEqual(@as(usize, 1), manager.pendingUpdateCount());
-}
-
 test "PresenceManager - removeConnection on nonexistent namespace is no-op" {
     const allocator = std.testing.allocator;
     const user_fields = try makeTestUserFields(allocator);
