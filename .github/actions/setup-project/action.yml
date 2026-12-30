@@ -21,6 +21,14 @@ runs:
       shell: bash
       run: mkdir -p "${ZIG_GLOBAL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/zig}/tmp"
 
+    - name: Cache Zig packages
+      uses: actions/cache@v4
+      with:
+        path: .zig-cache/p
+        key: zig-packages-${{ hashFiles('build.zig.zon') }}
+        restore-keys: |
+          zig-packages-
+
     - name: Setup Bun
       uses: oven-sh/setup-bun@v2
       with:

@@ -45,9 +45,24 @@ jobs:
       - name: Check release versions
         run: bun scripts/release-check.ts --tag "$GITHUB_REF_NAME"
 
+  prefetch:
+    name: Prefetch Zig dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup project
+        uses: ./.github/actions/setup-project
+        with:
+          cache-key: prefetch
+
+      - name: Fetch Zig dependencies
+        run: zig build --fetch=all
+
   build:
     name: Build (${{ matrix.target }})
-    needs: verify
+    needs: [verify, prefetch]
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
