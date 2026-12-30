@@ -103,6 +103,7 @@ test {
     _ = @import("storage_engine/connection_test.zig");
     _ = @import("checkpoint_worker_test.zig");
     _ = @import("message_handler_test.zig");
+    _ = @import("message_handler_perf_test.zig");
     _ = @import("store_service_test.zig");
     _ = @import("store_service_race_test.zig");
     _ = @import("msgpack_utils_test.zig");
