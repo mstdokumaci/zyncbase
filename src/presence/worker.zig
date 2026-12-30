@@ -31,6 +31,9 @@ pub const BatchConfig = struct {
     max_updates: usize = 512,
 };
 
+/// Retry cadence for flushes that retained pending state after a failure.
+const flush_retry_ns: u64 = 10 * std.time.ns_per_ms;
+
 /// A presence operation enqueued by the event loop for the dispatcher thread.
 /// The `allocator` field owns any heap-allocated data inside `op` (e.g. cloned
 /// patches) so that `deinit` can free them without external context.
@@ -160,9 +163,19 @@ pub const PresenceWorker = struct {
             const first = self.work_queue.pop() orelse {
                 self.thread.lockWork();
                 if (!self.thread.isRequested() and !self.work_queue.hasItems()) {
-                    self.thread.waitForWork();
+                    if (self.presence_manager.pendingUpdateCount() != 0) {
+                        // A previous flush retained pending state after a
+                        // transient failure; retry on a bounded cadence.
+                        _ = self.thread.waitForWorkTimed(flush_retry_ns);
+                    } else {
+                        self.thread.waitForWork();
+                    }
                 }
                 self.thread.unlockWork();
+
+                if (!self.thread.isRequested() and self.presence_manager.pendingUpdateCount() != 0) {
+                    self.flush();
+                }
                 continue;
             };
 
@@ -329,7 +342,7 @@ pub const PresenceWorker = struct {
     fn flushUserNamespace(self: *PresenceWorker, ns: *Namespace, alloc: Allocator, handle: ArenaHandle) FlushOutcome {
         if (ns.user_subs.count() == 0) return .{ .cleared = true, .pushed = false };
         const msg = wire_encode.encodePresenceBroadcast(alloc, ns) catch |err| {
-            std.log.err("PresenceWorker encode user broadcast failed: {}", .{err});
+            std.log.warn("PresenceWorker encode user broadcast failed: {}", .{err});
             return .{ .cleared = false, .pushed = false };
         };
         const pushed = self.pushBatchToSubscribers(ns.user_subs.values(), msg, handle);
@@ -340,7 +353,7 @@ pub const PresenceWorker = struct {
         if (ns.shared_subs.count() == 0) return .{ .cleared = true, .pushed = false };
         const rec = if (ns.shared) |*r| r else return .{ .cleared = true, .pushed = false };
         const msg = wire_encode.encodeSharedStateBroadcast(alloc, rec) catch |err| {
-            std.log.err("PresenceWorker encode shared broadcast failed: {}", .{err});
+            std.log.warn("PresenceWorker encode shared broadcast failed: {}", .{err});
             return .{ .cleared = false, .pushed = false };
         };
         const pushed = self.pushBatchToSubscribers(ns.shared_subs.values(), msg, handle);
@@ -350,7 +363,7 @@ pub const PresenceWorker = struct {
     fn pushBatchToSubscribers(self: *PresenceWorker, subs: []const Subscriber, msg: []const u8, handle: ArenaHandle) bool {
         if (subs.len == 0) return false;
         const deliveries = handle.allocator().alloc(Delivery, subs.len) catch |err| {
-            std.log.err("PresenceWorker alloc deliveries failed: {}", .{err});
+            std.log.warn("PresenceWorker alloc deliveries failed: {}", .{err});
             return false;
         };
         for (subs, 0..) |sub, i| {
@@ -381,7 +394,7 @@ pub const PresenceWorker = struct {
         }
 
         const handle = self.memory_strategy.acquireArenaDeferred() catch |err| {
-            std.log.err("PresenceWorker flush acquire arena failed: {}", .{err});
+            std.log.warn("PresenceWorker flush acquire arena failed: {}", .{err});
             return;
         };
         defer handle.release();
@@ -390,7 +403,7 @@ pub const PresenceWorker = struct {
         // Collect pending namespace ids first so namespace removals during clear*Pending never
         // invalidate a namespaces.iterator() mid-pass. At most one namespace id per pending entry.
         var ns_ids = alloc.alloc(i64, pm.pendingUpdateCount()) catch |err| {
-            std.log.err("PresenceWorker flush alloc namespace ids failed: {}", .{err});
+            std.log.warn("PresenceWorker flush alloc namespace ids failed: {}", .{err});
             return;
         };
         var write_idx: usize = 0;

@@ -785,6 +785,83 @@ test "PresenceWorker: fanout splits one namespace batch across loop queues" {
     try testing.expect(!send_queue.hasItems());
 }
 
+test "PresenceWorker: retries a retained broadcast after transient flush failure" {
+    const allocator = std.heap.smp_allocator;
+    const user_fields = try makeTestUserFields(allocator);
+    defer freeTestFields(allocator, user_fields);
+    const shared_fields = try makeTestSharedSingleField(allocator);
+    defer freeTestFields(allocator, shared_fields);
+
+    var presence_manager: PresenceManager = undefined;
+    presence_manager.init(testing.io, allocator, user_fields, shared_fields);
+    defer presence_manager.deinit();
+
+    var toggle = ToggleFailAllocator{ .inner = allocator };
+    // SAFETY: initialized immediately below via initWithAllocator().
+    var memory_strategy: MemoryStrategy = undefined;
+    try memory_strategy.initWithAllocator(toggle.allocator());
+    defer memory_strategy.deinit();
+
+    var send_queue = try SendQueueType.init(allocator);
+    defer {
+        for (0..4) |loop| {
+            while (send_queue.popFrom(loop)) |entry| entry.deinit();
+        }
+        send_queue.deinit();
+    }
+
+    var notifier: TestNotifier = .{};
+    _ = try presence_manager.onSubscribeUser(1, 100, 0);
+
+    const worker = try setupWorker(allocator, &memory_strategy, &presence_manager, &send_queue, &notifier);
+    defer {
+        worker.stop();
+        worker.deinit();
+        allocator.destroy(worker);
+    }
+
+    const patch = try makePresencePatch(allocator, &.{
+        .{ .idx = 0, .value = .{ .float = 42.0 } },
+    });
+    defer patch.free(allocator);
+
+    toggle.fail_enabled.store(true, .release);
+    try worker.enqueue(.{
+        .op = .{ .set_user = .{
+            .namespace_id = 1,
+            .conn_id = 1,
+            .user_id = 42,
+            .patch = try patch.deepClone(allocator),
+        } },
+        .allocator = allocator,
+    });
+
+    // Wait until the worker has actually hit a failed flush allocation, then
+    // let its bounded idle retry observe the recovered allocator.
+    for (0..5000) |_| {
+        if (toggle.failures.load(.monotonic) > 0) break;
+        try testing.io.sleep(.fromNanoseconds(std.time.ns_per_ms), .awake);
+    }
+    try testing.expect(toggle.failures.load(.monotonic) > 0);
+    try testing.expect(presence_manager.pendingUpdateCount() > 0);
+    toggle.fail_enabled.store(false, .release);
+
+    try waitForNotifierCalls(&notifier, 1);
+    try testing.expectEqual(@as(usize, 0), presence_manager.pendingUpdateCount());
+
+    var entries = try drainQueue(&send_queue, allocator);
+    defer freeEntries(&entries, allocator);
+    try testing.expectEqual(@as(usize, 1), entries.items.len);
+    const items = entries.items[0].items orelse return error.TestExpectedValue;
+    try testing.expectEqual(@as(usize, 1), items.len);
+    try testing.expectEqual(@as(u64, 100), items[0].conn_id);
+
+    var reader: std.Io.Reader = .fixed(items[0].data);
+    const decoded = try msgpack.decode(allocator, &reader);
+    defer decoded.free(allocator);
+    try testing.expectEqual(@as(u64, @backingInt(MessageType.presence_broadcast)), decoded.arr[0].uint);
+}
+
 /// Fails exactly one allocation, then delegates everything to `inner` so the
 /// error reply after an induced OOM can still allocate. std.testing.FailingAllocator
 /// keeps failing forever once tripped.
@@ -822,6 +899,50 @@ const FailOnceAllocator = struct {
 
     fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
         const self: *FailOnceAllocator = @ptrCast(@alignCast(ctx));
+        self.inner.rawFree(memory, alignment, ra);
+    }
+};
+
+const ToggleFailAllocator = struct {
+    inner: std.mem.Allocator,
+    fail_enabled: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    failures: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+
+    fn allocator(self: *ToggleFailAllocator) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{
+            .alloc = alloc,
+            .resize = resize,
+            .remap = remap,
+            .free = free,
+        } };
+    }
+
+    fn shouldFail(self: *ToggleFailAllocator) bool {
+        if (!self.fail_enabled.load(.acquire)) return false;
+        _ = self.failures.fetchAdd(1, .monotonic);
+        return true;
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const self: *ToggleFailAllocator = @ptrCast(@alignCast(ctx));
+        if (self.shouldFail()) return null;
+        return self.inner.rawAlloc(len, alignment, ra);
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ra: usize) bool {
+        const self: *ToggleFailAllocator = @ptrCast(@alignCast(ctx));
+        if (self.shouldFail()) return false;
+        return self.inner.rawResize(memory, alignment, new_len, ra);
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ra: usize) ?[*]u8 {
+        const self: *ToggleFailAllocator = @ptrCast(@alignCast(ctx));
+        if (self.shouldFail()) return null;
+        return self.inner.rawRemap(memory, alignment, new_len, ra);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
+        const self: *ToggleFailAllocator = @ptrCast(@alignCast(ctx));
         self.inner.rawFree(memory, alignment, ra);
     }
 };

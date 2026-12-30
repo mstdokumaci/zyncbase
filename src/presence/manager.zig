@@ -258,13 +258,18 @@ pub const PresenceManager = struct {
         conn_id: u64,
     ) !void {
         const user = ns.users.getPtr(user_id) orelse return;
-        if (!user.conns.remove(conn_id)) return;
-        if (user.conns.count() > 0) return;
+        if (!user.conns.contains(conn_id)) return;
         const prev_broadcast = user.broadcast;
         const prev_pos = user.dirty_pos;
 
-        // Reserve before mutating so OOM aborts the leave cleanly.
-        if (prev_broadcast != .join) try ns.leaves.ensureUnusedCapacity(self.allocator, 1);
+        // Reserve before mutating so an OOM aborts the leave with the
+        // connection and user state still intact.
+        if (user.conns.count() == 1 and prev_broadcast != .join) {
+            try ns.leaves.ensureUnusedCapacity(self.allocator, 1);
+        }
+
+        _ = user.conns.remove(conn_id);
+        if (user.conns.count() > 0) return;
 
         const removed = ns.users.fetchRemove(user_id) orelse return;
         var u = removed.value;
