@@ -2000,10 +2000,12 @@ test "MessageHandler: borrowed store payload survives frame disposal" {
     defer doc_value.free(allocator);
 
     const message = try store_helpers.createStoreSetMessageWithPayload(allocator, 1, 1, table.index, 1, doc_value);
+    app.storage_engine.write_worker.stop();
     try app.handler.handleMessage(conn, message);
-    // Poison and release the inbound frame before the async writer reads its op.
+    // Poison and release the inbound frame before the restarted writer runs the queued op.
     @memset(message, 0xAA);
     allocator.free(message);
+    try app.storage_engine.write_worker.spawn();
 
     try expectWriteCommitted(&app, conn.id, &.{1});
 

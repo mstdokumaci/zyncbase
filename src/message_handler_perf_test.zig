@@ -216,12 +216,16 @@ const LoopWorker = struct {
     iters: usize,
     barrier: *std.atomic.Value(u32),
     worker_count: u32,
+    abort: *std.atomic.Value(bool),
     elapsed_ns: u64 = 0,
     failed: bool = false,
 
     fn run(self: *LoopWorker) void {
         _ = self.barrier.fetchAdd(1, .acq_rel);
-        while (self.barrier.load(.acquire) < self.worker_count) std.atomic.spinLoopHint();
+        while (self.barrier.load(.acquire) < self.worker_count) {
+            if (self.abort.load(.acquire)) return;
+            std.atomic.spinLoopHint();
+        }
 
         const started = nowNs();
         var i: usize = 0;
@@ -253,9 +257,18 @@ fn runConcurrent(
     defer allocator.destroy(barrier);
     barrier.* = .init(0);
 
+    const abort = try allocator.create(std.atomic.Value(bool));
+    defer allocator.destroy(abort);
+    abort.* = .init(false);
+
     const workers = try allocator.alloc(LoopWorker, active_loops);
     defer allocator.free(workers);
     var threads: [loop_count]std.Thread = undefined;
+    var started: usize = 0;
+    errdefer {
+        abort.store(true, .release);
+        for (threads[0..started]) |thread| thread.join();
+    }
 
     for (0..active_loops) |i| {
         workers[i] = .{
@@ -265,8 +278,10 @@ fn runConcurrent(
             .iters = iters,
             .barrier = barrier,
             .worker_count = @intCast(active_loops),
+            .abort = abort,
         };
         threads[i] = try std.Thread.spawn(.{}, LoopWorker.run, .{&workers[i]});
+        started += 1;
     }
 
     var slowest: u64 = 0;
