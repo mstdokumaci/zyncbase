@@ -1,13 +1,7 @@
 //! In-process request-path benchmark for per-loop request arenas, zero-copy
 //! subtree decode, and on-demand namespace authorization.
 //!
-//! This harness deliberately uses only the pre-PR1 public surface
-//! (`AppTestContext`, mock sockets, `MessageHandler.handleMessage`) so the
-//! exact same file compiles and runs against the baseline commit in a
-//! worktree. Scope is established through the real
-//! `presence_set_namespace` handshake.
-//!
-//! Run one scenario in ReleaseFast:
+//! Run the benchmark in ReleaseFast:
 //!   zig build test -Doptimize=ReleaseFast -Dtest-filter=MessageHandlerPerf
 const builtin = @import("builtin");
 const std = @import("std");
@@ -41,8 +35,7 @@ const schema_json =
     \\}
 ;
 
-/// Parameterized namespace rule: presence writes resolve `$namespace.tenant`
-/// from the pattern capture, exercising capture lookup on every request.
+/// Presence writes check `$namespace.tenant` on every request.
 const auth_json =
     \\{
     \\  "namespaces": [
@@ -187,8 +180,7 @@ const Fixture = struct {
             conns[i] = try app.connection_manager.acquireConnection(sockets[i].getConnId());
         }
 
-        // Establish the presence scope through the real handshake. The scope
-        // cache was warmed by resolveStoreScopeForTest before this point.
+        // Establish the presence scope through the real handshake (cached path).
         for (conns) |conn| {
             try app.handler.handleMessage(conn, namespace_frame);
             try testing.expect(conn.presence_ready);
@@ -294,17 +286,14 @@ test "MessageHandlerPerf: request arenas, zero-copy decode, namespace auth" {
     try app.initWithSchemaJSON(allocator, "mh-perf-pr1", schema_json);
     defer app.deinit();
 
-    // Install the parameterized auth config. The handler/services hold a
-    // pointer to `app.auth_config`, so replacing the field in place is seen by
-    // every component, including the session resolver.
+    // Components hold a pointer to `app.auth_config`, so replace the field in place.
     app.auth_config.deinit();
     app.auth_config = try auth_parse.initFromJson(allocator, auth_json, &app.schema, .{});
 
     // The default 100 rps limiter would truncate the timed loop; disable it.
     app.handler.security_config.max_messages_per_second = 0;
 
-    // Warm the namespace/user scope cache through the real worker resolution so
-    // the synchronous presence namespace handshake takes its cached branch.
+    // Warm the scope cache so the handshake takes its cached path.
     _ = try app.resolveStoreScopeForTest(namespace, helpers.test_external_user_id);
 
     const frames = try buildFrames(&app, allocator);
@@ -402,7 +391,6 @@ test "MessageHandlerPerf: request arenas, zero-copy decode, namespace auth" {
         },
     );
 
-    // Connections survive the measured traffic without backpressure closes.
     for (fixture.conns) |conn| {
         try testing.expect(conn.isOpen());
         try testing.expect(conn.presence_ready);

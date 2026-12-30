@@ -86,12 +86,10 @@ pub fn decodeConsumed(
     return .{ .payload = payload, .consumed = reader.seek };
 }
 
-/// Zero-copy single-value decode from an in-memory frame using the wire
-/// limits. Container nodes (arrays/maps) are allocated with `allocator`;
-/// `str`/`bin`/`ext` bodies are slices into `input` and must not outlive the
-/// synchronous request that owns `input`. Release containers by resetting the
-/// arena (do not call `Payload.free`, which would free borrowed bodies).
-/// Returns the payload and the number of input bytes consumed.
+/// Decodes one zero-copy value from `input` using the wire limits. Container
+/// nodes use `allocator`; `str`/`bin`/`ext` bodies borrow `input` and must not
+/// outlive the request that owns it. Free containers by resetting the arena,
+/// not with `Payload.free`.
 pub fn decodeSubtreeBorrowed(
     allocator: std.mem.Allocator,
     input: []const u8,

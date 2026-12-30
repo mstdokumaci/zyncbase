@@ -433,7 +433,7 @@ test "extractActionUnregisterFast reads listed or all actions" {
     try testing.expectError(error.InvalidMessageFormat, decode.extractActionUnregisterFast(short, allocator));
 }
 
-// === Zero-copy subtree decode (PR1 Task 1.2) ===
+// === Zero-copy subtree decode ===
 
 fn expectBorrowed(frame: []const u8, slice: []const u8) !void {
     const f0 = @intFromPtr(frame.ptr);
@@ -538,7 +538,6 @@ test "readSubtree: truncated input is rejected" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    // A cut string body trips the slice source's bounds check.
     const body = try str(allocator, "a reasonably long string body");
     defer body.free(allocator);
     const full = try encodePayload(allocator, body);
@@ -547,9 +546,7 @@ test "readSubtree: truncated input is rejected" {
     var pos: usize = 0;
     try testing.expectError(error.EndOfStream, decode.readSubtree(truncated, &pos, arena.allocator()));
 
-    // An array header promising elements that never arrive fails while reading
-    // the missing marker byte. The slice source reports LengthReading here;
-    // both truncation tags map to the same fallback wire error.
+    // A cut array body reports LengthReading rather than EndOfStream.
     const arr_header = [_]u8{0x93}; // fixarray of 3, no elements
     var pos2: usize = 0;
     try testing.expectError(error.LengthReading, decode.readSubtree(&arr_header, &pos2, arena.allocator()));
@@ -595,7 +592,6 @@ test "readSubtree: every wire length limit keeps its error tag" {
     var p3: usize = 0;
     try testing.expectError(error.ExtDataTooLarge, decode.readSubtree(ext_raw, &p3, a));
 
-    // array32 / map32 headers are rejected from the header before elements.
     const arr_raw = [_]u8{ 0xdd, 0x00, 0x01, 0x86, 0xa1 }; // 100_001
     var p4: usize = 0;
     try testing.expectError(error.ArrayTooLarge, decode.readSubtree(&arr_raw, &p4, a));
@@ -604,7 +600,7 @@ test "readSubtree: every wire length limit keeps its error tag" {
     var p5: usize = 0;
     try testing.expectError(error.MapTooLarge, decode.readSubtree(&map_raw, &p5, a));
 
-    // Depth: 40 nested fixarray(1) headers exceed max_depth 32.
+    // Nested fixarray(1) headers exceed max_depth 32.
     var depth_raw: [41]u8 = undefined;
     for (depth_raw[0..40]) |*b| b.* = 0x91;
     depth_raw[40] = 0x01;

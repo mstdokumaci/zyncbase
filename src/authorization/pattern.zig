@@ -31,7 +31,6 @@ pub fn parsePattern(allocator: Allocator, pattern: []const u8) ![]PatternSegment
     return segments.toOwnedSlice(allocator);
 }
 
-/// One segment loop shared by rule matching and match-only callers.
 /// Literal `"*"` matches any single segment.
 fn matchNamespaceSegments(segments: []const PatternSegment, namespace: []const u8) bool {
     var iter = std.mem.splitScalar(u8, namespace, ':');
@@ -54,8 +53,7 @@ pub fn matchesNamespace(segments: []const PatternSegment, namespace: []const u8)
     return matchNamespaceSegments(segments, namespace);
 }
 
-/// Find the first NamespaceRule whose pattern matches the given namespace string.
-/// The returned pointer borrows AuthConfig, which must outlive the match use.
+/// Returns the first matching rule. The pointer borrows `config`.
 pub fn matchNamespaceRule(config: *const types.AuthConfig, namespace: []const u8) ?*const types.NamespaceRule {
     for (config.namespace_rules) |*rule| {
         if (matchNamespaceSegments(rule.segments, namespace)) {
@@ -65,9 +63,8 @@ pub fn matchNamespaceRule(config: *const types.AuthConfig, namespace: []const u8
     return null;
 }
 
-/// Resolve a `$namespace.<name>` reference against a matched pattern without
-/// allocating. Values borrow `namespace`; missing captures return null.
-/// Duplicate capture names resolve to the final occurrence (last-wins).
+/// Resolves `$namespace.<name>` against a matched pattern. The value borrows
+/// `namespace`; missing captures return null.
 pub fn findCaptureValue(
     segments: []const PatternSegment,
     namespace: []const u8,

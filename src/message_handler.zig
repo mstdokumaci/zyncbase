@@ -64,9 +64,7 @@ pub const MessageHandler = struct {
     jwt_validator: ?*JwtValidator,
     session_claims_mapping: *const std.StringHashMapUnmanaged([]const u8),
     metrics: ?*ServerMetrics = null,
-    /// One reusable request arena per event loop. Each is touched only by its
-    /// owning loop (indexed by `Connection.loop_id`), so no pool lock or
-    /// cross-loop sharing is needed for synchronous request temporaries.
+    /// One reusable request arena per event loop; each is touched only by its owning loop.
     request_arenas: [max_event_loop_count]std.heap.ArenaAllocator,
 
     pub fn setMetrics(self: *MessageHandler, metrics: ?*ServerMetrics) void {
@@ -211,9 +209,7 @@ pub const MessageHandler = struct {
             return;
         };
 
-        // 3. Use this loop's reusable request arena. It is loop-owned, so no
-        // pool acquire/release or cross-loop sharing is involved; reset with
-        // the same retain policy after the synchronous request finishes.
+        // 3. Use this loop's request arena and reset it when the request returns.
         if (conn.loop_id >= max_event_loop_count) return error.InvalidEventLoop;
         const request_arena = &self.request_arenas[conn.loop_id];
         defer MemoryStrategy.resetArena(request_arena);
