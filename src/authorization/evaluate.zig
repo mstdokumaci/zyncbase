@@ -17,7 +17,7 @@ pub const EvalContext = struct {
     session_user_id: ?typed_doc_id.DocId = null,
     session_external_id: ?[]const u8 = null,
     session_claims: ?*const std.StringHashMapUnmanaged(typed.Value) = null,
-    namespace_captures: ?*const std.StringHashMapUnmanaged([]const u8) = null,
+    namespace_captures: ?[]const types.NamespaceCapture = null,
     path_table: ?[]const u8 = null,
     value_payload: ?*const msgpack.Payload = null,
     value_table: ?*const schema_types.Table = null,
@@ -166,7 +166,7 @@ pub fn authorizeNamespace(
         .session_user_id = session_user_id,
         .session_external_id = session_external_id,
         .session_claims = session_claims,
-        .namespace_captures = &match.captures.captures,
+        .namespace_captures = match.captures,
     };
     const filter = if (is_presence) match.rule.presence_read else match.rule.store_filter;
     if (!evaluateConditionStrict(filter, ctx)) return error.NamespaceUnauthorized;
@@ -219,10 +219,11 @@ fn evaluateComparison(comp: types.Comparison, ctx: EvalContext, strict: bool) Ev
 fn resolveContextVar(var_ctx: types.ContextVar, ctx: EvalContext) ?ResolvedAuthValue {
     return switch (var_ctx.scope) {
         .session => resolveSessionVar(var_ctx, ctx),
-        .namespace => if (ctx.namespace_captures) |captures| blk: {
-            const val = captures.get(var_ctx.field) orelse break :blk null;
+        .namespace => blk: {
+            const captures = ctx.namespace_captures orelse break :blk null;
+            const val = pattern_mod.findCaptureValue(captures, var_ctx.field) orelse break :blk null;
             break :blk .{ .borrowed = .{ .scalar = .{ .text = val } } };
-        } else null,
+        },
         .path => if (std.mem.eql(u8, var_ctx.field, "table"))
             if (ctx.path_table) |t| .{ .borrowed = .{ .scalar = .{ .text = t } } } else null
         else

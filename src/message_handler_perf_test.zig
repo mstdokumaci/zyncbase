@@ -16,18 +16,18 @@ const std = @import("std");
 
 const helpers = @import("app_test_helpers.zig");
 const auth_parse = @import("authorization/parse.zig");
+const msgpack = @import("msgpack_utils.zig");
 const Connection = @import("connection/state.zig").Connection;
 const MessageHandler = @import("message_handler.zig").MessageHandler;
-const msgpack = @import("msgpack_utils.zig");
-const MessageType = @import("wire/message_type.zig").MessageType;
 const WebSocket = @import("uwebsockets_wrapper.zig").WebSocket;
+const MessageType = @import("wire/message_type.zig").MessageType;
 
+const is_tsan = builtin.sanitize_thread;
 const testing = std.testing;
 const AppTestContext = helpers.AppTestContext;
 
 const loop_count: usize = 4;
 const namespace = "tenant:acme";
-const tenant_capture = "tenant";
 const big_note_len: usize = 64 * 1024;
 const big_extra_len: usize = 64 * 1024;
 
@@ -61,7 +61,6 @@ const auth_json =
 ;
 
 const is_debug = builtin.mode == .debug;
-const is_tsan = builtin.sanitize_thread;
 
 const auth_iters: usize = if (is_tsan) 200 else if (is_debug) 400 else 20_000;
 const big_iters: usize = if (is_tsan) 20 else if (is_debug) 40 else 2_000;
@@ -237,7 +236,8 @@ const LoopWorker = struct {
         const started = nowNs();
         var i: usize = 0;
         while (i < self.iters) : (i += 1) {
-            self.handler.handleMessage(self.conn, self.frame) catch {
+            self.handler.handleMessage(self.conn, self.frame) catch |err| {
+                std.log.err("MessageHandlerPerf worker request failed: {}", .{err});
                 self.failed = true;
                 break;
             };

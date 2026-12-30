@@ -1,6 +1,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const authorization_types = @import("../authorization/types.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const typed = @import("../typed/types.zig");
 const uws = @import("../uwebsockets_wrapper.zig");
@@ -27,6 +28,9 @@ pub const Connection = struct {
     namespace_id: i64,
     store_namespace: ?[]const u8,
     pending_store_namespace: ?[]const u8,
+    /// Pre-bound namespace rule/captures for the committed store scope.
+    /// Owns only the capture slice; values borrow `store_namespace`.
+    store_binding: authorization_types.NamespaceBinding,
     user_doc_id: typed_doc_id.DocId,
     store_ready: bool,
     scope_seq: u64,
@@ -35,6 +39,7 @@ pub const Connection = struct {
     presence_namespace_id: i64,
     presence_ready: bool,
     presence_scope_seq: u64,
+    presence_binding: authorization_types.NamespaceBinding,
     next_subscription_id: u64,
     ws: WebSocket,
     ref_count: std.atomic.Value(usize),
@@ -52,6 +57,7 @@ pub const Connection = struct {
         self.namespace_id = unset_namespace_id;
         self.store_namespace = null;
         self.pending_store_namespace = null;
+        self.store_binding = .{};
         self.user_doc_id = typed_doc_id.zero;
         self.store_ready = false;
         self.scope_seq = 0;
@@ -60,6 +66,7 @@ pub const Connection = struct {
         self.presence_namespace_id = unset_namespace_id;
         self.presence_ready = false;
         self.presence_scope_seq = 0;
+        self.presence_binding = .{};
         self.next_subscription_id = 1;
         self.loop_id = 0;
         self.ref_count = std.atomic.Value(usize).init(0);
@@ -147,6 +154,8 @@ pub const Connection = struct {
     }
 
     pub fn resetStoreScopeLocked(self: *Connection) void {
+        // Frees only the capture slice; its values borrow store_namespace below.
+        self.store_binding.deinit(self.allocator);
         if (self.store_namespace) |ns| self.allocator.free(ns);
         if (self.pending_store_namespace) |ns| self.allocator.free(ns);
         self.namespace_id = unset_namespace_id;
@@ -157,6 +166,7 @@ pub const Connection = struct {
     }
 
     pub fn resetPresenceScopeLocked(self: *Connection) void {
+        self.presence_binding.deinit(self.allocator);
         if (self.presence_namespace) |ns| self.allocator.free(ns);
         if (self.pending_presence_namespace) |ns| self.allocator.free(ns);
         self.presence_namespace_id = unset_namespace_id;
@@ -248,6 +258,8 @@ pub const Connection = struct {
         self.lockClaims();
         if (self.session) |*sess| sess.deinit(self.allocator);
         self.unlockClaims();
+        self.store_binding.deinit(self.allocator);
+        self.presence_binding.deinit(self.allocator);
         if (self.store_namespace) |ns| self.allocator.free(ns);
         if (self.pending_store_namespace) |ns| self.allocator.free(ns);
         if (self.presence_namespace) |ns| self.allocator.free(ns);

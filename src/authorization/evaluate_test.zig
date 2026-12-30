@@ -66,9 +66,9 @@ test "evaluateCondition $namespace capture lookup" {
     } };
     defer cond.deinit(allocator);
 
-    var captures = std.StringHashMapUnmanaged([]const u8){};
-    defer captures.deinit(allocator);
-    try captures.put(allocator, "tenant_id", "acme");
+    const captures = [_]authorization_types.NamespaceCapture{
+        .{ .name = "tenant_id", .value = "acme" },
+    };
 
     const ctx = EvalContext{
         .allocator = allocator,
@@ -121,9 +121,9 @@ test "evaluateCondition in works with array" {
     } };
     // No defer deinit: all memory is arena-owned
 
-    var captures = std.StringHashMapUnmanaged([]const u8){};
-    defer captures.deinit(allocator);
-    try captures.put(allocator, "tenant_id", "acme");
+    const captures = [_]authorization_types.NamespaceCapture{
+        .{ .name = "tenant_id", .value = "acme" },
+    };
 
     const ctx = EvalContext{
         .allocator = arena_allocator,

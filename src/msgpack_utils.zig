@@ -86,6 +86,24 @@ pub fn decodeConsumed(
     return .{ .payload = payload, .consumed = reader.seek };
 }
 
+/// Zero-copy single-value decode from an in-memory frame using the wire
+/// limits. Container nodes (arrays/maps) are allocated with `allocator`;
+/// `str`/`bin`/`ext` bodies are slices into `input` and must not outlive the
+/// synchronous request that owns `input`. Release containers by resetting the
+/// arena (do not call `Payload.free`, which would free borrowed bodies).
+/// Returns the payload and the number of input bytes consumed.
+pub fn decodeSubtreeBorrowed(
+    allocator: std.mem.Allocator,
+    input: []const u8,
+) !struct { payload: Payload, consumed: usize } {
+    var decoder = msgpack.SliceDecoder{
+        .input = input,
+        .limits = wire_limits,
+    };
+    const payload = try decoder.read(allocator);
+    return .{ .payload = payload, .consumed = decoder.pos };
+}
+
 /// Standard wrapper for encoding MsgPack payloads for wire transmission.
 /// Enforces wire_limits to ensure clients can parse the response.
 pub fn encode(payload: Payload, writer: anytype) !void {

@@ -249,6 +249,7 @@ pub const StoreService = struct {
             .session_external_id = ctx.request.external_user_id,
             .session_claims = ctx.request.session_claims,
             .namespace = ctx.request.store_namespace orelse return error.SessionNotReady,
+            .namespace_binding = ctx.request.store_binding,
         });
         errdefer if (store_read) |*p| p.deinit(ctx.allocator);
 
@@ -351,6 +352,7 @@ pub const StoreService = struct {
             .session_external_id = ctx.request.external_user_id,
             .session_claims = ctx.request.session_claims,
             .namespace = ctx.request.store_namespace orelse return error.SessionNotReady,
+            .namespace_binding = ctx.request.store_binding,
             .doc_id = parsed.doc_id,
             .value = null,
             .is_create = false,
@@ -559,6 +561,7 @@ pub const StoreService = struct {
             .session_external_id = ctx.request.external_user_id,
             .session_claims = ctx.request.session_claims,
             .namespace = ctx.request.store_namespace orelse return error.SessionNotReady,
+            .namespace_binding = ctx.request.store_binding,
             .doc_id = path.doc_id,
             .value = value,
             .is_create = !has_conditional,
@@ -664,6 +667,7 @@ pub const StoreService = struct {
             .session_external_id = ctx.request.external_user_id,
             .session_claims = ctx.request.session_claims,
             .namespace = ctx.request.store_namespace orelse return error.SessionNotReady,
+            .namespace_binding = ctx.request.store_binding,
             .doc_id = path.doc_id,
             .value = &synthetic,
             .is_create = false,
@@ -715,6 +719,7 @@ pub const StoreService = struct {
             .session_external_id = ctx.request.external_user_id,
             .session_claims = ctx.request.session_claims,
             .namespace = ctx.request.store_namespace orelse return error.SessionNotReady,
+            .namespace_binding = ctx.request.store_binding,
             .doc_id = path.doc_id,
             .value = null,
             .is_create = false,
@@ -759,6 +764,7 @@ pub const StoreService = struct {
             .session_external_id = ctx.request.external_user_id,
             .session_claims = ctx.request.session_claims,
             .namespace = ctx.request.store_namespace orelse return error.SessionNotReady,
+            .namespace_binding = ctx.request.store_binding,
         });
         errdefer if (read_guard) |*p| p.deinit(self.allocator);
 

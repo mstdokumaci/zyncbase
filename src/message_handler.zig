@@ -3,6 +3,7 @@ const std = @import("std");
 const actions_service_mod = @import("actions/service.zig");
 const authentication_subject = @import("authentication/subject.zig");
 const authorization_evaluate = @import("authorization/evaluate.zig");
+const authorization_pattern = @import("authorization/pattern.zig");
 const authorization_types = @import("authorization/types.zig");
 const connection_mod = @import("connection/state.zig");
 const msgpack = @import("msgpack_utils.zig");
@@ -24,6 +25,7 @@ const MemoryStrategy = @import("memory/strategy.zig").MemoryStrategy;
 const ServerMetrics = @import("observability/metrics.zig").ServerMetrics;
 const PresenceService = @import("presence/service.zig").PresenceService;
 const StoreService = @import("store_service.zig").StoreService;
+const max_event_loop_count = @import("thread_budget.zig").max_event_loop_count;
 
 const Allocator = std.mem.Allocator;
 const Connection = connection_mod.Connection;
@@ -63,6 +65,10 @@ pub const MessageHandler = struct {
     jwt_validator: ?*JwtValidator,
     session_claims_mapping: *const std.StringHashMapUnmanaged([]const u8),
     metrics: ?*ServerMetrics = null,
+    /// One reusable request arena per event loop. Each is touched only by its
+    /// owning loop (indexed by `Connection.loop_id`), so no pool lock or
+    /// cross-loop sharing is needed for synchronous request temporaries.
+    request_arenas: [max_event_loop_count]std.heap.ArenaAllocator,
 
     pub fn setMetrics(self: *MessageHandler, metrics: ?*ServerMetrics) void {
         self.metrics = metrics;
@@ -100,13 +106,24 @@ pub const MessageHandler = struct {
             .jwt_validator = jwt_validator,
             .session_claims_mapping = session_claims_mapping,
             .metrics = null,
+            // SAFETY: Every arena is initialized in the loop immediately below.
+            .request_arenas = undefined,
         };
+        for (&self.request_arenas) |*arena| {
+            arena.* = std.heap.ArenaAllocator.init(allocator);
+        }
         subscription_engine.max_subscriptions_per_connection = max_subscriptions_per_connection;
     }
 
     /// Clean up message handler resources
     pub fn deinit(self: *MessageHandler) void {
-        _ = self;
+        for (&self.request_arenas) |*arena| arena.deinit();
+    }
+
+    /// Reset a synchronous request arena with the same retain/free policy as
+    /// the pooled request arenas, so one outlier request cannot pin memory.
+    fn resetRequestArena(arena: *std.heap.ArenaAllocator) void {
+        MemoryStrategy.resetArena(arena);
     }
 
     fn closeForSecurityViolation(self: *MessageHandler, conn: *Connection, err: anyerror) !bool {
@@ -201,10 +218,13 @@ pub const MessageHandler = struct {
             return;
         };
 
-        // 3. Acquire arena for response encoding
-        const arena = try self.memory_strategy.acquireArena();
-        defer self.memory_strategy.releaseArena(arena);
-        const arena_allocator = arena.allocator();
+        // 3. Use this loop's reusable request arena. It is loop-owned, so no
+        // pool acquire/release or cross-loop sharing is involved; reset with
+        // the same retain policy after the synchronous request finishes.
+        std.debug.assert(conn.loop_id < max_event_loop_count);
+        const request_arena = &self.request_arenas[conn.loop_id];
+        defer resetRequestArena(request_arena);
+        const arena_allocator = request_arena.allocator();
 
         // 4. Route and handle errors
         const response = self.routeMessageFast(arena_allocator, conn, envelope, message) catch |err| {
@@ -340,7 +360,6 @@ pub const MessageHandler = struct {
     /// loop: stale-sequence and scope checks plus the response encode only.
     /// DB resolution and authorization already ran on the write worker.
     pub fn applyResolutionOutcome(self: *MessageHandler, conn: *Connection, apply: *const ResolutionApply, allocator: Allocator) ?[]const u8 {
-        _ = self;
         if (apply.err) |err| {
             // Capture before the reset below increments the scope sequence.
             const seq_current = conn.isScopeSeqCurrentFor(apply.scope_seq, apply.is_presence);
@@ -351,6 +370,9 @@ pub const MessageHandler = struct {
         if (!conn.setScopeIfSeq(apply.scope_seq, apply.namespace_id, apply.user_doc_id, apply.is_presence)) {
             return encodeResolutionError(allocator, apply.msg_id, error.RequestSuperseded);
         }
+        // Async scope commit: build the same pre-bound match the cached path
+        // builds synchronously, so subsequent operations skip rule matching.
+        self.refreshScopeBinding(conn, apply.is_presence);
         return wire_encode.encodeScopeSuccess(allocator, apply.msg_id, apply.user_doc_id) catch |err| {
             std.log.err("applyResolutionOutcome: failed to encode scope success: {}", .{err});
             return null;
@@ -388,7 +410,29 @@ pub const MessageHandler = struct {
             .store_namespace_id = conn.namespace_id,
             .presence_namespace = conn.presence_namespace,
             .presence_namespace_id = conn.presence_namespace_id,
+            .store_binding = &conn.store_binding,
+            .presence_binding = &conn.presence_binding,
         };
+    }
+
+    /// Recompute one scope's pre-bound namespace match after a successful
+    /// scope commit. Best-effort: an allocation failure leaves the binding
+    /// unpopulated, and authorization then uses the legacy match path, so a
+    /// cache-build failure never fails an already-authorized scope.
+    fn refreshScopeBinding(self: *MessageHandler, conn: *Connection, is_presence: bool) void {
+        const namespace = if (is_presence) conn.presence_namespace else conn.store_namespace;
+        const binding = if (is_presence) &conn.presence_binding else &conn.store_binding;
+        const ns = namespace orelse {
+            binding.deinit(conn.allocator);
+            return;
+        };
+        const fresh = authorization_pattern.bindNamespace(conn.allocator, self.auth_config, ns) catch |err| {
+            std.log.warn("namespace binding build failed; using per-request match: {}", .{err});
+            binding.deinit(conn.allocator);
+            return;
+        };
+        binding.deinit(conn.allocator);
+        binding.* = fresh;
     }
 
     fn requireStoreCtx(conn: *Connection) !RequestContext {
@@ -453,6 +497,7 @@ pub const MessageHandler = struct {
         if (try self.store_service.tryResolveScopeCached(req.namespace, external_user_id)) |scope| {
             try authorization_evaluate.authorizeNamespace(arena_allocator, self.auth_config, req.namespace, scope.user_doc_id, external_user_id, conn.getSessionClaimsPtr(), false);
             if (conn.setScopeIfSeq(scope_seq, scope.namespace_id, scope.user_doc_id, false)) {
+                self.refreshScopeBinding(conn, false);
                 return try wire_encode.encodeScopeSuccess(arena_allocator, msg_id, scope.user_doc_id);
             }
             return error.RequestSuperseded;
@@ -726,6 +771,7 @@ pub const MessageHandler = struct {
                 true,
             );
             if (conn.setScopeIfSeq(scope_seq, scope.namespace_id, scope.user_doc_id, true)) {
+                self.refreshScopeBinding(conn, true);
                 return try wire_encode.encodeScopeSuccess(arena_allocator, msg_id, scope.user_doc_id);
             }
             return error.RequestSuperseded;

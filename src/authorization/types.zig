@@ -6,14 +6,36 @@ const typed = @import("../typed/types.zig");
 const Allocator = std.mem.Allocator;
 const Value = typed.Value;
 
-/// Result of matching namespace against pattern.
-/// Lifetime: borrows capture keys from `AuthConfig` segments and values from namespace (do not use after either is freed).
-/// Call `deinit(allocator)` to release the hash map's internal bucket storage.
-pub const PatternMatch = struct {
-    captures: std.StringHashMapUnmanaged([]const u8),
+/// One captured `{name}` segment of a matched namespace pattern.
+/// `name` borrows the `AuthConfig` pattern segment; `value` borrows the
+/// connection-owned namespace string. Neither is individually freed.
+pub const NamespaceCapture = struct {
+    name: []const u8,
+    value: []const u8,
+};
 
-    pub fn deinit(self: *PatternMatch, allocator: Allocator) void {
-        self.captures.deinit(allocator);
+/// Pre-bound result of matching one connection namespace against
+/// `AuthConfig.namespace_rules`, computed once per scope and reused by every
+/// operation in that scope.
+///
+/// - `populated == false`: no binding was computed; callers run the legacy
+///   match-and-build path (manually constructed tests, uninitialized conns).
+/// - `populated == true, rule == null`: the namespace was checked and matched
+///   no rule; this is an authoritative `NamespaceUnauthorized`.
+/// - `rule != null`: `captures` are filled in pattern order. Duplicate capture
+///   names keep every occurrence; name lookups scan from the end (last-wins).
+///
+/// The `captures` slice is owned by the connection (allocated with its
+/// allocator) and released on scope reset/deinit. Capture values borrow the
+/// connection-owned namespace and must not outlive it.
+pub const NamespaceBinding = struct {
+    populated: bool = false,
+    rule: ?*const NamespaceRule = null,
+    captures: []NamespaceCapture = &.{},
+
+    pub fn deinit(self: *NamespaceBinding, allocator: Allocator) void {
+        if (self.captures.len != 0) allocator.free(self.captures);
+        self.* = .{};
     }
 };
 
@@ -56,10 +78,11 @@ pub const AuthConfig = struct {
 
     pub const NamespaceRuleMatch = struct {
         rule: *const NamespaceRule,
-        captures: PatternMatch,
+        /// Pattern-ordered captures, allocated with the match allocator.
+        captures: []NamespaceCapture,
 
         pub fn deinit(self: *NamespaceRuleMatch, allocator: Allocator) void {
-            self.captures.deinit(allocator);
+            if (self.captures.len != 0) allocator.free(self.captures);
         }
     };
 };

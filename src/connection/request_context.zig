@@ -1,8 +1,10 @@
 const std = @import("std");
 
+const authorization_types = @import("../authorization/types.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const typed = @import("../typed/types.zig");
 
+const NamespaceBinding = authorization_types.NamespaceBinding;
 const DocId = typed_doc_id.DocId;
 
 pub const unset_namespace_id: i64 = -1;
@@ -28,4 +30,9 @@ pub const RequestContext = struct {
     store_namespace_id: i64 = unset_namespace_id,
     presence_namespace: ?[]const u8 = null,
     presence_namespace_id: i64 = unset_namespace_id,
+    /// Pre-bound namespace rule/captures for the active store scope. Always
+    /// points at the owning connection's binding in production; null in
+    /// manually built contexts, which use the legacy match path.
+    store_binding: ?*const NamespaceBinding = null,
+    presence_binding: ?*const NamespaceBinding = null,
 };

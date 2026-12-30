@@ -30,11 +30,11 @@ test "matchNamespace matches exact literals and extracts captures" {
 
     const match_opt = try authorization_pattern.matchNamespace(allocator, segments, "tenant:acme:user:123");
     try testing.expect(match_opt != null);
-    var match = match_opt.?;
-    defer match.deinit(allocator);
+    const captures = match_opt.?;
+    defer allocator.free(captures);
 
-    try testing.expect(std.mem.eql(u8, match.captures.get("tenant_id").?, "acme"));
-    try testing.expect(std.mem.eql(u8, match.captures.get("user_id").?, "123"));
+    try testing.expectEqualStrings("acme", authorization_pattern.findCaptureValue(captures, "tenant_id").?);
+    try testing.expectEqualStrings("123", authorization_pattern.findCaptureValue(captures, "user_id").?);
 }
 
 test "matchNamespace returns null on mismatch" {
@@ -59,8 +59,8 @@ test "matchNamespace wildcard matches one segment" {
 
     const match = try authorization_pattern.matchNamespace(allocator, segments, "default");
     try testing.expect(match != null);
-    var matched = match orelse return error.TestExpectedValue;
-    matched.deinit(allocator);
+    const matched = match orelse return error.TestExpectedValue;
+    allocator.free(matched);
 
     const nested = try authorization_pattern.matchNamespace(allocator, segments, "tenant:acme");
     try testing.expect(nested == null);
@@ -86,7 +86,7 @@ test "namespaceRuleFor finds matching rule with captures" {
     var match = try authorization_pattern.matchNamespaceRule(allocator, &config, "tenant:acme");
     try testing.expect(match != null);
     try testing.expect(std.mem.eql(u8, match.?.rule.pattern, "tenant:{tenant_id}"));
-    try testing.expect(std.mem.eql(u8, match.?.captures.captures.get("tenant_id").?, "acme"));
+    try testing.expectEqualStrings("acme", authorization_pattern.findCaptureValue(match.?.captures, "tenant_id").?);
     match.?.deinit(allocator);
 }
 
