@@ -297,7 +297,8 @@ fn runPrioritySweep(
 
     const result = try runSelectQuerySweep(worker, table_metadata, &filter, expected_rows, iterations);
     const total = result.avg_a_ms + result.avg_b_ms + result.avg_c_ms;
-    std.debug.print("selectQuery (rows={d}) [ms]: build(A)={d:.3} exec(B)={d:.3} encode(C)={d:.3} total={d:.3}\n", .{
+    std.debug.print("[{s}] selectQuery (rows={d}) [ms]: build(A)={d:.3} exec(B)={d:.3} encode(C)={d:.3} total={d:.3}\n", .{
+        @tagName(builtin.mode),
         expected_rows,
         result.avg_a_ms,
         result.avg_b_ms,
@@ -388,7 +389,7 @@ test "ReadWorker: point lookup latency" {
     std.mem.sort(u64, &samples, {}, comptime std.sort.asc(u64));
     const median = samples[rounds / 2];
 
-    std.debug.print("ReadWorker point lookup: {d:.0} ns (median of {d})\n", .{ @as(f64, @floatFromInt(median)), rounds });
+    std.debug.print("[{s}] ReadWorker point lookup: {d:.0} ns (median of {d})\n", .{ @tagName(builtin.mode), @as(f64, @floatFromInt(median)), rounds });
 
     const is_debug = builtin.mode == .debug;
     const is_tsan = builtin.sanitize_thread;

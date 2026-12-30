@@ -14,7 +14,7 @@ The storage layer persists store data in SQLite with WAL mode. It owns schema-to
 | `src/storage_engine/write_queue.zig` | `WriteOp` union, `write_queue_type` alias (`spscQueue(WriteOp, IndexPool)`), `getOpTarget` helper, and checkpoint types. |
 | `src/storage_engine/reader.zig` | Select/query execution, record decoding, and query result ownership. |
 | `src/storage_engine/read_worker_pool.zig` | `ReadWorkerPool` and `ReadWorker`: dedicated reader OS threads using `managedThread` and `workerPool`. Consume `ReadRequest`, encode responses, push to the target send queue. |
-| `src/storage_engine/read_buffer.zig` | `ReadRequest`, `ReadResponse` types and `read_request_queue` alias (`spmcBlockingQueue(ReadRequest)`). |
+| `src/storage_engine/read_buffer.zig` | `ReadRequest` type and `read_request_queue` alias (`spmcBlockingQueue(ReadRequest)`). |
 | `src/sql/build.zig` | SQL construction helpers for SELECT, cursor predicates, ordering, and DML fragments. |
 | `src/sql/buf.zig` | SQL buffer and identifier quoting helpers. |
 | `src/sql/ddl.zig` | Schema-to-DDL translation. |
@@ -141,7 +141,7 @@ Long-lived readers can pin WAL frames and stall checkpoint progress, which lets 
 
 ### Reader Pool
 
-Reader OS threads consuming from an SPMC blocking work queue. Each reader thread owns its SQLite connection and statement cache exclusively.
+Reader OS threads consuming from an SPMC blocking work queue. Each reader thread owns its SQLite connection and statement cache exclusively. Reader connections open with SQLite NOMUTEX threading mode; node.mutex serializes all post-spawn accesses to each reader connection.
 
 | Property | Value | Notes |
 |----------|-------|-------|

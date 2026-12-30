@@ -23,7 +23,6 @@ const DocId = typed_doc_id.DocId;
 const Record = typed.Record;
 const ReaderNode = connection.ReaderNode;
 const ReadRequest = read_buffer.ReadRequest;
-const ReadResponse = read_buffer.ReadResponse;
 const req_queue_type = read_buffer.read_request_queue;
 
 fn cleanupRequest(req: ReadRequest, alloc: Allocator) void {
@@ -105,75 +104,7 @@ pub const ReadWorker = struct {
             _ = self.read_arena.reset(.{ .retain_with_limit = MemoryStrategy.arena_retain_limit });
 
             const request = self.request_queue.pop() orelse break;
-            const response = self.executeRead(request);
-            // executeRead freed the filter; the scalar fields read below are still valid.
-            if (response.err != null) self.dropFailedSubscribe(request);
-
-            const handle = self.memory_strategy.acquireArenaDeferred() catch |acq_err| {
-                std.log.err("ReadWorker: failed to acquire arena: {}", .{acq_err});
-                continue;
-            };
-            defer handle.release();
-
-            if (response.err) |err| {
-                const encoded = wire_encode.encodeError(
-                    handle.allocator(),
-                    response.msg_id,
-                    wire_errors.getWireError(err),
-                ) catch {
-                    std.log.err("ReadWorker: failed to encode error", .{});
-                    continue;
-                };
-                handle.retain();
-                self.send_queue.push(response.loop_id, .{ .conn_id = response.conn_id, .data = encoded, .arena = handle }) catch {
-                    std.log.err("ReadWorker: failed to push error to send queue", .{});
-                    handle.release();
-                    continue;
-                };
-                self.notifier.notify();
-            } else {
-                const encoded = wire_encode.encodeQuery(handle.allocator(), .{
-                    .msg_id = response.msg_id,
-                    .sub_id = response.sub_id,
-                    .records = response.records,
-                    .table = response.table,
-                    .next_cursor = response.next_cursor_str,
-                }) catch {
-                    std.log.err("ReadWorker: failed to encode query", .{});
-                    continue;
-                };
-                if (self.max_query_response_size != 0 and encoded.len > self.max_query_response_size) {
-                    std.log.warn("ReadWorker: query response {} bytes exceeds {} byte limit for conn {}", .{
-                        encoded.len,
-                        self.max_query_response_size,
-                        response.conn_id,
-                    });
-                    self.dropFailedSubscribe(request);
-                    const too_large = wire_encode.encodeError(
-                        handle.allocator(),
-                        response.msg_id,
-                        wire_errors.response_too_large,
-                    ) catch {
-                        std.log.err("ReadWorker: failed to encode response-too-large error", .{});
-                        continue;
-                    };
-                    handle.retain();
-                    self.send_queue.push(response.loop_id, .{ .conn_id = response.conn_id, .data = too_large, .arena = handle }) catch {
-                        std.log.err("ReadWorker: failed to push response-too-large error to send queue", .{});
-                        handle.release();
-                        continue;
-                    };
-                    self.notifier.notify();
-                    continue;
-                }
-                handle.retain();
-                self.send_queue.push(response.loop_id, .{ .conn_id = response.conn_id, .data = encoded, .arena = handle }) catch {
-                    std.log.err("ReadWorker: failed to push to send queue", .{});
-                    handle.release();
-                    continue;
-                };
-                self.notifier.notify();
-            }
+            self.serve(request);
         }
 
         // Connections were already sent SERVER_SHUTDOWN and closed before the
@@ -183,6 +114,36 @@ pub const ReadWorker = struct {
         }
     }
 
+    fn serve(self: *ReadWorker, request: ReadRequest) void {
+        var req = request;
+        defer req.deinit(self.allocator);
+
+        const handle = self.memory_strategy.acquireArenaDeferred() catch |acq_err| {
+            std.log.err("ReadWorker: failed to acquire arena: {}", .{acq_err});
+            return;
+        };
+        defer handle.release();
+
+        var failed = false;
+        const encoded = self.executeRequest(&req, handle.allocator()) catch |err| blk: {
+            failed = true;
+            std.log.warn("ReadWorker: query failed on table index {}: {}", .{ req.table_index, err });
+            break :blk wire_encode.encodeError(handle.allocator(), req.msg_id, wire_errors.getWireError(err)) catch |enc_err| {
+                std.log.err("ReadWorker: failed to encode error: {}", .{enc_err});
+                return;
+            };
+        };
+        if (failed) self.dropFailedSubscribe(req);
+
+        handle.retain();
+        self.send_queue.push(req.loop_id, .{ .conn_id = req.conn_id, .data = encoded, .arena = handle }) catch |err| {
+            std.log.err("ReadWorker: failed to push to send queue: {}", .{err});
+            handle.release();
+            return;
+        };
+        self.notifier.notify();
+    }
+
     /// A subscription whose initial snapshot failed is dead for the client, so
     /// drop its registration. Safe only because `(conn_id, sub_id)` is never
     /// reused: a later connection cannot own the same pair.
@@ -190,82 +151,6 @@ pub const ReadWorker = struct {
         if (!request.is_subscribe) return;
         const engine = self.subscription_engine orelse return;
         engine.unsubscribe(request.conn_id, request.sub_id orelse return);
-    }
-
-    fn executeRead(self: *ReadWorker, request: ReadRequest) ReadResponse {
-        var req = request;
-
-        const table_metadata = self.schema.tableByIndex(req.table_index) orelse {
-            req.deinit(self.allocator);
-            // SAFETY: Table metadata is undefined because the table index was not found.
-            return .{
-                .conn_id = req.conn_id,
-                .loop_id = req.loop_id,
-                .msg_id = req.msg_id,
-                .table = undefined,
-                .records = &[_]Record{},
-                .next_cursor_str = null,
-                .err = error.UnknownTable,
-            };
-        };
-
-        const effective_namespace_id = if (table_metadata.namespaced)
-            req.namespace_id
-        else
-            schema_system.global_namespace_id;
-
-        if (isPointLookup(&req.filter, schema_system.id_field_index)) |id| {
-            const record = self.executeSelectDocument(
-                table_metadata,
-                id,
-                effective_namespace_id,
-            ) catch |err| {
-                req.deinit(self.allocator);
-                return .{
-                    .conn_id = req.conn_id,
-                    .loop_id = req.loop_id,
-                    .msg_id = req.msg_id,
-                    .table = table_metadata,
-                    .records = &[_]Record{},
-                    .next_cursor_str = null,
-                    .sub_id = req.sub_id,
-                    .err = err,
-                };
-            };
-            const response = self.buildResponse(req, table_metadata, record);
-            req.deinit(self.allocator);
-            return response;
-        }
-
-        const result = self.executeSelectQuery(
-            table_metadata,
-            effective_namespace_id,
-            &req.filter,
-        ) catch |err| {
-            std.log.warn("ReadWorker: query on table {s} failed: {}", .{ table_metadata.name, err });
-            req.deinit(self.allocator);
-            return .{
-                .conn_id = req.conn_id,
-                .loop_id = req.loop_id,
-                .msg_id = req.msg_id,
-                .table = table_metadata,
-                .records = &[_]Record{},
-                .next_cursor_str = null,
-                .sub_id = req.sub_id,
-                .err = err,
-            };
-        };
-        const response = ReadResponse{
-            .conn_id = req.conn_id,
-            .loop_id = req.loop_id,
-            .msg_id = req.msg_id,
-            .table = table_metadata,
-            .records = result.records,
-            .next_cursor_str = result.next_cursor_str,
-            .sub_id = req.sub_id,
-        };
-        req.deinit(self.allocator);
-        return response;
     }
 
     pub fn executeSelectDocument(
@@ -294,90 +179,64 @@ pub const ReadWorker = struct {
         );
     }
 
-    const SelectQueryResult = struct {
-        records: []Record,
-        next_cursor_str: ?[]const u8,
-    };
+    fn executeRequest(self: *ReadWorker, req: *const ReadRequest, arena_alloc: Allocator) ![]const u8 {
+        const QueryOut = struct { records: []const Record, next_cursor: ?[]const u8 };
+        const table_metadata = self.schema.tableByIndex(req.table_index) orelse return error.UnknownTable;
+        const namespace_id = if (table_metadata.namespaced)
+            req.namespace_id
+        else
+            schema_system.global_namespace_id;
 
-    fn executeSelectQuery(
-        self: *ReadWorker,
-        table_metadata: *const schema_types.Table,
-        namespace_id: i64,
-        filter: *const query_ast.QueryFilter,
-    ) !SelectQueryResult {
-        if (filter.predicate.isAlwaysFalse()) {
-            return .{ .records = &[_]Record{}, .next_cursor_str = null };
-        }
+        var one: [1]Record = undefined;
+        const out: QueryOut = out_blk: {
+            if (isPointLookup(&req.filter, schema_system.id_field_index)) |id| {
+                const rec = try self.executeSelectDocument(table_metadata, id, namespace_id);
+                if (rec) |r| {
+                    one[0] = r;
+                    break :out_blk .{ .records = one[0..1], .next_cursor = null };
+                }
+                break :out_blk .{ .records = &[_]Record{}, .next_cursor = null };
+            }
 
-        // Arena-backed query build: bulk-freed at next request reset.
-        // Values are bound as transient SQLite params; records allocated via arena.
-        const query_res = try read_mod.buildSelectQuery(self.read_arena.allocator(), table_metadata, namespace_id, filter);
+            if (req.filter.predicate.isAlwaysFalse()) {
+                break :out_blk .{ .records = &[_]Record{}, .next_cursor = null };
+            }
 
-        // Execute DB read under the node mutex
-        self.node.mutex.lockUncancelable(self.node.io);
-        defer self.node.mutex.unlock(self.node.io);
+            const exec_res = exec_blk: {
+                self.node.mutex.lockUncancelable(self.node.io);
+                defer self.node.mutex.unlock(self.node.io);
 
-        var mstmt = try self.node.stmt_cache.acquire(self.allocator, &self.node.conn, filter.structural_hash, query_res.sql);
-        defer mstmt.release();
-        const stmt = mstmt.stmt;
+                const query_res = try read_mod.buildSelectQuery(self.read_arena.allocator(), table_metadata, namespace_id, &req.filter);
+                var mstmt = try self.node.stmt_cache.acquire(self.allocator, &self.node.conn, req.filter.structural_hash, query_res.sql);
+                defer mstmt.release();
 
-        const exec_res = try read_mod.execQuery(
-            self.read_arena.allocator(),
-            &self.node.conn,
-            stmt,
-            query_res.values,
-            table_metadata.index,
-            table_metadata,
-            filter.limit,
-            filter.order_by,
-            &self.json_buf,
-            self.max_query_response_size,
-        );
-
-        return .{
-            .records = exec_res.records,
-            .next_cursor_str = exec_res.next_cursor_str,
+                break :exec_blk try read_mod.execQuery(
+                    self.read_arena.allocator(),
+                    &self.node.conn,
+                    mstmt.stmt,
+                    query_res.values,
+                    table_metadata.index,
+                    table_metadata,
+                    req.filter.limit,
+                    req.filter.order_by,
+                    &self.json_buf,
+                    self.max_query_response_size,
+                );
+            };
+            break :out_blk .{ .records = exec_res.records, .next_cursor = exec_res.next_cursor_str };
         };
-    }
 
-    fn buildResponse(
-        self: *ReadWorker,
-        request: ReadRequest,
-        table_metadata: *const schema_types.Table,
-        record_opt: ?Record,
-    ) ReadResponse {
-        if (record_opt) |record| {
-            const records = self.read_arena.allocator().alloc(Record, 1) catch {
-                return .{
-                    .conn_id = request.conn_id,
-                    .loop_id = request.loop_id,
-                    .msg_id = request.msg_id,
-                    .table = table_metadata,
-                    .records = &[_]Record{},
-                    .next_cursor_str = null,
-                    .err = error.OutOfMemory,
-                };
-            };
-            records[0] = record;
-            return .{
-                .conn_id = request.conn_id,
-                .loop_id = request.loop_id,
-                .msg_id = request.msg_id,
-                .table = table_metadata,
-                .records = records,
-                .next_cursor_str = null,
-                .sub_id = request.sub_id,
-            };
-        }
-        return .{
-            .conn_id = request.conn_id,
-            .loop_id = request.loop_id,
-            .msg_id = request.msg_id,
+        const encoded = try wire_encode.encodeQuery(arena_alloc, .{
+            .msg_id = req.msg_id,
+            .sub_id = req.sub_id,
+            .records = out.records,
             .table = table_metadata,
-            .records = &[_]Record{},
-            .next_cursor_str = null,
-            .sub_id = request.sub_id,
-        };
+            .next_cursor = out.next_cursor,
+        });
+        if (self.max_query_response_size != 0 and encoded.len > self.max_query_response_size) {
+            return error.ResponseTooLarge;
+        }
+        return encoded;
     }
 };
 

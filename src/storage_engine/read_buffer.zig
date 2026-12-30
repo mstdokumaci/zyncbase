@@ -1,12 +1,9 @@
 const std = @import("std");
 
 const query_ast = @import("../query/ast.zig");
-const schema_types = @import("../schema/types.zig");
-const typed = @import("../typed/types.zig");
 const spmcBlockingQueue = @import("../queues/spmc_blocking_queue.zig").spmcBlockingQueue;
 
 const Allocator = std.mem.Allocator;
-const Record = typed.Record;
 
 pub const ReadRequest = struct {
     conn_id: u64,
@@ -23,17 +20,6 @@ pub const ReadRequest = struct {
     pub fn deinit(self: *ReadRequest, alloc: Allocator) void {
         self.filter.deinit(alloc);
     }
-};
-
-pub const ReadResponse = struct {
-    conn_id: u64,
-    loop_id: u8,
-    msg_id: u64,
-    table: *const schema_types.Table,
-    records: []Record,
-    next_cursor_str: ?[]const u8,
-    sub_id: ?u64 = null,
-    err: ?anyerror = null,
 };
 
 pub const read_request_queue = spmcBlockingQueue(ReadRequest);

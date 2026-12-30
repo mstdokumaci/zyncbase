@@ -706,6 +706,50 @@ test "StoreService: query response over the configured size limit fails with RES
     return error.TestExpectedValue;
 }
 
+test "StoreService: point query response over the configured size limit fails with RESPONSE_TOO_LARGE" {
+    const allocator = std.heap.smp_allocator;
+    var app: helpers.AppTestContext = undefined;
+    try app.initWithOptions(allocator, "point-query-too-large", &.{
+        .{ .name = "people", .fields = &.{"name"} },
+    }, .{ .in_memory = true, .reader_pool_size = 1, .max_query_response_size = 16 });
+    defer app.deinit();
+
+    const tbl_md = app.schema.table("people") orelse return error.UnknownTable;
+    const filter_map = try qth.createQueryFilterPayload(allocator, tbl_md, .{});
+    defer filter_map.free(allocator);
+
+    var read_req = try app.store_service.prepareQueryRead(readCtx(1), tbl_md.index, qth.fieldsOf(filter_map), null);
+    errdefer read_req.deinit(allocator);
+
+    // Make the filter a point lookup on "id" (static stmt path in ReadWorker).
+    read_req.filter.predicate.deinit(allocator);
+    const conds = try allocator.alloc(query_ast.Condition, 1);
+    conds[0] = .{
+        .field_index = schema_system.id_field_index,
+        .op = .eq,
+        .value = .{ .scalar = .{ .doc_id = 123 } },
+        .field_type = .doc_id,
+        .items_type = null,
+    };
+    read_req.filter.predicate = .{ .conditions = conds };
+    read_req.filter.order_by[0].field_index = schema_system.id_field_index;
+    read_req.filter.order_by[0].desc = false;
+    read_req.filter.limit = 1;
+
+    try app.store_service.enqueueRead(read_req);
+
+    const send_queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    for (0..2000) |_| {
+        if (send_queue.popFrom(0)) |entry| {
+            defer entry.deinit();
+            try testing.expect(std.mem.indexOf(u8, entry.data, "RESPONSE_TOO_LARGE") != null);
+            return;
+        }
+        try testing.io.sleep(.fromNanoseconds(std.time.ns_per_ms), .awake);
+    }
+    return error.TestExpectedValue;
+}
+
 test "StoreService: a failing query reports an error instead of an empty result" {
     const allocator = std.heap.smp_allocator;
     var app: helpers.AppTestContext = undefined;
