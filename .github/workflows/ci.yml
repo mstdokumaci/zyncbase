@@ -10,8 +10,24 @@ permissions:
   contents: read
 
 jobs:
+  prefetch:
+    name: Prefetch Zig dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup project
+        uses: ./.github/actions/setup-project
+        with:
+          cache-key: prefetch
+
+      - name: Fetch Zig dependencies
+        run: zig build --fetch=all
+
   lint:
     name: Lint
+    needs: prefetch
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -51,6 +67,7 @@ jobs:
 
   test:
     name: Test (${{ matrix.optimize }})
+    needs: prefetch
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -70,6 +87,7 @@ jobs:
 
   test-sanitized:
     name: Test with ThreadSanitizer
+    needs: prefetch
     # Pinned: TSAN_OPTIONS points at /usr/lib/llvm-18/bin/llvm-symbolizer,
     # which matches ubuntu-24.04's default `llvm` package.
     runs-on: ubuntu-24.04
@@ -93,6 +111,7 @@ jobs:
 
   build:
     name: Build (${{ matrix.target }})
+    needs: prefetch
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
