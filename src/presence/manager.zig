@@ -84,6 +84,8 @@ pub const Namespace = struct {
 ///    exactly once, and `user.dirty_pos` is its index (or `not_dirty_pos`).
 /// 3. `ns.leaves` has no duplicates and is disjoint from `ns.users` keys.
 /// 4. `user.record.dirty[i]` is true only if `user.record.values[i] != null`.
+/// 5. `ns.leaves.capacity >= ns.users.count() + ns.leaves.len`, so leave
+///    appends during removal are infallible.
 pub const PresenceManager = struct {
     io: std.Io,
     allocator: Allocator,
@@ -254,7 +256,7 @@ pub const PresenceManager = struct {
         const ns = self.namespaces.getPtr(namespace_id) orelse return;
         defer self.syncNamespace(namespace_id, ns);
 
-        try self.removeUserConnLocked(ns, user_id, conn_id);
+        self.removeUserConnLocked(ns, user_id, conn_id);
     }
 
     fn removeUserConnLocked(
@@ -262,7 +264,7 @@ pub const PresenceManager = struct {
         ns: *Namespace,
         user_id: typed_doc_id.DocId,
         conn_id: u64,
-    ) !void {
+    ) void {
         const user = ns.users.getPtr(user_id) orelse return;
         if (!user.conns.contains(conn_id)) return;
         const prev_broadcast = user.broadcast;
@@ -368,7 +370,7 @@ pub const PresenceManager = struct {
         _ = ns.shared_conns.remove(conn_id);
         defer self.syncNamespace(namespace_id, ns);
 
-        try self.removeUserConnLocked(ns, user_id, conn_id);
+        self.removeUserConnLocked(ns, user_id, conn_id);
     }
 
     // --- Public API for PresenceWorker ---

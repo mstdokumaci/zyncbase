@@ -1017,6 +1017,7 @@ fn assertManagerInvariants(manager: *const PresenceManager) !void {
     while (ns_it.next()) |ns_entry| {
         const ns = ns_entry.value_ptr;
         pending_total += ns.leaves.items.len + ns.dirty_users.items.len + @intFromBool(ns.shared_pending);
+        try testing.expect(ns.leaves.capacity >= ns.users.count() + ns.leaves.items.len);
 
         var broadcast_count: usize = 0;
         var user_it = ns.users.iterator();
