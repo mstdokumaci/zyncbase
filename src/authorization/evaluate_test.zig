@@ -66,13 +66,14 @@ test "evaluateCondition $namespace capture lookup" {
     } };
     defer cond.deinit(allocator);
 
-    const captures = [_]authorization_types.NamespaceCapture{
-        .{ .name = "tenant_id", .value = "acme" },
+    const segments = [_]authorization_types.PatternSegment{
+        .{ .capture = "tenant_id" },
     };
 
     const ctx = EvalContext{
         .allocator = allocator,
-        .namespace_captures = &captures,
+        .namespace_segments = &segments,
+        .namespace = "acme",
     };
     const result = authorization_evaluate.evaluateCondition(cond, ctx);
     try testing.expect(result == .allow);
@@ -121,13 +122,14 @@ test "evaluateCondition in works with array" {
     } };
     // No defer deinit: all memory is arena-owned
 
-    const captures = [_]authorization_types.NamespaceCapture{
-        .{ .name = "tenant_id", .value = "acme" },
+    const segments = [_]authorization_types.PatternSegment{
+        .{ .capture = "tenant_id" },
     };
 
     const ctx = EvalContext{
         .allocator = arena_allocator,
-        .namespace_captures = &captures,
+        .namespace_segments = &segments,
+        .namespace = "acme",
     };
     const result = authorization_evaluate.evaluateCondition(cond, ctx);
     try testing.expect(result == .allow);

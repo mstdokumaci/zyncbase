@@ -8,7 +8,6 @@ const typed_doc_id = @import("../typed/doc_id.zig");
 const typed = @import("../typed/types.zig");
 const authorization_actions = @import("actions.zig");
 const authorization_parse = @import("parse.zig");
-const authorization_pattern = @import("pattern.zig");
 const auth_helpers = @import("test_helpers.zig");
 
 const testing = std.testing;
@@ -52,80 +51,18 @@ test "authorizeActionInvoke evaluates $value against params" {
 
     var small = try makePairs(allocator, 0, msgpack.Payload.uintToPayload(50));
     defer small.free(allocator);
-    try authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", null, &small, null);
+    try authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", null, &small);
 
     var large = try makePairs(allocator, 0, msgpack.Payload.uintToPayload(500));
     defer large.free(allocator);
-    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", null, &large, null));
+    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", null, &large));
 
     // No matching rule for an undeclared action → fail closed.
     const ping = schema.action("ping") orelse return error.TestExpectedValue;
-    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, ping, "room:lobby", user_id, "external-1", null, &small, null));
+    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, ping, "room:lobby", user_id, "external-1", null, &small));
 
     // Namespace admission still applies.
-    try testing.expectError(error.NamespaceUnauthorized, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "other:ns", user_id, "external-1", null, &small, null));
-}
-
-test "authorizeActionInvoke: pre-bound and legacy namespace match agree" {
-    const allocator = std.heap.smp_allocator;
-    var schema = try makeActionSchema(allocator);
-    defer schema.deinit();
-
-    const json =
-        \\{"namespaces":[{"pattern":"room:{room_id}","storeFilter":true,"presenceRead":true,"presenceWrite":true}],
-        \\ "store":[],
-        \\ "actions":[{"action":"checkout","invoke":{"$value.amount":{"lte":100}}}]}
-    ;
-    var claims = try auth_helpers.testClaims(allocator);
-    defer claims.deinit(allocator);
-    var config = try authorization_parse.initFromJson(allocator, json, &schema, .{ .claims = &claims });
-    defer config.deinit();
-
-    const checkout = schema.action("checkout") orelse return error.TestExpectedValue;
-    const user_id = try typed_doc_id.generateUuidV7(std.testing.io);
-    const params = try makePairs(allocator, 0, msgpack.Payload.uintToPayload(50));
-    defer params.free(allocator);
-
-    for ([_]struct { ns: []const u8, allow: bool }{
-        .{ .ns = "room:lobby", .allow = true },
-        // The action rule itself has no namespace condition, so a namespace
-        // that matches room:{room_id} is admitted; only non-matching names deny.
-        .{ .ns = "other:ns", .allow = false },
-        .{ .ns = "public", .allow = false },
-    }) |case| {
-        const legacy = authorization_actions.authorizeActionInvoke(
-            allocator,
-            &config,
-            checkout,
-            case.ns,
-            user_id,
-            "external-1",
-            null,
-            &params,
-            null,
-        );
-        var binding = try authorization_pattern.bindNamespace(allocator, &config, case.ns);
-        defer binding.deinit(allocator);
-        const bound = authorization_actions.authorizeActionInvoke(
-            allocator,
-            &config,
-            checkout,
-            case.ns,
-            user_id,
-            "external-1",
-            null,
-            &params,
-            &binding,
-        );
-
-        if (case.allow) {
-            try legacy;
-            try bound;
-        } else {
-            try testing.expectError(error.NamespaceUnauthorized, legacy);
-            try testing.expectError(error.NamespaceUnauthorized, bound);
-        }
-    }
+    try testing.expectError(error.NamespaceUnauthorized, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "other:ns", user_id, "external-1", null, &small));
 }
 
 test "authorizeActionInvoke denies a $value comparison on a missing or null param" {
@@ -147,11 +84,11 @@ test "authorizeActionInvoke denies a $value comparison on a missing or null para
 
     var missing = msgpack.Payload{ .arr = try allocator.alloc(msgpack.Payload, 0) };
     defer missing.free(allocator);
-    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", null, &missing, null));
+    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", null, &missing));
 
     var explicit_null = try makePairs(allocator, 0, .nil);
     defer explicit_null.free(allocator);
-    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", null, &explicit_null, null));
+    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", null, &explicit_null));
 }
 
 test "authorizeActionInvoke evaluates $session claims and wildcard fallback" {
@@ -182,16 +119,16 @@ test "authorizeActionInvoke evaluates $session claims and wildcard fallback" {
     defer member_claims.deinit(allocator);
     try member_claims.put(allocator, "role", .{ .scalar = .{ .text = "member" } });
     // Exact match wins over the wildcard deny.
-    try authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", &member_claims, &params, null);
+    try authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", &member_claims, &params);
 
     var guest_claims = std.StringHashMapUnmanaged(typed.Value){};
     defer guest_claims.deinit(allocator);
     try guest_claims.put(allocator, "role", .{ .scalar = .{ .text = "guest" } });
-    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", &guest_claims, &params, null));
+    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "room:lobby", user_id, "external-1", &guest_claims, &params));
 
     // Actions without an exact rule fall through to the wildcard.
     const ping = schema.action("ping") orelse return error.TestExpectedValue;
-    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, ping, "room:lobby", user_id, "external-1", &member_claims, &params, null));
+    try testing.expectError(error.PermissionDenied, authorization_actions.authorizeActionInvoke(allocator, &config, ping, "room:lobby", user_id, "external-1", &member_claims, &params));
 }
 
 test "implicit defaults allow invoke" {
@@ -208,7 +145,7 @@ test "implicit defaults allow invoke" {
 
     var params = try makePairs(allocator, 0, msgpack.Payload.uintToPayload(1));
     defer params.free(allocator);
-    try authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "public", user_id, "external-1", null, &params, null);
+    try authorization_actions.authorizeActionInvoke(allocator, &config, checkout, "public", user_id, "external-1", null, &params);
 }
 
 test "authorization parse: rejects malformed action rules" {

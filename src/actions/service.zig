@@ -120,7 +120,6 @@ const PendingTable = struct {
 const ScopeInfo = struct {
     namespace: []const u8,
     namespace_id: i64,
-    binding: ?*const auth_types.NamespaceBinding,
 };
 
 /// Worker registry, round-robin router, and per-loop sync-call pending tables.
@@ -365,7 +364,6 @@ pub const ActionsService = struct {
             ctx.external_user_id,
             ctx.session_claims,
             params,
-            info.binding,
         );
         try validatePayload(self.allocator, action.params, params);
 
@@ -765,11 +763,11 @@ fn execLoop(exec_id: u64) ?u8 {
 fn scopeInfo(ctx: RequestContext, scope: ActionScope) ?ScopeInfo {
     return switch (scope) {
         .store => if (ctx.store_namespace) |namespace|
-            .{ .namespace = namespace, .namespace_id = ctx.store_namespace_id, .binding = ctx.store_binding }
+            .{ .namespace = namespace, .namespace_id = ctx.store_namespace_id }
         else
             null,
         .presence => if (ctx.presence_namespace) |namespace|
-            .{ .namespace = namespace, .namespace_id = ctx.presence_namespace_id, .binding = ctx.presence_binding }
+            .{ .namespace = namespace, .namespace_id = ctx.presence_namespace_id }
         else
             null,
     };

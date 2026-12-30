@@ -1,13 +1,11 @@
-//! In-process request-path benchmark for PR1 (per-loop request arenas,
-//! zero-copy subtree decode, pre-bound namespace captures).
+//! In-process request-path benchmark for per-loop request arenas, zero-copy
+//! subtree decode, and on-demand namespace authorization.
 //!
 //! This harness deliberately uses only the pre-PR1 public surface
 //! (`AppTestContext`, mock sockets, `MessageHandler.handleMessage`) so the
 //! exact same file compiles and runs against the baseline commit in a
 //! worktree. Scope is established through the real
-//! `presence_set_namespace` handshake, which populates the PR1 connection
-//! binding as a side effect; on baseline the same handshake uses the legacy
-//! per-request namespace match.
+//! `presence_set_namespace` handshake.
 //!
 //! Run one scenario in ReleaseFast:
 //!   zig build test -Doptimize=ReleaseFast -Dtest-filter=MessageHandlerPerf
@@ -289,7 +287,7 @@ fn runConcurrent(
     return .{ .slowest_ns = slowest, .failed = failed };
 }
 
-test "MessageHandlerPerf: request arenas, zero-copy decode, namespace binding" {
+test "MessageHandlerPerf: request arenas, zero-copy decode, namespace auth" {
     const allocator = std.heap.smp_allocator;
 
     var app: AppTestContext = undefined;
@@ -410,12 +408,17 @@ test "MessageHandlerPerf: request arenas, zero-copy decode, namespace binding" {
         try testing.expect(conn.presence_ready);
     }
 
-    // Loose release-only sanity floors catch catastrophic regressions without
-    // making Debug/TSan runs timing-flaky. Precise before/after ratios live in
-    // the PR description, not as test assertions.
-    if (!is_debug and !is_tsan) {
-        try testing.expect(auth_ns_per_req < 5_000_000);
-        try testing.expect(big_ns_per_req < 20_000_000);
-        try testing.expect(four_rps > 20_000);
-    }
+    // Local medians [ns/req auth, ns/req 128KB, 1-loop rps, 4-loop rps]:
+    // TSan 35.8k / 237k / 27.6k / 105k
+    // Debug 4.0k / 87.6k / 250k / 968k
+    // ReleaseSafe 575 / 81.9k / 1.70M / 4.46M; ReleaseFast 433 / 73.3k / 2.44M / 6.10M.
+    // Budgets ~3-4x local median (throughput floor ~median/3), release sized for ReleaseSafe.
+    const auth_ns_budget: u64 = if (is_tsan) 150_000 else if (is_debug) 16_000 else 3_000;
+    const big_ns_budget: u64 = if (is_tsan) 1_000_000 else 360_000;
+    const one_rps_budget: f64 = if (is_tsan) 8_000 else if (is_debug) 70_000 else 450_000;
+    const four_rps_budget: f64 = if (is_tsan) 30_000 else if (is_debug) 300_000 else 1_200_000;
+    try testing.expect(auth_ns_per_req < auth_ns_budget);
+    try testing.expect(big_ns_per_req < big_ns_budget);
+    try testing.expect(one_rps > one_rps_budget);
+    try testing.expect(four_rps > four_rps_budget);
 }

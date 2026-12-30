@@ -104,9 +104,6 @@ pub fn setStoreScopeForNamespace(conn: *Connection, namespace: []const u8, names
     const namespace_owned = try conn.allocator.dupe(u8, namespace);
     errdefer conn.allocator.free(namespace_owned);
 
-    // Out-of-band scope replacement invalidates any pre-bound captures, whose
-    // values borrow the previous namespace string.
-    conn.store_binding.deinit(conn.allocator);
     if (conn.store_namespace) |ns| conn.allocator.free(ns);
     if (conn.pending_store_namespace) |ns| conn.allocator.free(ns);
     conn.store_namespace = namespace_owned;

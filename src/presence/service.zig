@@ -141,7 +141,6 @@ pub const PresenceService = struct {
             self.schema.presence_user_fields,
             patch,
             false,
-            ctx.request.presence_binding,
         );
     }
 
@@ -156,7 +155,6 @@ pub const PresenceService = struct {
             self.schema.presence_shared_fields,
             patch,
             true,
-            ctx.request.presence_binding,
         );
     }
 

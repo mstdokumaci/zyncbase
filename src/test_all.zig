@@ -30,7 +30,6 @@ test {
     _ = @import("sqlite_contract_test.zig");
     _ = @import("authorization/parse_test.zig");
     _ = @import("authorization/pattern_test.zig");
-    _ = @import("authorization/binding_test.zig");
     _ = @import("authorization/evaluate_test.zig");
     _ = @import("authorization/presence_test.zig");
     _ = @import("authorization/actions_test.zig");
@@ -50,7 +49,6 @@ test {
     _ = @import("threading/latch_test.zig");
     _ = @import("connection/manager_perf_test.zig");
     _ = @import("connection/manager_test.zig");
-    _ = @import("connection/binding_lifecycle_test.zig");
     _ = @import("connection/send_queue_test.zig");
     _ = @import("connection/state_test.zig");
     _ = @import("connection/violations_test.zig");

@@ -14,6 +14,7 @@ const schema_types = @import("schema/types.zig");
 const storage_sql = @import("storage_engine/sql.zig");
 const sth = @import("storage_engine_test_helpers.zig");
 const store_helpers = @import("store_test_helpers.zig");
+const thread_budget = @import("thread_budget.zig");
 const typed_doc_id = @import("typed/doc_id.zig");
 const typed = @import("typed/types.zig");
 const JwtValidator = @import("authentication/jwt_validator.zig").JwtValidator;
@@ -1901,4 +1902,133 @@ test "AuthRefresh: equal claims update in place and changed claims reconnect" {
         const role = sc.conn.session.?.claims.get("role") orelse return error.TestExpectedValue;
         try testing.expectEqualStrings("admin", role.scalar.text);
     }
+}
+
+fn appendUint(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, value: u64) !void {
+    if (value <= 0x7f) {
+        try buf.append(allocator, @intCast(value));
+    } else if (value <= std.math.maxInt(u8)) {
+        try buf.append(allocator, 0xcc);
+        try buf.append(allocator, @intCast(value));
+    } else if (value <= std.math.maxInt(u16)) {
+        try buf.append(allocator, 0xcd);
+        try buf.append(allocator, @intCast(value >> 8));
+        try buf.append(allocator, @intCast(value & 0xff));
+    } else {
+        try buf.append(allocator, 0xce);
+        try buf.append(allocator, @intCast((value >> 24) & 0xff));
+        try buf.append(allocator, @intCast((value >> 16) & 0xff));
+        try buf.append(allocator, @intCast((value >> 8) & 0xff));
+        try buf.append(allocator, @intCast(value & 0xff));
+    }
+}
+
+/// Builds a StoreSet frame whose value subtree is an oversized str32, without
+/// going through the encoder (which enforces the same length limit).
+fn oversizedStoreSetFrame(allocator: std.mem.Allocator) ![]u8 {
+    const big_len: u32 = 1024 * 1024 + 1;
+    var buf = std.ArrayList(u8).empty;
+    errdefer buf.deinit(allocator);
+
+    try buf.append(allocator, 0x95); // fixarray(5)
+    try appendUint(&buf, allocator, @backingInt(MessageType.store_set));
+    try appendUint(&buf, allocator, 1);
+
+    // path = [table_index 0, 16-byte doc id bin]
+    try buf.append(allocator, 0x92);
+    try buf.append(allocator, 0x00);
+    try buf.append(allocator, 0xc4); // bin8
+    try buf.append(allocator, 16);
+    try buf.appendNTimes(allocator, 0, 16);
+
+    // value = str32 with big_len bytes
+    try buf.append(allocator, 0xdb);
+    var len_bytes: [4]u8 = undefined;
+    std.mem.writeInt(u32, &len_bytes, big_len, .big);
+    try buf.appendSlice(allocator, &len_bytes);
+    try buf.appendNTimes(allocator, 'z', big_len);
+
+    // optional precondition = nil
+    try buf.append(allocator, 0xc0);
+
+    return buf.toOwnedSlice(allocator);
+}
+
+test "repeated wire-limit violations are recorded for the connection" {
+    const allocator = std.testing.allocator;
+    var app: AppTestContext = undefined;
+    try app.init(allocator, "wire-limit-violations", &.{});
+    defer app.deinit();
+    app.handler.security_config.max_messages_per_second = 0;
+
+    const sc = try app.setupMockConnection();
+    defer sc.deinit();
+
+    const frame = try oversizedStoreSetFrame(allocator);
+    defer allocator.free(frame);
+
+    for (0..10) |_| {
+        try app.handler.handleMessage(sc.conn, frame);
+    }
+
+    const count = app.violation_tracker.violations.get(sc.conn.id) orelse 0;
+    try testing.expectEqual(@as(u32, 10), count);
+}
+
+test "MessageHandler: borrowed store payload survives frame disposal" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    const schema_json =
+        \\{
+        \\  "version": "1.0.0",
+        \\  "store": {
+        \\    "tasks": { "fields": { "title": { "type": "string" } } }
+        \\  }
+        \\}
+    ;
+    try app.initWithSchemaJSON(allocator, "mh-borrowed-store-payload", schema_json);
+    defer app.deinit();
+
+    const sc = try app.setupMockConnection();
+    defer sc.deinit();
+    const conn = sc.conn;
+    const table = try app.tableMetadata("tasks");
+
+    const doc_value = try store_helpers.createDocumentMapPayload(allocator, table, .{
+        .{ "title", "borrowed-frame-title" },
+    });
+    defer doc_value.free(allocator);
+
+    const message = try store_helpers.createStoreSetMessageWithPayload(allocator, 1, 1, table.index, 1, doc_value);
+    try app.handler.handleMessage(conn, message);
+    // Poison and release the inbound frame before the async writer reads its op.
+    @memset(message, 0xAA);
+    allocator.free(message);
+
+    try expectWriteCommitted(&app, conn.id, &.{1});
+
+    const record = try sth.readDoc(allocator, &app.storage_engine, table.index, 1, conn.namespace_id);
+    defer if (record) |r| r.deinit(allocator);
+    try testing.expect(record != null);
+    try testing.expectEqualStrings("borrowed-frame-title", record.?.values[table.fieldIndex("title").?].scalar.text);
+}
+
+test "MessageHandler: out-of-range loop id is rejected before arena indexing" {
+    const allocator = std.testing.allocator;
+    var app: AppTestContext = undefined;
+    try app.init(allocator, "mh-invalid-loop", &.{});
+    defer app.deinit();
+    app.handler.security_config.max_messages_per_second = 0;
+
+    const sc = try app.setupMockConnection();
+    defer sc.deinit();
+
+    const original_loop_id = sc.conn.loop_id;
+    sc.conn.loop_id = @intCast(thread_budget.max_event_loop_count);
+    defer sc.conn.loop_id = original_loop_id;
+
+    const message = try createStoreSetNamespaceMessageBytes(allocator, 1, "public");
+    defer allocator.free(message);
+
+    try testing.expectError(error.InvalidEventLoop, app.handler.handleMessage(sc.conn, message));
 }

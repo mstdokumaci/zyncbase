@@ -17,7 +17,8 @@ pub const EvalContext = struct {
     session_user_id: ?typed_doc_id.DocId = null,
     session_external_id: ?[]const u8 = null,
     session_claims: ?*const std.StringHashMapUnmanaged(typed.Value) = null,
-    namespace_captures: ?[]const types.NamespaceCapture = null,
+    namespace_segments: ?[]const types.PatternSegment = null,
+    namespace: ?[]const u8 = null,
     path_table: ?[]const u8 = null,
     value_payload: ?*const msgpack.Payload = null,
     value_table: ?*const schema_types.Table = null,
@@ -158,17 +159,17 @@ pub fn authorizeNamespace(
     session_claims: ?*const std.StringHashMapUnmanaged(typed.Value),
     is_presence: bool,
 ) !void {
-    var match = (try pattern_mod.matchNamespaceRule(allocator, config, namespace)) orelse return error.NamespaceUnauthorized;
-    defer match.deinit(allocator);
+    const match = pattern_mod.matchNamespaceRule(config, namespace) orelse return error.NamespaceUnauthorized;
 
     const ctx: EvalContext = .{
         .allocator = allocator,
         .session_user_id = session_user_id,
         .session_external_id = session_external_id,
         .session_claims = session_claims,
-        .namespace_captures = match.captures,
+        .namespace_segments = match.segments,
+        .namespace = namespace,
     };
-    const filter = if (is_presence) match.rule.presence_read else match.rule.store_filter;
+    const filter = if (is_presence) match.presence_read else match.store_filter;
     if (!evaluateConditionStrict(filter, ctx)) return error.NamespaceUnauthorized;
 }
 
@@ -220,8 +221,9 @@ fn resolveContextVar(var_ctx: types.ContextVar, ctx: EvalContext) ?ResolvedAuthV
     return switch (var_ctx.scope) {
         .session => resolveSessionVar(var_ctx, ctx),
         .namespace => blk: {
-            const captures = ctx.namespace_captures orelse break :blk null;
-            const val = pattern_mod.findCaptureValue(captures, var_ctx.field) orelse break :blk null;
+            const segments = ctx.namespace_segments orelse break :blk null;
+            const namespace = ctx.namespace orelse break :blk null;
+            const val = pattern_mod.findCaptureValue(segments, namespace, var_ctx.field) orelse break :blk null;
             break :blk .{ .borrowed = .{ .scalar = .{ .text = val } } };
         },
         .path => if (std.mem.eql(u8, var_ctx.field, "table"))

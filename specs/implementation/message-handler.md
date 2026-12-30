@@ -128,7 +128,7 @@ Errors flow through four distinct paths depending on when they occur:
 
 - Request-temporary allocations use the owning loop's reusable request arena and are reset before `handleMessage` returns.
 - Subtree MessagePack decode is zero-copy: container nodes are arena-owned, while `str`/`bin`/`ext` bodies borrow the inbound frame. Borrowed bodies must not outlive synchronous request handling and are never individually freed; anything retained (presence clones, decoded columns/guards, encoded forwards) is copied into long-lived storage first.
-- An active scope carries a pre-bound namespace match on the `Connection` (`store_binding`/`presence_binding`): the matched rule plus pattern-ordered captures whose values borrow the connection-owned namespace. It is refreshed after every successful scope commit (including async resolution outcomes), freed on scope reset/disconnect/pooled reuse, and a populated binding with a null rule is an authoritative `NAMESPACE_UNAUTHORIZED`. Unpopulated bindings fall back to per-request rule matching.
+- Namespace authorization matches the request namespace against `AuthConfig.namespace_rules` on demand; `$namespace.<name>` references walk the matched pattern segments and borrow the connection-owned namespace string for the synchronous evaluation. No captures are materialized or cached on the connection.
 - Persistent connection-owned data is allocated from the connection allocator and cleared during teardown.
 - Per-connection mutable state is guarded by `Connection` methods; cross-connection fanout is handled by dedicated managers.
 - Store writes are serialized by the storage write queue; read/subscription paths must not mutate connection scope.
