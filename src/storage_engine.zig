@@ -221,6 +221,8 @@ pub const StorageEngine = struct {
                 .open_flags = .{
                     .write = false,
                 },
+                // SAFETY: db->mutex is disabled; every post-spawn access to node.conn holds node.mutex.
+                .threading_mode = .MultiThread,
                 .shared_cache = options.in_memory,
             });
             errdefer node.conn.deinit();

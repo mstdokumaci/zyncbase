@@ -33,7 +33,7 @@ owning reactor.
 | `Entry` | `conn_id`, encoded bytes, arena handle, optional batched `Delivery` items, owning loop. |
 | `Delivery` | One subscriber delivery inside a batched fanout entry: `conn_id`, bytes, loop id. |
 | `Connection` | Immutable owning loop, connection-local scope/subscription state. |
-| `ReadRequest` / `ReadResponse` | Query/pagination work and response with target loop. |
+| `ReadRequest` | Query/pagination request with target loop; `ReadWorker` encodes the response and pushes it to the target loop's send queue. |
 | `WriteAck` / `OutcomeFence` | Write outcome target loop and fence ordering. |
 | `SubscriptionEngine.Match` | Subscriber connection, subscription id, operation, owning loop. |
 | `PresenceOp` / `Subscriber` | Presence work and subscriber owning loop. |
