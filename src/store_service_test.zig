@@ -715,28 +715,19 @@ test "StoreService: point query response over the configured size limit fails wi
     defer app.deinit();
 
     const tbl_md = app.schema.table("people") orelse return error.UnknownTable;
-    const filter_map = try qth.createQueryFilterPayload(allocator, tbl_md, .{});
+    // Point lookup on "id" (static stmt path in ReadWorker).
+    const filter_map = try qth.createQueryFilterPayload(allocator, tbl_md, .{
+        .conditions = .{.{ "id", 0, @as(u128, 123) }},
+        .orderBy = .{.{ "id", 0 }},
+        .limit = 1,
+    });
     defer filter_map.free(allocator);
 
     var read_req = try app.store_service.prepareQueryRead(readCtx(1), tbl_md.index, qth.fieldsOf(filter_map), null);
-    errdefer read_req.deinit(allocator);
-
-    // Make the filter a point lookup on "id" (static stmt path in ReadWorker).
-    read_req.filter.predicate.deinit(allocator);
-    const conds = try allocator.alloc(query_ast.Condition, 1);
-    conds[0] = .{
-        .field_index = schema_system.id_field_index,
-        .op = .eq,
-        .value = .{ .scalar = .{ .doc_id = 123 } },
-        .field_type = .doc_id,
-        .items_type = null,
+    app.store_service.enqueueRead(read_req) catch |err| {
+        read_req.deinit(allocator);
+        return err;
     };
-    read_req.filter.predicate = .{ .conditions = conds };
-    read_req.filter.order_by[0].field_index = schema_system.id_field_index;
-    read_req.filter.order_by[0].desc = false;
-    read_req.filter.limit = 1;
-
-    try app.store_service.enqueueRead(read_req);
 
     const send_queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
     for (0..2000) |_| {

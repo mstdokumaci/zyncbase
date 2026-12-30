@@ -124,16 +124,14 @@ pub const ReadWorker = struct {
         };
         defer handle.release();
 
-        var failed = false;
         const encoded = self.executeRequest(&req, handle.allocator()) catch |err| blk: {
-            failed = true;
             std.log.warn("ReadWorker: query failed on table index {}: {}", .{ req.table_index, err });
+            self.dropFailedSubscribe(req);
             break :blk wire_encode.encodeError(handle.allocator(), req.msg_id, wire_errors.getWireError(err)) catch |enc_err| {
                 std.log.err("ReadWorker: failed to encode error: {}", .{enc_err});
                 return;
             };
         };
-        if (failed) self.dropFailedSubscribe(req);
 
         handle.retain();
         self.send_queue.push(req.loop_id, .{ .conn_id = req.conn_id, .data = encoded, .arena = handle }) catch |err| {
