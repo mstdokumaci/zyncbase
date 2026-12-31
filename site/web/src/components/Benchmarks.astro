@@ -233,6 +233,10 @@ const tiers: BenchTier[] = [
 		background: var(--bg-card);
 	}
 
+	.bench-head > div {
+		min-width: 0;
+	}
+
 	.bench-title {
 		margin: 0 0 0.2rem;
 		font-size: 1.05rem;
@@ -244,6 +248,7 @@ const tiers: BenchTier[] = [
 		margin: 0;
 		font-size: 0.72rem;
 		color: var(--text-faint);
+		overflow-wrap: anywhere;
 	}
 
 	.bench-switch {
