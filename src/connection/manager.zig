@@ -28,8 +28,7 @@ const Allocator = std.mem.Allocator;
 /// entry is a backlog and closes the connection.
 pub const max_pending_group_bytes: usize = 4 * 1024 * 1024;
 
-/// Per-connection drain accumulator for one drain pass. Pieces live in the
-/// pass's flat piece array; a group is just the head/tail of its chain.
+/// Per-connection drain accumulator: head/tail of a connection's piece chain.
 const Group = struct {
     head: u32 = no_piece,
     tail: u32 = no_piece,
@@ -39,8 +38,7 @@ const Group = struct {
     over: bool = false,
 };
 
-/// One complete existing message in a drain pass. Chains are per-connection,
-/// linked in pop order.
+/// One complete message; per-connection chains are linked in pop order.
 const Piece = struct {
     data: []const u8,
     next: u32 = no_piece,
@@ -48,16 +46,15 @@ const Piece = struct {
 
 const no_piece: u32 = std.math.maxInt(u32);
 
-/// Per-loop reusable grouping map for drainSendQueue. Pieces and owner refs
-/// stay in the reset-limited drain arena; only this map survives a pass, and
-/// only up to the configured connection capacity.
+/// Per-loop reusable grouping map for drainSendQueue. Only the map survives a
+/// pass; pieces and owner refs stay in the reset-limited drain arena.
 const DrainScratch = struct {
     groups: std.AutoHashMapUnmanaged(u64, Group) = .empty,
 
     fn clear(self: *DrainScratch, allocator: Allocator, max_groups: usize) void {
         if (self.groups.count() > max_groups) {
-            // More distinct ids than configured connections means stale or
-            // closed targets; do not retain that burst capacity.
+            // Stale or closed targets can exceed configured capacity; do not
+            // retain that burst.
             self.groups.clearAndFree(allocator);
         } else if (self.groups.count() != 0) {
             self.groups.clearRetainingCapacity();
@@ -598,8 +595,7 @@ pub const ConnectionManager = struct {
         const scratch = &self.drain_scratches[loop_id];
         scratch.clear(self.allocator, self.max_connections);
 
-        // Pieces and owner refs live in this pass's arena; the retained groups
-        // map only holds indices into it.
+        // Pieces and owner refs live in this pass's arena.
         var pieces: std.ArrayList(Piece) = .empty;
         var owners: std.ArrayList(ArenaHandle) = .empty;
         defer {
@@ -864,10 +860,9 @@ fn sendDisconnectAndEnd(ws: *WebSocket, allocator: Allocator, code: []const u8, 
     }
 }
 
-/// Send a group of complete messages as a single frame in pop order. A lone
-/// message is sent directly without copying. Falls back to per-message sends
-/// if the concat buffer cannot be allocated (graceful degradation). The caller
-/// releases entry arenas after this returns; uWS copies synchronously.
+/// Send a group as one frame in pop order, or directly when it holds a lone
+/// message. Falls back to per-message sends if the concat buffer cannot grow.
+/// The caller releases entry arenas after return; uWS copies synchronously.
 fn sendPiecesOrClose(
     conn: *Connection,
     pieces: []const Piece,
