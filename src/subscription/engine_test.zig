@@ -7,6 +7,7 @@ const sth = @import("../storage_engine_test_helpers.zig");
 const tth = @import("../typed/test_helpers.zig");
 const typed = @import("../typed/types.zig");
 const subscription_engine = @import("engine.zig");
+const engine_test_helpers = @import("engine_test_helpers.zig");
 const predicate_trie = @import("predicate_trie.zig");
 
 const testing = std.testing;
@@ -76,7 +77,34 @@ test "SubscriptionEngine: group sharing" {
     _ = try engine.subscribe(2, (schema.table("coll") orelse return error.TestExpectedValue).index, filter, 1, 101, 0);
     _ = try engine.subscribe(2, (schema.table("coll") orelse return error.TestExpectedValue).index, filter, 2, 102, 0);
 
-    try testing.expectEqual(@as(u32, 1), engine.groups.count());
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
+}
+
+test "SubscriptionEngine: stripe assignment is deterministic and spreads sparse namespace ids" {
+    const allocator = std.heap.smp_allocator;
+    var engine = SubscriptionEngine.init(testing.io, allocator);
+    defer engine.deinit();
+
+    try testing.expectEqual(engine.stripeIndex(5, 3), engine.stripeIndex(5, 3));
+    try testing.expect(engine.stripeIndex(0, 0) != engine.stripeIndex(64, 0));
+    try testing.expect(engine.stripeIndex(64, 0) != engine.stripeIndex(128, 0));
+    try testing.expect(engine.stripeIndex(0, 0) != engine.stripeIndex(128, 0));
+
+    var counts: [subscription_engine.collection_stripe_count]u32 = @splat(0);
+    for (0..4096) |i| {
+        const namespace_id: i64 = @intCast(i * 64);
+        const table_index: usize = i % 7;
+        counts[engine.stripeIndex(namespace_id, table_index)] += 1;
+    }
+
+    var used: usize = 0;
+    var max_count: u32 = 0;
+    for (counts) |count| {
+        if (count > 0) used += 1;
+        max_count = @max(max_count, count);
+    }
+    try testing.expectEqual(@as(usize, subscription_engine.collection_stripe_count), used);
+    try testing.expect(max_count <= 128);
 }
 
 test "SubscriptionEngine: identical filters stay isolated by collection" {
@@ -92,7 +120,7 @@ test "SubscriptionEngine: identical filters stay isolated by collection" {
     try engine.subscribe(1, 0, filter, 1, 101, 0);
     try engine.subscribe(1, 1, filter, 2, 102, 0);
     try engine.subscribe(2, 0, filter, 3, 103, 0);
-    try testing.expectEqual(@as(u32, 3), engine.groups_by_filter.count());
+    try testing.expectEqual(@as(u32, 3), engine_test_helpers.groupsByFilterCount(&engine));
 
     var record = try tth.recordFromValues(allocator, &.{tth.valText("active")});
     defer record.deinit(allocator);
@@ -131,11 +159,11 @@ test "SubscriptionEngine: unsubscribe clean up" {
     defer schema.deinit();
 
     _ = try engine.subscribe(3, (schema.table("c") orelse return error.TestExpectedValue).index, filter, 1, 1, 0);
-    try testing.expectEqual(@as(u32, 1), engine.groups.count());
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
 
     engine.unsubscribe(1, 1);
-    try testing.expectEqual(@as(u32, 0), engine.groups.count());
-    try testing.expectEqual(@as(u32, 0), engine.groups_by_filter.count());
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupCount(&engine));
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupsByFilterCount(&engine));
 }
 
 test "SubscriptionEngine: subscribe/unsubscribe state consistency across all indexes" {
@@ -160,17 +188,17 @@ test "SubscriptionEngine: subscribe/unsubscribe state consistency across all ind
     _ = try engine.subscribe(1, table_index, filter, 10, 100, 0);
 
     // After successful subscribe: all indexes must be consistent
-    try testing.expectEqual(@as(u32, 1), engine.groups.count());
-    try testing.expectEqual(@as(u32, 1), engine.groups_by_filter.count());
-    try testing.expect(engine.tries_by_collection.get(coll_key) != null);
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupsByFilterCount(&engine));
+    try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) != null);
     try testing.expect(engine.active_subs.get(.{ .connection_id = 10, .id = 100 }) != null);
 
     engine.unsubscribe(10, 100);
 
     // After unsubscribe: all indexes must be clean
-    try testing.expectEqual(@as(u32, 0), engine.groups.count());
-    try testing.expectEqual(@as(u32, 0), engine.groups_by_filter.count());
-    try testing.expect(engine.tries_by_collection.get(coll_key) == null);
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupCount(&engine));
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupsByFilterCount(&engine));
+    try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) == null);
     try testing.expect(engine.active_subs.get(.{ .connection_id = 10, .id = 100 }) == null);
 
     // --- Multi-subscriber: partial unsubscribe preserves group ---
@@ -183,22 +211,22 @@ test "SubscriptionEngine: subscribe/unsubscribe state consistency across all ind
     _ = try engine.subscribe(1, table_index, filter2, 30, 300, 0);
 
     // Group has 2 subscribers
-    const grp = engine.groups.get(2) orelse return error.TestExpectedValue;
+    const grp = engine_test_helpers.groupById(&engine, 2) orelse return error.TestExpectedValue;
     try testing.expectEqual(@as(u32, 2), grp.subscribers.count());
 
     // Unsubscribe one: group must survive
     engine.unsubscribe(20, 200);
-    try testing.expectEqual(@as(u32, 1), engine.groups.count());
-    try testing.expectEqual(@as(u32, 1), engine.groups_by_filter.count());
-    try testing.expect(engine.tries_by_collection.get(coll_key) != null);
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupsByFilterCount(&engine));
+    try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) != null);
     try testing.expect(engine.active_subs.get(.{ .connection_id = 20, .id = 200 }) == null);
     try testing.expect(engine.active_subs.get(.{ .connection_id = 30, .id = 300 }) != null);
 
     // Unsubscribe last: group must be torn down completely
     engine.unsubscribe(30, 300);
-    try testing.expectEqual(@as(u32, 0), engine.groups.count());
-    try testing.expectEqual(@as(u32, 0), engine.groups_by_filter.count());
-    try testing.expect(engine.tries_by_collection.get(coll_key) == null);
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupCount(&engine));
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupsByFilterCount(&engine));
+    try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) == null);
     try testing.expect(engine.active_subs.get(.{ .connection_id = 30, .id = 300 }) == null);
 }
 
@@ -246,7 +274,7 @@ test "SubscriptionEngine: canonical filter key includes values" {
 
     // If they share the same key, they will be in the same group.
     // They SHOULD be in different groups because the values are different.
-    try testing.expectEqual(@as(u32, 2), engine.groups.count());
+    try testing.expectEqual(@as(u32, 2), engine_test_helpers.groupCount(&engine));
     try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
 }
 
@@ -285,7 +313,7 @@ test "SubscriptionEngine: canonical key normalizes array contents" {
         _ = try engine.subscribe(1, (schema.table("users") orelse return error.TestExpectedValue).index, filter1, 1, 101, 0);
         _ = try engine.subscribe(1, (schema.table("users") orelse return error.TestExpectedValue).index, filter2, 2, 102, 0);
 
-        try testing.expectEqual(@as(u32, 2), engine.groups.count());
+        try testing.expectEqual(@as(u32, 2), engine_test_helpers.groupCount(&engine));
         try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
     }
 
@@ -325,7 +353,7 @@ test "SubscriptionEngine: canonical key normalizes array contents" {
         _ = try engine.subscribe(2, (schema.table("coll") orelse return error.TestExpectedValue).index, filter1, 1, 101, 0);
         _ = try engine.subscribe(2, (schema.table("coll") orelse return error.TestExpectedValue).index, filter2, 2, 102, 0);
 
-        try testing.expectEqual(@as(u32, 1), engine.groups.count());
+        try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
         try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
     }
 }
@@ -353,7 +381,7 @@ test "SubscriptionEngine: canonical key keeps integer and real distinct" {
     _ = try engine.subscribe(1, (schema.table("scores") orelse return error.TestExpectedValue).index, filter_int, 1, 201, 0);
     _ = try engine.subscribe(1, (schema.table("scores") orelse return error.TestExpectedValue).index, filter_real, 2, 202, 0);
 
-    try testing.expectEqual(@as(u32, 2), engine.groups.count());
+    try testing.expectEqual(@as(u32, 2), engine_test_helpers.groupCount(&engine));
 }
 
 test "SubscriptionEngine: handleRecordChange with long namespace/collection (heap key)" {
@@ -465,7 +493,7 @@ test "SubscriptionEngine: group sharing with different condition order" {
     _ = try engine.subscribe(2, (schema.table("coll") orelse return error.TestExpectedValue).index, filter1, 1, 101, 0);
     _ = try engine.subscribe(2, (schema.table("coll") orelse return error.TestExpectedValue).index, filter2, 2, 102, 0);
 
-    try testing.expectEqual(@as(u32, 1), engine.groups.count());
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
     try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
 }
 
@@ -491,7 +519,7 @@ test "SubscriptionEngine: canonical key includes predicate state" {
     _ = try engine.subscribe(2, table_index, filter_all, 1, 101, 0);
     _ = try engine.subscribe(2, table_index, filter_none, 2, 102, 0);
 
-    try testing.expectEqual(@as(u32, 2), engine.groups.count());
+    try testing.expectEqual(@as(u32, 2), engine_test_helpers.groupCount(&engine));
     try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
 }
 
@@ -644,21 +672,21 @@ test "SubscriptionEngine: unsubscribeConnection tears down one connection's subs
     _ = try engine.subscribe(1, table_index, filter2, 2, 500, 0);
     _ = try engine.subscribe(1, table_index, filter2, 2, 600, 0);
 
-    try testing.expectEqual(@as(u32, 2), engine.groups.count());
+    try testing.expectEqual(@as(u32, 2), engine_test_helpers.groupCount(&engine));
     try testing.expectEqual(@as(usize, 4), engine.subs_by_conn.get(1).?.items.len);
     try testing.expectEqual(@as(usize, 2), engine.subs_by_conn.get(2).?.items.len);
 
     // Unsubscribe 2 of conn 1's 4: group must survive.
     engine.unsubscribe(1, 100);
     engine.unsubscribe(1, 200);
-    try testing.expectEqual(@as(u32, 2), engine.groups.count());
+    try testing.expectEqual(@as(u32, 2), engine_test_helpers.groupCount(&engine));
     try testing.expectEqual(@as(usize, 2), engine.subs_by_conn.get(1).?.items.len);
     try testing.expectEqual(@as(u32, 4), engine.active_subs.count());
 
     // Tear down conn 1: its group goes away, conn 2 stays intact.
     engine.unsubscribeConnection(1);
-    try testing.expectEqual(@as(u32, 1), engine.groups.count());
-    try testing.expectEqual(@as(u32, 1), engine.groups_by_filter.count());
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupsByFilterCount(&engine));
     try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
     try testing.expect(engine.subs_by_conn.get(1) == null);
     try testing.expect(engine.subs_by_conn.get(2) != null);
@@ -671,8 +699,8 @@ test "SubscriptionEngine: unsubscribeConnection tears down one connection's subs
 
     // Tear down conn 2: everything is empty.
     engine.unsubscribeConnection(2);
-    try testing.expectEqual(@as(u32, 0), engine.groups.count());
-    try testing.expectEqual(@as(u32, 0), engine.groups_by_filter.count());
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupCount(&engine));
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupsByFilterCount(&engine));
     try testing.expectEqual(@as(u32, 0), engine.active_subs.count());
     try testing.expectEqual(@as(u32, 0), engine.subs_by_conn.count());
 }
@@ -714,8 +742,8 @@ test "SubscriptionEngine: per-connection subscribe cap" {
     );
     try testing.expect(engine.active_subs.get(.{ .connection_id = 1, .id = 3 }) == null);
     try testing.expectEqual(@as(usize, 2), engine.subs_by_conn.get(1).?.items.len);
-    try testing.expectEqual(@as(u32, 2), engine.groups.count());
-    try testing.expectEqual(@as(u32, 2), engine.groups_by_filter.count());
+    try testing.expectEqual(@as(u32, 2), engine_test_helpers.groupCount(&engine));
+    try testing.expectEqual(@as(u32, 2), engine_test_helpers.groupsByFilterCount(&engine));
     try testing.expectEqual(@as(u32, 2), engine.active_subs.count());
 
     // Another connection is unaffected by conn 1's cap.
@@ -833,7 +861,7 @@ test "SubscriptionEngine: multiple collections isolation" {
     _ = try engine.subscribe(1, table_a, filter_a, 2, 200, 0);
     _ = try engine.subscribe(1, table_b, filter_b, 3, 300, 0);
 
-    try testing.expectEqual(@as(u32, 2), engine.groups.count());
+    try testing.expectEqual(@as(u32, 2), engine_test_helpers.groupCount(&engine));
     try testing.expectEqual(@as(u32, 3), engine.active_subs.count());
 
     // Change on collection A: only A's subscribers match
@@ -895,7 +923,7 @@ test "SubscriptionEngine: multiple collections isolation" {
     // Unsubscribe collection A's last subscriber: collection A indexes cleaned, B untouched
     engine.unsubscribe(1, 100);
     engine.unsubscribe(2, 200);
-    try testing.expectEqual(@as(u32, 1), engine.groups.count());
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
     try testing.expectEqual(@as(u32, 1), engine.active_subs.count());
 }
 
@@ -941,10 +969,10 @@ test "SubscriptionEngine: shared predicate prefix matches distinct groups" {
     _ = try engine.subscribe(1, table_index, filter_b, 2, 200, 0);
     _ = try engine.subscribe(1, table_index, filter_c, 3, 300, 0);
 
-    try testing.expectEqual(@as(u32, 3), engine.groups.count());
-    try testing.expect(engine.tries_by_collection.get(coll_key) != null);
+    try testing.expectEqual(@as(u32, 3), engine_test_helpers.groupCount(&engine));
+    try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) != null);
     // Shared eq(status) branch under the collection root.
-    try testing.expectEqual(@as(u32, 1), engine.tries_by_collection.get(coll_key).?.root.eq_branches.count());
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.trieFor(&engine, coll_key).?.root.eq_branches.count());
 
     // Matches only owner=1
     var rec_a = try tth.recordFromValues(allocator, &.{
@@ -1007,10 +1035,10 @@ test "SubscriptionEngine: shared predicate prefix matches distinct groups" {
     // Last unsubscribes tear down the trie
     engine.unsubscribe(1, 100);
     engine.unsubscribe(2, 200);
-    try testing.expect(engine.tries_by_collection.get(coll_key) != null);
+    try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) != null);
     engine.unsubscribe(3, 300);
-    try testing.expect(engine.tries_by_collection.get(coll_key) == null);
-    try testing.expectEqual(@as(u32, 0), engine.groups.count());
+    try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) == null);
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupCount(&engine));
 }
 
 test "SubscriptionEngine: filter removal notification when record leaves filter" {
@@ -1310,7 +1338,7 @@ test "SubscriptionEngine: OR-only and mixed filters with residual skip" {
         .{ .conn_id = 3, .sub_id = 103, .filter = &plain_eq },
     };
     for (subs) |s| _ = try engine.subscribe(1, 0, s.filter.*, s.conn_id, s.sub_id, 0);
-    try testing.expectEqual(@as(usize, 2), engine.tries_by_collection.get(.{ .namespace_id = 1, .table_index = 0 }).?.or_group_count);
+    try testing.expectEqual(@as(usize, 2), engine_test_helpers.trieFor(&engine, .{ .namespace_id = 1, .table_index = 0 }).?.or_group_count);
 
     var rec_a = try tth.recordFromValues(allocator, &.{ tth.valText("active"), tth.valInt(1) });
     defer rec_a.deinit(allocator);
@@ -1363,7 +1391,7 @@ test "SubscriptionEngine: OR-only and mixed filters with residual skip" {
 
     for (subs) |s| engine.unsubscribe(s.conn_id, s.sub_id);
     try testing.expectEqual(@as(usize, 0), engine.active_count.load(.acquire));
-    try testing.expect(engine.tries_by_collection.get(.{ .namespace_id = 1, .table_index = 0 }) == null);
+    try testing.expect(engine_test_helpers.trieFor(&engine, .{ .namespace_id = 1, .table_index = 0 }) == null);
 }
 
 fn expectMatchConnIds(allocator: std.mem.Allocator, matches: []const SubscriptionEngine.Match, expected: []const u64) !void {
@@ -1775,5 +1803,5 @@ test "SubscriptionEngine: indexed in and range deltas agree with reference predi
         if (e.active) engine.unsubscribe(e.conn_id, e.sub_id);
     }
     try testing.expectEqual(@as(usize, 0), engine.active_count.load(.acquire));
-    try testing.expectEqual(@as(usize, 0), engine.groups.count());
+    try testing.expectEqual(@as(usize, 0), engine_test_helpers.groupCount(&engine));
 }
