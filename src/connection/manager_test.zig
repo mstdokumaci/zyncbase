@@ -2,14 +2,14 @@ const std = @import("std");
 
 const helpers = @import("../app_test_helpers.zig");
 const msgpack = @import("../msgpack_utils.zig");
+const wire_encode = @import("../wire/encode.zig");
+const wire_errors = @import("../wire/errors.zig");
+const send_queue_mod = @import("send_queue.zig");
 const test_helpers = @import("test_helpers.zig");
 const WebSocket = @import("../uwebsockets_wrapper.zig").WebSocket;
 const MessageType = @import("../wire/message_type.zig").MessageType;
 const max_pending_group_bytes = @import("manager.zig").max_pending_group_bytes;
 const SendQueueType = @import("send_queue.zig").SendQueue;
-const send_queue_mod = @import("send_queue.zig");
-const wire_encode = @import("../wire/encode.zig");
-const wire_errors = @import("../wire/errors.zig");
 
 const testing = std.testing;
 const AppTestContext = helpers.AppTestContext;
