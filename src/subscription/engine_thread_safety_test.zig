@@ -241,12 +241,14 @@ test "SubscriptionEngine: churn on same and different stripes preserves matches 
         };
 
         const churn_thread = try std.Thread.spawn(.{}, churn_runner.run, .{ &engine, churn, churn_filter, iterations, allocator });
-        errdefer churn_thread.join();
-        for (0..iterations) |_| {
-            const matches = try engine.handleRecordChange(change, allocator);
-            defer allocator.free(matches);
-            try testing.expectEqual(@as(usize, 1), matches.len);
-            try testing.expectEqual(@as(u64, 1), matches[0].connection_id);
+        {
+            errdefer churn_thread.join();
+            for (0..iterations) |_| {
+                const matches = try engine.handleRecordChange(change, allocator);
+                defer allocator.free(matches);
+                try testing.expectEqual(@as(usize, 1), matches.len);
+                try testing.expectEqual(@as(u64, 1), matches[0].connection_id);
+            }
         }
         churn_thread.join();
 
