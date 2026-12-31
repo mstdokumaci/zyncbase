@@ -2,6 +2,9 @@ const std = @import("std");
 
 const helpers = @import("../app_test_helpers.zig");
 const msgpack = @import("../msgpack_utils.zig");
+const wire_encode = @import("../wire/encode.zig");
+const wire_errors = @import("../wire/errors.zig");
+const send_queue_mod = @import("send_queue.zig");
 const test_helpers = @import("test_helpers.zig");
 const WebSocket = @import("../uwebsockets_wrapper.zig").WebSocket;
 const MessageType = @import("../wire/message_type.zig").MessageType;
@@ -406,6 +409,154 @@ test "ConnectionManager: drain sends one concatenated frame per connection" {
     // single frame in queue order per connection per drain pass.
     try testing.expectEqual(@as(u64, 1), recorder.send_count.load(.monotonic));
     try testing.expectEqualSlices(u8, "first-messagesecond-message", recorder.bytes());
+}
+
+test "ConnectionManager: drain mixes raw, batch, resolution, and action entries" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.init(allocator, "conn-mgr-drain-mixed", &.{});
+    defer app.deinit();
+
+    var sent_a_buf: [512]u8 = undefined;
+    var recorder_a = helpers.SendRecorder.init(&sent_a_buf);
+    var ws_a = createMockWebSocket(app.memory_strategy.generalAllocator());
+    ws_a.test_send_observer = helpers.sendRecorderObserver;
+    ws_a.test_send_observer_ctx = &recorder_a;
+    try app.connection_manager.onOpen(&ws_a);
+    defer app.connection_manager.onClose(&ws_a, 1000, "");
+    recorder_a.reset();
+
+    var sent_b_buf: [64]u8 = undefined;
+    var recorder_b = helpers.SendRecorder.init(&sent_b_buf);
+    var ws_b = createMockWebSocket(app.memory_strategy.generalAllocator());
+    ws_b.test_send_observer = helpers.sendRecorderObserver;
+    ws_b.test_send_observer_ctx = &recorder_b;
+    try app.connection_manager.onOpen(&ws_b);
+    defer app.connection_manager.onClose(&ws_b, 1000, "");
+    recorder_b.reset();
+
+    var queue = try SendQueueType.init(app.memory_strategy.generalAllocator());
+    defer queue.deinit();
+
+    const handle = try app.memory_strategy.acquireArenaDeferred();
+    const arena = handle.allocator();
+
+    const raw_a1 = try arena.dupe(u8, "raw-a1");
+    const raw_a2 = try arena.dupe(u8, "raw-a2");
+    const deliveries = try arena.alloc(send_queue_mod.Delivery, 2);
+    deliveries[0] = .{
+        .conn_id = ws_a.getConnId(),
+        .data = try arena.dupe(u8, "batch-a"),
+        .loop_id = 0,
+    };
+    deliveries[1] = .{
+        .conn_id = ws_b.getConnId(),
+        .data = try arena.dupe(u8, "batch-b"),
+        .loop_id = 0,
+    };
+
+    const apply = try arena.create(send_queue_mod.ResolutionApply);
+    apply.* = .{
+        .msg_id = 42,
+        .scope_seq = 0,
+        .namespace_id = 0,
+        .user_doc_id = 0,
+        .is_presence = false,
+        .err = error.RequestSuperseded,
+    };
+    const action = try arena.create(send_queue_mod.ActionEvent);
+    action.* = .{ .kind = .worker_disconnected, .worker_conn_id = 9999 };
+
+    handle.retain();
+    try queue.push(0, .{ .conn_id = ws_a.getConnId(), .data = raw_a1, .arena = handle });
+    handle.retain();
+    try queue.push(0, .{ .conn_id = ws_a.getConnId(), .data = &.{}, .items = deliveries, .arena = handle });
+    handle.retain();
+    try queue.push(0, .{ .conn_id = ws_a.getConnId(), .data = &.{}, .arena = handle, .resolution = apply });
+    handle.retain();
+    try queue.push(0, .{ .conn_id = ws_a.getConnId(), .data = &.{}, .arena = handle, .action_event = action });
+    handle.retain();
+    try queue.push(0, .{ .conn_id = ws_a.getConnId(), .data = raw_a2, .arena = handle });
+    handle.release();
+
+    app.connection_manager.drainSendQueue(&queue, 0);
+    try testing.expect(!queue.hasItems());
+
+    const expected_err = try wire_encode.encodeError(allocator, 42, wire_errors.getWireError(error.RequestSuperseded));
+    defer allocator.free(expected_err);
+    const expected_a = try std.mem.concat(allocator, u8, &.{ "raw-a1", "batch-a", expected_err, "raw-a2" });
+    defer allocator.free(expected_a);
+
+    try testing.expectEqual(@as(u64, 1), recorder_a.send_count.load(.monotonic));
+    try testing.expectEqualSlices(u8, expected_a, recorder_a.bytes());
+    try testing.expectEqual(@as(u64, 1), recorder_b.send_count.load(.monotonic));
+    try testing.expectEqualSlices(u8, "batch-b", recorder_b.bytes());
+}
+
+test "ConnectionManager: drain preserves per-connection order for interleaved batches" {
+    const allocator = std.heap.smp_allocator;
+    var app: AppTestContext = undefined;
+    try app.init(allocator, "conn-mgr-drain-interleaved", &.{});
+    defer app.deinit();
+
+    const payload_a1 = try allocator.alloc(u8, 4096);
+    defer allocator.free(payload_a1);
+    @memset(payload_a1, 0xA1);
+    const payload_a2 = try allocator.alloc(u8, 256);
+    defer allocator.free(payload_a2);
+    @memset(payload_a2, 0xA2);
+    const payload_b1 = try allocator.alloc(u8, 4096);
+    defer allocator.free(payload_b1);
+    @memset(payload_b1, 0xB1);
+    const payload_b2 = try allocator.alloc(u8, 256);
+    defer allocator.free(payload_b2);
+    @memset(payload_b2, 0xB2);
+
+    var sent_a_buf: [4096 + 256]u8 = undefined;
+    var recorder_a = helpers.SendRecorder.init(&sent_a_buf);
+    var ws_a = createMockWebSocket(app.memory_strategy.generalAllocator());
+    ws_a.test_send_observer = helpers.sendRecorderObserver;
+    ws_a.test_send_observer_ctx = &recorder_a;
+    try app.connection_manager.onOpen(&ws_a);
+    defer app.connection_manager.onClose(&ws_a, 1000, "");
+    recorder_a.reset();
+
+    var sent_b_buf: [4096 + 256]u8 = undefined;
+    var recorder_b = helpers.SendRecorder.init(&sent_b_buf);
+    var ws_b = createMockWebSocket(app.memory_strategy.generalAllocator());
+    ws_b.test_send_observer = helpers.sendRecorderObserver;
+    ws_b.test_send_observer_ctx = &recorder_b;
+    try app.connection_manager.onOpen(&ws_b);
+    defer app.connection_manager.onClose(&ws_b, 1000, "");
+    recorder_b.reset();
+
+    var queue = try SendQueueType.init(app.memory_strategy.generalAllocator());
+    defer queue.deinit();
+
+    const handle = try app.memory_strategy.acquireArenaDeferred();
+    const arena = handle.allocator();
+    const deliveries = try arena.alloc(send_queue_mod.Delivery, 4);
+    deliveries[0] = .{ .conn_id = ws_a.getConnId(), .data = try arena.dupe(u8, payload_a1), .loop_id = 0 };
+    deliveries[1] = .{ .conn_id = ws_b.getConnId(), .data = try arena.dupe(u8, payload_b1), .loop_id = 0 };
+    deliveries[2] = .{ .conn_id = ws_a.getConnId(), .data = try arena.dupe(u8, payload_a2), .loop_id = 0 };
+    deliveries[3] = .{ .conn_id = ws_b.getConnId(), .data = try arena.dupe(u8, payload_b2), .loop_id = 0 };
+
+    handle.retain();
+    try queue.push(0, .{ .conn_id = ws_a.getConnId(), .data = &.{}, .items = deliveries, .arena = handle });
+    handle.release();
+
+    app.connection_manager.drainSendQueue(&queue, 0);
+    try testing.expect(!queue.hasItems());
+
+    const expected_a = try std.mem.concat(allocator, u8, &.{ payload_a1, payload_a2 });
+    defer allocator.free(expected_a);
+    const expected_b = try std.mem.concat(allocator, u8, &.{ payload_b1, payload_b2 });
+    defer allocator.free(expected_b);
+
+    try testing.expectEqual(@as(u64, 1), recorder_a.send_count.load(.monotonic));
+    try testing.expectEqualSlices(u8, expected_a, recorder_a.bytes());
+    try testing.expectEqual(@as(u64, 1), recorder_b.send_count.load(.monotonic));
+    try testing.expectEqualSlices(u8, expected_b, recorder_b.bytes());
 }
 
 test "ConnectionManager: drain drops and closes a connection that exceeds the pending byte cap" {
@@ -964,6 +1115,63 @@ test "ConnectionManager: drain arena and concat buffer stay bounded" {
     try testing.expectEqual(@as(usize, 2), recorder.bytes().len);
     try testing.expect(manager.drain_arenas[0].queryCapacity() <= limit);
     try testing.expect(manager.drain_concat_buffers[0].capacity <= limit);
+}
+
+test "ConnectionManager: drain groups reuse retained capacity" {
+    var app: AppTestContext = undefined;
+    try app.init(std.heap.smp_allocator, "conn-mgr-drain-scratch-retain", &.{});
+    defer app.deinit();
+    const manager = &app.connection_manager;
+    const queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    const gpa = app.memory_strategy.generalAllocator();
+
+    var sockets: [4]WebSocket = undefined;
+    for (&sockets) |*ws| {
+        ws.* = createMockWebSocket(gpa);
+        try manager.onOpen(ws);
+    }
+    defer for (&sockets) |*ws| manager.onClose(ws, 1000, "");
+
+    const handle = try app.memory_strategy.acquireArenaDeferred();
+    defer handle.release();
+    const payload = try handle.allocator().dupe(u8, &.{0xc0});
+
+    var capacity: usize = 0;
+    for (0..2) |pass| {
+        for (&sockets) |*ws| {
+            handle.retain();
+            try queue.push(0, .{ .conn_id = ws.getConnId(), .data = payload, .arena = handle });
+        }
+        manager.drainSendQueue(queue, 0);
+        try testing.expect(!queue.hasItems());
+
+        if (pass == 0) {
+            capacity = manager.drain_scratches[0].groups.capacity();
+            try testing.expect(capacity >= sockets.len);
+        } else {
+            try testing.expectEqual(capacity, manager.drain_scratches[0].groups.capacity());
+        }
+    }
+}
+
+test "ConnectionManager: drain scratch frees groups after a burst" {
+    var app: AppTestContext = undefined;
+    try app.init(std.heap.smp_allocator, "conn-mgr-drain-scratch-burst", &.{});
+    defer app.deinit();
+    const manager = &app.connection_manager;
+    const queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    const scratch = &manager.drain_scratches[0];
+
+    manager.max_connections = 8;
+    for (0..16) |i| {
+        try scratch.groups.put(manager.allocator, i, .{});
+    }
+    try testing.expect(scratch.groups.capacity() >= 16);
+
+    // An idle pass must drop capacity retained for the burst.
+    manager.drainSendQueue(queue, 0);
+    try testing.expectEqual(@as(usize, 0), scratch.groups.count());
+    try testing.expectEqual(@as(usize, 0), scratch.groups.capacity());
 }
 
 test "ConnectionManager: synchronous close during send observer stays lifetime-safe" {
