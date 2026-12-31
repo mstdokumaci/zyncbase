@@ -46,6 +46,9 @@
 		"type": "git",
 		"url": "git+https://github.com/mstdokumaci/zyncbase.git"
 	},
+	"bugs": {
+		"url": "https://github.com/mstdokumaci/zyncbase/issues"
+	},
 	"publishConfig": {
 		"access": "public"
 	},

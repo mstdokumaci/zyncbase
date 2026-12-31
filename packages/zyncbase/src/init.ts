@@ -276,10 +276,13 @@ export function initProject(options: InitOptions = {}): InitResult {
 		[".gitignore", readTemplate("init/gitignore")],
 		[".env.example", readTemplate("init/env.example")],
 		["AGENTS.md", buildAgentsMd(nav, react, solid)],
+		["test/smoke.test.ts", readTemplate("init/smoke.test.ts.tmpl")],
 	];
 
 	for (const [relPath, content] of outputs) {
-		writeFileSync(path.join(targetDir, relPath), content, "utf8");
+		const dest = path.join(targetDir, relPath);
+		mkdirSync(path.dirname(dest), { recursive: true });
+		writeFileSync(dest, content, "utf8");
 	}
 
 	return {

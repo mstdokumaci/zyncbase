@@ -251,3 +251,7 @@ ZyncBase is licensed under the [Functional Source License, Version 1.1, ALv2 Fut
 - Every release automatically becomes Apache 2.0 two years after publication.
 - The `zyncbase` npm launcher and release binaries ship under the same terms.
 - All TypeScript SDKs (`sdk/typescript/client/`, `sdk/typescript/backend/`, and `sdk/typescript/testing/`) are licensed under Apache License 2.0. See [sdk/typescript/client/LICENSE](sdk/typescript/client/LICENSE) and [LICENSE](LICENSE).
+
+## Security
+
+Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/mstdokumaci/zyncbase/security/advisories/new). See [SECURITY.md](SECURITY.md). ZyncBase is pre-1.0 and has not had an independent security audit, so read the security and deployment documentation before exposing a deployment to the internet.
