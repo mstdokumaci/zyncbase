@@ -28,21 +28,53 @@ const Allocator = std.mem.Allocator;
 /// entry is a backlog and closes the connection.
 pub const max_pending_group_bytes: usize = 4 * 1024 * 1024;
 
-/// Per-connection drain accumulator for one drain pass.
+/// Per-connection drain accumulator for one drain pass. Pieces live in the
+/// loop's flat piece array; a group is just the head/tail of its chain.
 const Group = struct {
-    entries: std.ArrayList([]const u8) = .empty,
+    head: u32 = no_piece,
+    tail: u32 = no_piece,
+    count: usize = 0,
     bytes: usize = 0,
     dropped: usize = 0,
     over: bool = false,
 };
 
-fn appendToGroup(
-    alloc: Allocator,
-    groups: *std.AutoHashMapUnmanaged(u64, Group),
+/// One complete existing message in a drain pass. Chains are per-connection,
+/// linked in pop order.
+const Piece = struct {
+    data: []const u8,
+    next: u32 = no_piece,
+};
+
+const no_piece: u32 = std.math.maxInt(u32);
+
+/// Per-loop reusable storage for drainSendQueue. All allocations come from the
+/// manager allocator, not the per-pass drain arena, so they survive reset.
+const DrainScratch = struct {
+    groups: std.AutoHashMapUnmanaged(u64, Group) = .empty,
+    pieces: std.ArrayList(Piece) = .empty,
+    owners: std.ArrayList(ArenaHandle) = .empty,
+
+    fn clear(self: *DrainScratch) void {
+        self.groups.clearRetainingCapacity();
+        self.pieces.clearRetainingCapacity();
+        self.owners.clearRetainingCapacity();
+    }
+
+    fn deinit(self: *DrainScratch, allocator: Allocator) void {
+        self.groups.deinit(allocator);
+        self.pieces.deinit(allocator);
+        self.owners.deinit(allocator);
+    }
+};
+
+fn appendPiece(
+    allocator: Allocator,
+    scratch: *DrainScratch,
     conn_id: u64,
     data: []const u8,
 ) void {
-    const g = groups.getOrPut(alloc, conn_id) catch {
+    const g = scratch.groups.getOrPut(allocator, conn_id) catch {
         std.log.warn("drainSendQueue: group alloc failed for conn {}, dropping {} byte entry", .{ conn_id, data.len });
         return;
     };
@@ -53,12 +85,21 @@ fn appendToGroup(
         g.value_ptr.dropped += 1;
         return;
     }
-    g.value_ptr.entries.append(alloc, data) catch {
+    std.debug.assert(scratch.pieces.items.len < no_piece);
+    const index: u32 = @intCast(scratch.pieces.items.len);
+    scratch.pieces.append(allocator, .{ .data = data }) catch {
         std.log.warn("drainSendQueue: group append failed for conn {}, dropping {} byte entry", .{ conn_id, data.len });
         return;
     };
+    if (g.value_ptr.count == 0) {
+        g.value_ptr.head = index;
+    } else {
+        scratch.pieces.items[g.value_ptr.tail].next = index;
+    }
+    g.value_ptr.tail = index;
+    g.value_ptr.count += 1;
     g.value_ptr.bytes += data.len;
-    const lone_oversized = g.value_ptr.entries.items.len == 1 and data.len > max_pending_group_bytes;
+    const lone_oversized = g.value_ptr.count == 1 and data.len > max_pending_group_bytes;
     if (!lone_oversized and g.value_ptr.bytes > max_pending_group_bytes) g.value_ptr.over = true;
 }
 
@@ -119,6 +160,7 @@ pub const ConnectionManager = struct {
     /// Reusable scratch for drainSendQueue grouping and frame concatenation.
     drain_arenas: [max_event_loop_count]std.heap.ArenaAllocator,
     drain_concat_buffers: [max_event_loop_count]std.ArrayList(u8),
+    drain_scratches: [max_event_loop_count]DrainScratch = @splat(.{}),
 
     /// Queue used by sendToConnection to reach a connection owned by another
     /// reactor. Null only before the server wires it.
@@ -196,6 +238,7 @@ pub const ConnectionManager = struct {
         self.stopTokenSweepTimer();
         for (&self.drain_arenas) |*arena| arena.deinit();
         for (&self.drain_concat_buffers) |*buffer| buffer.deinit(self.allocator);
+        for (&self.drain_scratches) |*scratch| scratch.deinit(self.allocator);
 
         // Swap every shard without allocating; teardown can re-enter the
         // registry (sendToConnection) and the actions service, so run it unlocked.
@@ -549,20 +592,19 @@ pub const ConnectionManager = struct {
         _ = self.drain_arenas[loop_id].reset(.{ .retain_with_limit = max_pending_group_bytes });
         const alloc = self.drain_arenas[loop_id].allocator();
 
-        // Phase 1: pop all entries, group deliveries by conn_id, capped per connection.
-        var groups = std.AutoHashMapUnmanaged(u64, Group).empty;
+        const scratch = &self.drain_scratches[loop_id];
+        scratch.clear();
         // One owner ref per popped queue entry. A batched entry contributes many
         // deliveries but is released exactly once, after all sends complete.
-        var owners: std.ArrayList(ArenaHandle) = .empty;
         defer {
-            for (owners.items) |owner| owner.release();
-            owners.deinit(alloc);
+            for (scratch.owners.items) |owner| owner.release();
         }
 
+        // Phase 1: pop all entries, group deliveries by conn_id, capped per connection.
         var popped: usize = 0;
         while (send_queue.popFrom(loop_id)) |entry| {
             popped += 1;
-            owners.append(alloc, entry.arena) catch {
+            scratch.owners.append(self.allocator, entry.arena) catch {
                 std.log.warn("drainSendQueue: owner append failed for conn {}, dropping {} byte entry", .{ entry.conn_id, entry.data.len });
                 entry.deinit();
                 continue;
@@ -570,7 +612,7 @@ pub const ConnectionManager = struct {
             if (entry.items) |items| {
                 for (items) |delivery| {
                     std.debug.assert(delivery.loop_id == loop_id);
-                    appendToGroup(alloc, &groups, delivery.conn_id, delivery.data);
+                    appendPiece(self.allocator, scratch, delivery.conn_id, delivery.data);
                 }
             } else if (entry.resolution) |apply| {
                 // Session-resolution outcome: apply the scope change on this
@@ -581,13 +623,13 @@ pub const ConnectionManager = struct {
                 };
                 const bytes = self.message_handler.applyResolutionOutcome(conn, apply, alloc);
                 if (conn.release()) self.memory_strategy.releaseConnection(conn);
-                if (bytes) |b| appendToGroup(alloc, &groups, entry.conn_id, b);
+                if (bytes) |b| appendPiece(self.allocator, scratch, entry.conn_id, b);
             } else if (entry.action_event) |ev| {
                 // Applied on this loop's local pending tables; settled frames
                 // enqueue to this loop's send queue and drain in this same pass.
                 self.message_handler.applyActionEvent(@intCast(loop_id), ev, alloc);
             } else {
-                appendToGroup(alloc, &groups, entry.conn_id, entry.data);
+                appendPiece(self.allocator, scratch, entry.conn_id, entry.data);
             }
         }
 
@@ -596,13 +638,13 @@ pub const ConnectionManager = struct {
         // Phase 2: per connection, concatenate the group into one frame and send.
         const concat = &self.drain_concat_buffers[loop_id];
         concat.clearRetainingCapacity();
-        var it = groups.iterator();
+        var it = scratch.groups.iterator();
         while (it.next()) |kv| {
             const conn_id = kv.key_ptr.*;
             const group = kv.value_ptr;
 
-            // Skip empty groups
-            if (group.entries.items.len == 0) continue;
+            // Skip groups whose only delivery failed to allocate a piece.
+            if (group.count == 0) continue;
 
             const conn = self.acquireConnection(conn_id) catch |err| {
                 // Connection gone: its deliveries are dropped; owners are
@@ -619,7 +661,7 @@ pub const ConnectionManager = struct {
                 std.log.warn("Connection {}: send backlog exceeded {} bytes ({} entries held, {} dropped), closing", .{
                     conn_id,
                     max_pending_group_bytes,
-                    group.entries.items.len,
+                    group.count,
                     group.dropped,
                 });
                 self.message_handler.sendServerDisconnectAndClose(conn, "BACKPRESSURE_LIMIT", "Outbound buffer limit exceeded.", 4004);
@@ -627,7 +669,7 @@ pub const ConnectionManager = struct {
             }
 
             if (self.metrics) |m| m.recordDrainGroup(@intCast(loop_id));
-            sendConcatenatedOrClose(conn, group.entries.items, self.allocator, concat, self.message_handler, self.metrics);
+            sendPiecesOrClose(conn, scratch.pieces.items, group, self.allocator, concat, self.message_handler, self.metrics);
         }
     }
 
@@ -821,31 +863,41 @@ fn sendDisconnectAndEnd(ws: *WebSocket, allocator: Allocator, code: []const u8, 
 /// allocated (graceful degradation). Deinits every entry after sending -
 /// uWS copies the payload into its send buffer synchronously, so the concat
 /// buffer (drain arena) may be reset on the next drain pass.
-fn sendConcatenatedOrClose(conn: *Connection, entries: []const []const u8, owner_alloc: Allocator, concat: *std.ArrayList(u8), message_handler: *MessageHandler, metrics: ?*ServerMetrics) void {
-    if (entries.len == 1) {
-        ConnectionManager.sendOrClose(conn, entries[0], message_handler, metrics, 1);
+fn sendPiecesOrClose(
+    conn: *Connection,
+    pieces: []const Piece,
+    group: *const Group,
+    owner_alloc: Allocator,
+    concat: *std.ArrayList(u8),
+    message_handler: *MessageHandler,
+    metrics: ?*ServerMetrics,
+) void {
+    if (group.count == 1) {
+        ConnectionManager.sendOrClose(conn, pieces[group.head].data, message_handler, metrics, 1);
         return;
     }
 
-    var total: usize = 0;
-    for (entries) |e| total += e.len;
-
+    const total = group.bytes;
     concat.clearRetainingCapacity();
     concat.ensureTotalCapacity(owner_alloc, total) catch {
-        for (entries) |e| {
-            ConnectionManager.sendOrClose(conn, e, message_handler, metrics, 1);
+        var index = group.head;
+        while (index != no_piece) : (index = pieces[index].next) {
+            ConnectionManager.sendOrClose(conn, pieces[index].data, message_handler, metrics, 1);
         }
         return;
     };
     // Capacity was ensured above, so fill the reserved slice in place.
     concat.items.len = total;
     var offset: usize = 0;
-    for (entries) |e| {
-        @memcpy(concat.items[offset..][0..e.len], e);
-        offset += e.len;
+    var index = group.head;
+    while (index != no_piece) : (index = pieces[index].next) {
+        const data = pieces[index].data;
+        @memcpy(concat.items[offset..][0..data.len], data);
+        offset += data.len;
     }
+    std.debug.assert(offset == total);
 
-    ConnectionManager.sendOrClose(conn, concat.items, message_handler, metrics, @intCast(entries.len));
+    ConnectionManager.sendOrClose(conn, concat.items, message_handler, metrics, @intCast(group.count));
     if (concat.capacity > max_pending_group_bytes) {
         concat.deinit(owner_alloc);
         concat.* = .empty;
