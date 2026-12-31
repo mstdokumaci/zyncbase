@@ -24,6 +24,7 @@ const MemoryStrategy = @import("memory/strategy.zig").MemoryStrategy;
 const ServerMetrics = @import("observability/metrics.zig").ServerMetrics;
 const PresenceService = @import("presence/service.zig").PresenceService;
 const StoreService = @import("store_service.zig").StoreService;
+const max_event_loop_count = @import("thread_budget.zig").max_event_loop_count;
 
 const Allocator = std.mem.Allocator;
 const Connection = connection_mod.Connection;
@@ -63,6 +64,8 @@ pub const MessageHandler = struct {
     jwt_validator: ?*JwtValidator,
     session_claims_mapping: *const std.StringHashMapUnmanaged([]const u8),
     metrics: ?*ServerMetrics = null,
+    /// One reusable request arena per event loop; each is touched only by its owning loop.
+    request_arenas: [max_event_loop_count]std.heap.ArenaAllocator,
 
     pub fn setMetrics(self: *MessageHandler, metrics: ?*ServerMetrics) void {
         self.metrics = metrics;
@@ -100,13 +103,18 @@ pub const MessageHandler = struct {
             .jwt_validator = jwt_validator,
             .session_claims_mapping = session_claims_mapping,
             .metrics = null,
+            // SAFETY: Every arena is initialized in the loop immediately below.
+            .request_arenas = undefined,
         };
+        for (&self.request_arenas) |*arena| {
+            arena.* = std.heap.ArenaAllocator.init(allocator);
+        }
         subscription_engine.max_subscriptions_per_connection = max_subscriptions_per_connection;
     }
 
     /// Clean up message handler resources
     pub fn deinit(self: *MessageHandler) void {
-        _ = self;
+        for (&self.request_arenas) |*arena| arena.deinit();
     }
 
     fn closeForSecurityViolation(self: *MessageHandler, conn: *Connection, err: anyerror) !bool {
@@ -201,10 +209,11 @@ pub const MessageHandler = struct {
             return;
         };
 
-        // 3. Acquire arena for response encoding
-        const arena = try self.memory_strategy.acquireArena();
-        defer self.memory_strategy.releaseArena(arena);
-        const arena_allocator = arena.allocator();
+        // 3. Use this loop's request arena and reset it when the request returns.
+        if (conn.loop_id >= max_event_loop_count) return error.InvalidEventLoop;
+        const request_arena = &self.request_arenas[conn.loop_id];
+        defer MemoryStrategy.resetArena(request_arena);
+        const arena_allocator = request_arena.allocator();
 
         // 4. Route and handle errors
         const response = self.routeMessageFast(arena_allocator, conn, envelope, message) catch |err| {

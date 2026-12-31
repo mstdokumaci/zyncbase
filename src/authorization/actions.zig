@@ -22,8 +22,7 @@ pub fn authorizeActionInvoke(
     session_claims: ?*const std.StringHashMapUnmanaged(typed.Value),
     params_payload: *const msgpack.Payload,
 ) !void {
-    var match = (try pattern_mod.matchNamespaceRule(allocator, config, namespace)) orelse return error.NamespaceUnauthorized;
-    defer match.deinit(allocator);
+    const match = pattern_mod.matchNamespaceRule(config, namespace) orelse return error.NamespaceUnauthorized;
 
     const rule = config.actionRuleFor(action.name) orelse return error.PermissionDenied;
 
@@ -32,7 +31,8 @@ pub fn authorizeActionInvoke(
         .session_user_id = session_user_id,
         .session_external_id = session_external_id,
         .session_claims = session_claims,
-        .namespace_captures = &match.captures.captures,
+        .namespace_segments = match.segments,
+        .namespace = namespace,
         .value_payload = params_payload,
         .action_fields = action.params,
     };

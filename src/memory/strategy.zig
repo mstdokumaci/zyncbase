@@ -98,13 +98,17 @@ pub const MemoryStrategy = struct {
     /// pathological request cannot pin memory for the process lifetime.
     pub const arena_retain_limit: usize = 8 * 1024 * 1024;
 
-    /// Release an arena back to the pool after resetting it
-    pub fn releaseArena(self: *MemoryStrategy, arena: *std.heap.ArenaAllocator) void {
-        // A failed shrink leaves the old oversized buffer in place; free it fully
-        // so an outlier request cannot pin memory in the pool.
+    /// Reset to empty, retaining capacity up to the limit or freeing all after an
+    /// oversized request so it cannot pin memory.
+    pub fn resetArena(arena: *std.heap.ArenaAllocator) void {
         if (!arena.reset(.{ .retain_with_limit = arena_retain_limit })) {
             _ = arena.reset(.free_all);
         }
+    }
+
+    /// Release an arena back to the pool after resetting it
+    pub fn releaseArena(self: *MemoryStrategy, arena: *std.heap.ArenaAllocator) void {
+        resetArena(arena);
         self.arena_pool.release(arena);
     }
 

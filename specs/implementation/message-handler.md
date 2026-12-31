@@ -40,7 +40,7 @@ Before ordinary request rate limiting or arena acquisition, `MessageHandler` att
 
 1. Apply ordinary per-connection message rate limiting from `Config.SecurityConfig` to every frame the minimal-Ping fast path did not recognize, including Ping arrays with trailing elements, which are then rejected with `INVALID_MESSAGE_FORMAT`; recognized minimal Pings stay on the separate Ping limit above. A rejected message gets `RATE_LIMITED` with `retryAfter`, correlated with the message's `id` when its envelope parses; it is never routed, and an unparseable envelope gets an uncorrelated error.
 2. Decode `wire.Envelope` from the raw MessagePack frame by reading the positional prefix `[type, id]`.
-3. Acquire a request arena from `MemoryStrategy`.
+3. Use the owning event loop's reusable request arena, `MessageHandler.request_arenas[conn.loop_id]`; it is reset with the shared retain/free policy after the request and is never shared across loops.
 4. Convert the envelope `type` ID to `MessageType` via `std.enums.fromInt`; unknown or server-only IDs return `error.UnknownMessageType` → `INVALID_MESSAGE_TYPE`.
 5. Route to the store, auth, presence, or action handler with an exhaustive `switch` over `MessageType` (adding a registry member is a compile-time routing decision). Each handler reads its own positional fields after the prefix; no second map scan occurs.
 6. Send an immediate response when the route completes synchronously.
@@ -126,7 +126,9 @@ Errors flow through four distinct paths depending on when they occur:
 
 ## Memory And Concurrency Invariants
 
-- Request-temporary allocations use the `MemoryStrategy` arena and are released before `handleMessage` returns.
+- Request-temporary allocations use the owning loop's reusable request arena and are reset before `handleMessage` returns.
+- Subtree MessagePack decode is zero-copy: container nodes are arena-owned, while `str`/`bin`/`ext` bodies borrow the inbound frame. Borrowed bodies must not outlive synchronous request handling and are never individually freed; anything retained (presence clones, decoded columns/guards, encoded forwards) is copied into long-lived storage first.
+- Namespace authorization matches the request namespace against `AuthConfig.namespace_rules` on demand; `$namespace.<name>` references walk the matched pattern segments and borrow the connection-owned namespace string for the synchronous evaluation. No captures are materialized or cached on the connection.
 - Persistent connection-owned data is allocated from the connection allocator and cleared during teardown.
 - Per-connection mutable state is guarded by `Connection` methods; cross-connection fanout is handled by dedicated managers.
 - Store writes are serialized by the storage write queue; read/subscription paths must not mutate connection scope.

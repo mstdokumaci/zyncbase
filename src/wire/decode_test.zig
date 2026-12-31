@@ -432,3 +432,202 @@ test "extractActionUnregisterFast reads listed or all actions" {
     defer allocator.free(short);
     try testing.expectError(error.InvalidMessageFormat, decode.extractActionUnregisterFast(short, allocator));
 }
+
+// === Zero-copy subtree decode ===
+
+fn expectBorrowed(frame: []const u8, slice: []const u8) !void {
+    const f0 = @intFromPtr(frame.ptr);
+    const s0 = @intFromPtr(slice.ptr);
+    try testing.expect(s0 >= f0);
+    try testing.expect(s0 + slice.len <= f0 + frame.len);
+}
+
+test "readSubtree: scalars decode and advance pos exactly" {
+    const allocator = std.heap.smp_allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const cases = [_]Payload{
+        .nil,
+        .{ .bool = true },
+        .{ .int = -7 },
+        .{ .uint = 42 },
+        .{ .float = 1.5 },
+    };
+    for (cases) |value| {
+        const frame = try encodePayload(allocator, value);
+        defer allocator.free(frame);
+
+        var pos: usize = 0;
+        const decoded = try decode.readSubtree(frame, &pos, arena.allocator());
+        try testing.expectEqual(frame.len, pos);
+        switch (value) {
+            .nil => try testing.expect(decoded == .nil),
+            .bool => try testing.expectEqual(value.bool, decoded.bool),
+            .int => try testing.expectEqual(value.int, decoded.int),
+            .uint => try testing.expectEqual(value.uint, decoded.uint),
+            .float => try testing.expectEqual(value.float, decoded.float),
+            else => unreachable,
+        }
+    }
+}
+
+test "readSubtree: str/bin/ext bodies borrow the frame and pos advances" {
+    const allocator = std.heap.smp_allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const str_body = "zero-copy-tenant";
+    const bin_body = [_]u8{ 0xde, 0xad, 0xbe, 0xef };
+    const ext_body = [_]u8{ 1, 2, 3, 4 };
+
+    const str_p = try str(allocator, str_body);
+    const bin_p = try Payload.binToPayload(&bin_body, allocator);
+    const ext_p = try Payload.extToPayload(7, &ext_body, allocator);
+    const arr = try arrayOf(allocator, &.{ str_p, bin_p, ext_p, u(42) });
+    defer arr.free(allocator);
+
+    const frame = try encodePayload(allocator, arr);
+    defer allocator.free(frame);
+
+    var pos: usize = 0;
+    const decoded = try decode.readSubtree(frame, &pos, arena.allocator());
+    try testing.expectEqual(frame.len, pos);
+    try testing.expect(decoded == .arr);
+    try testing.expectEqual(@as(usize, 4), decoded.arr.len);
+
+    const got_str = decoded.arr[0].str.value();
+    try testing.expectEqualStrings(str_body, got_str);
+    try expectBorrowed(frame, got_str);
+
+    const got_bin = decoded.arr[1].bin.value();
+    try testing.expectEqualSlices(u8, &bin_body, got_bin);
+    try expectBorrowed(frame, got_bin);
+
+    const got_ext = decoded.arr[2].ext;
+    try testing.expectEqual(@as(i8, 7), got_ext.type);
+    try testing.expectEqualSlices(u8, &ext_body, got_ext.data);
+    try expectBorrowed(frame, got_ext.data);
+
+    try testing.expectEqual(@as(u64, 42), decoded.arr[3].uint);
+}
+
+test "readSubtree: decodes from a nonzero cursor offset" {
+    const allocator = std.heap.smp_allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const body = try str(allocator, "cursor");
+    defer body.free(allocator);
+    const subtree = try encodePayload(allocator, body);
+    defer allocator.free(subtree);
+
+    const frame = try allocator.alloc(u8, 1 + subtree.len);
+    defer allocator.free(frame);
+    frame[0] = 0x2a; // positive fixint 42 prefix
+    @memcpy(frame[1..], subtree);
+
+    var pos: usize = 1;
+    const decoded = try decode.readSubtree(frame, &pos, arena.allocator());
+    try testing.expectEqualStrings("cursor", decoded.str.value());
+    try testing.expectEqual(@as(usize, 1 + subtree.len), pos);
+}
+
+test "readSubtree: truncated input is rejected" {
+    const allocator = std.heap.smp_allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const body = try str(allocator, "a reasonably long string body");
+    defer body.free(allocator);
+    const full = try encodePayload(allocator, body);
+    defer allocator.free(full);
+    const truncated = full[0 .. full.len - 4];
+    var pos: usize = 0;
+    try testing.expectError(error.EndOfStream, decode.readSubtree(truncated, &pos, arena.allocator()));
+
+    // A cut array body reports LengthReading rather than EndOfStream.
+    const arr_header = [_]u8{0x93}; // fixarray of 3, no elements
+    var pos2: usize = 0;
+    try testing.expectError(error.LengthReading, decode.readSubtree(&arr_header, &pos2, arena.allocator()));
+
+    const wire_errors = @import("../wire/errors.zig");
+    try testing.expectEqualStrings(
+        wire_errors.getWireError(error.EndOfStream).code,
+        wire_errors.getWireError(error.LengthReading).code,
+    );
+}
+
+fn oversizedHeader(allocator: std.mem.Allocator, marker: u8, len: u32, with_type: bool) ![]u8 {
+    const body_len: usize = msgpack.wire_limits.max_string_length + 1;
+    const header_len: usize = if (with_type) 6 else 5; // marker + u32 (+ ext type)
+    const raw = try allocator.alloc(u8, header_len + body_len);
+    raw[0] = marker;
+    std.mem.writeInt(u32, raw[1..5], len, .big);
+    if (with_type) raw[5] = 7;
+    @memset(raw[header_len..], 'x');
+    return raw;
+}
+
+test "readSubtree: every wire length limit keeps its error tag" {
+    const allocator = std.heap.smp_allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const over: u32 = @intCast(msgpack.wire_limits.max_string_length + 1);
+
+    // str32 0xdb, bin32 0xc6, ext32 0xc9 (type byte after length).
+    const str_raw = try oversizedHeader(allocator, 0xdb, over, false);
+    defer allocator.free(str_raw);
+    var p1: usize = 0;
+    try testing.expectError(error.StringTooLong, decode.readSubtree(str_raw, &p1, a));
+
+    const bin_raw = try oversizedHeader(allocator, 0xc6, over, false);
+    defer allocator.free(bin_raw);
+    var p2: usize = 0;
+    try testing.expectError(error.BinDataLengthTooLong, decode.readSubtree(bin_raw, &p2, a));
+
+    const ext_raw = try oversizedHeader(allocator, 0xc9, over, true);
+    defer allocator.free(ext_raw);
+    var p3: usize = 0;
+    try testing.expectError(error.ExtDataTooLarge, decode.readSubtree(ext_raw, &p3, a));
+
+    const arr_raw = [_]u8{ 0xdd, 0x00, 0x01, 0x86, 0xa1 }; // 100_001
+    var p4: usize = 0;
+    try testing.expectError(error.ArrayTooLarge, decode.readSubtree(&arr_raw, &p4, a));
+
+    const map_raw = [_]u8{ 0xdf, 0x00, 0x01, 0x86, 0xa1 }; // 100_001
+    var p5: usize = 0;
+    try testing.expectError(error.MapTooLarge, decode.readSubtree(&map_raw, &p5, a));
+
+    // Nested fixarray(1) headers exceed max_depth 32.
+    var depth_raw: [41]u8 = undefined;
+    for (depth_raw[0..40]) |*b| b.* = 0x91;
+    depth_raw[40] = 0x01;
+    var p6: usize = 0;
+    try testing.expectError(error.MaxDepthExceeded, decode.readSubtree(&depth_raw, &p6, a));
+}
+
+test "readSubtree: repeated violations do not corrupt later valid decodes" {
+    const allocator = std.heap.smp_allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const over: u32 = @intCast(msgpack.wire_limits.max_string_length + 1);
+    const bad = try oversizedHeader(allocator, 0xdb, over, false);
+    defer allocator.free(bad);
+
+    for (0..5) |_| {
+        var pos: usize = 0;
+        try testing.expectError(error.StringTooLong, decode.readSubtree(bad, &pos, arena.allocator()));
+    }
+
+    const good_body = try str(allocator, "still works");
+    defer good_body.free(allocator);
+    const good = try encodePayload(allocator, good_body);
+    defer allocator.free(good);
+    var pos: usize = 0;
+    const decoded = try decode.readSubtree(good, &pos, arena.allocator());
+    try testing.expectEqualStrings("still works", decoded.str.value());
+    try testing.expectEqual(good.len, pos);
+}

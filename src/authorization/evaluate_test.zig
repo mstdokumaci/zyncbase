@@ -66,13 +66,14 @@ test "evaluateCondition $namespace capture lookup" {
     } };
     defer cond.deinit(allocator);
 
-    var captures = std.StringHashMapUnmanaged([]const u8){};
-    defer captures.deinit(allocator);
-    try captures.put(allocator, "tenant_id", "acme");
+    const segments = [_]authorization_types.PatternSegment{
+        .{ .capture = "tenant_id" },
+    };
 
     const ctx = EvalContext{
         .allocator = allocator,
-        .namespace_captures = &captures,
+        .namespace_segments = &segments,
+        .namespace = "acme",
     };
     const result = authorization_evaluate.evaluateCondition(cond, ctx);
     try testing.expect(result == .allow);
@@ -121,13 +122,14 @@ test "evaluateCondition in works with array" {
     } };
     // No defer deinit: all memory is arena-owned
 
-    var captures = std.StringHashMapUnmanaged([]const u8){};
-    defer captures.deinit(allocator);
-    try captures.put(allocator, "tenant_id", "acme");
+    const segments = [_]authorization_types.PatternSegment{
+        .{ .capture = "tenant_id" },
+    };
 
     const ctx = EvalContext{
         .allocator = arena_allocator,
-        .namespace_captures = &captures,
+        .namespace_segments = &segments,
+        .namespace = "acme",
     };
     const result = authorization_evaluate.evaluateCondition(cond, ctx);
     try testing.expect(result == .allow);

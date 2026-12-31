@@ -6,17 +6,6 @@ const typed = @import("../typed/types.zig");
 const Allocator = std.mem.Allocator;
 const Value = typed.Value;
 
-/// Result of matching namespace against pattern.
-/// Lifetime: borrows capture keys from `AuthConfig` segments and values from namespace (do not use after either is freed).
-/// Call `deinit(allocator)` to release the hash map's internal bucket storage.
-pub const PatternMatch = struct {
-    captures: std.StringHashMapUnmanaged([]const u8),
-
-    pub fn deinit(self: *PatternMatch, allocator: Allocator) void {
-        self.captures.deinit(allocator);
-    }
-};
-
 pub const AuthConfig = struct {
     allocator: Allocator,
     namespace_rules: []NamespaceRule,
@@ -53,15 +42,6 @@ pub const AuthConfig = struct {
         }
         return found;
     }
-
-    pub const NamespaceRuleMatch = struct {
-        rule: *const NamespaceRule,
-        captures: PatternMatch,
-
-        pub fn deinit(self: *NamespaceRuleMatch, allocator: Allocator) void {
-            self.captures.deinit(allocator);
-        }
-    };
 };
 
 pub const NamespaceRule = struct {

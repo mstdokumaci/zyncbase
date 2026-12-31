@@ -10,7 +10,7 @@
 |------|----------------|
 | `src/memory/strategy.zig` | General allocator, arena pool, connection pool, and `IndexPool(T)`. |
 | `src/connection/state.zig` | Pooled `Connection` state and teardown behavior. |
-| `src/message_handler.zig` | Per-message arena acquisition/release. |
+| `src/message_handler.zig` | Owns one reusable request arena per event loop (`request_arenas[loop_id]`), reset after each synchronous message. |
 | `src/server.zig` | Server-lifetime ownership of `MemoryStrategy`. |
 | `src/*_test.zig` memory tests | Leak, pool, and request-lifetime coverage. |
 
@@ -30,7 +30,7 @@
 | Allocation class | Owner | Lifetime |
 |------------------|-------|----------|
 | Server subsystems, schemas, caches, subscription registries | `MemoryStrategy.generalAllocator()` | Server lifetime or explicit subsystem lifetime. |
-| Message decode trees, temporary query/auth buffers, response encoding buffers | Request arena from `acquireArena` | One `handleMessage` call or dispatcher operation. |
+| Message decode trees, temporary query/auth buffers, response encoding buffers | The owning loop's reusable `MessageHandler.request_arenas[loop_id]` (reset per message); pooled arenas from `acquireArena` remain for other dispatcher paths | One `handleMessage` call or dispatcher operation. |
 | Async encoded payloads and cross-thread send buffers | Deferred arena handle from `acquireArenaDeferred` | Until the receiver calls `ArenaHandle.release()`. |
 | Connection objects | `connection_pool` | Active WebSocket connection; reset before returning to pool. |
 | Connection-owned strings/session state | Connection allocator/state | Until scope reset, disconnect, or connection release. |
@@ -38,7 +38,8 @@
 
 ## Rules
 
-- Acquire/release request arenas in the same lifecycle block; release must reset retained capacity before returning to the pool.
+- Reset a request arena after its synchronous request with the shared `MemoryStrategy.resetArena` policy (retain up to `arena_retain_limit`, otherwise free all). Pooled arenas are reset on release; per-loop handler arenas are reset in place and never leave their loop.
+- Per-loop request arenas are touched only by their owning event-loop thread; never share or acquire them across loops.
 - Do not store arena-owned memory in connection, storage, subscription, or presence state.
 - Any pointer handed across subsystem or thread boundaries must be owned by a long-lived allocator or copied into the receiver's allocator.
 - `IndexPool(T).deinit` requires zero active items; an active item at shutdown is a leak.

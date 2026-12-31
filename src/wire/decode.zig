@@ -156,11 +156,9 @@ fn readOptionalSubtree(bytes: []const u8, pos: *usize, allocator: std.mem.Alloca
 }
 
 pub fn readSubtree(bytes: []const u8, pos: *usize, allocator: std.mem.Allocator) !Payload {
-    // Single-pass: decode the value directly from the cursor and let the reader
-    // report how many bytes it consumed, so we don't need a separate skipValue
-    // walk first. `reader` is a pointer so `decodeConsumed` can read back `seek`.
-    var reader: std.Io.Reader = .fixed(bytes[pos.*..]);
-    const res = try msgpack.decodeConsumed(allocator, &reader);
+    // Zero-copy: container nodes use the arena; str/bin/ext bodies borrow the
+    // inbound frame and must not outlive this request.
+    const res = try msgpack.decodeSubtreeBorrowed(allocator, bytes[pos.*..]);
     pos.* += res.consumed;
     return res.payload;
 }

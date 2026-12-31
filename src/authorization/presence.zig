@@ -21,18 +21,18 @@ pub fn authorizePresenceWrite(
     data_payload: *const msgpack.Payload,
     shared: bool,
 ) !void {
-    var match = (try pattern_mod.matchNamespaceRule(allocator, config, namespace)) orelse return error.NamespaceUnauthorized;
-    defer match.deinit(allocator);
+    const match = pattern_mod.matchNamespaceRule(config, namespace) orelse return error.NamespaceUnauthorized;
 
     const ctx: evaluate_mod.EvalContext = .{
         .allocator = allocator,
         .session_user_id = session_user_id,
         .session_external_id = session_external_id,
         .session_claims = session_claims,
-        .namespace_captures = &match.captures.captures,
+        .namespace_segments = match.segments,
+        .namespace = namespace,
         .value_payload = data_payload,
         .presence_fields = presence_fields,
     };
-    const condition = if (shared) match.rule.presence_shared_write else match.rule.presence_write;
+    const condition = if (shared) match.presence_shared_write else match.presence_write;
     if (!evaluate_mod.evaluateConditionStrict(condition, ctx)) return error.NamespaceUnauthorized;
 }

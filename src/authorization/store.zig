@@ -38,8 +38,7 @@ pub fn authorizeStoreRead(
     allocator: Allocator,
     input: StoreReadInput,
 ) !?query_ast.FilterPredicate {
-    var match = (try pattern_mod.matchNamespaceRule(allocator, input.config, input.namespace)) orelse return error.NamespaceUnauthorized;
-    defer match.deinit(allocator);
+    const match = pattern_mod.matchNamespaceRule(input.config, input.namespace) orelse return error.NamespaceUnauthorized;
 
     const store_rule = input.config.storeRuleFor(input.table.name) orelse return error.AccessDenied;
 
@@ -48,7 +47,8 @@ pub fn authorizeStoreRead(
         .session_user_id = input.session_user_id,
         .session_external_id = input.session_external_id,
         .session_claims = input.session_claims,
-        .namespace_captures = &match.captures.captures,
+        .namespace_segments = match.segments,
+        .namespace = input.namespace,
         .path_table = input.table.name,
     };
 
@@ -59,8 +59,7 @@ pub fn authorizeStoreWrite(
     allocator: Allocator,
     input: StoreWriteInput,
 ) !?query_ast.FilterPredicate {
-    var match = (try pattern_mod.matchNamespaceRule(allocator, input.config, input.namespace)) orelse return error.NamespaceUnauthorized;
-    defer match.deinit(allocator);
+    const match = pattern_mod.matchNamespaceRule(input.config, input.namespace) orelse return error.NamespaceUnauthorized;
 
     const store_rule = input.config.storeRuleFor(input.table.name) orelse return error.AccessDenied;
 
@@ -69,7 +68,8 @@ pub fn authorizeStoreWrite(
         .session_user_id = input.session_user_id,
         .session_external_id = input.session_external_id,
         .session_claims = input.session_claims,
-        .namespace_captures = &match.captures.captures,
+        .namespace_segments = match.segments,
+        .namespace = input.namespace,
         .path_table = input.table.name,
         .value_payload = input.value,
         .value_table = input.table,

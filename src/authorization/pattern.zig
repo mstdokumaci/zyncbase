@@ -31,22 +31,8 @@ pub fn parsePattern(allocator: Allocator, pattern: []const u8) ![]PatternSegment
     return segments.toOwnedSlice(allocator);
 }
 
-const CaptureSink = struct {
-    allocator: Allocator,
-    captures: *std.StringHashMapUnmanaged([]const u8),
-
-    fn put(self: CaptureSink, name: []const u8, part: []const u8) !void {
-        try self.captures.put(self.allocator, name, part);
-    }
-};
-
-/// One segment loop shared by capture-producing and match-only callers.
 /// Literal `"*"` matches any single segment.
-fn matchNamespaceSegments(
-    segments: []const PatternSegment,
-    namespace: []const u8,
-    sink: ?CaptureSink,
-) !bool {
+fn matchNamespaceSegments(segments: []const PatternSegment, namespace: []const u8) bool {
     var iter = std.mem.splitScalar(u8, namespace, ':');
     for (segments) |seg| {
         const part = iter.next() orelse return false;
@@ -56,9 +42,7 @@ fn matchNamespaceSegments(
             .literal => |lit| if (!std.mem.eql(u8, lit, "*") and !std.mem.eql(u8, lit, part)) {
                 return false;
             },
-            .capture => |name| {
-                if (sink) |s| try s.put(name, part);
-            },
+            .capture => {},
         }
     }
     return iter.next() == null;
@@ -66,44 +50,36 @@ fn matchNamespaceSegments(
 
 /// True when the namespace matches the pattern segments. No captures are allocated.
 pub fn matchesNamespace(segments: []const PatternSegment, namespace: []const u8) bool {
-    return matchNamespaceSegments(segments, namespace, null) catch @panic("match-only namespace matching cannot allocate");
+    return matchNamespaceSegments(segments, namespace);
 }
 
-/// Match concrete namespace against segments (returns null if no match, PatternMatch on success).
-/// E.g., "tenant:acme" vs [literal("tenant"), capture("tenant_id")] -> captures{"tenant_id": "acme"}.
-/// Lifetime: borrows keys from `segments` (AuthConfig-owned) and values from `namespace` (do not use after either is freed).
-/// Call `PatternMatch.deinit(allocator)` to release the internal hash map storage.
-pub fn matchNamespace(
-    allocator: Allocator,
-    segments: []const PatternSegment,
-    namespace: []const u8,
-) !?types.PatternMatch {
-    var captures = std.StringHashMapUnmanaged([]const u8){};
-    const matched = matchNamespaceSegments(segments, namespace, .{
-        .allocator = allocator,
-        .captures = &captures,
-    }) catch |err| {
-        captures.deinit(allocator);
-        return err;
-    };
-    if (!matched) {
-        captures.deinit(allocator);
-        return null;
-    }
-    return types.PatternMatch{ .captures = captures };
-}
-
-/// Find the first NamespaceRule whose pattern matches the given namespace string.
-/// Caller must call deinit() on the returned match to free captures.
-pub fn matchNamespaceRule(
-    allocator: Allocator,
-    config: *const types.AuthConfig,
-    namespace: []const u8,
-) !?types.AuthConfig.NamespaceRuleMatch {
+/// Returns the first matching rule. The pointer borrows `config`.
+pub fn matchNamespaceRule(config: *const types.AuthConfig, namespace: []const u8) ?*const types.NamespaceRule {
     for (config.namespace_rules) |*rule| {
-        if (try matchNamespace(allocator, rule.segments, namespace)) |match| {
-            return .{ .rule = rule, .captures = match };
+        if (matchNamespaceSegments(rule.segments, namespace)) {
+            return rule;
         }
     }
     return null;
+}
+
+/// Resolves `$namespace.<name>` against a matched pattern. The value borrows
+/// `namespace`; missing captures return null.
+pub fn findCaptureValue(
+    segments: []const PatternSegment,
+    namespace: []const u8,
+    name: []const u8,
+) ?[]const u8 {
+    var found: ?[]const u8 = null;
+    var iter = std.mem.splitScalar(u8, namespace, ':');
+    for (segments) |seg| {
+        const part = iter.next() orelse return null;
+        switch (seg) {
+            .literal => {},
+            .capture => |capture| if (std.mem.eql(u8, capture, name)) {
+                found = part;
+            },
+        }
+    }
+    return found;
 }
