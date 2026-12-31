@@ -209,54 +209,22 @@ test "SubscriptionEngine: churn on same and different stripes preserves matches 
 
         try engine.subscribe(target.namespace_id, target.table_index, match_filter, 1, 1, 0);
 
-        var stop = std.atomic.Value(bool).init(false);
-        var failed = std.atomic.Value(bool).init(false);
-
-        const matcher = struct {
-            fn run(
-                engine_ptr: *SubscriptionEngine,
-                change: RecordChange,
-                stop_flag: *std.atomic.Value(bool),
-                failed_flag: *std.atomic.Value(bool),
-                alloc: std.mem.Allocator,
-            ) void {
-                while (!stop_flag.load(.acquire)) {
-                    const matches = engine_ptr.handleRecordChange(change, alloc) catch {
-                        failed_flag.store(true, .release);
-                        return;
-                    };
-                    if (matches.len != 1 or matches[0].connection_id != 1) failed_flag.store(true, .release);
-                    alloc.free(matches);
-                }
-            }
-        };
-
         const churn_runner = struct {
             fn run(
                 engine_ptr: *SubscriptionEngine,
                 key: CollectionKey,
                 filter: query_ast.QueryFilter,
                 count: usize,
-                failed_flag: *std.atomic.Value(bool),
                 alloc: std.mem.Allocator,
             ) void {
                 const sub_key = engine_mod.SubscriptionGroup.SubscriberKey{ .connection_id = 2, .id = 1 };
-                var i: usize = 0;
-                while (i < count) : (i += 1) {
-                    engine_ptr.subscribe(key.namespace_id, key.table_index, filter, 2, 1, 0) catch {
-                        failed_flag.store(true, .release);
-                        return;
-                    };
-                    const query = engine_ptr.getSubscriptionQuery(alloc, sub_key) catch {
-                        failed_flag.store(true, .release);
-                        engine_ptr.unsubscribe(2, 1);
-                        return;
-                    };
-                    if (query) |q| {
-                        var owned = q;
+                for (0..count) |_| {
+                    engine_ptr.subscribe(key.namespace_id, key.table_index, filter, 2, 1, 0) catch @panic("churn subscribe failed");
+                    var query = engine_ptr.getSubscriptionQuery(alloc, sub_key) catch @panic("getSubscriptionQuery failed");
+                    if (query) |*owned| {
                         owned.deinit(alloc);
                     } else {
-                        failed_flag.store(true, .release);
+                        @panic("subscription query missing");
                     }
                     engine_ptr.unsubscribe(2, 1);
                 }
@@ -272,13 +240,16 @@ test "SubscriptionEngine: churn on same and different stripes preserves matches 
             .old_record = null,
         };
 
-        const match_thread = try std.Thread.spawn(.{}, matcher.run, .{ &engine, change, &stop, &failed, allocator });
-        const churn_thread = try std.Thread.spawn(.{}, churn_runner.run, .{ &engine, churn, churn_filter, iterations, &failed, allocator });
+        const churn_thread = try std.Thread.spawn(.{}, churn_runner.run, .{ &engine, churn, churn_filter, iterations, allocator });
+        errdefer churn_thread.join();
+        for (0..iterations) |_| {
+            const matches = try engine.handleRecordChange(change, allocator);
+            defer allocator.free(matches);
+            try testing.expectEqual(@as(usize, 1), matches.len);
+            try testing.expectEqual(@as(u64, 1), matches[0].connection_id);
+        }
         churn_thread.join();
-        stop.store(true, .release);
-        match_thread.join();
 
-        try testing.expect(!failed.load(.acquire));
         try testing.expectEqual(@as(usize, 1), engine.active_count.load(.acquire));
         try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
         try testing.expectEqual(@as(u32, 1), engine.active_subs.count());
