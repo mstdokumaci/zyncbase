@@ -1,13 +1,13 @@
 ---
 title: ZyncBase Documentation
-description: "The self-hosted backend for live, collaborative web apps. Convex-style reactive queries and typed backend RPCs, plus Liveblocks-grade 60fps presence and Hocuspocus-style Yjs documents on one ~7 MB Zig server and SQLite WAL."
+description: "The self-hosted backend for live, collaborative web apps. It combines Convex-style reactive queries and typed backend RPCs with 60fps presence and Yjs document sync in one ~7 MB Zig server backed by SQLite WAL."
 ---
 
 # ZyncBase Documentation
 
 The self-hosted backend for live, collaborative web apps.
 
-Build B2B workspaces, team tools, and human+AI live apps with Convex-style reactive queries and typed backend RPCs, plus Liveblocks-grade 60fps presence and Hocuspocus-style Yjs documents, all running over one integer-routed MessagePack WebSocket on one ~7 MB Zig server and SQLite WAL with `$0` per-message or MAU billing.
+Build B2B workspaces, team tools, and human+AI live apps with live database queries, online presence, backend actions, and shared document editing, all running over one integer-routed MessagePack WebSocket on one ~7 MB Zig server and SQLite WAL with `$0` per-message or MAU billing.
 
 | Binary Size | Single-Node Scale | Resource Footprint | Per-Message / MAU Fee |
 | :---: | :---: | :---: | :---: |

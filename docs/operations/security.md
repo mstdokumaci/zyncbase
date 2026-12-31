@@ -1,0 +1,27 @@
+---
+title: Security
+description: Reporting vulnerabilities, pre-1.0 audit status, and the production hardening checklist for self-hosted ZyncBase deployments.
+---
+
+# Security
+
+## Reporting a vulnerability
+
+Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/mstdokumaci/zyncbase/security/advisories/new). Do not open a public issue for a security vulnerability. See the repository [SECURITY.md](https://github.com/mstdokumaci/zyncbase/blob/main/SECURITY.md) for supported versions and scope.
+
+Include the affected version, a reproduction or proof of concept, and the impact.
+
+## Audit status
+
+ZyncBase is pre-1.0 and has not had an independent security audit. Security fixes target the latest `0.6.x` release. Review the hardening guidance below, especially [Going to Production](../getting-started/going-to-production.md), before exposing a server to the public internet.
+
+## Hardening checklist
+
+- **Authentication and authorization:** Anonymous access is disabled by default and authorization rules fail closed; unlisted namespaces, collections, and actions are denied. See [Authentication & Multi-Tenancy](../guides/auth-and-multitenancy.md) and [Authorization](../reference/authorization.md).
+- **Secrets:** Keep `${ZYNCBASE_*}` placeholders in `zyncbase-config.json` and inject values from the host environment. `zyncbase dev` generates unset values locally, but the native server never reads `.env` files in production. See [Configuration](../reference/configuration.md) and [Going to Production](../getting-started/going-to-production.md#1-lock-down-authentication--secrets).
+- **Origins, TLS, and edge limits:** Set `security.allowedOrigins` for your app origins and disable `security.allowLocalhost` in production. Terminate TLS directly or at a reverse proxy, and apply per-IP rate limits at your edge because ZyncBase does not inspect client IPs. See [Deployment](./deployment.md#security-notes).
+- **Backups and monitoring:** Backups bypass `authorization.json` and contain every namespace and row, so restrict access and encrypt them. Follow [Backups and Restore](./backups-and-restore.md) and [Monitoring and Upgrades](./monitoring-and-upgrades.md).
+
+## Deployment review
+
+Run through [Going to Production](../getting-started/going-to-production.md) before each public deployment, and gate releases with the verification steps documented there.

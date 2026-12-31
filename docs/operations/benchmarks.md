@@ -26,7 +26,7 @@ Each 10,000-client unit is four roles of 2,500 clients:
 
 ## Results
 
-Measured 2026-12-16 at commit `fea42e0` on an AMD Ryzen 5 3600 with 12 logical CPUs, 32 GB RAM, and WSL2. The server used Zig 0.17.1 ReleaseFast with four uWS reactors (`min(cpu_count, 4)`). The corpus matches the current schema; its workload structure and per-write multipliers are unchanged. Each size ran three times; ranges show min–max. CPU, memory, and store figures come from runs without latency probes. Presence, workload totals, and client latency come from separate runs with `BENCH_LATENCY=1`.
+Measured 2026-12-16 at commit `736a09b400b34700c74bcc8bda56ec4ca913d087` on an AMD Ryzen 5 3600 with 12 logical CPUs, 32 GB RAM, and WSL2. The server used Zig 0.17.1 ReleaseFast with four uWS reactors (`min(cpu_count, 4)`). The corpus matches the current schema; its workload structure and per-write multipliers are unchanged. Each size ran three times; ranges show min–max. CPU, memory, and store figures come from runs without latency probes. Presence, workload totals, and client latency come from separate runs with `BENCH_LATENCY=1`.
 
 The runs use default security limits. The harness raises `maxConnections` to fit the load and latency-probe headroom; rate, query, request-size, subscription, and origin checks remain enabled.
 
