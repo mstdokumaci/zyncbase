@@ -50,7 +50,6 @@ const LoopStats = struct {
     unexpected: u64 = 0,
     mode: ObserverMode = .setup,
     expected_ping: ?[]const u8 = null,
-    expected_drain: []const u8 = &.{},
     _pad: [std.atomic.cache_line - (3 * @sizeOf(u64) + @sizeOf(ObserverMode) + @sizeOf(?[]const u8))]u8 = @splat(0),
 };
 
@@ -61,7 +60,7 @@ fn sendObserver(ctx: ?*anyopaque, bytes: []const u8) void {
     switch (stats.mode) {
         .setup => {},
         .drain => {
-            if (!std.mem.eql(u8, bytes, stats.expected_drain)) stats.unexpected += 1;
+            if (!std.mem.eql(u8, bytes, &drain_frame)) stats.unexpected += 1;
         },
         .ping => {
             if (stats.expected_ping) |expected| {
@@ -147,28 +146,19 @@ const Fixture = struct {
     }
 };
 
-fn resetStatsFor(stats: *[loop_count]LoopStats, mode: ObserverMode, expected_ping: []const u8, expected_drain: []const u8) void {
+fn resetStats(stats: *[loop_count]LoopStats, mode: ObserverMode, expected_ping: []const u8) void {
     for (stats) |*stat| {
         stat.* = .{
             .mode = mode,
             .expected_ping = if (mode == .ping) expected_ping else null,
-            .expected_drain = expected_drain,
         };
     }
 }
 
-fn resetStats(stats: *[loop_count]LoopStats, mode: ObserverMode, expected_ping: []const u8) void {
-    resetStatsFor(stats, mode, expected_ping, &drain_frame);
-}
-
-const DeliveryOrder = enum { grouped, interleaved };
-
-fn prepareBatchOrdered(
+fn prepareBatch(
     fixture: *const Fixture,
     queue: *SendQueue,
     active_loops: usize,
-    payload_src: []const u8,
-    order: DeliveryOrder,
 ) !u64 {
     const app = fixture.app;
     const started = std.Io.Clock.awake.now(testing.io).toNanoseconds();
@@ -176,42 +166,23 @@ fn prepareBatchOrdered(
     defer handle.release();
     const alloc = handle.allocator();
 
-    const payload = try alloc.dupe(u8, payload_src);
+    const payload = try alloc.dupe(u8, &single_drain_message);
     const total_deliveries = active_loops * connections_per_loop * deliveries_per_connection;
     const deliveries = try alloc.alloc(Delivery, total_deliveries);
 
     var next: usize = 0;
-    switch (order) {
-        .grouped => {
-            for (0..active_loops) |loop| {
-                for (0..connections_per_loop) |local| {
-                    const entry = fixture.entries[loop * connections_per_loop + local];
-                    for (0..deliveries_per_connection) |_| {
-                        deliveries[next] = .{
-                            .conn_id = entry.conn.id,
-                            .data = payload,
-                            .loop_id = @intCast(loop),
-                        };
-                        next += 1;
-                    }
-                }
+    for (0..active_loops) |loop| {
+        for (0..connections_per_loop) |local| {
+            const entry = fixture.entries[loop * connections_per_loop + local];
+            for (0..deliveries_per_connection) |_| {
+                deliveries[next] = .{
+                    .conn_id = entry.conn.id,
+                    .data = payload,
+                    .loop_id = @intCast(loop),
+                };
+                next += 1;
             }
-        },
-        .interleaved => {
-            for (0..active_loops) |loop| {
-                for (0..deliveries_per_connection) |_| {
-                    for (0..connections_per_loop) |local| {
-                        const entry = fixture.entries[loop * connections_per_loop + local];
-                        deliveries[next] = .{
-                            .conn_id = entry.conn.id,
-                            .data = payload,
-                            .loop_id = @intCast(loop),
-                        };
-                        next += 1;
-                    }
-                }
-            }
-        },
+        }
     }
 
     handle.retain();
@@ -222,14 +193,6 @@ fn prepareBatchOrdered(
         .arena = handle,
     });
     return @intCast(std.Io.Clock.awake.now(testing.io).toNanoseconds() - started);
-}
-
-fn prepareBatch(
-    fixture: *const Fixture,
-    queue: *SendQueue,
-    active_loops: usize,
-) !u64 {
-    return prepareBatchOrdered(fixture, queue, active_loops, &single_drain_message, .grouped);
 }
 
 const WorkerContext = struct {
@@ -448,142 +411,4 @@ test "ConnectionManager: multi-reactor drain and inbound throughput" {
     const ping_ceiling_ms: f64 = if (is_tsan) 30 else if (is_debug) 10 else 12;
     try testing.expect(@as(f64, @floatFromInt(median(four.drain[0..]))) / 1e6 < drain_ceiling_ms);
     try testing.expect(@as(f64, @floatFromInt(median(four.ping[0..]))) / 1e6 < ping_ceiling_ms);
-}
-// --- Less-synthetic drain variants: payload size and delivery order ---
-
-const VariantSample = struct {
-    push: u64,
-    drain: u64,
-};
-
-const VariantScenario = struct {
-    name: []const u8,
-    payload_len: usize,
-    order: DeliveryOrder,
-};
-
-const variant_scenarios = [_]VariantScenario{
-    .{ .name = "1B-grouped", .payload_len = 1, .order = .grouped },
-    .{ .name = "1B-interleaved", .payload_len = 1, .order = .interleaved },
-    .{ .name = "256B-grouped", .payload_len = 256, .order = .grouped },
-    .{ .name = "256B-interleaved", .payload_len = 256, .order = .interleaved },
-    .{ .name = "4KiB-grouped", .payload_len = 4096, .order = .grouped },
-    .{ .name = "4KiB-interleaved", .payload_len = 4096, .order = .interleaved },
-};
-
-const max_variant_waves: usize = 31;
-const variant_waves: usize = if (builtin.sanitize_thread) 3 else if (builtin.mode == .debug) 5 else 15;
-const variant_warmup: usize = if (builtin.sanitize_thread or builtin.mode == .debug) 1 else 2;
-
-fn assertDrainBytes(stats: *const [loop_count]LoopStats, active_loops: usize, expected_frame: []const u8) !void {
-    for (0..loop_count) |loop| {
-        const stat = &stats[loop];
-        try testing.expectEqual(@as(u64, 0), stat.unexpected);
-        if (loop < active_loops) {
-            try testing.expectEqual(@as(u64, connections_per_loop), stat.frames);
-            try testing.expectEqual(@as(u64, connections_per_loop * expected_frame.len), stat.bytes);
-        } else {
-            try testing.expectEqual(@as(u64, 0), stat.frames);
-            try testing.expectEqual(@as(u64, 0), stat.bytes);
-        }
-    }
-}
-
-fn runVariantWave(
-    fixture: *Fixture,
-    queue: *SendQueue,
-    active_loops: usize,
-    payload: []const u8,
-    expected_frame: []const u8,
-    order: DeliveryOrder,
-) !VariantSample {
-    resetStatsFor(fixture.stats, .drain, fixture.expected_ping, expected_frame);
-    const push_ns = try prepareBatchOrdered(fixture, queue, active_loops, payload, order);
-    const drain_ns = try runWorkers(fixture, queue, active_loops, drainWorker);
-    try assertDrainBytes(fixture.stats, active_loops, expected_frame);
-    return .{ .push = push_ns, .drain = drain_ns };
-}
-
-fn medianVariant(samples: []const VariantSample, comptime field: enum { push, drain }) u64 {
-    var values: [max_variant_waves]u64 = undefined;
-    for (samples, 0..) |sample, i| {
-        values[i] = switch (field) {
-            .push => sample.push,
-            .drain => sample.drain,
-        };
-    }
-    return median(values[0..samples.len]);
-}
-
-fn p95VariantDrain(samples: []const VariantSample) u64 {
-    var values: [max_variant_waves]u64 = undefined;
-    for (samples, 0..) |sample, i| values[i] = sample.drain;
-    return p95(values[0..samples.len]);
-}
-
-fn printVariant(name: []const u8, loops: usize, samples: []const VariantSample) void {
-    std.debug.print(
-        "ConnectionManager drain variant {s} loops={d}: push={d:.3}ms drain={d:.3}ms (p95={d:.3})\n",
-        .{
-            name,
-            loops,
-            @as(f64, @floatFromInt(medianVariant(samples, .push))) / 1e6,
-            @as(f64, @floatFromInt(medianVariant(samples, .drain))) / 1e6,
-            @as(f64, @floatFromInt(p95VariantDrain(samples))) / 1e6,
-        },
-    );
-}
-
-fn runVariantScenario(
-    fixture: *Fixture,
-    queue: *SendQueue,
-    allocator: std.mem.Allocator,
-    scenario: VariantScenario,
-) !void {
-    const payload = try allocator.alloc(u8, scenario.payload_len);
-    defer allocator.free(payload);
-    for (payload, 0..) |*byte, i| byte.* = @truncate(i);
-
-    const expected = try allocator.alloc(u8, scenario.payload_len * deliveries_per_connection);
-    defer allocator.free(expected);
-    for (0..deliveries_per_connection) |i| {
-        @memcpy(expected[i * scenario.payload_len ..][0..scenario.payload_len], payload);
-    }
-
-    var one: [max_variant_waves]VariantSample = undefined;
-    var four: [max_variant_waves]VariantSample = undefined;
-    for (0..variant_warmup) |_| {
-        _ = try runVariantWave(fixture, queue, 1, payload, expected, scenario.order);
-        _ = try runVariantWave(fixture, queue, loop_count, payload, expected, scenario.order);
-    }
-    for (0..variant_waves) |wave| {
-        if (wave % 2 == 0) {
-            one[wave] = try runVariantWave(fixture, queue, 1, payload, expected, scenario.order);
-            four[wave] = try runVariantWave(fixture, queue, loop_count, payload, expected, scenario.order);
-        } else {
-            four[wave] = try runVariantWave(fixture, queue, loop_count, payload, expected, scenario.order);
-            one[wave] = try runVariantWave(fixture, queue, 1, payload, expected, scenario.order);
-        }
-    }
-    printVariant(scenario.name, 1, one[0..variant_waves]);
-    printVariant(scenario.name, loop_count, four[0..variant_waves]);
-}
-
-test "ConnectionManager: drain payload and order variants" {
-    const allocator = std.heap.smp_allocator;
-    var app: AppTestContext = undefined;
-    try app.init(allocator, "conn-mgr-drain-variants", &.{});
-    defer app.deinit();
-
-    var success_buf: [wire_encode.success_response_buffer_len]u8 = undefined;
-    const expected_ping = wire_encode.encodeSuccessIntoBuffer(ping_id, &success_buf);
-    var stats: [loop_count]LoopStats = std.mem.zeroes([loop_count]LoopStats);
-    var fixture: Fixture = undefined;
-    try fixture.init(&app, &stats, expected_ping);
-    defer fixture.deinit();
-
-    const queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
-    for (variant_scenarios) |scenario| {
-        try runVariantScenario(&fixture, queue, allocator, scenario);
-    }
 }

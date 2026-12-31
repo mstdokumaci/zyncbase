@@ -29,7 +29,7 @@ const Allocator = std.mem.Allocator;
 pub const max_pending_group_bytes: usize = 4 * 1024 * 1024;
 
 /// Per-connection drain accumulator for one drain pass. Pieces live in the
-/// loop's flat piece array; a group is just the head/tail of its chain.
+/// pass's flat piece array; a group is just the head/tail of its chain.
 const Group = struct {
     head: u32 = no_piece,
     tail: u32 = no_piece,
@@ -48,33 +48,36 @@ const Piece = struct {
 
 const no_piece: u32 = std.math.maxInt(u32);
 
-/// Per-loop reusable storage for drainSendQueue. All allocations come from the
-/// manager allocator, not the per-pass drain arena, so they survive reset.
+/// Per-loop reusable grouping map for drainSendQueue. Pieces and owner refs
+/// stay in the reset-limited drain arena; only this map survives a pass, and
+/// only up to the configured connection capacity.
 const DrainScratch = struct {
     groups: std.AutoHashMapUnmanaged(u64, Group) = .empty,
-    pieces: std.ArrayList(Piece) = .empty,
-    owners: std.ArrayList(ArenaHandle) = .empty,
 
-    fn clear(self: *DrainScratch) void {
-        self.groups.clearRetainingCapacity();
-        self.pieces.clearRetainingCapacity();
-        self.owners.clearRetainingCapacity();
+    fn clear(self: *DrainScratch, allocator: Allocator, max_groups: usize) void {
+        if (self.groups.count() > max_groups) {
+            // More distinct ids than configured connections means stale or
+            // closed targets; do not retain that burst capacity.
+            self.groups.clearAndFree(allocator);
+        } else if (self.groups.count() != 0) {
+            self.groups.clearRetainingCapacity();
+        }
     }
 
     fn deinit(self: *DrainScratch, allocator: Allocator) void {
         self.groups.deinit(allocator);
-        self.pieces.deinit(allocator);
-        self.owners.deinit(allocator);
     }
 };
 
 fn appendPiece(
-    allocator: Allocator,
+    group_allocator: Allocator,
+    piece_allocator: Allocator,
     scratch: *DrainScratch,
+    pieces: *std.ArrayList(Piece),
     conn_id: u64,
     data: []const u8,
 ) void {
-    const g = scratch.groups.getOrPut(allocator, conn_id) catch {
+    const g = scratch.groups.getOrPut(group_allocator, conn_id) catch {
         std.log.warn("drainSendQueue: group alloc failed for conn {}, dropping {} byte entry", .{ conn_id, data.len });
         return;
     };
@@ -85,16 +88,16 @@ fn appendPiece(
         g.value_ptr.dropped += 1;
         return;
     }
-    std.debug.assert(scratch.pieces.items.len < no_piece);
-    const index: u32 = @intCast(scratch.pieces.items.len);
-    scratch.pieces.append(allocator, .{ .data = data }) catch {
+    std.debug.assert(pieces.items.len < no_piece);
+    const index: u32 = @intCast(pieces.items.len);
+    pieces.append(piece_allocator, .{ .data = data }) catch {
         std.log.warn("drainSendQueue: group append failed for conn {}, dropping {} byte entry", .{ conn_id, data.len });
         return;
     };
     if (g.value_ptr.count == 0) {
         g.value_ptr.head = index;
     } else {
-        scratch.pieces.items[g.value_ptr.tail].next = index;
+        pieces.items[g.value_ptr.tail].next = index;
     }
     g.value_ptr.tail = index;
     g.value_ptr.count += 1;
@@ -593,18 +596,22 @@ pub const ConnectionManager = struct {
         const alloc = self.drain_arenas[loop_id].allocator();
 
         const scratch = &self.drain_scratches[loop_id];
-        scratch.clear();
-        // One owner ref per popped queue entry. A batched entry contributes many
-        // deliveries but is released exactly once, after all sends complete.
+        scratch.clear(self.allocator, self.max_connections);
+
+        // Pieces and owner refs live in this pass's arena; the retained groups
+        // map only holds indices into it.
+        var pieces: std.ArrayList(Piece) = .empty;
+        var owners: std.ArrayList(ArenaHandle) = .empty;
         defer {
-            for (scratch.owners.items) |owner| owner.release();
+            for (owners.items) |owner| owner.release();
+            owners.deinit(alloc);
         }
 
         // Phase 1: pop all entries, group deliveries by conn_id, capped per connection.
         var popped: usize = 0;
         while (send_queue.popFrom(loop_id)) |entry| {
             popped += 1;
-            scratch.owners.append(self.allocator, entry.arena) catch {
+            owners.append(alloc, entry.arena) catch {
                 std.log.warn("drainSendQueue: owner append failed for conn {}, dropping {} byte entry", .{ entry.conn_id, entry.data.len });
                 entry.deinit();
                 continue;
@@ -612,7 +619,7 @@ pub const ConnectionManager = struct {
             if (entry.items) |items| {
                 for (items) |delivery| {
                     std.debug.assert(delivery.loop_id == loop_id);
-                    appendPiece(self.allocator, scratch, delivery.conn_id, delivery.data);
+                    appendPiece(self.allocator, alloc, scratch, &pieces, delivery.conn_id, delivery.data);
                 }
             } else if (entry.resolution) |apply| {
                 // Session-resolution outcome: apply the scope change on this
@@ -623,13 +630,13 @@ pub const ConnectionManager = struct {
                 };
                 const bytes = self.message_handler.applyResolutionOutcome(conn, apply, alloc);
                 if (conn.release()) self.memory_strategy.releaseConnection(conn);
-                if (bytes) |b| appendPiece(self.allocator, scratch, entry.conn_id, b);
+                if (bytes) |b| appendPiece(self.allocator, alloc, scratch, &pieces, entry.conn_id, b);
             } else if (entry.action_event) |ev| {
                 // Applied on this loop's local pending tables; settled frames
                 // enqueue to this loop's send queue and drain in this same pass.
                 self.message_handler.applyActionEvent(@intCast(loop_id), ev, alloc);
             } else {
-                appendPiece(self.allocator, scratch, entry.conn_id, entry.data);
+                appendPiece(self.allocator, alloc, scratch, &pieces, entry.conn_id, entry.data);
             }
         }
 
@@ -669,7 +676,7 @@ pub const ConnectionManager = struct {
             }
 
             if (self.metrics) |m| m.recordDrainGroup(@intCast(loop_id));
-            sendPiecesOrClose(conn, scratch.pieces.items, group, self.allocator, concat, self.message_handler, self.metrics);
+            sendPiecesOrClose(conn, pieces.items, group, self.allocator, concat, self.message_handler, self.metrics);
         }
     }
 
@@ -857,12 +864,10 @@ fn sendDisconnectAndEnd(ws: *WebSocket, allocator: Allocator, code: []const u8, 
     }
 }
 
-/// Send a group of send-queue entries as a single frame: complete msgpack
-/// messages concatenated in pop order. A lone entry is sent directly without
-/// copying. Falls back to per-entry sends if the concat buffer cannot be
-/// allocated (graceful degradation). Deinits every entry after sending -
-/// uWS copies the payload into its send buffer synchronously, so the concat
-/// buffer (drain arena) may be reset on the next drain pass.
+/// Send a group of complete messages as a single frame in pop order. A lone
+/// message is sent directly without copying. Falls back to per-message sends
+/// if the concat buffer cannot be allocated (graceful degradation). The caller
+/// releases entry arenas after this returns; uWS copies synchronously.
 fn sendPiecesOrClose(
     conn: *Connection,
     pieces: []const Piece,
