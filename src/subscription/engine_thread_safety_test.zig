@@ -1,8 +1,10 @@
+const builtin = @import("builtin");
 const std = @import("std");
 
 const query_ast = @import("../query/ast.zig");
 const qth = @import("../query/test_helpers.zig");
 const tth = @import("../typed/test_helpers.zig");
+const engine_mod = @import("engine.zig");
 const engine_test_helpers = @import("engine_test_helpers.zig");
 const CollectionKey = @import("engine.zig").CollectionKey;
 const RecordChange = @import("engine.zig").RecordChange;
@@ -167,4 +169,124 @@ test "SubscriptionEngine: concurrent unsubscribe with multi-group contention" {
     try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupsByFilterCount(&engine));
     try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) == null);
     try testing.expectEqual(@as(u32, 0), engine.active_subs.count());
+}
+
+fn differentStripeCollection(engine: *SubscriptionEngine, namespace_id: i64, table_index: usize) ?CollectionKey {
+    const base = engine.stripeIndex(namespace_id, table_index);
+    var candidate = namespace_id + 1;
+    var attempts: usize = 0;
+    while (attempts < 256) : (attempts += 1) {
+        if (engine.stripeIndex(candidate, table_index) != base) {
+            return .{ .namespace_id = candidate, .table_index = table_index };
+        }
+        candidate += 1;
+    }
+    return null;
+}
+
+test "SubscriptionEngine: churn on same and different stripes preserves matches and registry state" {
+    const allocator = std.heap.smp_allocator;
+    const iterations: usize = if (builtin.sanitize_thread) 50 else if (builtin.mode == .debug) 200 else 2000;
+
+    for ([_]bool{ false, true }) |distinct_stripes| {
+        var engine = SubscriptionEngine.init(testing.io, allocator);
+        defer engine.deinit();
+
+        var match_filter = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+            .{ .field_index = 3, .op = .gt, .value = tth.valInt(0), .field_type = .integer, .items_type = null },
+        });
+        defer match_filter.deinit(allocator);
+        var churn_filter = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+            .{ .field_index = 3, .op = .lt, .value = tth.valInt(0), .field_type = .integer, .items_type = null },
+        });
+        defer churn_filter.deinit(allocator);
+
+        const target = CollectionKey{ .namespace_id = 1, .table_index = 0 };
+        const churn = if (distinct_stripes)
+            differentStripeCollection(&engine, target.namespace_id, target.table_index) orelse return error.TestExpectedValue
+        else
+            target;
+
+        try engine.subscribe(target.namespace_id, target.table_index, match_filter, 1, 1, 0);
+
+        var stop = std.atomic.Value(bool).init(false);
+        var failed = std.atomic.Value(bool).init(false);
+
+        const matcher = struct {
+            fn run(
+                engine_ptr: *SubscriptionEngine,
+                change: RecordChange,
+                stop_flag: *std.atomic.Value(bool),
+                failed_flag: *std.atomic.Value(bool),
+                alloc: std.mem.Allocator,
+            ) void {
+                while (!stop_flag.load(.acquire)) {
+                    const matches = engine_ptr.handleRecordChange(change, alloc) catch {
+                        failed_flag.store(true, .release);
+                        return;
+                    };
+                    if (matches.len != 1 or matches[0].connection_id != 1) failed_flag.store(true, .release);
+                    alloc.free(matches);
+                }
+            }
+        };
+
+        const churn_runner = struct {
+            fn run(
+                engine_ptr: *SubscriptionEngine,
+                key: CollectionKey,
+                filter: query_ast.QueryFilter,
+                count: usize,
+                failed_flag: *std.atomic.Value(bool),
+                alloc: std.mem.Allocator,
+            ) void {
+                const sub_key = engine_mod.SubscriptionGroup.SubscriberKey{ .connection_id = 2, .id = 1 };
+                var i: usize = 0;
+                while (i < count) : (i += 1) {
+                    engine_ptr.subscribe(key.namespace_id, key.table_index, filter, 2, 1, 0) catch {
+                        failed_flag.store(true, .release);
+                        return;
+                    };
+                    const query = engine_ptr.getSubscriptionQuery(alloc, sub_key) catch {
+                        failed_flag.store(true, .release);
+                        engine_ptr.unsubscribe(2, 1);
+                        return;
+                    };
+                    if (query) |q| {
+                        var owned = q;
+                        owned.deinit(alloc);
+                    } else {
+                        failed_flag.store(true, .release);
+                    }
+                    engine_ptr.unsubscribe(2, 1);
+                }
+            }
+        };
+
+        var rec = try tth.recordFromValues(allocator, &.{tth.valInt(5)});
+        defer rec.deinit(allocator);
+        const change = RecordChange{
+            .namespace_id = target.namespace_id,
+            .table_index = target.table_index,
+            .new_record = rec,
+            .old_record = null,
+        };
+
+        const match_thread = try std.Thread.spawn(.{}, matcher.run, .{ &engine, change, &stop, &failed, allocator });
+        const churn_thread = try std.Thread.spawn(.{}, churn_runner.run, .{ &engine, churn, churn_filter, iterations, &failed, allocator });
+        churn_thread.join();
+        stop.store(true, .release);
+        match_thread.join();
+
+        try testing.expect(!failed.load(.acquire));
+        try testing.expectEqual(@as(usize, 1), engine.active_count.load(.acquire));
+        try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
+        try testing.expectEqual(@as(u32, 1), engine.active_subs.count());
+        try testing.expectEqual(@as(usize, 1), engine.subs_by_conn.get(1).?.items.len);
+
+        engine.unsubscribe(1, 1);
+        try testing.expectEqual(@as(usize, 0), engine.active_count.load(.acquire));
+        try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupCount(&engine));
+        try testing.expectEqual(@as(usize, 0), engine.subs_by_conn.count());
+    }
 }

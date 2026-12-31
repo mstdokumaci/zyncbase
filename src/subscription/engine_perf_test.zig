@@ -372,7 +372,7 @@ fn summarizeLatency(comptime Config: type, configs: []const Config, counts: []co
     std.mem.sort(u64, samples, {}, comptime std.sort.asc(u64));
     return .{
         .p50_ns = samples[(samples.len - 1) / 2],
-        .p99_ns = samples[@min(samples.len - 1, samples.len * 99 / 100)],
+        .p99_ns = samples[(samples.len - 1) * 99 / 100],
         .max_ns = samples[samples.len - 1],
     };
 }
@@ -443,7 +443,7 @@ test "SubscriptionEngine: concurrent churn vs matching throughput" {
     const w_count: usize = 3;
     const phase_ns: u64 = if (is_tsan) 100 * std.time.ns_per_ms else if (is_debug) 50 * std.time.ns_per_ms else 150 * std.time.ns_per_ms;
     const tick_ns: u64 = 20_000; // 50,000 subscribe+unsubscribe pairs/sec per churn thread
-    const latency_capacity: usize = if (is_tsan) 256 else if (is_debug) 512 else 4096;
+    const latency_capacity: usize = if (is_tsan) 1024 else if (is_debug) 512 else 4096;
 
     var match_filter = try qth.makeFilterWithConditions(allocator, &[_]Condition{
         .{ .field_index = f_x, .op = .gt, .value = tth.valInt(0), .field_type = .integer, .items_type = null },
@@ -612,7 +612,7 @@ test "SubscriptionEngine: concurrent churn vs matching throughput" {
 test "SubscriptionEngine: subscription write overhead" {
     const allocator = std.heap.smp_allocator;
     const phase_ns: u64 = if (is_tsan) 100 * std.time.ns_per_ms else if (is_debug) 50 * std.time.ns_per_ms else 150 * std.time.ns_per_ms;
-    const latency_capacity: usize = if (is_tsan) 256 else if (is_debug) 512 else 4096;
+    const latency_capacity: usize = if (is_tsan) 1024 else if (is_debug) 512 else 4096;
     const thread_counts = [_]usize{ 1, 3 };
     const modes = [_]struct { name: []const u8, create_groups: bool }{
         .{ .name = "join-existing", .create_groups = false },

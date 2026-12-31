@@ -160,8 +160,15 @@ fn eqlOrClauses(a: ?[]const OrClause, b: ?[]const OrClause) bool {
 
 pub const collection_stripe_count: usize = 64;
 
+comptime {
+    if (collection_stripe_count == 0 or (collection_stripe_count & (collection_stripe_count - 1)) != 0)
+        @compileError("collection_stripe_count must be a power of two");
+    if (collection_stripe_count > std.math.maxInt(u8))
+        @compileError("collection_stripe_count must fit stripe_index: u8");
+}
+
 pub const CollectionStripe = struct {
-    /// First field and cache-line aligned so adjacent stripes do not share a lock cache line.
+    /// Cache-line aligned so adjacent stripes do not share a lock cache line.
     lock: std.Io.RwLock align(std.atomic.cache_line) = .init,
     /// (collection, filter) -> GroupId
     groups_by_filter: std.HashMapUnmanaged(CollectionFilterKey, u64, CollectionFilterContext, 80) = .empty,
@@ -180,9 +187,9 @@ pub const SubscriptionEngine = struct {
     io: std.Io,
     allocator: Allocator align(16),
     stripes: [collection_stripe_count]CollectionStripe = @splat(.{}),
-    /// (conn_id, sub_id) -> group and stripe. Registry state, protected by `registry_mutex`.
+    /// (conn_id, sub_id) -> group and stripe.
     active_subs: std.AutoHashMapUnmanaged(SubscriptionGroup.SubscriberKey, ActiveSubscription) = .empty,
-    /// conn_id -> active subscription ids owned by that connection. Registry state.
+    /// conn_id -> active subscription ids owned by that connection.
     subs_by_conn: std.AutoHashMapUnmanaged(u64, std.ArrayList(u64)) = .empty,
     /// Per-connection subscription cap enforced inside subscribe(); unlimited by default for unit tests.
     max_subscriptions_per_connection: usize = std.math.maxInt(usize),
@@ -190,8 +197,9 @@ pub const SubscriptionEngine = struct {
     /// outcome fences while it is zero.
     active_count: std.atomic.Value(usize) = .init(0),
     next_group_id: u64 = 1,
-    /// Lock order: registry_mutex -> stripe.lock. Never acquire the registry
-    /// while holding a stripe, and never hold two stripes.
+    /// Lock order: registry_mutex -> stripe.lock, never two stripes. Writers
+    /// hold the registry across stripe acquisition for atomic membership
+    /// updates; matching takes only the stripe.
     registry_mutex: std.Io.RwLock = .init,
 
     pub fn init(io: std.Io, allocator: Allocator) SubscriptionEngine {
@@ -231,7 +239,7 @@ pub const SubscriptionEngine = struct {
     }
 
     /// Creates a new subscription group, clones the filter, and inserts into all indexes.
-    /// Caller holds the registry write lock and this group's stripe write lock.
+    /// Caller holds registry and stripe write locks.
     fn createSubscriptionGroup(
         self: *SubscriptionEngine,
         stripe: *CollectionStripe,
@@ -380,7 +388,7 @@ pub const SubscriptionEngine = struct {
     }
 
     /// Tears down a group with zero subscribers from all indexes. Consumes `group`.
-    /// Caller holds the registry write lock and the stripe write lock.
+    /// Caller holds registry and stripe write locks.
     fn destroyGroupLocked(
         self: *SubscriptionEngine,
         stripe: *CollectionStripe,
@@ -438,7 +446,7 @@ pub const SubscriptionEngine = struct {
         }
     }
 
-    /// Caller holds the registry write lock and the target stripe write lock.
+    /// Caller holds registry and stripe write locks.
     fn removeSubscriberLocked(self: *SubscriptionEngine, stripe: *CollectionStripe, sub_key: SubscriptionGroup.SubscriberKey) void {
         const active = self.active_subs.fetchRemove(sub_key) orelse return;
         self.removeSubFromConnIndexLocked(sub_key.connection_id, sub_key.id);
@@ -585,7 +593,7 @@ pub const SubscriptionEngine = struct {
     ) !void {
         var write: usize = 0;
         for (candidates.items) |gid| {
-            const group = stripe.groups.getPtr(gid) orelse continue; // drop missing
+            const group = stripe.groups.getPtr(gid) orelse continue;
             if (group.filter.predicate.or_clauses) |clauses| {
                 if (clauses.len > 0 and !(try predicate_trie.residualMatches(&group.filter.predicate, record))) continue;
             }

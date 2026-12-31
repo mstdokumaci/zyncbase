@@ -80,6 +80,33 @@ test "SubscriptionEngine: group sharing" {
     try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
 }
 
+test "SubscriptionEngine: stripe assignment is deterministic and spreads sparse namespace ids" {
+    const allocator = std.heap.smp_allocator;
+    var engine = SubscriptionEngine.init(testing.io, allocator);
+    defer engine.deinit();
+
+    try testing.expectEqual(engine.stripeIndex(5, 3), engine.stripeIndex(5, 3));
+    try testing.expect(engine.stripeIndex(0, 0) != engine.stripeIndex(64, 0));
+    try testing.expect(engine.stripeIndex(64, 0) != engine.stripeIndex(128, 0));
+    try testing.expect(engine.stripeIndex(0, 0) != engine.stripeIndex(128, 0));
+
+    var counts: [subscription_engine.collection_stripe_count]u32 = @splat(0);
+    for (0..4096) |i| {
+        const namespace_id: i64 = @intCast(i * 64);
+        const table_index: usize = i % 7;
+        counts[engine.stripeIndex(namespace_id, table_index)] += 1;
+    }
+
+    var used: usize = 0;
+    var max_count: u32 = 0;
+    for (counts) |count| {
+        if (count > 0) used += 1;
+        max_count = @max(max_count, count);
+    }
+    try testing.expectEqual(@as(usize, subscription_engine.collection_stripe_count), used);
+    try testing.expect(max_count <= 128);
+}
+
 test "SubscriptionEngine: identical filters stay isolated by collection" {
     const allocator = std.heap.smp_allocator;
     var engine = SubscriptionEngine.init(testing.io, allocator);
