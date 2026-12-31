@@ -158,18 +158,31 @@ fn eqlOrClauses(a: ?[]const OrClause, b: ?[]const OrClause) bool {
     return true;
 }
 
-pub const SubscriptionEngine = struct {
-    io: std.Io,
-    allocator: Allocator align(16),
+pub const collection_stripe_count: usize = 64;
+
+pub const CollectionStripe = struct {
+    /// First field and cache-line aligned so adjacent stripes do not share a lock cache line.
+    lock: std.Io.RwLock align(std.atomic.cache_line) = .init,
     /// (collection, filter) -> GroupId
     groups_by_filter: std.HashMapUnmanaged(CollectionFilterKey, u64, CollectionFilterContext, 80) = .empty,
     /// group_id -> SubscriptionGroup
     groups: std.AutoHashMapUnmanaged(u64, SubscriptionGroup) = .empty,
     /// collection_key -> condition-prefix trie used for change matching
     tries_by_collection: std.AutoHashMapUnmanaged(CollectionKey, PredicateTrie) = .empty,
-    /// (conn_id, sub_id) -> group_id
-    active_subs: std.AutoHashMapUnmanaged(SubscriptionGroup.SubscriberKey, u64) = .empty,
-    /// conn_id -> active subscription ids owned by that connection
+};
+
+pub const ActiveSubscription = struct {
+    group_id: u64,
+    stripe_index: u8,
+};
+
+pub const SubscriptionEngine = struct {
+    io: std.Io,
+    allocator: Allocator align(16),
+    stripes: [collection_stripe_count]CollectionStripe = @splat(.{}),
+    /// (conn_id, sub_id) -> group and stripe. Registry state, protected by `registry_mutex`.
+    active_subs: std.AutoHashMapUnmanaged(SubscriptionGroup.SubscriberKey, ActiveSubscription) = .empty,
+    /// conn_id -> active subscription ids owned by that connection. Registry state.
     subs_by_conn: std.AutoHashMapUnmanaged(u64, std.ArrayList(u64)) = .empty,
     /// Per-connection subscription cap enforced inside subscribe(); unlimited by default for unit tests.
     max_subscriptions_per_connection: usize = std.math.maxInt(usize),
@@ -177,26 +190,40 @@ pub const SubscriptionEngine = struct {
     /// outcome fences while it is zero.
     active_count: std.atomic.Value(usize) = .init(0),
     next_group_id: u64 = 1,
-    mutex: std.Io.RwLock = .init,
+    /// Lock order: registry_mutex -> stripe.lock. Never acquire the registry
+    /// while holding a stripe, and never hold two stripes.
+    registry_mutex: std.Io.RwLock = .init,
 
     pub fn init(io: std.Io, allocator: Allocator) SubscriptionEngine {
         return .{ .io = io, .allocator = allocator };
     }
 
+    pub fn stripeIndex(self: *const SubscriptionEngine, namespace_id: i64, table_index: usize) usize {
+        _ = self;
+        const key = @as(u64, @bitCast(namespace_id)) ^ (@as(u64, table_index) *% 0x9E3779B97F4A7C15);
+        return @intCast(std.hash.int(key) & (collection_stripe_count - 1));
+    }
+
+    fn stripeFor(self: *SubscriptionEngine, namespace_id: i64, table_index: usize) *CollectionStripe {
+        return &self.stripes[self.stripeIndex(namespace_id, table_index)];
+    }
+
     pub fn deinit(self: *SubscriptionEngine) void {
-        self.groups_by_filter.deinit(self.allocator);
+        for (&self.stripes) |*stripe| {
+            stripe.groups_by_filter.deinit(self.allocator);
 
-        var it_tries = self.tries_by_collection.valueIterator();
-        while (it_tries.next()) |trie| {
-            trie.deinit();
-        }
-        self.tries_by_collection.deinit(self.allocator);
+            var it_tries = stripe.tries_by_collection.valueIterator();
+            while (it_tries.next()) |trie| {
+                trie.deinit();
+            }
+            stripe.tries_by_collection.deinit(self.allocator);
 
-        var it_groups = self.groups.valueIterator();
-        while (it_groups.next()) |g| {
-            g.deinit(self.allocator);
+            var it_groups = stripe.groups.valueIterator();
+            while (it_groups.next()) |group| {
+                group.deinit(self.allocator);
+            }
+            stripe.groups.deinit(self.allocator);
         }
-        self.groups.deinit(self.allocator);
         self.active_subs.deinit(self.allocator);
         var it_conns = self.subs_by_conn.valueIterator();
         while (it_conns.next()) |list| list.deinit(self.allocator);
@@ -204,9 +231,10 @@ pub const SubscriptionEngine = struct {
     }
 
     /// Creates a new subscription group, clones the filter, and inserts into all indexes.
-    /// Caller (subscribe) is responsible for registering the subscriber in active_subs.
+    /// Caller holds the registry write lock and this group's stripe write lock.
     fn createSubscriptionGroup(
         self: *SubscriptionEngine,
+        stripe: *CollectionStripe,
         namespace_id: i64,
         table_index: usize,
         filter: QueryFilter,
@@ -230,32 +258,32 @@ pub const SubscriptionEngine = struct {
         errdefer if (group_owned) group.deinit(self.allocator);
 
         try group.subscribers.put(self.allocator, sub_key, .{ .loop_id = loop_id });
-        try self.groups.put(self.allocator, group_id, group);
+        try stripe.groups.put(self.allocator, group_id, group);
         group_owned = false;
         errdefer {
-            if (self.groups.getPtr(group_id)) |inserted_group| inserted_group.deinit(self.allocator);
-            _ = self.groups.remove(group_id);
+            if (stripe.groups.getPtr(group_id)) |inserted_group| inserted_group.deinit(self.allocator);
+            _ = stripe.groups.remove(group_id);
         }
 
         const coll_key = CollectionKey{ .namespace_id = namespace_id, .table_index = table_index };
         const filter_key = CollectionFilterKey{ .collection = coll_key, .filter = cloned_filter };
-        try self.groups_by_filter.put(self.allocator, filter_key, group_id);
+        try stripe.groups_by_filter.put(self.allocator, filter_key, group_id);
         errdefer {
-            _ = self.groups_by_filter.remove(filter_key);
+            _ = stripe.groups_by_filter.remove(filter_key);
         }
 
         // Insert into the per-collection condition-prefix trie.
-        const grp_for_trie = self.groups.getPtr(group_id) orelse return error.GroupNotFound;
-        const trie_gop = try self.tries_by_collection.getOrPut(self.allocator, coll_key);
+        const grp_for_trie = stripe.groups.getPtr(group_id) orelse return error.GroupNotFound;
+        const trie_gop = try stripe.tries_by_collection.getOrPut(self.allocator, coll_key);
         if (!trie_gop.found_existing) {
             trie_gop.value_ptr.* = PredicateTrie.init(self.allocator);
         }
         errdefer {
-            if (self.tries_by_collection.getPtr(coll_key)) |trie| {
+            if (stripe.tries_by_collection.getPtr(coll_key)) |trie| {
                 trie.removeGroup(group_id, &grp_for_trie.filter);
                 if (trie.isEmpty()) {
                     trie.deinit();
-                    _ = self.tries_by_collection.remove(coll_key);
+                    _ = stripe.tries_by_collection.remove(coll_key);
                 }
             }
         }
@@ -274,8 +302,8 @@ pub const SubscriptionEngine = struct {
         sub_id: u64,
         loop_id: u8,
     ) !void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
+        self.registry_mutex.lockUncancelable(self.io);
+        defer self.registry_mutex.unlock(self.io);
 
         const sub_key = SubscriptionGroup.SubscriberKey{ .connection_id = conn_id, .id = sub_id };
 
@@ -286,15 +314,21 @@ pub const SubscriptionEngine = struct {
             if (list.items.len >= self.max_subscriptions_per_connection) return error.TooManySubscriptions;
         }
 
+        const stripe_index = self.stripeIndex(namespace_id, table_index);
+        const stripe = &self.stripes[stripe_index];
+        stripe.lock.lockUncancelable(self.io);
+        defer stripe.lock.unlock(self.io);
+
         const coll_key = CollectionKey{ .namespace_id = namespace_id, .table_index = table_index };
 
         var group_id: u64 = 0;
-        if (self.groups_by_filter.get(.{ .collection = coll_key, .filter = filter })) |gid| {
+        if (stripe.groups_by_filter.get(.{ .collection = coll_key, .filter = filter })) |gid| {
             group_id = gid;
-            var group = self.groups.getPtr(group_id) orelse return error.GroupNotFound;
+            var group = stripe.groups.getPtr(group_id) orelse return error.GroupNotFound;
             try group.subscribers.put(self.allocator, sub_key, .{ .loop_id = loop_id });
         } else {
             group_id = try self.createSubscriptionGroup(
+                stripe,
                 namespace_id,
                 table_index,
                 filter,
@@ -304,10 +338,10 @@ pub const SubscriptionEngine = struct {
         }
 
         errdefer {
-            if (self.groups.getPtr(group_id)) |grp| {
+            if (stripe.groups.getPtr(group_id)) |grp| {
                 _ = grp.subscribers.remove(sub_key);
                 if (grp.subscribers.count() == 0) {
-                    self.destroyGroupLocked(coll_key, group_id, grp);
+                    self.destroyGroupLocked(stripe, coll_key, group_id, grp);
                 }
             }
         }
@@ -325,49 +359,68 @@ pub const SubscriptionEngine = struct {
         try conn_gop.value_ptr.ensureUnusedCapacity(self.allocator, 1);
         try self.active_subs.ensureUnusedCapacity(self.allocator, 1);
 
-        self.active_subs.putAssumeCapacity(sub_key, group_id);
+        self.active_subs.putAssumeCapacity(sub_key, .{ .group_id = group_id, .stripe_index = @intCast(stripe_index) });
         conn_gop.value_ptr.appendAssumeCapacity(sub_id);
         _ = self.active_count.fetchAdd(1, .release);
     }
 
-    fn removeGroupFromTrie(self: *SubscriptionEngine, coll_key: CollectionKey, group_id: u64, filter: *const QueryFilter) void {
-        if (self.tries_by_collection.getPtr(coll_key)) |trie| {
+    fn removeGroupFromTrie(
+        stripe: *CollectionStripe,
+        coll_key: CollectionKey,
+        group_id: u64,
+        filter: *const QueryFilter,
+    ) void {
+        if (stripe.tries_by_collection.getPtr(coll_key)) |trie| {
             trie.removeGroup(group_id, filter);
             if (trie.isEmpty()) {
                 trie.deinit();
-                _ = self.tries_by_collection.remove(coll_key);
+                _ = stripe.tries_by_collection.remove(coll_key);
             }
         }
     }
 
     /// Tears down a group with zero subscribers from all indexes. Consumes `group`.
+    /// Caller holds the registry write lock and the stripe write lock.
     fn destroyGroupLocked(
         self: *SubscriptionEngine,
+        stripe: *CollectionStripe,
         coll_key: CollectionKey,
         group_id: u64,
         group: *SubscriptionGroup,
     ) void {
-        _ = self.groups_by_filter.remove(.{ .collection = coll_key, .filter = group.filter });
-        self.removeGroupFromTrie(coll_key, group_id, &group.filter);
+        _ = stripe.groups_by_filter.remove(.{ .collection = coll_key, .filter = group.filter });
+        removeGroupFromTrie(stripe, coll_key, group_id, &group.filter);
         group.deinit(self.allocator);
-        _ = self.groups.remove(group_id);
+        _ = stripe.groups.remove(group_id);
     }
 
     pub fn unsubscribe(self: *SubscriptionEngine, conn_id: u64, sub_id: u64) void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        self.removeSubscriberLocked(.{ .connection_id = conn_id, .id = sub_id });
+        self.registry_mutex.lockUncancelable(self.io);
+        defer self.registry_mutex.unlock(self.io);
+
+        const sub_key = SubscriptionGroup.SubscriberKey{ .connection_id = conn_id, .id = sub_id };
+        const active = self.active_subs.get(sub_key) orelse return;
+        const stripe = &self.stripes[active.stripe_index];
+        stripe.lock.lockUncancelable(self.io);
+        defer stripe.lock.unlock(self.io);
+
+        self.removeSubscriberLocked(stripe, sub_key);
     }
 
     pub fn unsubscribeConnection(self: *SubscriptionEngine, conn_id: u64) void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
+        self.registry_mutex.lockUncancelable(self.io);
+        defer self.registry_mutex.unlock(self.io);
 
         const kv = self.subs_by_conn.fetchRemove(conn_id) orelse return;
         var list = kv.value;
         defer list.deinit(self.allocator);
         for (list.items) |sub_id| {
-            self.removeSubscriberLocked(.{ .connection_id = conn_id, .id = sub_id });
+            const sub_key = SubscriptionGroup.SubscriberKey{ .connection_id = conn_id, .id = sub_id };
+            const active = self.active_subs.get(sub_key) orelse continue;
+            const stripe = &self.stripes[active.stripe_index];
+            stripe.lock.lockUncancelable(self.io);
+            self.removeSubscriberLocked(stripe, sub_key);
+            stripe.lock.unlock(self.io);
         }
     }
 
@@ -385,17 +438,18 @@ pub const SubscriptionEngine = struct {
         }
     }
 
-    fn removeSubscriberLocked(self: *SubscriptionEngine, sub_key: SubscriptionGroup.SubscriberKey) void {
-        const group_id = self.active_subs.fetchRemove(sub_key) orelse return;
+    /// Caller holds the registry write lock and the target stripe write lock.
+    fn removeSubscriberLocked(self: *SubscriptionEngine, stripe: *CollectionStripe, sub_key: SubscriptionGroup.SubscriberKey) void {
+        const active = self.active_subs.fetchRemove(sub_key) orelse return;
         self.removeSubFromConnIndexLocked(sub_key.connection_id, sub_key.id);
         _ = self.active_count.fetchSub(1, .release);
 
-        var group = self.groups.getPtr(group_id.value) orelse unreachable;
+        var group = stripe.groups.getPtr(active.value.group_id) orelse unreachable;
         _ = group.subscribers.remove(sub_key);
 
         if (group.subscribers.count() == 0) {
             const coll_key = CollectionKey{ .namespace_id = group.namespace_id, .table_index = group.table_index };
-            self.destroyGroupLocked(coll_key, group_id.value, group);
+            self.destroyGroupLocked(stripe, coll_key, active.value.group_id, group);
         }
     }
 
@@ -416,11 +470,15 @@ pub const SubscriptionEngine = struct {
         allocator: Allocator,
         sub_key: SubscriptionGroup.SubscriberKey,
     ) !?SubscriptionQuery {
-        self.mutex.lockSharedUncancelable(self.io);
-        defer self.mutex.unlockShared(self.io);
+        self.registry_mutex.lockSharedUncancelable(self.io);
+        defer self.registry_mutex.unlockShared(self.io);
 
-        const group_id = self.active_subs.get(sub_key) orelse return null;
-        const group = self.groups.getPtr(group_id) orelse return null;
+        const active = self.active_subs.get(sub_key) orelse return null;
+        const stripe = &self.stripes[active.stripe_index];
+        stripe.lock.lockSharedUncancelable(self.io);
+        defer stripe.lock.unlockShared(self.io);
+
+        const group = stripe.groups.getPtr(active.group_id) orelse return null;
 
         var filter_copy = try group.filter.clone(allocator);
         errdefer filter_copy.deinit(allocator);
@@ -443,14 +501,14 @@ pub const SubscriptionEngine = struct {
     };
 
     inline fn appendSubscriberMatches(
-        self: *SubscriptionEngine,
+        stripe: *CollectionStripe,
         allocator: Allocator,
         matched_before: []const u64,
         matched_after: []const u64,
         matches: *std.ArrayList(Match),
     ) !void {
         for (matched_after) |gid| {
-            const group = self.groups.getPtr(gid) orelse continue;
+            const group = stripe.groups.getPtr(gid) orelse continue;
             var sub_it = group.subscribers.iterator();
             while (sub_it.next()) |entry| {
                 const sub = entry.key_ptr.*;
@@ -471,7 +529,7 @@ pub const SubscriptionEngine = struct {
 
         for (matched_before) |gid| {
             if (after_set.contains(gid)) continue;
-            const group = self.groups.getPtr(gid) orelse continue;
+            const group = stripe.groups.getPtr(gid) orelse continue;
             var sub_it = group.subscribers.iterator();
             while (sub_it.next()) |entry| {
                 const sub = entry.key_ptr.*;
@@ -486,8 +544,9 @@ pub const SubscriptionEngine = struct {
     }
 
     pub fn handleRecordChange(self: *SubscriptionEngine, change: RecordChange, allocator: Allocator) ![]Match {
-        self.mutex.lockSharedUncancelable(self.io);
-        defer self.mutex.unlockShared(self.io);
+        const stripe = self.stripeFor(change.namespace_id, change.table_index);
+        stripe.lock.lockSharedUncancelable(self.io);
+        defer stripe.lock.unlockShared(self.io);
 
         var matches = std.ArrayList(Match).empty;
         errdefer matches.deinit(allocator);
@@ -497,7 +556,7 @@ pub const SubscriptionEngine = struct {
             .table_index = change.table_index,
         };
 
-        const trie = self.tries_by_collection.getPtr(key) orelse return allocator.alloc(Match, 0);
+        const trie = stripe.tries_by_collection.getPtr(key) orelse return allocator.alloc(Match, 0);
 
         var matched_before: std.ArrayList(u64) = .empty;
         defer matched_before.deinit(allocator);
@@ -506,27 +565,27 @@ pub const SubscriptionEngine = struct {
 
         if (change.old_record) |old| {
             try trie.collectMatches(&old, &matched_before, allocator);
-            if (trie.or_group_count > 0) try self.filterResidualMatches(&matched_before, &old);
+            if (trie.or_group_count > 0) try filterResidualMatches(stripe, &matched_before, &old);
         }
         if (change.new_record) |new| {
             try trie.collectMatches(&new, &matched_after, allocator);
-            if (trie.or_group_count > 0) try self.filterResidualMatches(&matched_after, &new);
+            if (trie.or_group_count > 0) try filterResidualMatches(stripe, &matched_after, &new);
         }
 
-        try self.appendSubscriberMatches(allocator, matched_before.items, matched_after.items, &matches);
+        try appendSubscriberMatches(stripe, allocator, matched_before.items, matched_after.items, &matches);
 
         return try matches.toOwnedSlice(allocator);
     }
 
     /// Drop trie candidates whose residual OR clauses fail (AND path already proven).
     fn filterResidualMatches(
-        self: *const SubscriptionEngine,
+        stripe: *CollectionStripe,
         candidates: *std.ArrayList(u64),
         record: *const Record,
     ) !void {
         var write: usize = 0;
         for (candidates.items) |gid| {
-            const group = self.groups.getPtr(gid) orelse continue; // drop missing
+            const group = stripe.groups.getPtr(gid) orelse continue; // drop missing
             if (group.filter.predicate.or_clauses) |clauses| {
                 if (clauses.len > 0 and !(try predicate_trie.residualMatches(&group.filter.predicate, record))) continue;
             }

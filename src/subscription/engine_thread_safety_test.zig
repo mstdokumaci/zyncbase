@@ -3,6 +3,7 @@ const std = @import("std");
 const query_ast = @import("../query/ast.zig");
 const qth = @import("../query/test_helpers.zig");
 const tth = @import("../typed/test_helpers.zig");
+const engine_test_helpers = @import("engine_test_helpers.zig");
 const CollectionKey = @import("engine.zig").CollectionKey;
 const RecordChange = @import("engine.zig").RecordChange;
 const SubscriptionEngine = @import("engine.zig").SubscriptionEngine;
@@ -47,7 +48,7 @@ test "SubscriptionEngine: concurrent subscribe and handleRecordChange" {
 
     for (threads) |t| t.join();
 
-    try testing.expectEqual(@as(u32, 1), engine.groups.count());
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
     try testing.expectEqual(@as(u32, total_subs), engine.active_subs.count());
 
     // Concurrent handleRecordChange with match count verification
@@ -133,12 +134,12 @@ test "SubscriptionEngine: concurrent unsubscribe with multi-group contention" {
     for (threads) |t| t.join();
 
     // 4 groups (one per distinct filter), all on the same collection (1, 0)
-    try testing.expectEqual(@as(u32, thread_count), engine.groups.count());
+    try testing.expectEqual(@as(u32, thread_count), engine_test_helpers.groupCount(&engine));
     try testing.expectEqual(@as(u32, thread_count * subs_per_thread), engine.active_subs.count());
 
     // Verify the collection trie holds the 4 groups
     const coll_key = CollectionKey{ .namespace_id = 1, .table_index = 0 };
-    try testing.expect(engine.tries_by_collection.get(coll_key) != null);
+    try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) != null);
 
     // Concurrent unsubscribe: each thread unsubscribes its own 100 subscribers.
     const run_unsubscribe = struct {
@@ -162,8 +163,8 @@ test "SubscriptionEngine: concurrent unsubscribe with multi-group contention" {
 
     // All groups torn down: every subscriber was the last in its group,
     // so each unsubscribe removed its group from all indexes.
-    try testing.expectEqual(@as(u32, 0), engine.groups.count());
-    try testing.expectEqual(@as(u32, 0), engine.groups_by_filter.count());
-    try testing.expect(engine.tries_by_collection.get(coll_key) == null);
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupCount(&engine));
+    try testing.expectEqual(@as(u32, 0), engine_test_helpers.groupsByFilterCount(&engine));
+    try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) == null);
     try testing.expectEqual(@as(u32, 0), engine.active_subs.count());
 }
