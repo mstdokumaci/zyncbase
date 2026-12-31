@@ -62,6 +62,7 @@ describe("zyncbase init", () => {
 			".gitignore",
 			".env.example",
 			"AGENTS.md",
+			"test/smoke.test.ts",
 		]);
 
 		const pkg = JSON.parse(
@@ -136,13 +137,16 @@ describe("zyncbase init", () => {
 		const envExample = readFileSync(join(target, ".env.example"), "utf8");
 		expect(envExample).toContain("ZYNCBASE_JWT_SECRET");
 		expect(envExample).toContain("ZYNCBASE_SERVICE_SECRET");
+
+		const smokeTest = readFileSync(join(target, "test/smoke.test.ts"), "utf8");
+		expect(smokeTest).toContain("createTestRuntime");
 	});
 
 	test("accepts an already-created empty directory", () => {
 		const target = nextDir("empty-dir");
 		mkdirSync(target, { recursive: true });
 		const result = initProject({ dir: ".", cwd: target });
-		expect(result.files).toHaveLength(8);
+		expect(result.files).toHaveLength(9);
 		expect(existsSync(join(target, "AGENTS.md"))).toBe(true);
 	});
 

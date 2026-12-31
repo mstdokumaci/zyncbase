@@ -1,0 +1,16 @@
+import { afterAll, test } from "bun:test";
+import { createTestRuntime } from "@zyncbase/testing";
+
+// Boots the real ZyncBase binary using zyncbase-config.json.
+// createTestRuntime forces an ephemeral data directory and a free port.
+// The launcher generates the ${ZYNCBASE_*} secrets when they are unset.
+// The first run may download and checksum-verify the server binary.
+const runtime = await createTestRuntime({ config: "zyncbase-config.json" });
+
+afterAll(() => runtime.stop());
+
+test("server boots and reports a websocket url", () => {
+	if (!runtime.url.startsWith("ws://") && !runtime.url.startsWith("wss://")) {
+		throw new Error(`unexpected runtime url: ${runtime.url}`);
+	}
+});

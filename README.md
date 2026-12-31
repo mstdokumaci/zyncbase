@@ -7,7 +7,7 @@
   <h3>The self-hosted backend for live, collaborative web apps.</h3>
 
   <p>
-Build B2B workspaces, team tools, and human+AI apps with Convex-style reactive queries and typed backend RPCs, plus Liveblocks-grade 60fps presence and Hocuspocus-style Yjs documents, all on one ~7 MB Zig server and SQLite WAL with $0 per-message fees.
+Build B2B workspaces, team tools, and human+AI apps with live database queries, online presence, backend actions, and shared document editing in one ~7 MB Zig server with SQLite WAL storage and $0 per-message or MAU fees.
   </p>
 
   <p>
@@ -174,7 +174,7 @@ Combined with [llms.txt](https://docs.zyncbase.dev/llms.txt) + raw `.md` mirrors
 
 ## Performance
 
-Steady-state single-row writes commit in low single-digit milliseconds. Under synchronized multi-room bursts, a single node sustains tens of thousands of active connections vertically without cluster coordination. Reference burst run measured 2026-12-16 on a 12-logical-CPU host at commit `fea42e0`:
+Steady-state single-row writes commit in low single-digit milliseconds. Under synchronized multi-room bursts, a single node sustains tens of thousands of active connections vertically without cluster coordination. Reference burst run measured 2026-12-16 on a 12-logical-CPU host at commit `736a09b400b34700c74bcc8bda56ec4ca913d087`:
 
 | Scenario | Server CPU | Peak RSS | Store fanout rate | Burst drain p99 (3,375x fanout) |
 |---|---|---|---|---|
@@ -251,3 +251,7 @@ ZyncBase is licensed under the [Functional Source License, Version 1.1, ALv2 Fut
 - Every release automatically becomes Apache 2.0 two years after publication.
 - The `zyncbase` npm launcher and release binaries ship under the same terms.
 - All TypeScript SDKs (`sdk/typescript/client/`, `sdk/typescript/backend/`, and `sdk/typescript/testing/`) are licensed under Apache License 2.0. See [sdk/typescript/client/LICENSE](sdk/typescript/client/LICENSE) and [LICENSE](LICENSE).
+
+## Security
+
+Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/mstdokumaci/zyncbase/security/advisories/new). See [SECURITY.md](SECURITY.md). ZyncBase is pre-1.0 and has not had an independent security audit, so read the security and deployment documentation before exposing a deployment to the internet.

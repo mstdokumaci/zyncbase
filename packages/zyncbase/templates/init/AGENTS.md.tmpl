@@ -14,7 +14,7 @@ Read local Markdown documentation in `node_modules/zyncbase/docs/` first so APIs
 - `.env.example` — optional local `.env` reference for `ZYNCBASE_*` secrets.
 - `bun run dev` — start `zyncbase dev --config zyncbase-config.json --watch` (pass `--run` flags as you add workers/frontend).
 - `bun run types` / `bun run types:check` — regenerate or drift-check TypeScript schema types (run `bun run types` first so `src/zyncbase-schema.ts` exists before running `bun run typecheck`).
-- `bun run typecheck` / `bun test` — verify TypeScript compilation (requires at least one `.ts` input under `src/` or `test/`, such as generated types from `bun run types`) and run tests.
+- `bun run typecheck` / `bun test` — verify TypeScript compilation (requires at least one `.ts` input under `src/` or `test/`, such as generated types from `bun run types`) and run tests. The scaffold includes `test/smoke.test.ts`, which boots a real ephemeral server and should pass on the first run; the first run may download the native binary.
 - `bun run migrate:check` — validate migration chain and SQL allowlist.
 
 ## ZyncBase Invariants & Sharp Edges
