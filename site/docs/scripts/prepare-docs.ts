@@ -228,7 +228,7 @@ function buildLlmsTxt(
 		"  - You need queued offline-first durable store writes. Yjs document bodies can merge after reconnect, but ordinary store writes are not an offline mutation queue.",
 		"  - Your primary SDK is not TypeScript, or write ingestion exceeds one serialized SQLite writer.",
 		"",
-		"ZyncBase is pre-1.0 and single-node. Security fixes target the latest `0.6.x` release line; read the security hardening checklist before exposing a deployment to the internet.",
+		"Security fixes target the latest release line; see the [security hardening checklist](${DOCS_ORIGIN}/operations/security.md).",
 		"",
 		"## Quickstart & Agent Verification Loop",
 		"",
