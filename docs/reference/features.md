@@ -41,7 +41,7 @@ Use this page to evaluate the whole product surface. ZyncBase combines durable l
 
 - Native Linux and macOS binaries, plus a multi-architecture distroless Docker image. Windows runs through WSL 2 or Docker.
 - Direct TLS or reverse-proxy deployment, origin policy, rate and size limits, `/health`, `/stats`, Prometheus metrics, and a Grafana dashboard.
-- Online `backup`, `verify`, and `restore`, plus Litestream WAL replication to S3-compatible storage.
+- Online `backup`, snapshot verification with `verify`, and offline `restore`, plus Litestream WAL replication to S3-compatible storage.
 - Fly.io scaffolding with Nginx rate limiting, optional Bun workers, optional Litestream, private metrics, and supervised shutdown.
 
 ## When ZyncBase Is Not the Right Fit

@@ -7,7 +7,7 @@ description: "Zero-HTTP-server live decision room with anonymous auth, on-demand
 
 **Live demo:** [quorum.zyncbase.dev](https://quorum.zyncbase.dev) · **Source:** [examples/quorum](https://github.com/mstdokumaci/zyncbase/tree/main/examples/quorum) · **Stack:** Store · Presence · Action Dispatcher · React 19 · **No app HTTP server**
 
-Quorum is a live retrospective and voting room where participants join by link, submit ideas, spend a private budget of votes, and watch a single transactional reveal freeze the ranking. It runs **without a REST API or HTTP server**.
+Quorum is a live retrospective and voting room where participants join by link, submit ideas, spend a private budget of votes, and watch a single transactional reveal freeze the ranking. It needs **no separate application HTTP server**: the ZyncBase server handles `POST /auth/ticket` and `/ws` directly.
 
 ## Zero-HTTP-Server Architecture
 
