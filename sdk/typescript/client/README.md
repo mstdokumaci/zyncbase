@@ -2,7 +2,7 @@
 
 Browser-safe TypeScript client for [ZyncBase](https://github.com/mstdokumaci/zyncbase), the self-hosted backend for collaborative TypeScript apps (~7 MB Zig server + typed SQLite WAL; [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/)). Build live queries, presence, typed backend actions, and Yjs collaboration without operating separate realtime and CRDT services. ZyncBase runs on your own infrastructure with no per-message, per-connection, or MAU platform fees.
 
-Docs: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Feature Map & Limits](https://docs.zyncbase.dev/reference/features/) · [Store](https://docs.zyncbase.dev/reference/store/) · [Query Language](https://docs.zyncbase.dev/reference/query-language/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [Auth & Google Login](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/))
+Docs: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Feature Map & Limits](https://docs.zyncbase.dev/reference/features/) · [Store](https://docs.zyncbase.dev/reference/store/) · [Query Language](https://docs.zyncbase.dev/reference/query-language/) · [Presence](https://docs.zyncbase.dev/reference/presence/) · [Actions](https://docs.zyncbase.dev/reference/actions/) · [Auth & OIDC](https://docs.zyncbase.dev/guides/auth-and-multitenancy/) · [React](https://docs.zyncbase.dev/reference/react/) · [Solid](https://docs.zyncbase.dev/reference/solid/) · [Yjs Guide](https://docs.zyncbase.dev/guides/yjs-collaboration/))
 
 Live examples (all 3 running on one VM): [Verso](https://verso.zyncbase.dev) (Notion-style B2B workspace · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Quorum](https://quorum.zyncbase.dev) (zero-HTTP-server team decision room · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Annex](https://annex.zyncbase.dev) (20 Hz engine stress test · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
 
@@ -153,9 +153,9 @@ if (google.user) {
 }
 ```
 
-You can also pass `auth: { anonymous: true }`, a static JWT, or a dynamic `tokenProvider` that refreshes tokens in place without dropping subscriptions. Server-only token minting (`mintToken`, `serviceAuth`) lives in `@zyncbase/backend` so this package stays browser-safe.
+For OIDC providers (Clerk, Auth0, Keycloak), pass the provider's token through `auth.tokenProvider`; ZyncBase verifies it against your configured JWKS and refreshes it in place over the open socket before expiry. You can also pass `auth: { anonymous: true }` or a static JWT. Server-only token minting (`mintToken`, `serviceAuth`) lives in `@zyncbase/backend` so this package stays browser-safe.
 
-See [Connection → Google Auth](https://docs.zyncbase.dev/reference/connection/#google-auth-creategoogleauth), [Authentication & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/), [Connection → Token Refresh](https://docs.zyncbase.dev/reference/connection/#token-refresh), and [Authorization](https://docs.zyncbase.dev/reference/authorization/).
+See [Connection → Google Auth](https://docs.zyncbase.dev/reference/connection/#google-auth-creategoogleauth), [Authentication & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/), [OIDC Provider Configurations](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#oidc-provider-configurations), [Session Security Properties](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#session-security-properties), [Connection → Token Refresh](https://docs.zyncbase.dev/reference/connection/#token-refresh), and [Authorization](https://docs.zyncbase.dev/reference/authorization/).
 
 ## ZyncBase Packages
 
