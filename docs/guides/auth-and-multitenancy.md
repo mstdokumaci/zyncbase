@@ -126,7 +126,7 @@ const client = createClient({
 });
 ```
 
-Without a JWT template, omit `audience` and rely on the pinned `issuer`, `jwksUrl`, and `security.allowedOrigins`.
+To use default session tokens instead, call `getToken()` with no template argument, omit `audience`, and rely on the pinned `issuer`, `jwksUrl`, and `security.allowedOrigins`.
 
 #### Auth0
 
@@ -190,7 +190,7 @@ const client = createClient({
 });
 ```
 
-Keycloak does not automatically add the frontend client's ID to the access token `aud`. Add a Hardcoded audience protocol mapper to the client (or its dedicated client scope) with `Included Custom Audience` set to `zyncbase` so tokens match `audience` above. Without a mapper, omit `audience` and rely on the pinned `issuer` and `jwksUrl`. `azp` is not checked by ZyncBase; `security.allowedOrigins` restricts browser origins instead.
+Keycloak does not automatically add the frontend client's ID to the access token `aud`. Add a Hardcoded audience protocol mapper to the client (or its dedicated client scope) with `Included Custom Audience` set to `zyncbase` so tokens match `audience` above. Keep `audience` configured: if the mapper is missing or `aud` does not match, ZyncBase rejects the token. `azp` is not checked by ZyncBase; `security.allowedOrigins` restricts browser origins instead.
 
 ## Projecting Claims into `$session`
 
@@ -219,7 +219,7 @@ Only claims explicitly mapped under `authentication.session.claims` are exposed 
 
 ZyncBase checks these before any store, presence, or action rule runs:
 
-- **Pinned issuers and signing keys:** User tokens verify only against your configured `jwksUrl` (or `secret`) and must match `algorithm` exactly. With `issuer` and `audience` set, `iss` and `aud` must match too. JWKS is fetched only from your configured URL, cached in memory, and refreshed on a schedule and immediately when an unknown `kid` appears. Asymmetric OIDC verification needs no shared signing secret with the provider.
+- **Pinned issuers and signing keys:** User tokens verify only against your configured `jwksUrl` (or `secret`) and must match `algorithm` exactly. With `issuer` and `audience` set, `iss` and `aud` must match too. JWKS is fetched only from your configured URL, cached in memory, and refreshed on a schedule. An unknown `kid` rejects the current token immediately and requests a background refresh on the next 60-second timer tick; verification does not wait. During `authRefresh()`, that failure sends `AUTH_FAILED` (`4001`) and closes the connection with `retryable: false`. Asymmetric OIDC verification needs no shared signing secret with the provider.
 - **Token expiry enforced on live connections:** Open connections expire when the token does. Clients using `auth.tokenProvider` refresh in place over the open WebSocket via `authRefresh()`. If a valid token does not arrive within `session.tokenGracePeriodSeconds` (default 30 seconds) after expiry, ZyncBase closes the connection with `TOKEN_EXPIRED`, ending its subscriptions, presence, and write access.
 - **Claim changes re-authorize live sessions:** When a refreshed token carries different mapped claims, ZyncBase closes the socket with `SESSION_CLAIMS_CHANGED`; the SDK reconnects and replays subscriptions so `authorization.json` and live query filters run under the new claims.
 - **Non-spoofable service and anonymous identities:** Service tokens (`kid: "zyncbase-service"`) verify only against `authentication.service.secret` and must carry `service:` subjects; startup rejects a secret equal to user or Google secrets. Google session tokens verify only against `authentication.google.secret` (`kid: "zyncbase-google"`). User tokens with `service:`, `anon:`, or `google:` subjects are rejected, and external JWKS containing reserved `kid` values are refused. `$session.isService` and `$session.isAnonymous` cannot be claimed by an external IdP token.
