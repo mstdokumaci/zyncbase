@@ -21,7 +21,7 @@ Live examples (all 3 running on one VM): [Verso](https://verso.zyncbase.dev) (No
 - **A portable exit path:** standard SQLite files and Apache-licensed SDKs; the server is FSL source-available.
 - **Agent-operable workflows:** version-locked local docs, `AGENTS.md`, strict contracts, CLI checks, and real-server tests.
 
-See the [feature map and operating boundaries](https://docs.zyncbase.dev/reference/features/).
+See the [feature map and operating boundaries](https://docs.zyncbase.dev/reference/features/) for the full capability set.
 
 ## Install & Scaffold
 
