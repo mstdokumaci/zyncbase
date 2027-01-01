@@ -140,7 +140,7 @@ Two production collaborative web apps and one 20 Hz engine stress test running t
 |---|---|---|---|
 | [Verso](examples/verso/README.md) | [verso.zyncbase.dev](https://verso.zyncbase.dev) | Notion-style B2B workspace keeping LWW titles, nested `ON DELETE CASCADE` page trees, and chunked Yjs CRDT bodies on one SQLite row, with ProseMirror carets and replayable history | `Store` · `Yjs` · `Awareness` · `Compactor` · `Solid` |
 | [Quorum](examples/quorum/README.md) | [quorum.zyncbase.dev](https://quorum.zyncbase.dev) | Live team voting & decision room with zero app HTTP server, on-demand `room:*` action dispatchers, private ballots, and a compare-and-swap reveal | `Store` · `Presence` · `Actions` · `React` |
-| [Annex](examples/annex/README.md) *(20 Hz Stress Test)* | [annex.zyncbase.dev](https://annex.zyncbase.dev) | Engine headroom proof: an authoritative 20 Hz simulation over 661k pixels running on the exact same Store (`bytes`), Actions, and Presence primitives | `Store (bytes)` · `Actions` · `Presence` |
+| [Annex](examples/annex/README.md) *(20 Hz Stress Test)* | [annex.zyncbase.dev](https://annex.zyncbase.dev) | An authoritative 20 Hz simulation over 661k pixels using the same Store (`bytes`), Actions, and Presence primitives | `Store (bytes)` · `Actions` · `Presence` |
 
 ## How it works
 
@@ -183,7 +183,7 @@ CREATE TABLE "pages" (
 
 `bunx zyncbase init my-app --react` (or `--solid`) scaffolds strict JSON contracts (`zyncbase-config.json`, `schema.json`, `authorization.json`), lockstep packages, and an `AGENTS.md` pointing coding agents (Claude Code, Cursor, Codex, Copilot, Antigravity) straight to the version-locked docs bundled in `node_modules/zyncbase/docs/`.
 
-Combined with [llms.txt](https://docs.zyncbase.dev/llms.txt) + raw `.md` mirrors, compile-time `zyncbase-generate --check` verification, `zyncbase migrate check`, and real ephemeral server tests in `@zyncbase/testing` (zero mocks or Docker), agents build and verify collaborative web apps on the first pass. See the [AI-Assisted Development Guide](https://docs.zyncbase.dev/guides/ai-assisted-development/).
+Combined with [llms.txt](https://docs.zyncbase.dev/llms.txt) + raw `.md` mirrors, compile-time `zyncbase-generate --check` verification, `zyncbase migrate check`, and real ephemeral server tests in `@zyncbase/testing` (zero mocks or Docker), agents build collaborative web apps and verify them against the real server. See the [AI-Assisted Development Guide](https://docs.zyncbase.dev/guides/ai-assisted-development/).
 
 ## Performance
 

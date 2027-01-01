@@ -1,6 +1,6 @@
 ---
 title: Authentication & Multi-Tenancy
-description: Verify user JWTs or mint HS256 tokens, refresh credentials seamlessly, authenticate backend workers with serviceAuth, and isolate tenants via authorization.json.
+description: Verify user JWTs or mint HS256 tokens, refresh credentials automatically, authenticate backend workers with serviceAuth, and isolate tenants via authorization.json.
 ---
 
 # Authentication & Multi-Tenancy
@@ -116,7 +116,7 @@ Only claims explicitly mapped under `authentication.session.claims` are exposed 
 - Built-in session fields (`userId`, `externalId`, `isService`, `isAnonymous`) are reserved and cannot be used as claim target names.
 - Note that `service` tokens specify `$session` claim names directly (not IdP claim names), and only names present in `authentication.session.claims` are projected.
 
-## Seamless Token Refresh (`tokenProvider`)
+## Token Refresh (`tokenProvider`)
 
 For browser or long-lived clients, pass `auth.tokenProvider` instead of a static `auth.token` string:
 

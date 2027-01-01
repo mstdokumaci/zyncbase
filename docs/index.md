@@ -37,7 +37,7 @@ Two collaborative web apps and one 20 Hz engine stress test run together on one 
 |---|---|---|---|---|
 | Verso | [verso.zyncbase.dev](https://verso.zyncbase.dev) | Notion-style B2B workspace keeping LWW titles, nested `ON DELETE CASCADE` page trees, and chunked Yjs CRDT bodies on one SQLite row, with ProseMirror carets and replayable history | `Store` · `Yjs CRDT` · `Awareness` · `Compactor` · `Solid` | [Architecture](./examples/verso.md) |
 | Quorum | [quorum.zyncbase.dev](https://quorum.zyncbase.dev) | Live team decision room with zero app HTTP server, on-demand `room:*` action dispatchers, private vote budgets, and a transactional compare-and-swap reveal | `Store` · `Presence` · `Action Dispatcher` · `React` | [Architecture](./examples/quorum.md) |
-| Annex *(20 Hz Stress Test)* | [annex.zyncbase.dev](https://annex.zyncbase.dev) | Single-node headroom proof: an authoritative 20 Hz simulation over 661k pixels running on the exact same Store (`bytes`), Actions, and Presence primitives | `Store (bytes)` · `Sync & Async Actions` · `Presence Liveness` | [Architecture](./examples/annex.md) |
+| Annex *(20 Hz Stress Test)* | [annex.zyncbase.dev](https://annex.zyncbase.dev) | An authoritative 20 Hz simulation over 661k pixels using the same Store (`bytes`), Actions, and Presence primitives | `Store (bytes)` · `Sync & Async Actions` · `Presence Liveness` | [Architecture](./examples/annex.md) |
 
 ## Four Primitives, One Connection
 
@@ -77,7 +77,7 @@ Collections declared in `schema.json` compile directly to typed SQLite `STRICT` 
 
 ## Built for AI-Assisted Development
 
-ZyncBase gives coding agents (Claude Code, Cursor, Codex, Copilot, Antigravity) deterministic contracts and real-server verification so full-stack collaborative work passes on the first iteration:
+ZyncBase gives coding agents (Claude Code, Cursor, Codex, Copilot, Antigravity) deterministic contracts and a real server to verify against:
 
 ```sh
 bunx zyncbase init my-app --react   # or --solid

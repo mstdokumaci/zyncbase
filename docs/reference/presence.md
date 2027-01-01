@@ -105,7 +105,7 @@ Each callback receives a fresh snapshot array. Presence entries are unordered; a
 Synchronous local lookup of a specific user's presence. Returns `undefined` if the user is not present or no active `subscribe()` exists.
 
 > [!NOTE]
-> Zero-latency: reads from the SDK's in-memory cache populated by `subscribe()`. You must call `subscribe()` before `get()` returns meaningful data.
+> Reads from the SDK's in-memory cache populated by `subscribe()`. You must call `subscribe()` before `get()` returns meaningful data.
 
 ```typescript
 const alice = client.presence.get('018f3a...')
@@ -198,7 +198,7 @@ const unsubscribe = await client.presence.subscribeShared((shared) => {
 Synchronous local lookup of the current shared state. Returns `null` if no active `subscribeShared()` exists or if no shared state has been set yet.
 
 > [!NOTE]
-> Zero-latency: reads from the SDK's in-memory cache populated by `subscribeShared()`. You must call `subscribeShared()` before `getShared()` returns meaningful data.
+> Reads from the SDK's in-memory cache populated by `subscribeShared()`. You must call `subscribeShared()` before `getShared()` returns meaningful data.
 
 ```typescript
 const shared = client.presence.getShared()

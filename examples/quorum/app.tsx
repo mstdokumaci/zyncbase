@@ -175,16 +175,11 @@ function Landing({
 
 			<section className="hero">
 				<div className="hero-copy">
-					<h1>
-						One room.
-						<br />
-						Five votes.
-						<br />A decision.
-					</h1>
+					<h1>One room, five votes, one decision.</h1>
 					<p>
 						Collect ideas anonymously, spend a small budget of votes, and reveal
-						the room&apos;s priorities all at once. No accounts, no integrations
-						— just a link and a facilitator.
+						the room&apos;s priorities all at once. Participants join with a
+						link, without accounts or integrations.
 					</p>
 					<ol className="steps">
 						<li>
@@ -367,7 +362,10 @@ function Landing({
 						Source
 					</a>
 				</span>
-				<span>No accounts. One link. Temporary rooms (7 days by default).</span>
+				<span>
+					Join with one link and no account. Rooms expire after 7 days by
+					default.
+				</span>
 			</footer>
 		</main>
 	);

@@ -51,7 +51,7 @@ Store and presence counts report server fanout frames (`sent - write/set acks`),
 
 ### Burst fanout drain latency
 
-Steady-state single-row writes without massive fanout commit in low single-digit milliseconds. The table below measures end-to-end subscriber delivery during a synchronized write storm—where every create emits 1,875 outbound messages and every update emits 3,375 outbound messages (draining 2.1M, 10.5M, and 21.0M total store frames across the four uWebSockets reactors):
+Steady-state single-row writes without massive fanout commit in low single-digit milliseconds. The table below measures end-to-end subscriber delivery during a synchronized write storm, where every create emits 1,875 outbound messages and every update emits 3,375 outbound messages (draining 2.1M, 10.5M, and 21.0M total store frames across the four uWebSockets reactors):
 
 | | 10k | **50k** | 100k |
 |---|---:|---:|---:|

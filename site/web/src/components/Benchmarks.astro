@@ -76,12 +76,12 @@ const tiers: BenchTier[] = [
 	<div class="container">
 		<div class="section-header">
 			<h2 class="section-title">
-				How far does one node go? 50,000 live clients on ~3 cores.
+				One node handles 50,000 live clients on ~3 cores.
 			</h2>
 			<p class="section-desc">
 				High-frequency cursors and Action RPCs stay 100% in RAM with zero SQLite
-				writes, while committed Store updates match subscribers in memory
-				through a PredicateTrie instead of re-querying disk.
+				writes, while committed Store updates use an in-memory PredicateTrie to
+				find matching subscriptions instead of re-querying disk.
 			</p>
 		</div>
 

@@ -281,7 +281,7 @@ function WorkspaceView(props: { session: VersoSession; onLeave: () => void }) {
 			<main class="main">
 				<Show when={!sync().synced}>
 					<div class="notice">
-						Offline — page bodies keep merging locally and sync on reconnect.
+						Offline: page bodies keep merging locally and sync on reconnect.
 						Page titles need the connection.
 					</div>
 				</Show>

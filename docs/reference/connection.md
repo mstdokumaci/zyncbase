@@ -212,7 +212,7 @@ Applications do not implement a keepalive on top of this. A *domain* liveness ne
 
 ## Recovery Complete
 
-Restoring a client is not one event. The transport comes up, then the required scopes resolve, and only then can the SDK replay the subscriptions and action registrations the application asked for. A single event at the first step leaves every application racing its own SDK.
+Restoring a client spans several events. The transport comes up, then the required scopes resolve, and only then can the SDK replay the subscriptions and action registrations the application asked for. A single event at the first step leaves every application racing its own SDK.
 
 The SDK therefore emits three ordered events:
 

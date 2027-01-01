@@ -7,10 +7,10 @@ import siteMeta from "./assets/site-meta.json";
 const DOCS_ORIGIN = "https://docs.zyncbase.dev";
 const GITHUB_EDIT_BASE =
 	"https://github.com/mstdokumaci/zyncbase/edit/main/docs/";
-const HOME_TITLE = "ZyncBase — Self-Hosted Realtime Database in Zig & SQLite";
+const HOME_TITLE = "ZyncBase: Self-Hosted Realtime Database in Zig & SQLite";
 const SOCIAL_IMAGE_URL = `${DOCS_ORIGIN}/social-preview.png`;
 const DEFAULT_DESCRIPTION =
-	"One ~7 MB Zig server, one SQLite WAL file, and every realtime primitive your app needs — Store, Presence, Actions, and Yjs over one WebSocket.";
+	"Store, Presence, Actions, and Yjs over one WebSocket, backed by one ~7 MB Zig server and one SQLite WAL file.";
 const ORG_ID = `${DOCS_ORIGIN}/#organization`;
 const WEBSITE_ID = `${DOCS_ORIGIN}/#website`;
 const SOFTWARE_ID = `${DOCS_ORIGIN}/#software`;
