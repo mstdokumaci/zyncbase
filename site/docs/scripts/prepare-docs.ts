@@ -228,7 +228,7 @@ function buildLlmsTxt(
 		"  - You need queued offline-first durable store writes. Yjs document bodies can merge after reconnect, but ordinary store writes are not an offline mutation queue.",
 		"  - Your primary SDK is not TypeScript, or write ingestion exceeds one serialized SQLite writer.",
 		"",
-		"Security fixes target the latest release line; see the [security hardening checklist](${DOCS_ORIGIN}/operations/security.md).",
+		`Security fixes target the latest release line; see the [security hardening checklist](${DOCS_ORIGIN}/operations/security.md).`,
 		"",
 		"## Quickstart & Agent Verification Loop",
 		"",
