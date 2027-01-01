@@ -31,13 +31,13 @@ pub fn spscQueue(
             next: std.atomic.Value(?*Node),
         };
 
-        const pool_type = pool_fn(Node);
+        const PoolType: type = pool_fn(Node);
 
         head: *Node,
         tail: std.atomic.Value(*Node),
-        pool: *pool_type,
+        pool: *PoolType,
 
-        pub fn init(pool: *pool_type) !Self {
+        pub fn init(pool: *PoolType) !Self {
             const stub = try pool.acquire();
             stub.next = std.atomic.Value(?*Node).init(null);
             return Self{
