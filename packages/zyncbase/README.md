@@ -14,7 +14,7 @@ Live examples (all 3 running on one VM): [Verso](https://verso.zyncbase.dev) (No
 
 - **Fewer services to operate:** typed live queries, presence, backend actions, and Yjs collaboration in one server instead of a database, realtime relay, presence service, CRDT server, and worker API.
 - **One authorization model:** session, namespace, document, presence, and service-worker rules across store, actions, and collaboration.
-- **Session security that holds after login:** OIDC tokens from Clerk, Auth0, or Keycloak verify against your configured keys, algorithm, issuer, and audience; JWKS keys come only from your configured URL. Live connections refresh before token expiry or disconnect, and service identities use separate non-spoofable keys.
+- **Session security that holds after login:** OIDC tokens from Clerk, Auth0, or Keycloak verify against your configured keys, algorithm, issuer, and audience; JWKS keys come only from your configured URL. Live connections refresh after the server's expiry signal or disconnect once the grace window closes, and service identities use separate non-spoofable keys.
 - **Real-server validation:** test persistence, authorization, reconnects, and live queries without mocks, Docker, or a shared cloud environment. With the binary already available, warm runtimes typically start in under 500 ms; initial binary download or compilation is separate.
 - **Less schema drift:** strict JSON contracts, typed SQLite tables, generated TypeScript types, and checked migrations.
 - **One collaboration data lifecycle:** Yjs updates, snapshots, and relational rows share SQLite tables and foreign-key cascade behavior.

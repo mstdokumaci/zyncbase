@@ -153,7 +153,7 @@ if (google.user) {
 }
 ```
 
-For OIDC providers (Clerk, Auth0, Keycloak), pass the provider's token through `auth.tokenProvider`; ZyncBase verifies it against your configured JWKS and refreshes it in place over the open socket before expiry. You can also pass `auth: { anonymous: true }` or a static JWT. Server-only token minting (`mintToken`, `serviceAuth`) lives in `@zyncbase/backend` so this package stays browser-safe.
+For OIDC providers (Clerk, Auth0, Keycloak), pass the provider's token through `auth.tokenProvider`; ZyncBase verifies it against your configured JWKS. After the server signals token expiry, the SDK calls `tokenProvider` and submits the fresh token over the open socket via `authRefresh()`. You can also pass `auth: { anonymous: true }` or a static JWT. Server-only token minting (`mintToken`, `serviceAuth`) lives in `@zyncbase/backend` so this package stays browser-safe.
 
 See [Connection → Google Auth](https://docs.zyncbase.dev/reference/connection/#google-auth-creategoogleauth), [Authentication & Multi-Tenancy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/), [OIDC Provider Configurations](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#oidc-provider-configurations), [Session Security Properties](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#session-security-properties), [Connection → Token Refresh](https://docs.zyncbase.dev/reference/connection/#token-refresh), and [Authorization](https://docs.zyncbase.dev/reference/authorization/).
 

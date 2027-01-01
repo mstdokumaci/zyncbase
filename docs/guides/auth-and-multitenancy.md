@@ -126,7 +126,7 @@ const client = createClient({
 });
 ```
 
-To use default session tokens instead, call `getToken()` with no template argument, omit `audience`, and rely on the pinned `issuer`, `jwksUrl`, and `security.allowedOrigins`.
+To use session tokens instead of a template, add `"aud": "zyncbase"` in Clerk Dashboard → Sessions → Customize session token and call `getToken()` with no template argument. Keep `audience` configured either way: a token without a matching `aud` is rejected.
 
 #### Auth0
 
