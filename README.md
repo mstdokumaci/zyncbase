@@ -7,7 +7,7 @@
   <h3>The self-hosted backend for live, collaborative web apps.</h3>
 
   <p>
-Build B2B workspaces, team tools, and human+AI apps with live database queries, online presence, backend actions, and shared document editing in one ~7 MB Zig server with SQLite WAL storage and $0 per-message or MAU fees.
+Build B2B workspaces, team tools, and human+AI apps with live database queries, online presence, backend actions, and shared document editing in one ~7 MB Zig server with SQLite WAL storage. Self-host on a flat-fee VPS with no per-message, per-connection, or MAU fees; you operate the server and pay your hosting provider's infrastructure costs.
   </p>
 
   <p>
@@ -27,10 +27,10 @@ Build B2B workspaces, team tools, and human+AI apps with live database queries, 
   </p>
 </div>
 
-| Binary Size | Single-Node Scale | Resource Footprint | Per-Message / MAU Fee |
+| Binary Size | Reference Burst Scale | Resource Footprint | Per-Message / MAU Platform Fee |
 | :---: | :---: | :---: | :---: |
-| `~7 MB` | `50,000` clients | `~1.3 GB` RAM · ~3 cores | `$0` |
-| Static SQLite + LibreSSL | 5.4–5.9M fanout msgs/s | Measured on a 12-CPU host | Self-hosted; pay only for your VM |
+| `~7 MB` | `50,000` clients · 5 namespaces | `~1.3 GB` RAM · ~3 cores | `$0` |
+| Static SQLite + LibreSSL | 5.4–5.9M logical fanout msgs/s | Measured on a 12-CPU host | Self-hosted on your infrastructure |
 
 <p align="center">
   <picture>
@@ -38,6 +38,19 @@ Build B2B workspaces, team tools, and human+AI apps with live database queries, 
     <img alt="ZyncBase collapses database, WebSocket relay, presence service, and CRDT server into one Zig server and one SQLite file" src="assets/brand/stack-collapse-on-light.svg" width="100%">
   </picture>
 </p>
+
+## Why ZyncBase
+
+- **Fewer services to integrate and operate:** run typed live queries, presence, backend actions, and Yjs collaboration on one server instead of combining a database, realtime relay, presence service, CRDT server, and worker API.
+- **One authorization model:** apply session, namespace, document, presence, and service-worker rules across store, actions, and collaboration.
+- **Real-server validation:** test persistence, authorization, reconnects, and live queries locally and in CI without mocks, Docker, or a shared cloud environment. With the binary already available, a warm ephemeral runtime typically starts in under 500 ms, so each JSON or authorization change can be checked against the real server in the same iteration. Initial binary download or compilation is separate.
+- **Less schema drift:** use strict JSON contracts, typed SQLite tables, generated TypeScript types, and checked migrations.
+- **One collaboration data lifecycle:** keep Yjs updates, snapshots, and relational application rows in SQLite, including foreign-key cascade behavior.
+- **Long-lived backend logic:** run privileged actions in outbound Bun/Node workers without exposing another public HTTP service.
+- **A portable exit path:** keep application data in standard SQLite files and use Apache-licensed SDKs. The server is FSL source-available.
+- **Agent-operable workflows:** configure, test, and verify through files, CLI commands, version-locked local documentation, and real-server tests instead of dashboard-only setup.
+
+ZyncBase is pre-1.0 and single-node. It is not a fit for managed SLAs, multi-region high availability, complex SQL/joins/full-text search, queued offline store writes, or non-TypeScript-first stacks. See the [complete feature map and limits](https://docs.zyncbase.dev/reference/features/).
 
 ## Quickstart
 
@@ -170,7 +183,7 @@ CREATE TABLE "pages" (
 
 `bunx zyncbase init my-app --react` (or `--solid`) scaffolds strict JSON contracts (`zyncbase-config.json`, `schema.json`, `authorization.json`), lockstep packages, and an `AGENTS.md` pointing coding agents (Claude Code, Cursor, Codex, Copilot, Antigravity) straight to the version-locked docs bundled in `node_modules/zyncbase/docs/`.
 
-Combined with [llms.txt](https://docs.zyncbase.dev/llms.txt) + raw `.md` mirrors, compile-time `zyncbase-generate --check` verification, `zyncbase migrate check`, and real ephemeral server tests in `@zyncbase/testing` (`bun test` in <500ms, zero mocks or Docker), agents build and verify collaborative web apps on the first pass. See the [AI-Assisted Development Guide](https://docs.zyncbase.dev/guides/ai-assisted-development/).
+Combined with [llms.txt](https://docs.zyncbase.dev/llms.txt) + raw `.md` mirrors, compile-time `zyncbase-generate --check` verification, `zyncbase migrate check`, and real ephemeral server tests in `@zyncbase/testing` (zero mocks or Docker), agents build and verify collaborative web apps on the first pass. See the [AI-Assisted Development Guide](https://docs.zyncbase.dev/guides/ai-assisted-development/).
 
 ## Performance
 
@@ -182,6 +195,8 @@ Steady-state single-row writes commit in low single-digit milliseconds. Under sy
 | 100k clients, 10 namespaces | ~3.35–3.44 cores | ~2.23–2.45 GB | ~4.3–4.5M msg/s | 2.06–2.65 s (21.0M frames) |
 
 Methodology, sizing formulas, and reproduction steps: [Benchmarks & Sizing](https://docs.zyncbase.dev/operations/benchmarks/) (harness in [benchmark/](benchmark/)).
+
+**Verification in this repository:** [CI](.github/workflows/ci.yml) runs ReleaseSafe and ReleaseFast tests, ThreadSanitizer, SDK tests, real-server E2E tests, all three example suites, and a Docker smoke test. The [E2E suite](tests/e2e/src/e2e.test.ts) covers persistence and crash recovery, authorization, migrations, backup/restore, Yjs, observability, connection limits, and a 10,000-client stress scenario. The benchmark page documents the reference environment and reproduction commands.
 
 ## Packages & production
 

@@ -1,20 +1,33 @@
 ---
 title: ZyncBase Documentation
-description: "The self-hosted backend for live, collaborative web apps. It combines Convex-style reactive queries and typed backend RPCs with 60fps presence and Yjs document sync in one ~7 MB Zig server backed by SQLite WAL."
+description: "The self-hosted backend for live, collaborative web apps. Typed live queries, presence, backend actions, and Yjs collaboration in one ~7 MB Zig server backed by SQLite WAL."
 ---
 
 # ZyncBase Documentation
 
 The self-hosted backend for live, collaborative web apps.
 
-Build B2B workspaces, team tools, and human+AI live apps with live database queries, online presence, backend actions, and shared document editing, all running over one integer-routed MessagePack WebSocket on one ~7 MB Zig server and SQLite WAL with `$0` per-message or MAU billing.
+Build B2B workspaces, team tools, and human+AI live apps with live database queries, online presence, backend actions, and shared document editing, all running over one integer-routed MessagePack WebSocket on one ~7 MB Zig server and SQLite WAL. Self-host on a flat-fee VPS with no per-message, per-connection, or MAU fees; you operate the server and pay your hosting provider's infrastructure costs.
 
-| Binary Size | Single-Node Scale | Resource Footprint | Per-Message / MAU Fee |
+| Binary Size | Reference Burst Scale | Resource Footprint | Per-Message / MAU Platform Fee |
 | :---: | :---: | :---: | :---: |
-| `~7 MB` | `50,000` clients | `~1.3 GB` RAM · ~3 cores | `$0` |
-| Zig + SQLite WAL + LibreSSL | 5.4–5.9M fanout msgs/s | Measured on a 12-CPU host | Self-hosted; pay only for your VM |
+| `~7 MB` | `50,000` clients · 5 namespaces | `~1.3 GB` RAM · ~3 cores | `$0` |
+| Zig + SQLite WAL + LibreSSL | 5.4–5.9M logical fanout msgs/s | Measured on a 12-CPU host | Self-hosted on your infrastructure |
 
 Steady-state single-row commits settle in low single-digit milliseconds; burst throughput and sizing across 10k, 50k, and 100k concurrent clients are detailed in [Benchmarks & Sizing](./operations/benchmarks.md).
+
+## Why ZyncBase
+
+- **Fewer services to integrate and operate:** run typed live queries, presence, backend actions, and Yjs collaboration on one server instead of combining a database, realtime relay, presence service, CRDT server, and worker API.
+- **One authorization model:** apply session, namespace, document, presence, and service-worker rules across store, actions, and collaboration.
+- **Real-server validation:** test persistence, authorization, reconnects, and live queries locally and in CI without mocks, Docker, or a shared cloud environment. With the binary already available, a warm ephemeral runtime typically starts in under 500 ms, so each JSON or authorization change can be checked against the real server in the same iteration. Initial binary download or compilation is separate.
+- **Less schema drift:** use strict JSON contracts, typed SQLite tables, generated TypeScript types, and checked migrations.
+- **One collaboration data lifecycle:** keep Yjs updates, snapshots, and relational application rows in SQLite, including foreign-key cascade behavior.
+- **Long-lived backend logic:** run privileged actions in outbound Bun/Node workers without exposing another public HTTP service.
+- **A portable exit path:** keep application data in standard SQLite files and use Apache-licensed SDKs. The server is FSL source-available.
+- **Agent-operable workflows:** configure, test, and verify through files, CLI commands, version-locked local documentation, and real-server tests instead of dashboard-only setup.
+
+ZyncBase is pre-1.0 and single-node. It is not a fit for managed SLAs, multi-region high availability, complex SQL/joins/full-text search, queued offline store writes, or non-TypeScript-first stacks. See the [complete feature map and limits](./reference/features.md).
 
 ## What You Can Build
 
@@ -75,7 +88,7 @@ bunx zyncbase init my-app --react   # or --solid
 | Version-locked `AGENTS.md` & offline docs | `zyncbase init` generates `AGENTS.md` pointing straight to `node_modules/zyncbase/docs/`, bundled with the exact installed version. |
 | LLM-native web docs | `https://docs.zyncbase.dev/llms.txt` summarizes architecture, decision criteria, and every doc URL, and every page serves a verbatim `.md` mirror. |
 | Strict contracts & compile-time checks | Three strict JSON files (`zyncbase-config.json`, `schema.json`, `authorization.json`), fail-closed rules, `zyncbase-generate --check`, and `zyncbase migrate check`. |
-| Mock-free real-server tests | `@zyncbase/testing` boots a real ephemeral server inside `bun test` in milliseconds so agents verify permissions, actions, and reconnects without Docker or mocks. |
+| Mock-free real-server tests | `@zyncbase/testing` boots the real server on an isolated port with an ephemeral database. With the binary already available, warm runtimes typically start in under 500 ms; initial binary download or compilation is separate. |
 
 See the [AI-Assisted Development Guide](./guides/ai-assisted-development.md) for `AGENTS.md` / `CLAUDE.md` snippets, the four-command verification loop, and reference architecture prompts.
 
@@ -119,7 +132,7 @@ ZyncBase compiles every `schema.json` collection into a typed SQLite `STRICT` ta
 
 ### How does ZyncBase differ from Convex, Liveblocks, Hocuspocus, or Firebase?
 
-Instead of combining a hosted reactive database (Convex/Firebase) with separate presence and CRDT services (Liveblocks/Hocuspocus) billed per message or MAU, ZyncBase runs all four primitives in one self-hosted binary against one SQLite file with `$0` per-message fees, letting relational metadata and Yjs CRDT chunks share the same foreign-key cascade lifecycle.
+Instead of combining a hosted reactive database (Convex/Firebase) with separate presence and CRDT services (Liveblocks/Hocuspocus) billed per message or MAU, ZyncBase runs all four primitives in one self-hosted binary against one SQLite file with no per-message, per-connection, or MAU platform fees, letting relational metadata and Yjs CRDT chunks share the same foreign-key cascade lifecycle. Operators pay their hosting provider's infrastructure costs and run the server themselves.
 
 ### Which frameworks, languages, and platforms are supported?
 
@@ -166,6 +179,6 @@ The server (`zyncbase` binary, CLI launcher, and Docker image) is licensed under
 
 ### Reference
 
-- [CLI Reference](./reference/cli.md) · [Server Configuration](./reference/configuration.md) · [Schema](./reference/schema.md) · [Authorization](./reference/authorization.md) · [Schema Migrations](./reference/migrations.md)
+- [Feature Map & Limits](./reference/features.md) · [CLI Reference](./reference/cli.md) · [Server Configuration](./reference/configuration.md) · [Schema](./reference/schema.md) · [Authorization](./reference/authorization.md) · [Schema Migrations](./reference/migrations.md)
 - [Connection Management](./reference/connection.md) · [Store API](./reference/store.md) · [Query Language](./reference/query-language.md) · [Presence API](./reference/presence.md) · [Actions API](./reference/actions.md)
 - [React API](./reference/react.md) · [Solid API](./reference/solid.md) · [Backend & Dev API](./reference/backend.md) · [Testing API](./reference/testing.md) · [Error Handling](./reference/errors.md)
