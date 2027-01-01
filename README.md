@@ -269,4 +269,4 @@ ZyncBase is licensed under the [Functional Source License, Version 1.1, ALv2 Fut
 
 ## Security
 
-Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/mstdokumaci/zyncbase/security/advisories/new). See [SECURITY.md](SECURITY.md) for supported versions, audit status, and deployment guidance.
+Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/mstdokumaci/zyncbase/security/advisories/new). See [SECURITY.md](SECURITY.md) for supported versions and audit status.
