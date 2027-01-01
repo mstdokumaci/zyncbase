@@ -23,7 +23,8 @@ Use this page to evaluate the whole product surface. ZyncBase combines durable l
 
 ## Authentication, Authorization, and Backend Logic
 
-- Built-in Google Login, external JWT/JWKS validation, anonymous authentication, service tokens, short-lived WebSocket tickets, and projected session claims.
+- OIDC login for external identity providers such as Clerk, Auth0, and Keycloak via JWT/JWKS with pinned `algorithm`, `issuer`, and `audience`; JWKS keys are cached from the configured `jwksUrl` and refreshed on rotation.
+- Built-in Google Login, anonymous authentication, and service tokens with separate secrets and non-spoofable `$session.isService` / `$session.isAnonymous` flags; short-lived WebSocket tickets, live-session token refresh with enforced expiry, and projected session claims.
 - Fail-closed JSON authorization for namespaces, store reads and writes, presence, and actions.
 - Schema-typed synchronous RPCs and asynchronous streams to outbound Bun/Node workers, including exact registrations and `room:*` pattern dispatchers.
 - Conflict retry and idempotency helpers for guarded backend mutations.

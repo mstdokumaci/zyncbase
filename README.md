@@ -175,7 +175,7 @@ CREATE TABLE "pages" (
 | Presence | Two-tier in-memory user & shared namespace state, schema-validated, ~60fps client throttling, automatic disconnect teardown |
 | Actions | In-memory 12-byte sync RPCs & async streams to outbound backend workers (`@zyncbase/backend`), exact or `room:*` pattern dispatchers |
 | Yjs CRDT | Chunked snapshots & append-only updates in `ON DELETE CASCADE` SQLite tables, ProseMirror cursor bridge, background CAS compactor (`@zyncbase/backend/yjs`) |
-| Auth & Authz | Google Login (OIDC), JWT/JWKS validation (HMAC, RSA, ECDSA), short-lived WebSocket tickets, fail-closed JSON rules (`$session`, `$doc`, `$value`, `$namespace`) |
+| Auth & Authz | OIDC login (Clerk, Auth0, Keycloak) via JWT/JWKS (HMAC, RSA, ECDSA) with pinned issuer/audience, built-in Google Login, non-spoofable service tokens, enforced live-token expiry with in-place refresh, short-lived WebSocket tickets, fail-closed JSON rules (`$session`, `$doc`, `$value`, `$namespace`) |
 | Schema & Migrations | Foreign keys (`cascade`/`restrict`/`set_null`), namespace-scoped unique constraints, generated TypeScript types, transactional `zyncbase migrate` runs, with a pre-migration `VACUUM INTO` snapshot by default before a pending developer migration |
 | Transport & Ops | Integer-routed MessagePack tuples over uWebSockets, `OutcomeFence` delta-before-ack causality, online `backup` / `verify` / `restore`, Litestream WAL replication, `/health`, `/stats`, `/metrics` |
 
