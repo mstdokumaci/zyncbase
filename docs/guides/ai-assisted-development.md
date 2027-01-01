@@ -5,7 +5,7 @@ description: Build ZyncBase apps with AI coding agents using version-locked AGEN
 
 # AI-Assisted Development
 
-Most AI coding-agent failures in realtime apps come from stale API knowledge, too many moving services to wire together, and slow feedback loops built on mocked databases. ZyncBase removes those failure modes directly:
+AI coding agents working on realtime apps face stale API knowledge, too many services to wire together, and slow feedback loops built on mocked databases. ZyncBase addresses each with version-locked docs, one server, and real-server tests:
 
 - **One server, three strict JSON files:** Instead of wiring Postgres, Redis, a WebSocket relay, and a CRDT server, your agent edits `zyncbase-config.json`, `schema.json`, and `authorization.json`, and unknown keys fail immediately at startup.
 - **Version-locked offline docs (`node_modules/zyncbase/docs/`):** Every release of the `zyncbase` npm package ships the exact Markdown docs matching that server and SDK version.

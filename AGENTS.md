@@ -75,7 +75,7 @@ Important: Project is still in early development stage. Give no consideration to
 
 # Actions Upon Task Completion
 
-Before submitting a task or notifying the user, ensure the following steps are performed to maintain codebase health:
+Before submitting a task or notifying the user, run these checks:
 
 1. **Run Linter:**
    - Run `bun run lint` to ensure no new linting issues were introduced. Fix or suppress as necessary.

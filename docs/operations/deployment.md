@@ -90,7 +90,7 @@ Provide S3 credentials to the `litestream` container via secret-backed environme
 
 ## Typical Production Topology (Static CDN + ZyncBase + Workers)
 
-Most ZyncBase apps keep static assets off the database node entirely:
+Keep static assets off the database node entirely:
 
 ```text
 Browser

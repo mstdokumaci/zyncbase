@@ -2,13 +2,26 @@
 
 **The self-hosted backend for live, collaborative web apps.**
 
-[ZyncBase](https://github.com/mstdokumaci/zyncbase) brings Convex-style reactive queries and typed backend RPCs together with Liveblocks-grade 60fps presence and Hocuspocus-style Yjs documents in one ~7 MB Zig server and one SQLite WAL database, with `$0` per-message or MAU fees. Collections compile to typed SQLite `STRICT` tables (not JSON blobs), and one node sustains 50,000 concurrent clients in ~1.3 GB RAM ([Benchmarks & Sizing](https://docs.zyncbase.dev/operations/benchmarks/)).
+[ZyncBase](https://github.com/mstdokumaci/zyncbase) combines typed live queries, ephemeral presence, backend actions, and Yjs document collaboration in one ~7 MB Zig server backed by SQLite WAL. Self-host on a flat-fee VPS with no per-message, per-connection, or MAU fees; you operate the server and pay your hosting provider's infrastructure costs.
 
 The `zyncbase` npm package is the CLI launcher (`zyncbase`, `zyncbase dev`, `zyncbase deploy`) and programmatic dev runtime (`zyncbase/dev`). On first run it downloads the native binary matching this package's version, verifies its checksum, caches it, and runs it without a `postinstall` script or build step. It also bundles version-locked docs under `node_modules/zyncbase/docs/`.
 
-Docs: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [AI-Assisted Dev](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) · [CLI Reference](https://docs.zyncbase.dev/reference/cli/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) · [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/))
+Docs: [docs.zyncbase.dev](https://docs.zyncbase.dev/) ([Quickstart](https://docs.zyncbase.dev/getting-started/quickstart/) · [Feature Map & Limits](https://docs.zyncbase.dev/reference/features/) · [AI-Assisted Dev](https://docs.zyncbase.dev/guides/ai-assisted-development/) · [Local Dev](https://docs.zyncbase.dev/getting-started/local-development/) · [CLI Reference](https://docs.zyncbase.dev/reference/cli/) · [Deployment](https://docs.zyncbase.dev/operations/deployment/) · [Deploy to Fly.io](https://docs.zyncbase.dev/operations/deploy-fly/) · [Benchmarks](https://docs.zyncbase.dev/operations/benchmarks/))
 
 Live examples (all 3 running on one VM): [Verso](https://verso.zyncbase.dev) (Notion-style B2B workspace · [walkthrough](https://docs.zyncbase.dev/examples/verso/)) · [Quorum](https://quorum.zyncbase.dev) (zero-HTTP-server team decision room · [walkthrough](https://docs.zyncbase.dev/examples/quorum/)) · [Annex](https://annex.zyncbase.dev) (20 Hz engine stress test · [walkthrough](https://docs.zyncbase.dev/examples/annex/))
+
+## Why ZyncBase
+
+- **Fewer services to operate:** typed live queries, presence, backend actions, and Yjs collaboration in one server instead of a database, realtime relay, presence service, CRDT server, and worker API.
+- **One authorization model:** session, namespace, document, presence, and service-worker rules across store, actions, and collaboration.
+- **Real-server validation:** test persistence, authorization, reconnects, and live queries without mocks, Docker, or a shared cloud environment. With the binary already available, warm runtimes typically start in under 500 ms; initial binary download or compilation is separate.
+- **Less schema drift:** strict JSON contracts, typed SQLite tables, generated TypeScript types, and checked migrations.
+- **One collaboration data lifecycle:** Yjs updates, snapshots, and relational rows share SQLite tables and foreign-key cascade behavior.
+- **Long-lived backend logic:** privileged actions run in outbound Bun/Node workers without another public HTTP service.
+- **A portable exit path:** standard SQLite files and Apache-licensed SDKs; the server is FSL source-available.
+- **Agent-operable workflows:** version-locked local docs, `AGENTS.md`, strict contracts, CLI checks, and real-server tests.
+
+ZyncBase is pre-1.0 and single-node. It is not a fit for managed SLAs, multi-region high availability, complex SQL/joins/full-text search, queued offline store writes, or non-TypeScript-first stacks. See the [complete feature map and limits](https://docs.zyncbase.dev/reference/features/).
 
 ## Install & Scaffold
 

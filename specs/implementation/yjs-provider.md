@@ -20,9 +20,9 @@ These are the SDK default names. An app can map each role to another collection 
 
 `yjs_documents` fields:
 
-- `slug` (optional, unique, ≤ 120 chars) — application-facing name.
-- `current_snapshot_id` (optional) — commit pointer to the active snapshot generation.
-- `compaction_version` (required integer) — compare-and-swap counter owned by the compactor. Apps create headers with `0`; the provider ignores it.
+- `slug` (optional, unique, ≤ 120 chars): application-facing name.
+- `current_snapshot_id` (optional): commit pointer to the active snapshot generation.
+- `compaction_version` (required integer): compare-and-swap counter owned by the compactor. Apps create headers with `0`; the provider ignores it.
 - Apps may add fields such as `title` or `owner_id`.
 
 System fields are structural:
@@ -30,7 +30,7 @@ System fields are structural:
 - `yjs_documents.id` is the document identity and FK target.
 - `yjs_documents.updated_at` changes when metadata or the snapshot pointer is written.
 - `yjs_updates.created_at` orders paging and is the age cutoff for abandonment and retention cleanup.
-- `yjs_updates.compacted` (required boolean) — provider writes `false` on every row; the compactor sets `true` after a snapshot commit covers the row.
+- `yjs_updates.compacted` (required boolean): provider writes `false` on every row; the compactor sets `true` after a snapshot commit covers the row.
 - Snapshot/update row `id` values are the per-chunk row identities.
 
 `yjs_snapshots` and `yjs_updates` both reference `yjs_documents` with

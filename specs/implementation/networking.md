@@ -2,7 +2,7 @@
 
 **Drivers**: [ADR-007](../architecture/adrs.md#adr-007-uwebsockets-as-the-network-layer), [ADR-008](../architecture/adrs.md#adr-008-wire-encoding), [Auth Exchange](./auth-exchange.md), [Wire Protocol](./wire-protocol.md), [Security](./security.md)
 
-ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The network layer owns transport lifecycle, WebSocket callback bridging, TLS linkage, connection registration, and delivery of binary MessagePack frames to `MessageHandler`. The build links LibreSSL on supported platforms. The build links system OpenSSL on FreeBSD and other Unix targets.
+ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The network layer owns transport lifecycle, WebSocket callback bridging, TLS linkage, connection registration, and delivery of binary MessagePack frames to `MessageHandler`.
 
 ## Source Files
 
@@ -18,7 +18,7 @@ ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The ne
 | `src/message_handler.zig` | Message callback consumer and request router. |
 | `src/observability/http_handlers.zig` | Unauthenticated `GET /health` and bearer-token-gated `GET /stats` (JSON) and `GET /metrics` (Prometheus text) handlers. |
 | `src/observability/metrics.zig` | In-process counters read by the diagnostics endpoints. |
-| `build.zig` | uWebSockets/usockets/TLS/C++ link configuration. The TLS library is LibreSSL on supported platforms and system OpenSSL on FreeBSD and other Unix targets. |
+| `build.zig` | uWebSockets/usockets/TLS/C++ link configuration. |
 | `vendor/uwebsockets`, `vendor/usockets` | Pinned upstream networking dependencies. |
 
 ## Important Types
@@ -39,13 +39,12 @@ ZyncBase uses vendored uWebSockets/usockets through a narrow Zig wrapper. The ne
 - Production payloads are binary MessagePack, not JSON.
 - Only binary WebSocket frames are accepted. Non-binary frames close the connection with WebSocket close code `1003` and no in-band error frame or `ServerDisconnect`.
 - Compression is disabled; MessagePack size/depth limits are enforced before domain routing.
-- TLS is provided through usockets when configured. The build links LibreSSL on supported platforms. The build links system OpenSSL on FreeBSD and other Unix targets.
 - The network layer does not authorize store/presence operations; it authenticates/initializes the connection and delegates authorization to `MessageHandler` and `authorization/*`.
 - A binary frame carries one or more complete MessagePack messages, byte-concatenated back-to-back. Messages are never split across frames. `Connection.send` submits the provided bytes directly to uWS; the SDK decodes frames with `decodeMulti`.
 
 ### TLS Transport
 
-TLS is provided through usockets when configured. The build links LibreSSL on supported platforms. The build links system OpenSSL on FreeBSD and other Unix targets. Config shape is owned by [Server configuration](../../docs/reference/configuration.md#server): when `server.tls` is set, the same listener serves WSS and HTTPS ticket exchange; when omitted, it serves plaintext WS/HTTP. Certificate loading failures stop startup rather than falling back to plaintext. Restart the server after replacing certificates.
+TLS is provided through usockets when configured. The build links LibreSSL on supported platforms and system OpenSSL on FreeBSD and other Unix targets. Config shape is owned by [Server configuration](../../docs/reference/configuration.md#server): when `server.tls` is set, the same listener serves WSS and HTTPS ticket exchange; when omitted, it serves plaintext WS/HTTP. Certificate loading failures stop startup rather than falling back to plaintext. Restart the server after replacing certificates.
 
 ## Connection Lifecycle
 
@@ -161,7 +160,7 @@ When updating the vendored uWebSockets or µSockets source files from upstream:
 
 Local changes that must be re-applied after that copy:
 - `usockets/libusockets.h`, `loop.c`, `socket.c`, `uwebsockets/App.h`, `WebSocketContextData.h`: 1 s timeout granularity, not upstream's 4 s, so a 2 s idle budget is expressible. `App.h` bounds `idleTimeout` with `>=`, not `>`, because `>` permits a full-wheel timeout that comes due on the sweep that armed it.
-- `usockets/eventing/epoll_kqueue.c` — async registers once with `EV_ADD | EV_CLEAR` and wakes with a bare `NOTE_TRIGGER`; FreeBSD drops upstream's oneshot pattern.
+- `usockets/eventing/epoll_kqueue.c`: async registers once with `EV_ADD | EV_CLEAR` and wakes with a bare `NOTE_TRIGGER`; FreeBSD drops upstream's oneshot pattern.
 - `usockets/loop.c`, `socket.c`, `internal/internal.h`, `internal/loop_data.h`: `sweep_pending` runs the 1 s sweep from `us_internal_loop_post`, after I/O dispatch; `timeout_iteration` defers a timeout armed in that same iteration. Both halves are required.
 
 ## Performance Contract

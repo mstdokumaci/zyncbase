@@ -53,8 +53,7 @@ The demo uses one workspace (`verso:main`) and one claimed identity per browser:
 the identity persists in `localStorage`, so reopening the browser restores it.
 For a second person with their own caret, use a second browser profile, a
 private window, or another browser. Same email in two windows is the same
-person, and the two carets collapse into one — that is the presence semantics,
-not a bug.
+person, so the two carets collapse into one.
 
 ## What to try
 
@@ -94,7 +93,7 @@ creator line under the title reads `owner_id`; the editor line reads the newest
 `page_changes.owner_id`. Both are looked up in `users`, so no name is copied
 onto a page.
 
-Three consequences:
+Consequences:
 
 - **Deleting a page is one write.** `pages.parent_id` references `pages` with
   `onDelete: "cascade"`, and the chunk rows reference `pages` the same way, so a
@@ -106,7 +105,7 @@ Three consequences:
 - **The UI is Solid 2.** `bindings.ts` is generated with `--solid` and the
   components consume store, presence, and Yjs state as accessors
   (`createQuery`, `createPresence`, `createYjsDocument`); Tiptap is used
-  through its core packages only, with no framework binding — the editor is
+  through its core packages only, with no framework binding. The editor is
   mounted by hand and the selection toolbar is Tiptap's core BubbleMenu
   extension. Vite serves development; the production bundle is built by
   `build.ts` with `Bun.build` plus the same Solid Babel transform, because
@@ -114,9 +113,9 @@ Three consequences:
   VM (see [the shared deployment guide](../DEPLOYMENT.md)).
 - **Presence carries the carets.** Tiptap writes `{user, cursor}` into a Yjs
   awareness instance; the provider mirrors it into `presence.user`, and the
-  other client rebuilds the awareness state from presence. Cursors are plain
-  relative-position JSON, not bytes — `type` and `item` are `{client, clock}`
-  IDs, which is why the presence schema declares them as objects.
+  other client rebuilds the awareness state from presence. Cursors are
+  relative-position JSON, with `type` and `item` as `{client, clock}` IDs, so
+  the presence schema declares them as objects.
 
 ### Renamed collections
 
@@ -150,9 +149,9 @@ cares that `$session.workspace` matches the namespace, so `authorization.json`
 does not change. Anyone who can reach this demo can also rewrite any page.
 
 Profile rows are the one exception: `users` writes are guarded by
-`$doc.owner_id == $session.userId`, so a client can only edit its own row. That
-is defence in depth rather than a boundary — claiming someone's email gives you
-their `users.id` and the guard passes. Pages stay open to everyone on purpose.
+`$doc.owner_id == $session.userId`, so a client can only edit its own row. That guard is only defence in
+depth: claiming someone's email gives you their `users.id` and the guard passes.
+Pages stay open to everyone on purpose.
 
 ## Limits this example accepts
 

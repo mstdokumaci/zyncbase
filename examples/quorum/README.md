@@ -114,7 +114,7 @@ Closing cannot just read the ballots and write the results; a concurrent vote wo
 
 The guarded phase write comes before the result rows. If two facilitators click close at once, the second sees the phase change and returns idempotently instead of inserting duplicate result rows.
 
-This is the part a whiteboard sticker vote cannot guarantee: the reveal is a transaction, and the result is frozen in the same commit that ends the round.
+A whiteboard sticker vote cannot guarantee a transaction that reveals the result and freezes it in the same commit that ends the round.
 
 ## Code map
 

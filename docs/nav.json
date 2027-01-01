@@ -42,6 +42,7 @@
 		{
 			"title": "Reference",
 			"items": [
+				"reference/features.md",
 				"reference/cli.md",
 				"reference/configuration.md",
 				"reference/schema.md",
