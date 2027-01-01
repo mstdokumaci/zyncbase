@@ -50,7 +50,7 @@ Build B2B workspaces, team tools, and human+AI apps with live database queries, 
 - **A portable exit path:** keep application data in standard SQLite files and use Apache-licensed SDKs. The server is FSL source-available.
 - **Agent-operable workflows:** configure, test, and verify through files, CLI commands, version-locked local documentation, and real-server tests instead of dashboard-only setup.
 
-ZyncBase is pre-1.0 and single-node. It is not a fit for managed SLAs, multi-region high availability, complex SQL/joins/full-text search, queued offline store writes, or non-TypeScript-first stacks. See the [complete feature map and limits](https://docs.zyncbase.dev/reference/features/).
+See the [feature map and operating boundaries](https://docs.zyncbase.dev/reference/features/) for the full capability set.
 
 ## Quickstart
 
@@ -269,4 +269,4 @@ ZyncBase is licensed under the [Functional Source License, Version 1.1, ALv2 Fut
 
 ## Security
 
-Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/mstdokumaci/zyncbase/security/advisories/new). See [SECURITY.md](SECURITY.md). ZyncBase is pre-1.0 and has not had an independent security audit, so read the security and deployment documentation before exposing a deployment to the internet.
+Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/mstdokumaci/zyncbase/security/advisories/new). See [SECURITY.md](SECURITY.md) for supported versions, audit status, and deployment guidance.

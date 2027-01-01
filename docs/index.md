@@ -27,7 +27,7 @@ Steady-state single-row commits settle in low single-digit milliseconds; burst t
 - **A portable exit path:** keep application data in standard SQLite files and use Apache-licensed SDKs. The server is FSL source-available.
 - **Agent-operable workflows:** configure, test, and verify through files, CLI commands, version-locked local documentation, and real-server tests instead of dashboard-only setup.
 
-ZyncBase is pre-1.0 and single-node. It is not a fit for managed SLAs, multi-region high availability, complex SQL/joins/full-text search, queued offline store writes, or non-TypeScript-first stacks. See the [complete feature map and limits](./reference/features.md).
+See the [feature map and operating boundaries](./reference/features.md) for the full capability set.
 
 ## What You Can Build
 

@@ -1,6 +1,6 @@
 ---
 title: Security
-description: Reporting vulnerabilities, policy scope, pre-1.0 audit status, and the production hardening checklist for self-hosted ZyncBase deployments.
+description: Reporting vulnerabilities, policy scope, audit status, and the production hardening checklist for self-hosted ZyncBase deployments.
 ---
 
 # Security
@@ -17,7 +17,7 @@ ZyncBase is pre-1.0. Security fixes target the latest `0.6.x` release. This poli
 
 ## Audit status
 
-ZyncBase has not had an independent security audit. Review the hardening guidance below, especially [Going to Production](../getting-started/going-to-production.md), before exposing a server to the public internet.
+Audit status: internal audits and fixes completed; no independent third-party audit. Review the [hardening checklist](#hardening-checklist) and [Going to Production](../getting-started/going-to-production.md) before exposing a server to the public internet.
 
 ## Hardening checklist
 
