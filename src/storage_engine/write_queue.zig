@@ -5,7 +5,7 @@ const latch_mod = @import("../threading/latch.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const sql = @import("sql.zig");
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
-const spscQueue = @import("../queues/spsc_queue.zig").spscQueue;
+const SpscQueue = @import("../queues/spsc_queue.zig").SpscQueue;
 
 const Allocator = std.mem.Allocator;
 
@@ -158,4 +158,4 @@ pub const WriteOp = union(enum) {
     }
 };
 
-pub const write_queue_type = spscQueue(WriteOp, MemoryStrategy.IndexPool);
+pub const WriteQueueType = SpscQueue(WriteOp, MemoryStrategy.IndexPool);

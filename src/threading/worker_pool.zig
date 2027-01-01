@@ -2,7 +2,6 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
-// Type factories follow the project's camelCase function convention.
 // zwanzig-disable-next-line: identifier-style
 pub fn workerPool(comptime Worker: type) type {
     return struct {

@@ -36,8 +36,8 @@ pub const CheckpointMode = write_queue.CheckpointMode;
 const CheckpointStats = write_queue.CheckpointStats;
 pub const WriteAck = write_queue.WriteAck;
 pub const WriteOp = write_queue.WriteOp;
+pub const WriteQueueType = write_queue.WriteQueueType;
 pub const getOpTarget = write_queue.getOpTarget;
-pub const write_queue_type = write_queue.write_queue_type;
 const WriteWorker = write_worker_mod.WriteWorker;
 const DocId = typed_doc_id.DocId;
 
@@ -65,7 +65,7 @@ pub const StorageEngine = struct {
 
     state: std.atomic.Value(State),
     next_reader_idx: std.atomic.Value(usize),
-    node_pool: MemoryStrategy.IndexPool(write_queue_type.Node),
+    node_pool: MemoryStrategy.IndexPool(WriteQueueType.Node),
     schema: *const Schema,
     namespace_cache: namespace_cache_type,
     identity_cache: identity_cache_type,
@@ -175,7 +175,7 @@ pub const StorageEngine = struct {
         try self.node_pool.init(memory_strategy.generalAllocator(), 1024, null, null);
         errdefer self.node_pool.deinit();
 
-        self.write_worker.queue = try write_queue_type.init(&self.node_pool);
+        self.write_worker.queue = try WriteQueueType.init(&self.node_pool);
         errdefer self.write_worker.queue.deinit();
 
         const num_tables = schema.tables.len;

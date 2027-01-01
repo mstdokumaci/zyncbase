@@ -35,7 +35,7 @@ const StorageError = errors.StorageError;
 const StatementCache = sql.StatementCache;
 const WriteAck = write_queue.WriteAck;
 const WriteOp = write_queue.WriteOp;
-const write_queue_type = write_queue.write_queue_type;
+const WriteQueueType = write_queue.WriteQueueType;
 
 /// Amortizes queue/fence/arena refs by up to 32x while bounding job size and
 /// leaving multi-worker-per-shard parallelism (64-op rounds split into chunks).
@@ -114,7 +114,7 @@ pub const WriteWorker = struct {
     /// Diagnostic counters; the bulk-path test asserts the fallback stays idle.
     bulk_resolution_batches: usize = 0,
     individual_resolution_batches: usize = 0,
-    queue: write_queue_type,
+    queue: WriteQueueType,
     performance_config: PerformanceConfig,
     db_path: [:0]const u8,
     in_memory: bool,

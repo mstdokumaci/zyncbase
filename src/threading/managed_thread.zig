@@ -9,7 +9,6 @@ fn nameCurrentThread(thread_name: [std.Thread.max_name_len:0]u8) void {
     }
 }
 
-// Type factories follow the project's camelCase function convention.
 // zwanzig-disable-next-line: identifier-style
 pub fn managedThread(comptime Context: type) type {
     return struct {

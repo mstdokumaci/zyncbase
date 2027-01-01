@@ -27,7 +27,6 @@ const std = @import("std");
 ///
 /// `deinit` only frees the stub node. Callers must drain remaining items
 /// (calling `pop` + item `deinit`) before calling `deinit`.
-// Type factories follow the project's camelCase function convention.
 // zwanzig-disable-next-line: identifier-style
 pub fn mpscQueue(
     comptime T: type,

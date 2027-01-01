@@ -1,12 +1,12 @@
 const std = @import("std");
 
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
-const spscQueue = @import("spsc_queue.zig").spscQueue;
+const SpscQueue = @import("spsc_queue.zig").SpscQueue;
 
 const testing = std.testing;
 
-const queue_type = spscQueue(u32, MemoryStrategy.AllocPool);
-const PoolType = MemoryStrategy.AllocPool(queue_type.Node);
+const QueueType = SpscQueue(u32, MemoryStrategy.AllocPool);
+const PoolType = MemoryStrategy.AllocPool(QueueType.Node);
 
 fn FailingPoolFn(comptime Node: type) type {
     return struct {
@@ -29,12 +29,12 @@ fn FailingPoolFn(comptime Node: type) type {
     };
 }
 
-const FailingPoolType = FailingPoolFn(spscQueue(u32, FailingPoolFn).Node);
+const FailingPoolType = FailingPoolFn(SpscQueue(u32, FailingPoolFn).Node);
 
 test "SpscQueue: empty queue" {
     const alloc = std.testing.allocator;
     var pool = PoolType.init(alloc);
-    var q = try queue_type.init(&pool);
+    var q = try QueueType.init(&pool);
     defer q.deinit();
 
     try testing.expect(!q.hasItems());
@@ -44,7 +44,7 @@ test "SpscQueue: empty queue" {
 test "SpscQueue: single push and pop" {
     const alloc = std.testing.allocator;
     var pool = PoolType.init(alloc);
-    var q = try queue_type.init(&pool);
+    var q = try QueueType.init(&pool);
     defer q.deinit();
 
     try q.push(42);
@@ -60,7 +60,7 @@ test "SpscQueue: single push and pop" {
 test "SpscQueue: FIFO ordering across multiple pushes" {
     const alloc = std.testing.allocator;
     var pool = PoolType.init(alloc);
-    var q = try queue_type.init(&pool);
+    var q = try QueueType.init(&pool);
     defer q.deinit();
 
     for (0..10) |i| {
@@ -80,7 +80,7 @@ test "SpscQueue: FIFO ordering across multiple pushes" {
 test "SpscQueue: deinit releases only the stub node" {
     const alloc = std.testing.allocator;
     var pool = PoolType.init(alloc);
-    var q = try queue_type.init(&pool);
+    var q = try QueueType.init(&pool);
 
     try q.push(1);
     try q.push(2);
@@ -98,7 +98,7 @@ test "SpscQueue: deinit releases only the stub node" {
 test "SpscQueue: hasItems reflects queue state" {
     const alloc = std.testing.allocator;
     var pool = PoolType.init(alloc);
-    var q = try queue_type.init(&pool);
+    var q = try QueueType.init(&pool);
     defer q.deinit();
 
     try testing.expect(!q.hasItems());
@@ -111,7 +111,7 @@ test "SpscQueue: hasItems reflects queue state" {
 test "SpscQueue: pool acquire failure propagates as error from push" {
     const alloc = std.testing.allocator;
     var pool = FailingPoolType.init(alloc);
-    var q = try spscQueue(u32, FailingPoolFn).init(&pool);
+    var q = try SpscQueue(u32, FailingPoolFn).init(&pool);
     defer q.deinit();
 
     pool.should_fail = true;
@@ -121,13 +121,13 @@ test "SpscQueue: pool acquire failure propagates as error from push" {
 test "SpscQueue: concurrent single-producer single-consumer" {
     const alloc = std.heap.smp_allocator;
     var pool = PoolType.init(alloc);
-    var q = try queue_type.init(&pool);
+    var q = try QueueType.init(&pool);
     defer q.deinit();
 
     const count: u32 = 1000;
 
     const Producer = struct {
-        fn run(queue: *queue_type, n: u32) void {
+        fn run(queue: *QueueType, n: u32) void {
             var i: u32 = 0;
             while (i < n) : (i += 1) {
                 queue.push(i) catch {
@@ -139,7 +139,7 @@ test "SpscQueue: concurrent single-producer single-consumer" {
     };
 
     const Consumer = struct {
-        fn run(queue: *queue_type, n: u32, out: *u32) void {
+        fn run(queue: *QueueType, n: u32, out: *u32) void {
             var received: u32 = 0;
             while (received < n) {
                 if (queue.pop()) |v| {
