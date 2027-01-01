@@ -11,7 +11,7 @@ Unlike `zyncbase dev`, running the server directly (`zyncbase --config zyncbase-
 
 - **Disable anonymous access** unless your app intentionally allows unauthenticated sessions (`"authentication": { "anonymous": { "enabled": false } }`).
 - **Set real 32+ byte secrets** for every `${...}` placeholder in `zyncbase-config.json`:
-  - `authentication.jwt.secret` (or configure `authentication.jwt.jwksUrl` for asymmetric IdP verification). At least 32 bytes for `HS256`, 48 for `HS384`, 64 for `HS512`.
+  - `authentication.jwt.secret` (or configure `authentication.jwt.jwksUrl` for asymmetric OIDC verification with explicit `algorithm`, `issuer`, and `audience`). At least 32 bytes for `HS256`, 48 for `HS384`, 64 for `HS512`.
   - `authentication.ticket.secret` (at least 32 bytes; if omitted, restarts invalidate in-flight WebSocket tickets).
   - `authentication.service.secret` (at least 32 bytes, **must differ** from `authentication.jwt.secret`).
 - Generate secrets with `openssl rand -hex 32`. Never commit production secrets to source control.

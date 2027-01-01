@@ -39,7 +39,7 @@ Subjects must start with `service:`. Claims use `$session` names directly and ar
 
 ## User Tokens (`mintToken`)
 
-ZyncBase supports built-in Google Login (`authentication.google`) and external IdPs (`authentication.jwt.jwksUrl`) with no custom auth server. When your own backend issues user sessions, call `mintToken` after verifying the user's login:
+ZyncBase supports built-in Google Login (`authentication.google`), external OIDC providers (Clerk, Auth0, Keycloak) via `authentication.jwt.jwksUrl`, and HS256 tokens from your own backend, with no custom auth server. When your own backend issues user sessions, call `mintToken` after verifying the user's login:
 
 ```ts
 import { mintToken } from "@zyncbase/backend";
@@ -52,7 +52,7 @@ const token = mintToken({
 });
 ```
 
-Subjects starting with `service:`, `anon:`, or `google:` are reserved and rejected for user JWTs. See [Auth & Multi-Tenancy → Choosing a User Auth Strategy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#choosing-a-user-auth-strategy).
+Subjects starting with `service:`, `anon:`, or `google:` are reserved and rejected for user JWTs. See [Auth & Multi-Tenancy → Choosing a User Auth Strategy](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#choosing-a-user-auth-strategy), [OIDC Provider Configurations](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#oidc-provider-configurations), and [Session Security Properties](https://docs.zyncbase.dev/guides/auth-and-multitenancy/#session-security-properties).
 
 ## Action Workers & Dispatchers
 
