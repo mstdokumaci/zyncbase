@@ -123,25 +123,23 @@ function sortRows(
 		string,
 		"asc" | "desc",
 	];
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: test fake mirrors the SDK's sort direction branches.
 	rows.sort((a, b) => {
 		const left = a[field];
 		const right = b[field];
 		if (left === right) return 0;
-		if (typeof left === "number" && typeof right === "number") {
-			return direction === "asc" ? left - right : right - left;
-		}
 		return direction === "asc"
-			? String(left) < String(right)
-				? -1
-				: 1
-			: String(left) > String(right)
-				? -1
-				: 1;
+			? compareAscending(left, right)
+			: compareAscending(right, left);
 	});
 	return rows;
 }
 
+function compareAscending(left: unknown, right: unknown): number {
+	if (typeof left === "number" && typeof right === "number") {
+		return left - right;
+	}
+	return String(left) < String(right) ? -1 : 1;
+}
 /** Minimal in-memory stand-in for the SDK store. */
 export class FakeStore {
 	private readonly namespaceData = new Map<

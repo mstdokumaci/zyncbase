@@ -172,7 +172,6 @@ function readOptionValue(
 	return { value: next, nextIndex: index + 1 };
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: flat CLI option parsing.
 function parseDeployInitArgs(args: string[]): ParsedDeployInitArgs {
 	if (args.includes("--help") || args.includes("-h")) {
 		return {
@@ -193,30 +192,42 @@ function parseDeployInitArgs(args: string[]): ParsedDeployInitArgs {
 
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i] as string;
-		if (arg === "--fly") {
-			target = "fly";
-		} else if (arg === "--app") {
-			const res = readOptionValue(args, i, arg);
-			app = res.value;
-			i = res.nextIndex;
-		} else if (arg === "--region") {
-			const res = readOptionValue(args, i, arg);
-			region = res.value;
-			i = res.nextIndex;
-		} else if (arg === "--worker") {
-			const res = readOptionValue(args, i, arg);
-			worker = res.value;
-			i = res.nextIndex;
-		} else if (arg === "--litestream") {
-			litestream = true;
-		} else if (arg === "--force") {
-			force = true;
-		} else if (arg.startsWith("-")) {
-			throw new Error(`unknown option ${arg}\n\n${DEPLOY_INIT_USAGE}`);
-		} else if (dir !== undefined) {
-			throw new Error(`unexpected argument ${arg}\n\n${DEPLOY_INIT_USAGE}`);
-		} else {
-			dir = arg;
+		switch (arg) {
+			case "--fly":
+				target = "fly";
+				break;
+			case "--app": {
+				const res = readOptionValue(args, i, arg);
+				app = res.value;
+				i = res.nextIndex;
+				break;
+			}
+			case "--region": {
+				const res = readOptionValue(args, i, arg);
+				region = res.value;
+				i = res.nextIndex;
+				break;
+			}
+			case "--worker": {
+				const res = readOptionValue(args, i, arg);
+				worker = res.value;
+				i = res.nextIndex;
+				break;
+			}
+			case "--litestream":
+				litestream = true;
+				break;
+			case "--force":
+				force = true;
+				break;
+			default:
+				if (arg.startsWith("-")) {
+					throw new Error(`unknown option ${arg}\n\n${DEPLOY_INIT_USAGE}`);
+				}
+				if (dir !== undefined) {
+					throw new Error(`unexpected argument ${arg}\n\n${DEPLOY_INIT_USAGE}`);
+				}
+				dir = arg;
 		}
 	}
 
@@ -404,8 +415,7 @@ export async function runDeployCli(
 		`  - Set "security.allowedOrigins": ["https://${result.appName}.fly.dev"] and "security.allowLocalhost": false.`,
 	);
 	console.log(
-		// biome-ignore lint/suspicious/noTemplateCurlyInString: config placeholder is a literal `${NAME}` string.
-		'  - Set "security.statsToken": "${ZYNCBASE_STATS_TOKEN}" to enable Fly.io Prometheus metrics on internal port 8081 (a per-boot token is generated automatically if unset).',
+		`  - Set "security.statsToken": "\${ZYNCBASE_STATS_TOKEN}" to enable Fly.io Prometheus metrics on internal port 8081 (a per-boot token is generated automatically if unset).`,
 	);
 	console.log("");
 	console.log("Next steps (Fly.io):");

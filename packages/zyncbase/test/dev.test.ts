@@ -1,4 +1,3 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: config placeholders are literal `${NAME}` strings.
 import {
 	afterAll,
 	afterEach,
@@ -59,8 +58,8 @@ function serverRecord() {
 
 const secrets = {
 	authentication: {
-		jwt: { secret: "${ZYNCBASE_JWT_SECRET}" },
-		service: { secret: "${ZYNCBASE_SERVICE_SECRET}" },
+		jwt: { secret: `\${ZYNCBASE_JWT_SECRET}` },
+		service: { secret: `\${ZYNCBASE_SERVICE_SECRET}` },
 	},
 };
 const spawned = { serverBin, env: false, quiet: true };
@@ -134,7 +133,7 @@ describe("startZyncBase options", () => {
 		expect(isolated.port).toBe(8080);
 		// An external server's secret is unknown unless the environment has it.
 		expect(() => isolated.jwtSecret).toThrow(
-			'authentication.jwt.secret is "${ZYNCBASE_JWT_SECRET}"',
+			`authentication.jwt.secret is "\${ZYNCBASE_JWT_SECRET}"`,
 		);
 	});
 
@@ -156,11 +155,11 @@ describe("startZyncBase options", () => {
 			...external,
 			env: false,
 			config: writeConfig({
-				security: { statsToken: "${ZYNCBASE_STATS_TOKEN}" },
+				security: { statsToken: `\${ZYNCBASE_STATS_TOKEN}` },
 			}).path,
 		});
 		expect(() => runtime.statsToken).toThrow(
-			'security.statsToken is "${ZYNCBASE_STATS_TOKEN}"',
+			`security.statsToken is "\${ZYNCBASE_STATS_TOKEN}"`,
 		);
 	});
 });
@@ -172,7 +171,7 @@ describe("config file", () => {
 			schema: "./schema.json",
 			authorization: "rules/authorization.json",
 			dataDir: "./data",
-			migrations: { dir: "${TEST_MIGRATIONS_DIR}" },
+			migrations: { dir: `\${TEST_MIGRATIONS_DIR}` },
 			server: { tls: { certFile: "./cert.pem", keyFile: "./key.pem" } },
 		});
 		process.env.TEST_MIGRATIONS_DIR = "db/migrations";
@@ -229,16 +228,19 @@ describe("config file", () => {
 	test("placeholders reach the server unresolved, with generated secrets", async () => {
 		const { path } = writeConfig({
 			authentication: {
-				jwt: { secret: "${ZYNCBASE_JWT_SECRET}", issuer: "${ZYNCBASE_ISSUER}" },
-				ticket: { secret: "${ZYNCBASE_TICKET_SECRET}" },
-				service: { secret: "${ZYNCBASE_SERVICE_SECRET}" },
+				jwt: {
+					secret: `\${ZYNCBASE_JWT_SECRET}`,
+					issuer: `\${ZYNCBASE_ISSUER}`,
+				},
+				ticket: { secret: `\${ZYNCBASE_TICKET_SECRET}` },
+				service: { secret: `\${ZYNCBASE_SERVICE_SECRET}` },
 				google: {
-					clientId: "${ZYNCBASE_GOOGLE_CLIENT_ID}",
-					secret: "${ZYNCBASE_GOOGLE_SECRET}",
+					clientId: `\${ZYNCBASE_GOOGLE_CLIENT_ID}`,
+					secret: `\${ZYNCBASE_GOOGLE_SECRET}`,
 				},
 			},
 			security: {
-				statsToken: "${ZYNCBASE_STATS_TOKEN}",
+				statsToken: `\${ZYNCBASE_STATS_TOKEN}`,
 			},
 		});
 		const runtime = await startZyncBase({
@@ -248,8 +250,8 @@ describe("config file", () => {
 		});
 		try {
 			const { config, env } = serverRecord();
-			expect(config.authentication.jwt.secret).toBe("${ZYNCBASE_JWT_SECRET}");
-			expect(config.security.statsToken).toBe("${ZYNCBASE_STATS_TOKEN}");
+			expect(config.authentication.jwt.secret).toBe(`\${ZYNCBASE_JWT_SECRET}`);
+			expect(config.security.statsToken).toBe(`\${ZYNCBASE_STATS_TOKEN}`);
 			expect(runtime.jwtSecret).toHaveLength(64);
 			expect(env.ZYNCBASE_JWT_SECRET).toBe(runtime.jwtSecret);
 			expect(env.ZYNCBASE_SERVICE_SECRET).toBe(runtime.serviceSecret);
@@ -275,7 +277,7 @@ describe("config file", () => {
 		process.env.ZYNCBASE_STATS_TOKEN = "t".repeat(40);
 		const { path } = writeConfig({
 			...secrets,
-			security: { statsToken: "${ZYNCBASE_STATS_TOKEN}" },
+			security: { statsToken: `\${ZYNCBASE_STATS_TOKEN}` },
 		});
 		const runtime = await startZyncBase({
 			...spawned,
@@ -416,7 +418,7 @@ describe("test runtime", () => {
 		const { dir, path } = writeConfig({
 			...secrets,
 			server: { port: 4321 },
-			security: { statsToken: "${ZYNCBASE_STATS_TOKEN}" },
+			security: { statsToken: `\${ZYNCBASE_STATS_TOKEN}` },
 		});
 		const runtime = await startZyncBase({ config: path, test: true });
 		try {

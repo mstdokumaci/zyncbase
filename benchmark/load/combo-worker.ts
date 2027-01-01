@@ -540,15 +540,23 @@ async function runPhase(phase: Phase): Promise<void> {
 	phaseFrames[phase] = totalFrames() - before;
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: flat message dispatch
+type WorkerMessage = {
+	type?: string;
+	phase?: Phase;
+	startEpoch?: number;
+};
+function isWorkerMessage(message: unknown): message is WorkerMessage {
+	return typeof message === "object" && message !== null;
+}
+function isPhaseMessage(
+	message: WorkerMessage,
+): message is WorkerMessage & { phase: Phase } {
+	return message.type === "phase" && message.phase !== undefined;
+}
 process.on("message", (message: unknown) => {
-	if (!message || typeof message !== "object") return;
-	const record = message as {
-		type?: string;
-		phase?: Phase;
-		startEpoch?: number;
-	};
-	if (record.type === "phase" && record.phase) {
+	if (!isWorkerMessage(message)) return;
+	const record = message;
+	if (isPhaseMessage(record)) {
 		const phase = record.phase;
 		const phaseCpuStart = process.cpuUsage();
 		startLatencyPhase(record.startEpoch ?? 0);

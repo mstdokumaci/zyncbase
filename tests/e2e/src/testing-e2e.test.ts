@@ -1,4 +1,3 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: config placeholders are literal `${NAME}` strings.
 // @zyncbase/testing against the real server. Its pure helpers are unit-tested
 // in sdk/typescript/testing, so `bun test sdk` never needs a binary.
 import {
@@ -82,11 +81,11 @@ test("auto-generates security.statsToken placeholder and serves /metrics", async
 		configPath,
 		JSON.stringify({
 			authentication: {
-				jwt: { secret: "${ZYNCBASE_JWT_SECRET}" },
-				service: { secret: "${ZYNCBASE_SERVICE_SECRET}" },
+				jwt: { secret: `\${ZYNCBASE_JWT_SECRET}` },
+				service: { secret: `\${ZYNCBASE_SERVICE_SECRET}` },
 			},
 			security: {
-				statsToken: "${ZYNCBASE_STATS_TOKEN}",
+				statsToken: `\${ZYNCBASE_STATS_TOKEN}`,
 			},
 		}),
 	);

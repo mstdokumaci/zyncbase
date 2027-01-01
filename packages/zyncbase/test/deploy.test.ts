@@ -1,5 +1,3 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: generated config strings contain literal `${NAME}` placeholders.
-
 import {
 	afterAll,
 	describe,
@@ -212,7 +210,7 @@ describe("zyncbase deploy init --fly", () => {
 			"utf8",
 		);
 		expect(litestream).toContain("path: /app/data/zyncbase.db");
-		expect(litestream).toContain("url: ${LITESTREAM_REPLICA_URL}");
+		expect(litestream).toContain(`url: \${LITESTREAM_REPLICA_URL}`);
 
 		const output = lines.join("\n");
 		expect(output).toContain("--snapshot-retention 7");
