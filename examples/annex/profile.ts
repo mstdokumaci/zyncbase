@@ -258,7 +258,13 @@ async function commitBatch(
 	}
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: setup, warmup and verification intentionally surround one measured interval.
+function markDirtyCountryChunks(world: World) {
+	for (let cell = 0; cell < world.owners.length; cell++)
+		if (world.owners[cell])
+			world.dirtyCountryChunks.add(
+				countryChunkIndex(cell % WIDTH, Math.floor(cell / WIDTH)),
+			);
+}
 async function run(client?: AppClient) {
 	let world = fixture();
 	for (let tick = 0; tick < warmup; tick++) {
@@ -275,11 +281,7 @@ async function run(client?: AppClient) {
 		0,
 	);
 	if (client) {
-		for (let cell = 0; cell < world.owners.length; cell++)
-			if (world.owners[cell])
-				world.dirtyCountryChunks.add(
-					countryChunkIndex(cell % WIDTH, Math.floor(cell / WIDTH)),
-				);
+		markDirtyCountryChunks(world);
 		for (const player of world.players.values())
 			world.dirtyUserChunks.add(userChunkIndex(player.x, player.y));
 		for (const countryId of world.countries.keys())

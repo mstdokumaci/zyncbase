@@ -1,4 +1,3 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: config and docs placeholders are literal `${NAME}` strings.
 import {
 	existsSync,
 	mkdirSync,
@@ -51,7 +50,6 @@ interface NavManifest {
 	sections: Array<{ title: string; items: string[] }>;
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: flat CLI option parsing.
 function parseInitArgs(argv: string[]): ParsedInitArgs {
 	if (argv.includes("--help") || argv.includes("-h")) {
 		return { dir: ".", react: false, solid: false, force: false, help: true };
@@ -78,13 +76,15 @@ function parseInitArgs(argv: string[]): ParsedInitArgs {
 		}
 	}
 
+	validateInitModes(react, solid);
+	return { dir: dir ?? ".", react, solid, force, help: false };
+}
+function validateInitModes(react: boolean, solid: boolean): void {
 	if (react && solid) {
 		throw new Error(
 			`--react and --solid are mutually exclusive\n\n${INIT_USAGE}`,
 		);
 	}
-
-	return { dir: dir ?? ".", react, solid, force, help: false };
 }
 
 function readPackageVersion(): string {
@@ -251,8 +251,8 @@ export function initProject(options: InitOptions = {}): InitResult {
 				schema: "./schema.json",
 				authorization: "./authorization.json",
 				authentication: {
-					jwt: { secret: "${ZYNCBASE_JWT_SECRET}" },
-					service: { secret: "${ZYNCBASE_SERVICE_SECRET}" },
+					jwt: { secret: `\${ZYNCBASE_JWT_SECRET}` },
+					service: { secret: `\${ZYNCBASE_SERVICE_SECRET}` },
 				},
 			}),
 		],

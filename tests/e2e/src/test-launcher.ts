@@ -19,8 +19,7 @@ export async function run(
 	const config = writeServerConfig(ctx, {
 		schemaPath: ctx.schemaPath("schema-sync.json"),
 		dataDir: ctx.dataPath("launcher"),
-		// biome-ignore lint/suspicious/noTemplateCurlyInString: a config placeholder the launcher generates.
-		jwtSecret: "${ZYNCBASE_JWT_SECRET}",
+		jwtSecret: `\${ZYNCBASE_JWT_SECRET}`,
 	});
 	const runtime = await startZyncBase({ config, serverBin, test: true });
 	const clients: ZyncBaseClient<TasksSchema>[] = [];

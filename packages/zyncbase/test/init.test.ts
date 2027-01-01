@@ -1,5 +1,3 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: config and docs placeholders are literal `${NAME}` strings.
-
 import {
 	afterAll,
 	describe,
@@ -117,8 +115,8 @@ describe("zyncbase init", () => {
 			schema: "./schema.json",
 			authorization: "./authorization.json",
 			authentication: {
-				jwt: { secret: "${ZYNCBASE_JWT_SECRET}" },
-				service: { secret: "${ZYNCBASE_SERVICE_SECRET}" },
+				jwt: { secret: `\${ZYNCBASE_JWT_SECRET}` },
+				service: { secret: `\${ZYNCBASE_SERVICE_SECRET}` },
 			},
 		});
 

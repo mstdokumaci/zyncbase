@@ -1,4 +1,3 @@
-// biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: the landing composes create, join, and demo entry points.
 import { useEffect, useState } from "react";
 import { Room } from "./room";
 import { limits } from "./schema-types";
@@ -22,6 +21,9 @@ function codeFromPath(path: string): string | null {
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : "Something went wrong";
+}
+function personFor(name: string, demo: boolean): string {
+	return clampName(name) || (demo ? "Host" : "");
 }
 
 export function App() {
@@ -131,7 +133,7 @@ function Landing({
 	const [error, setError] = useState<string | null>(null);
 
 	async function create(demo: boolean) {
-		const person = clampName(name) || (demo ? "Host" : "");
+		const person = personFor(name, demo);
 		const roomTitle = demo ? "Demo: Sprint 42" : clampTitle(title);
 		if (!person) return setError("Enter your name first.");
 		if (!roomTitle) return setError("Give the room a title.");
