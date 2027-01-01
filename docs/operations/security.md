@@ -13,7 +13,7 @@ Include the affected version, a reproduction or proof of concept, and the impact
 
 ## Scope and supported versions
 
-ZyncBase is pre-1.0. Security fixes target the latest `0.6.x` release. This policy covers the Zig server, WebSocket and MessagePack wire protocol, authentication and authorization, the `zyncbase` launcher, and the published `@zyncbase/*` packages. The canonical policy lives in the repository [SECURITY.md](https://github.com/mstdokumaci/zyncbase/blob/main/SECURITY.md).
+ZyncBase is pre-1.0. Security fixes target the latest release. This policy covers the Zig server, WebSocket and MessagePack wire protocol, authentication and authorization, the `zyncbase` launcher, and the published `@zyncbase/*` packages. The canonical policy lives in the repository [SECURITY.md](https://github.com/mstdokumaci/zyncbase/blob/main/SECURITY.md).
 
 ## Audit status
 

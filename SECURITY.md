@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-ZyncBase is pre-1.0. Security fixes target the latest `0.6.x` release.
+ZyncBase is pre-1.0. Security fixes target the latest release.
 
 ## Reporting a vulnerability
 
