@@ -116,7 +116,7 @@ test "logging: connection events" {
                     var ws = createMockWebSocket(ctx.allocator);
 
                     // Open and close connection
-                    ctx.manager.onOpen(&ws) catch unreachable; // zwanzig-disable-line: swallowed-error
+                    ctx.manager.onOpen(&ws) catch |err| @panic(@errorName(err));
                     ctx.manager.onClose(&ws, 1000, "");
                 }
             }

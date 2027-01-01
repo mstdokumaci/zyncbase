@@ -34,8 +34,10 @@ pub const CheckpointStats = struct {
     wal_size_after: usize,
 };
 
-/// Latch for checkpoint ops that return stats.
-pub const CheckpointLatch = latch_mod.latch(CheckpointStats); // zwanzig-disable-line: identifier-style
+/// Latch for checkpoint ops that return stats. This constant is a type,
+/// so it uses the PascalCase type naming convention.
+// zwanzig-disable-next-line: identifier-style
+pub const CheckpointLatch = latch_mod.latch(CheckpointStats);
 
 /// Addressing target extracted from a write op's payload. Used by the flush
 /// and batch paths to build eviction keys without re-switching on the union.

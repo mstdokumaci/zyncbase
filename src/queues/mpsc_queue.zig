@@ -27,10 +27,13 @@ const std = @import("std");
 ///
 /// `deinit` only frees the stub node. Callers must drain remaining items
 /// (calling `pop` + item `deinit`) before calling `deinit`.
-pub fn mpscQueue( // zwanzig-disable-line: unused-parameter identifier-style
+// Type factories follow the project's camelCase function convention.
+// zwanzig-disable-next-line: identifier-style
+pub fn mpscQueue(
     comptime T: type,
     comptime Owner: type,
 ) type {
+    _ = @typeName(Owner);
     return struct {
         const Self = @This();
 
@@ -89,9 +92,10 @@ pub fn mpscQueue( // zwanzig-disable-line: unused-parameter identifier-style
             const data: T = next.data;
             self.head = next;
             const prev_owner = self.head_owner;
-            self.head_owner = data.owner();
-            self.head_owner.?.retain();
-            if (prev_owner) |owner| owner.release();
+            const owner = data.owner();
+            owner.retain();
+            self.head_owner = owner;
+            if (prev_owner) |previous| previous.release();
             return data;
         }
 

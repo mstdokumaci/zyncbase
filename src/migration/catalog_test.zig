@@ -35,7 +35,6 @@ const Fixture = struct {
         for (schema.tables) |table| {
             const sql = try schema_helpers.fullDDL(allocator, table);
             defer allocator.free(sql);
-            // zwanzig-disable-next-line: sentinel-alloc
             const sql_z = try allocator.dupeSentinel(u8, sql, 0);
             defer allocator.free(sql_z);
             try db.execMulti(sql_z, .{});
@@ -175,7 +174,6 @@ test "catalog: missing, wrong, partial, and obsolete managed indexes are index d
     for (mutations) |sql| {
         var f = try Fixture.init();
         defer f.deinit();
-        // zwanzig-disable-next-line: sentinel-alloc
         const sql_z = try allocator.dupeSentinel(u8, sql, 0);
         defer allocator.free(sql_z);
         try f.db.execMulti(sql_z, .{});

@@ -779,7 +779,7 @@ test "actions service: oversized staging buffers release capacity after flush" {
     defer big_params.free(allocator);
 
     try testing.expectEqual(service_mod.CallOutcome.accepted, try app.actions_service.call(caller_ctx, 1, 0, &big_params, null));
-    const staged = app.actions_service.outbox.getPtr(worker.conn.id).?; // zwanzig-disable-line: optional-unwrap
+    const staged = app.actions_service.outbox.getPtr(worker.conn.id) orelse return error.TestExpectedValue;
     try testing.expect(staged.bytes.capacity >= 96 * 1024);
     flushAndDrain(&app);
     try testing.expectEqual(@as(usize, 0), staged.bytes.capacity);

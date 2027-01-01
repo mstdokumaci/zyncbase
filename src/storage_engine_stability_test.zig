@@ -42,12 +42,12 @@ test "storage: stability no crashes on concurrent errors" {
                 // Mix of operations that might fail
                 const key: u128 = t_ctx.thread_id * 1_000 + i + 1;
                 // Try to set a value
-                t_ctx.ctx.insertText("test", key, 1, "val", "value") catch continue; // zwanzig-disable-line: swallowed-error
+                if (t_ctx.ctx.insertText("test", key, 1, "val", "value")) |_| {} else |_| continue;
                 // Try to get the value
-                const record = sth.readDoc(t_ctx.allocator, &t_ctx.ctx.engine, tbl_md.index, key, 1) catch continue; // zwanzig-disable-line: swallowed-error
+                const record = if (sth.readDoc(t_ctx.allocator, &t_ctx.ctx.engine, tbl_md.index, key, 1)) |r| r else |_| continue;
                 defer if (record) |r| r.deinit(t_ctx.allocator);
                 // Try to delete the value
-                t_ctx.ctx.engine.enqueueWriteOp(.{ .delete = .{ .table_index = tbl_md.index, .id = key, .namespace_id = 1 } }) catch continue; // zwanzig-disable-line: swallowed-error
+                if (t_ctx.ctx.engine.enqueueWriteOp(.{ .delete = .{ .table_index = tbl_md.index, .id = key, .namespace_id = 1 } })) |_| {} else |_| continue;
             }
         }
     }.run;

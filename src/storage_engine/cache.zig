@@ -5,8 +5,8 @@ const lockedMap = @import("../memory/locked_map.zig").lockedMap;
 
 const DocId = typed_doc_id.DocId;
 
-pub const namespace_cache_type = lockedMap(u64, i64, std.Io.Mutex); // zwanzig-disable-line: identifier-style
-pub const identity_cache_type = lockedMap(u64, DocId, std.Io.Mutex); // zwanzig-disable-line: identifier-style
+pub const namespace_cache_type = lockedMap(u64, i64, std.Io.Mutex);
+pub const identity_cache_type = lockedMap(u64, DocId, std.Io.Mutex);
 
 pub const NamespaceCacheKey = u64;
 pub const IdentityCacheKey = u64;

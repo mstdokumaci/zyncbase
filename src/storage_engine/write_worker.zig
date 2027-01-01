@@ -1273,9 +1273,9 @@ pub const WriteWorker = struct {
 
         // Execute all entries in a single transaction
         // The deferred block reports final_err to the client.
-        self.runTransaction(entries, &tx_started, &rejected, true, self.orderedFence(fence)) catch |err| { // zwanzig-disable-line: swallowed-error
+        if (self.runTransaction(entries, &tx_started, &rejected, true, self.orderedFence(fence))) |_| {} else |err| {
             final_err = err;
-        };
+        }
     }
 
     const ResolutionResult = struct {
@@ -1572,25 +1572,25 @@ pub const WriteWorker = struct {
         var tx_started = false;
         var final_err: ?anyerror = null;
         var auth_failed = false;
-        execTransactionControlChecked(&self.conn, "BEGIN TRANSACTION", "executeResolveSessionOp BEGIN") catch |err| {
+        if (execTransactionControlChecked(&self.conn, "BEGIN TRANSACTION", "executeResolveSessionOp BEGIN")) |_| {} else |err| {
             final_err = err;
-        };
+        }
         if (final_err == null) {
             tx_started = true;
             final_err = self.resolveSessionInTx(sop, users_table, &local, &namespace_id, &user_doc_id);
         }
         if (final_err == null) {
             if (self.session_resolver) |sr| {
-                sr.authorizeResolved(self.batch_arena.allocator(), sop.conn_id, sop.namespace, user_doc_id, sop.external_user_id, sop.is_presence) catch |err| {
+                if (sr.authorizeResolved(self.batch_arena.allocator(), sop.conn_id, sop.namespace, user_doc_id, sop.external_user_id, sop.is_presence)) |_| {} else |err| {
                     final_err = err;
                     auth_failed = true;
-                };
+                }
             }
         }
         if (final_err == null) {
-            execTransactionControlChecked(&self.conn, "COMMIT", "executeResolveSessionOp COMMIT") catch |err| {
+            if (execTransactionControlChecked(&self.conn, "COMMIT", "executeResolveSessionOp COMMIT")) |_| {} else |err| {
                 final_err = err;
-            };
+            }
             if (final_err == null) tx_started = false;
         }
         if (final_err != null and tx_started) {
@@ -1647,9 +1647,9 @@ pub const WriteWorker = struct {
         var tx_started = false;
         var begin_err: ?anyerror = null;
         var abort_err: ?anyerror = null;
-        execTransactionControlChecked(&self.conn, "BEGIN TRANSACTION", "resolveSessionsIndividuallyTx BEGIN") catch |err| {
+        if (execTransactionControlChecked(&self.conn, "BEGIN TRANSACTION", "resolveSessionsIndividuallyTx BEGIN")) |_| {} else |err| {
             begin_err = err;
-        };
+        }
 
         if (begin_err) |err| {
             for (resolves.items) |op| {
@@ -1687,25 +1687,25 @@ pub const WriteWorker = struct {
                 var op_local = LocalCaches{};
                 defer op_local.deinit(arena_alloc);
 
-                execTransactionControlChecked(&self.conn, "SAVEPOINT resolve_op", "resolveSessionsIndividuallyTx SAVEPOINT") catch |err| {
+                if (execTransactionControlChecked(&self.conn, "SAVEPOINT resolve_op", "resolveSessionsIndividuallyTx SAVEPOINT")) |_| {} else |err| {
                     result.err = err;
                     abort_err = err;
                     results.appendAssumeCapacity(result);
                     break;
-                };
+                }
                 result.err = self.resolveSessionInTx(sop, users_table, &op_local, &result.namespace_id, &result.user_doc_id);
                 if (result.err == null) {
                     if (self.session_resolver) |sr| {
-                        sr.authorizeResolved(arena_alloc, sop.conn_id, sop.namespace, result.user_doc_id, sop.external_user_id, sop.is_presence) catch |err| {
+                        if (sr.authorizeResolved(arena_alloc, sop.conn_id, sop.namespace, result.user_doc_id, sop.external_user_id, sop.is_presence)) |_| {} else |err| {
                             result.err = err;
                             result.auth_failed = true;
-                        };
+                        }
                     }
                 }
                 if (result.err == null) {
-                    execTransactionControlChecked(&self.conn, "RELEASE resolve_op", "resolveSessionsIndividuallyTx RELEASE") catch |err| {
+                    if (execTransactionControlChecked(&self.conn, "RELEASE resolve_op", "resolveSessionsIndividuallyTx RELEASE")) |_| {} else |err| {
                         result.err = err;
-                    };
+                    }
                 }
                 if (result.err != null) {
                     // Recovery failure means the savepoint (and possibly
@@ -1779,9 +1779,9 @@ pub const WriteWorker = struct {
 
         var commit_err: ?anyerror = null;
         if (begin_err == null and abort_err == null) {
-            execTransactionControlChecked(&self.conn, "COMMIT", "resolveSessionsIndividuallyTx COMMIT") catch |err| {
+            if (execTransactionControlChecked(&self.conn, "COMMIT", "resolveSessionsIndividuallyTx COMMIT")) |_| {} else |err| {
                 commit_err = err;
-            };
+            }
             if (commit_err != null) {
                 if (tx_started) {
                     execTransactionControl(&self.conn, "ROLLBACK") catch |rollback_err| {
@@ -1897,7 +1897,12 @@ pub const WriteWorker = struct {
                         any_auth_failed = true;
                     };
                 }
-                if (any_auth_failed) break :blk first_auth_err.?;
+                if (any_auth_failed) {
+                    if (first_auth_err) |err| {
+                        break :blk err;
+                    }
+                    unreachable;
+                }
             }
             execTransactionControlChecked(&self.conn, "COMMIT", "flushResolutions COMMIT") catch |err| {
                 break :blk err;

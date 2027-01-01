@@ -6,7 +6,9 @@ const std = @import("std");
 /// consumers may block on `wait()` until the producer calls `resolve` or `reject`.
 ///
 /// Double-resolve or double-reject is a programming error and panics.
-pub fn latch(comptime Result: type) type { // zwanzig-disable-line: unused-parameter identifier-style
+// Type factories follow the project's camelCase function convention.
+// zwanzig-disable-next-line: identifier-style
+pub fn latch(comptime Result: type) type {
     return struct {
         const Self = @This();
 

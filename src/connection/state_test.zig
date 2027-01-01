@@ -146,10 +146,10 @@ test "connection: state deallocation on close" {
                 var i: u64 = 0;
                 while (i < count) : (i += 1) {
                     var dummy_ws = createMockWebSocket(alloc);
-                    ctx.connection_manager.onOpen(&dummy_ws) catch unreachable; // zwanzig-disable-line: swallowed-error
+                    ctx.connection_manager.onOpen(&dummy_ws) catch |err| @panic(@errorName(err));
                     const conn_id = dummy_ws.getConnId();
 
-                    const state = ctx.connection_manager.acquireConnection(conn_id) catch unreachable; // zwanzig-disable-line: swallowed-error
+                    const state = ctx.connection_manager.acquireConnection(conn_id) catch |err| @panic(@errorName(err));
                     if (state.release()) ctx.releaseConnection(state);
 
                     // Remove immediately

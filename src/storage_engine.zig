@@ -90,7 +90,7 @@ pub const StorageEngine = struct {
         if (data_dir.len == 0 and !options.in_memory) return error.InvalidDataDir;
 
         const db_path: [:0]const u8 = try resolveDbPath(io, allocator, data_dir, options.in_memory);
-        errdefer allocator.free(db_path); // zwanzig-disable-line: deinit-lifecycle
+        errdefer allocator.free(db_path);
 
         var writer_conn = try sqlite.Db.init(.{
             .mode = sqlite.Db.Mode{ .File = db_path },

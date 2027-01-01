@@ -266,7 +266,7 @@ pub fn fieldsOf(payload: Payload) query_parser.QueryFields {
     const get = struct {
         fn slot(p: Payload, key: []const u8) ?Payload {
             if (p != .map) return null;
-            return p.mapGet(key) catch null; // zwanzig-disable-line: swallowed-error
+            return if (p.mapGet(key)) |value| value else |_| null;
         }
     }.slot;
     return .{

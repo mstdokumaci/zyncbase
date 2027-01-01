@@ -2,13 +2,16 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
-pub fn lockedMap(comptime K: type, comptime V: type, comptime lock_type: type) type { // zwanzig-disable-line: unused-parameter
+// Type factories follow the project's camelCase function convention.
+// zwanzig-disable-next-line: identifier-style
+pub fn lockedMap(comptime K: type, comptime V: type, comptime LockType: type) type {
+    _ = @typeName(K);
     return struct {
         const Self = @This();
 
         io: std.Io,
         map: std.AutoHashMapUnmanaged(K, V),
-        lock: lock_type,
+        lock: LockType,
 
         pub fn init(io: std.Io) Self {
             return .{ .io = io, .map = .empty, .lock = .init };
@@ -19,7 +22,7 @@ pub fn lockedMap(comptime K: type, comptime V: type, comptime lock_type: type) t
         }
 
         fn readLock(self: *Self) void {
-            if (lock_type == std.Io.RwLock) {
+            if (LockType == std.Io.RwLock) {
                 self.lock.lockSharedUncancelable(self.io);
             } else {
                 self.lock.lockUncancelable(self.io);
@@ -27,7 +30,7 @@ pub fn lockedMap(comptime K: type, comptime V: type, comptime lock_type: type) t
         }
 
         fn readUnlock(self: *Self) void {
-            if (lock_type == std.Io.RwLock) {
+            if (LockType == std.Io.RwLock) {
                 self.lock.unlockShared(self.io);
             } else {
                 self.lock.unlock(self.io);

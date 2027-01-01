@@ -132,7 +132,9 @@ pub const TestFieldDef = struct {
 };
 
 pub fn makeRuntimeTable(allocator: std.mem.Allocator, name: []const u8, fields: []const TestFieldDef, table_index: usize) schema_types.Table {
-    var declared_fields = allocator.alloc(schema_types.Field, fields.len) catch @panic("oom"); // zwanzig-disable-line: store-violations-engine
+    // `declared_fields` is owned by `declared` and released by `declared.deinit`.
+    // zwanzig-disable-next-line: store-violations-engine
+    var declared_fields = allocator.alloc(schema_types.Field, fields.len) catch @panic("oom");
     for (fields, 0..) |field_def, built| {
         declared_fields[built] = initField(
             allocator.dupe(u8, field_def.name) catch @panic("oom"),
@@ -588,7 +590,7 @@ pub fn setupTestEngineWithJson(
 
     context.send_queue = try SendQueueType.init(allocator);
     errdefer {
-        context.send_queue.?.deinit();
+        if (context.send_queue) |*queue| queue.deinit();
         context.send_queue = null;
     }
 
@@ -598,7 +600,9 @@ pub fn setupTestEngineWithJson(
         context.change_queue = null;
     }
 
-    try engine.start(&context.send_queue.?, &context.change_queue.?, null);
+    const send_queue = if (context.send_queue) |*queue| queue else return error.TestExpectedValue;
+    const change_queue = if (context.change_queue) |*queue| queue else return error.TestExpectedValue;
+    try engine.start(send_queue, change_queue, null);
 }
 
 /// Test-only full DDL: the `CREATE TABLE ... STRICT;` statement followed by

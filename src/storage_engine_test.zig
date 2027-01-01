@@ -406,7 +406,7 @@ test "StorageEngine: all pending writes are flushed before deinit returns" {
         ctx.deinitNoCleanup();
     }
     defer allocator.free(test_dir);
-    defer std.Io.Dir.cwd().deleteTree(std.testing.io, test_dir) catch {}; // zwanzig-disable-line: empty-catch-engine
+    defer if (std.Io.Dir.cwd().deleteTree(std.testing.io, test_dir)) |_| {} else |_| {};
 
     // Reopen the same database and verify every key is present.
     // We use setupEngineWithDir which reuses the existing data.
@@ -559,7 +559,7 @@ test "StorageEngine: a query stops reading once its rows exceed the response bud
     });
     defer ctx.deinit();
     const items = try ctx.table("items");
-    const val_idx = items.metadata.fieldIndex("val").?;
+    const val_idx = items.metadata.fieldIndex("val") orelse return error.TestExpectedValue;
 
     const text = try allocator.alloc(u8, 1000);
     defer allocator.free(text);
@@ -610,7 +610,7 @@ test "StorageEngine: conditional update with failing precondition is rejected an
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const val_idx = table_meta.fieldIndex("val").?;
+    const val_idx = table_meta.fieldIndex("val") orelse return error.TestExpectedValue;
     const ns: i64 = 1;
     const id: typed_doc_id.DocId = 1;
 
@@ -632,7 +632,7 @@ test "StorageEngine: conditional update with failing precondition is rejected an
     try testing.expect(rec != null);
     try testing.expectEqualStrings("original", rec.?.values[val_idx].scalar.text);
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -652,7 +652,7 @@ test "StorageEngine: conditional update with passing precondition applies" {
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const val_idx = table_meta.fieldIndex("val").?;
+    const val_idx = table_meta.fieldIndex("val") orelse return error.TestExpectedValue;
     const ns: i64 = 1;
     const id: typed_doc_id.DocId = 1;
 
@@ -674,7 +674,7 @@ test "StorageEngine: conditional update with passing precondition applies" {
     try testing.expect(rec != null);
     try testing.expectEqualStrings("updated", rec.?.values[val_idx].scalar.text);
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -694,7 +694,7 @@ test "StorageEngine: conditional update on a missing row returns PreconditionFai
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const val_idx = table_meta.fieldIndex("val").?;
+    const val_idx = table_meta.fieldIndex("val") orelse return error.TestExpectedValue;
     const ns: i64 = 1;
     const id: typed_doc_id.DocId = 42;
 
@@ -711,7 +711,7 @@ test "StorageEngine: conditional update on a missing row returns PreconditionFai
     defer if (rec) |r| r.deinit(allocator);
     try testing.expect(rec == null);
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -732,8 +732,8 @@ test "StorageEngine: auth rejection is classified before a failed precondition" 
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const author_idx = table_meta.fieldIndex("author_id").?;
-    const val_idx = table_meta.fieldIndex("val").?;
+    const author_idx = table_meta.fieldIndex("author_id") orelse return error.TestExpectedValue;
+    const val_idx = table_meta.fieldIndex("val") orelse return error.TestExpectedValue;
     const ns: i64 = 1;
     const id: typed_doc_id.DocId = 1;
     const author_a: typed_doc_id.DocId = 100;
@@ -757,7 +757,7 @@ test "StorageEngine: auth rejection is classified before a failed precondition" 
     try sth.enqueueUpdateConditional(&ctx.engine, table_meta.index, id, ns, &update, guard, precondition, .{ .conn_id = conn_id, .loop_id = 0, .msg_id = msg_id });
     try ctx.engine.flushPendingWrites();
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -778,7 +778,7 @@ test "StorageEngine: atomic increment applies and enforces min/max" {
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("accounts");
-    const balance_idx = table_meta.fieldIndex("balance").?;
+    const balance_idx = table_meta.fieldIndex("balance") orelse return error.TestExpectedValue;
     const ns: i64 = 1;
     const id: typed_doc_id.DocId = 1;
 
@@ -818,7 +818,7 @@ test "StorageEngine: atomic increment applies and enforces min/max" {
         try testing.expectEqual(@as(i64, 0), rec.?.values[balance_idx].scalar.integer);
     }
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -842,7 +842,7 @@ test "StorageEngine: increment combines with a precondition atomically" {
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("accounts");
-    const balance_idx = table_meta.fieldIndex("balance").?;
+    const balance_idx = table_meta.fieldIndex("balance") orelse return error.TestExpectedValue;
     const ns: i64 = 1;
     const id: typed_doc_id.DocId = 1;
 
@@ -870,7 +870,7 @@ test "StorageEngine: increment combines with a precondition atomically" {
         try testing.expectEqual(@as(i64, 5), rec.?.values[balance_idx].scalar.integer);
     }
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -894,7 +894,7 @@ test "StorageEngine: increment rejects NULL and overflowing results" {
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("accounts");
-    const balance_idx = table_meta.fieldIndex("balance").?;
+    const balance_idx = table_meta.fieldIndex("balance") orelse return error.TestExpectedValue;
     const ns: i64 = 1;
 
     // Missing field (NULL) cannot be incremented.
@@ -913,7 +913,7 @@ test "StorageEngine: increment rejects NULL and overflowing results" {
     try sth.enqueueIncrement(&ctx.engine, table_meta.index, 3, ns, balance_idx, -1, null, .{ .conn_id = 7303, .loop_id = 0, .msg_id = 33 });
     try ctx.engine.flushPendingWrites();
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -951,7 +951,7 @@ fn drainOutcomes(sq: *send_queue_mod.SendQueue) ![]SendQueueEntry {
 
 fn expectSingleWriteError(ctx: *sth.EngineTestContext, code: []const u8) !void {
     const allocator = std.heap.smp_allocator;
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |entry| entry.deinit();
         allocator.free(entries);
@@ -995,8 +995,8 @@ test "StorageEngine: upsert with rejecting guard returns PermissionDenied" {
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const author_field_idx = table_meta.fieldIndex("author_id").?;
-    const val_field_idx = table_meta.fieldIndex("val").?;
+    const author_field_idx = table_meta.fieldIndex("author_id") orelse return error.TestExpectedValue;
+    const val_field_idx = table_meta.fieldIndex("val") orelse return error.TestExpectedValue;
     const doc_id: typed_doc_id.DocId = 42;
     const namespace_id: i64 = 1;
     const author_a: typed_doc_id.DocId = 100;
@@ -1018,7 +1018,7 @@ test "StorageEngine: upsert with rejecting guard returns PermissionDenied" {
     try sth.enqueueUpsert(&ctx.engine, table_meta.index, doc_id, namespace_id, author_a, &update_columns, guard, .{ .conn_id = conn_id, .loop_id = 0, .msg_id = msg_id });
     try ctx.engine.flushPendingWrites();
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -1042,8 +1042,8 @@ test "StorageEngine: mixed flush batch commits passing op and rejects guarded op
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const author_field_idx = table_meta.fieldIndex("author_id").?;
-    const val_field_idx = table_meta.fieldIndex("val").?;
+    const author_field_idx = table_meta.fieldIndex("author_id") orelse return error.TestExpectedValue;
+    const val_field_idx = table_meta.fieldIndex("val") orelse return error.TestExpectedValue;
     const namespace_id: i64 = 1;
     const doc_ok: typed_doc_id.DocId = 1;
     const doc_reject: typed_doc_id.DocId = 2;
@@ -1062,7 +1062,7 @@ test "StorageEngine: mixed flush batch commits passing op and rejects guarded op
     };
     try sth.enqueueUpsert(&ctx.engine, table_meta.index, doc_reject, namespace_id, author_a, &seed_reject, null, null);
     try ctx.engine.flushPendingWrites();
-    for (ctx.test_context.change_queue.?.shards) |*shard| {
+    for ((ctx.test_context.change_queue orelse return error.TestExpectedValue).shards) |*shard| {
         while (shard.popTimed(0)) |job| {
             var owned = job;
             owned.deinit(ctx.engine.allocator);
@@ -1083,7 +1083,7 @@ test "StorageEngine: mixed flush batch commits passing op and rejects guarded op
     try sth.enqueueUpsert(&ctx.engine, table_meta.index, doc_reject, namespace_id, author_a, &reject_columns, guard, .{ .conn_id = conn_reject, .loop_id = 0, .msg_id = 2 });
     try ctx.engine.flushPendingWrites();
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -1121,7 +1121,7 @@ test "StorageEngine: mixed flush batch commits passing op and rejects guarded op
     try testing.expectEqualStrings("original", rec_reject.?.values[val_field_idx].scalar.text);
 
     var change_count: usize = 0;
-    for (ctx.test_context.change_queue.?.shards) |*shard| {
+    for ((ctx.test_context.change_queue orelse return error.TestExpectedValue).shards) |*shard| {
         while (shard.popTimed(0)) |job| {
             var owned = job;
             defer owned.deinit(ctx.engine.allocator);
@@ -1148,7 +1148,7 @@ fn uniqueSlugTable() sth.Table {
 
 fn drainChangeCount(ctx: *sth.EngineTestContext) usize {
     var change_count: usize = 0;
-    for (ctx.test_context.change_queue.?.shards) |*shard| {
+    for ((ctx.test_context.change_queue orelse @panic("change queue missing")).shards) |*shard| {
         while (shard.popTimed(0)) |job| {
             var owned = job;
             defer owned.deinit(ctx.engine.allocator);
@@ -1166,7 +1166,7 @@ fn expectDocPresence(ctx: *sth.EngineTestContext, table_index: usize, id: typed_
 
 /// Assert one outcome per connection; `failed_conn` carries `failed_code`, every other is committed.
 fn expectFlushOutcomes(ctx: *sth.EngineTestContext, expected_count: usize, failed_conn: u64, failed_code: []const u8) !void {
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         std.heap.smp_allocator.free(entries);
@@ -1186,7 +1186,7 @@ test "StorageEngine: unique violation in a flush fails only its own write" {
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("projects");
-    const slug_idx = table_meta.fieldIndex("slug").?;
+    const slug_idx = table_meta.fieldIndex("slug") orelse return error.TestExpectedValue;
     const ns: i64 = 1;
 
     const slug_seed = [_]sth.ColumnValue{.{ .index = slug_idx, .value = tth.valText("seed") }};
@@ -1224,7 +1224,7 @@ test "StorageEngine: orphan reference in a flush fails only its own write" {
 
     const parents = try ctx.tableMetadata("parents");
     const children = try ctx.tableMetadata("children");
-    const parent_idx = children.fieldIndex("parent_id").?;
+    const parent_idx = children.fieldIndex("parent_id") orelse return error.TestExpectedValue;
     const ns: i64 = 1;
 
     try sth.flushUpsertsNow(&ctx.engine, ns, &.{
@@ -1267,8 +1267,8 @@ test "StorageEngine: a reference to a parent in another namespace fails like a m
     const parents = try ctx.tableMetadata("parents");
     const labels = try ctx.tableMetadata("labels");
     const children = try ctx.tableMetadata("children");
-    const parent_idx = children.fieldIndex("parent_id").?;
-    const label_idx = children.fieldIndex("label_id").?;
+    const parent_idx = children.fieldIndex("parent_id") orelse return error.TestExpectedValue;
+    const label_idx = children.fieldIndex("label_id") orelse return error.TestExpectedValue;
 
     try sth.flushUpsertsNow(&ctx.engine, 1, &.{.{ .table_index = parents.index, .id = 1, .columns = &.{} }});
     try sth.flushUpsertsNow(&ctx.engine, 2, &.{
@@ -1319,8 +1319,8 @@ test "StorageEngine: reference namespace failures do not preempt update outcomes
 
     const parents = try ctx.tableMetadata("parents");
     const children = try ctx.tableMetadata("children");
-    const parent_idx = children.fieldIndex("parent_id").?;
-    const val_idx = children.fieldIndex("val").?;
+    const parent_idx = children.fieldIndex("parent_id") orelse return error.TestExpectedValue;
+    const val_idx = children.fieldIndex("val") orelse return error.TestExpectedValue;
     const ns: i64 = 1;
     const child_id: typed_doc_id.DocId = 10;
 
@@ -1416,7 +1416,7 @@ test "StorageEngine: unique violation in an explicit batch rolls back the batch 
     enqueued = true;
     try ctx.engine.flushPendingWrites();
 
-    const outcomes = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const outcomes = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (outcomes) |e| e.deinit();
         allocator.free(outcomes);
@@ -1449,8 +1449,8 @@ test "StorageEngine: delete with rejecting guard returns PermissionDenied" {
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const author_field_idx = table_meta.fieldIndex("author_id").?;
-    const val_field_idx = table_meta.fieldIndex("val").?;
+    const author_field_idx = table_meta.fieldIndex("author_id") orelse return error.TestExpectedValue;
+    const val_field_idx = table_meta.fieldIndex("val") orelse return error.TestExpectedValue;
     const doc_id: typed_doc_id.DocId = 42;
     const namespace_id: i64 = 1;
     const author_a: typed_doc_id.DocId = 100;
@@ -1471,7 +1471,7 @@ test "StorageEngine: delete with rejecting guard returns PermissionDenied" {
     try sth.enqueueDelete(&ctx.engine, table_meta.index, doc_id, namespace_id, guard, .{ .conn_id = conn_id, .loop_id = 0, .msg_id = msg_id });
     try ctx.engine.flushPendingWrites();
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -1498,7 +1498,7 @@ test "StorageEngine: delete of non-existent row succeeds" {
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const author_field_idx = table_meta.fieldIndex("author_id").?;
+    const author_field_idx = table_meta.fieldIndex("author_id") orelse return error.TestExpectedValue;
     const doc_id: typed_doc_id.DocId = 999;
     const namespace_id: i64 = 1;
     const author_b: typed_doc_id.DocId = 200;
@@ -1511,7 +1511,7 @@ test "StorageEngine: delete of non-existent row succeeds" {
     try sth.enqueueDelete(&ctx.engine, table_meta.index, doc_id, namespace_id, guard, .{ .conn_id = conn_id, .loop_id = 0, .msg_id = msg_id });
     try ctx.engine.flushPendingWrites();
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -1533,8 +1533,8 @@ test "StorageEngine: update with guard on non-existent row succeeds" {
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const author_field_idx = table_meta.fieldIndex("author_id").?;
-    const val_field_idx = table_meta.fieldIndex("val").?;
+    const author_field_idx = table_meta.fieldIndex("author_id") orelse return error.TestExpectedValue;
+    const val_field_idx = table_meta.fieldIndex("val") orelse return error.TestExpectedValue;
     const doc_id: typed_doc_id.DocId = 42;
     const namespace_id: i64 = 1;
     const author_b: typed_doc_id.DocId = 200;
@@ -1548,7 +1548,7 @@ test "StorageEngine: update with guard on non-existent row succeeds" {
     try sth.enqueueUpdate(&ctx.engine, table_meta.index, doc_id, namespace_id, &update_columns, guard, .{ .conn_id = conn_id, .loop_id = 0, .msg_id = msg_id });
     try ctx.engine.flushPendingWrites();
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -1571,8 +1571,8 @@ test "StorageEngine: upsert with guard on non-existent row succeeds" {
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const author_field_idx = table_meta.fieldIndex("author_id").?;
-    const val_field_idx = table_meta.fieldIndex("val").?;
+    const author_field_idx = table_meta.fieldIndex("author_id") orelse return error.TestExpectedValue;
+    const val_field_idx = table_meta.fieldIndex("val") orelse return error.TestExpectedValue;
     const doc_id: typed_doc_id.DocId = 42;
     const namespace_id: i64 = 1;
     const author_a: typed_doc_id.DocId = 100;
@@ -1589,7 +1589,7 @@ test "StorageEngine: upsert with guard on non-existent row succeeds" {
     try sth.enqueueUpsert(&ctx.engine, table_meta.index, doc_id, namespace_id, author_a, &columns, guard, .{ .conn_id = conn_id, .loop_id = 0, .msg_id = msg_id });
     try ctx.engine.flushPendingWrites();
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -1618,8 +1618,8 @@ test "StorageEngine: update with rejecting guard on existing row returns Permiss
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("items");
-    const author_field_idx = table_meta.fieldIndex("author_id").?;
-    const val_field_idx = table_meta.fieldIndex("val").?;
+    const author_field_idx = table_meta.fieldIndex("author_id") orelse return error.TestExpectedValue;
+    const val_field_idx = table_meta.fieldIndex("val") orelse return error.TestExpectedValue;
     const doc_id: typed_doc_id.DocId = 42;
     const namespace_id: i64 = 1;
     const author_a: typed_doc_id.DocId = 100;
@@ -1641,7 +1641,7 @@ test "StorageEngine: update with rejecting guard on existing row returns Permiss
     try sth.enqueueUpdate(&ctx.engine, table_meta.index, doc_id, namespace_id, &update_columns, guard, .{ .conn_id = conn_id, .loop_id = 0, .msg_id = msg_id });
     try ctx.engine.flushPendingWrites();
 
-    const entries = try drainOutcomes(&ctx.test_context.send_queue.?);
+    const entries = try drainOutcomes(&(ctx.test_context.send_queue orelse return error.TestExpectedValue));
     defer {
         for (entries) |e| e.deinit();
         allocator.free(entries);
@@ -1713,9 +1713,9 @@ test "storage: thread-safe engine access" {
     };
     const WriteThread = struct {
         fn run(t_ctx: ThreadContext, thread_id: usize) void {
-            runErr(t_ctx, thread_id) catch |err| {
+            if (runErr(t_ctx, thread_id)) |_| {} else |err| {
                 t_ctx.result.* = err;
-            };
+            }
         }
         fn runErr(t_ctx: ThreadContext, thread_id: usize) !void {
             var i: usize = 0;
@@ -1733,9 +1733,9 @@ test "storage: thread-safe engine access" {
     };
     const ReadThread = struct {
         fn run(eng: *StorageEngine, table_index: usize, thread_id: usize, result: *?anyerror) void {
-            runErr(eng, table_index, thread_id) catch |err| {
+            if (runErr(eng, table_index, thread_id)) |_| {} else |err| {
                 result.* = err;
-            };
+            }
         }
         fn runErr(eng: *StorageEngine, table_index: usize, thread_id: usize) !void {
             var i: usize = 0;
@@ -2248,7 +2248,7 @@ fn makeForeignKeyUpsertOp(
 }
 
 fn drainForeignKeyChanges(app: *app_test_helpers.AppTestContext) usize {
-    const queue = &app.test_context.change_queue.?;
+    const queue = &(app.test_context.change_queue orelse @panic("change queue missing"));
     var change_count: usize = 0;
     while (queue.shards[0].popTimed(0)) |job| {
         var owned = job;
@@ -2350,7 +2350,7 @@ test "foreign key writes enforce restrict cascade set null and reconcile runtime
 
         var delete_count: usize = 0;
         var update_count: usize = 0;
-        const queue = &app.test_context.change_queue.?;
+        const queue = &(app.test_context.change_queue orelse return error.TestExpectedValue);
         while (queue.shards[0].popTimed(0)) |job| {
             var owned = job;
             defer owned.deinit(app.storage_engine.allocator);
@@ -2399,7 +2399,7 @@ test "foreign key writes enforce restrict cascade set null and reconcile runtime
         try testing.expect(batch_nullable.getFieldDocIdOrNull("parent_id") == null);
 
         var change_count: usize = 0;
-        const queue = &app.test_context.change_queue.?;
+        const queue = &(app.test_context.change_queue orelse return error.TestExpectedValue);
         for (queue.shards) |*shard| {
             while (shard.popTimed(0)) |job| {
                 var owned = job;

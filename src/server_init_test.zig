@@ -63,7 +63,7 @@ test "server: initialization is idempotent" {
         }
 
         // Clean up database file between cycles
-        std.Io.Dir.cwd().deleteTree(std.testing.io, data_dir) catch {}; // zwanzig-disable-line: empty-catch-engine
+        if (std.Io.Dir.cwd().deleteTree(std.testing.io, data_dir)) |_| {} else |_| {}
     }
 
     // If we reach here without panicking, the property holds

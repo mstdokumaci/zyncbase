@@ -156,7 +156,7 @@ fn insertQueryRows(
 
 /// Return a ReadWorker from the pool's first worker (pool must be running).
 fn firstWorker(engine: *StorageEngine) *ReadWorker {
-    const pool = engine.read_worker_pool.?; // zwanzig-disable-line: optional-unwrap
+    const pool = engine.read_worker_pool orelse @panic("reader pool not initialized");
     return &pool.pool.workers[0];
 }
 
@@ -422,7 +422,7 @@ test "ReadWorker: concurrent readers: no data race" {
     // Stop the pool: we want exclusive access to workers to drive them
     // from our own threads (avoids the pool's SPMC queue + notifier).
     ctx.engine.stopReaderPool();
-    const pool = ctx.engine.read_worker_pool.?; // zwanzig-disable-line: optional-unwrap
+    const pool = ctx.engine.read_worker_pool orelse return error.TestExpectedValue;
 
     // Barrier so all reader threads start at the same instant.
     var barrier: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);

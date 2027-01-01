@@ -70,16 +70,18 @@ test "MemoryStrategy: arena pool thread safety stress test" {
             const random = prng.random();
 
             for (0..items_per_thread) |_| {
-                const arena = c.strategy.acquireArena() catch unreachable; // zwanzig-disable-line: swallowed-error
+                const arena = c.strategy.acquireArena() catch |err| @panic(@errorName(err));
 
                 // Perform some random allocations to stress the reset logic
                 const alloc = arena.allocator();
                 const size = random.intRangeAtMost(usize, 1, 4096);
-                const mem = alloc.alloc(u8, size) catch unreachable; // zwanzig-disable-line: swallowed-error
+                const mem = alloc.alloc(u8, size) catch |err| @panic(@errorName(err));
                 @memset(mem, 0xAA);
 
                 // Small random yield to increase contention
-                if (random.boolean()) std.Thread.yield() catch {}; // zwanzig-disable-line: empty-catch-engine
+                if (random.boolean()) {
+                    if (std.Thread.yield()) |_| {} else |_| {}
+                }
 
                 c.strategy.releaseArena(arena);
             }

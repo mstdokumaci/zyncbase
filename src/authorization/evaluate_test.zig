@@ -351,7 +351,7 @@ test "evaluateConditionWithDoc allows $doc.status == draft when status is draft"
     } };
     defer condition.deinit(allocator);
 
-    const status_idx = table.fieldIndex("status").?; // zwanzig-disable-line: optional-unwrap
+    const status_idx = table.fieldIndex("status") orelse return error.TestExpectedValue;
     var items = try allocator.alloc(msgpack.Payload, 2);
     items[0] = msgpack.Payload.uintToPayload(status_idx);
     items[1] = try msgpack.Payload.strToPayload("draft", allocator);
@@ -387,7 +387,7 @@ test "evaluateConditionWithDoc denies $doc.status == draft when status is publis
     } };
     defer condition.deinit(allocator);
 
-    const status_idx = table.fieldIndex("status").?; // zwanzig-disable-line: optional-unwrap
+    const status_idx = table.fieldIndex("status") orelse return error.TestExpectedValue;
     var items = try allocator.alloc(msgpack.Payload, 2);
     items[0] = msgpack.Payload.uintToPayload(status_idx);
     items[1] = try msgpack.Payload.strToPayload("published", allocator);
@@ -415,7 +415,7 @@ test "duplicate field index in value pair-array resolves to last-wins" {
     });
     defer table.deinit(allocator);
 
-    const status_idx = table.fieldIndex("status").?; // zwanzig-disable-line: optional-unwrap
+    const status_idx = table.fieldIndex("status") orelse return error.TestExpectedValue;
 
     // Build a flat sparse field array with a duplicate field index:
     // [idx, "first", idx, "second"]
