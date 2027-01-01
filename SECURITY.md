@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-ZyncBase is pre-1.0. Security fixes target the latest `0.6.x` release.
+ZyncBase is pre-1.0. Security fixes target the latest release.
 
 ## Reporting a vulnerability
 
@@ -20,4 +20,4 @@ This policy covers the Zig server, WebSocket and MessagePack wire protocol, auth
 
 ## Audit status
 
-ZyncBase has not yet had an independent security audit. Read the security, configuration, and deployment docs before exposing a server to the public internet.
+Audit status: internal audits and fixes completed; no independent third-party audit.

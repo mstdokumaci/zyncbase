@@ -44,9 +44,9 @@ Use this page to evaluate the whole product surface. ZyncBase combines durable l
 - Online `backup`, snapshot verification with `verify`, and offline `restore`, plus Litestream WAL replication to S3-compatible storage.
 - Fly.io scaffolding with Nginx rate limiting, optional Bun workers, optional Litestream, private metrics, and supervised shutdown.
 
-## When ZyncBase Is Not the Right Fit
+## Operating Boundaries
 
-ZyncBase is a single-node, TypeScript-first system. Consider another product when you need:
+ZyncBase is a single-node, TypeScript-first system with these boundaries:
 
 - Fully managed operations, an SLA, multi-region high availability, or automatic failover.
 - Complex SQL, joins, aggregates, full-text search, vector search, or built-in object storage.
