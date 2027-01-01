@@ -287,7 +287,6 @@ test "namespace cli: explicit --db checks existence and pending recovery" {
 
     const copy = try std.fs.path.join(allocator, &.{ h.root, "copy.db" });
     defer allocator.free(copy);
-    // zwanzig-disable-next-line: sentinel-alloc
     const copy_z = try allocator.dupeSentinel(u8, copy, 0);
     defer allocator.free(copy_z);
     {

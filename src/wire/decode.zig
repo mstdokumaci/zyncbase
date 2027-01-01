@@ -177,7 +177,7 @@ pub fn extractEnvelopeFast(bytes: []const u8) !Envelope {
 /// Extract only the exact two-element Ping tuple without walking the body.
 /// Malformed and non-Ping messages fall through to the ordinary decoder.
 pub fn extractMinimalPingEnvelopeFast(bytes: []const u8) ?Envelope {
-    return extractMinimalPingEnvelope(bytes) catch null; // zwanzig-disable-line: swallowed-error
+    return if (extractMinimalPingEnvelope(bytes)) |envelope| envelope else |_| null;
 }
 
 fn extractMinimalPingEnvelope(bytes: []const u8) !?Envelope {

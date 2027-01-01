@@ -9,7 +9,8 @@ fn nameCurrentThread(thread_name: [std.Thread.max_name_len:0]u8) void {
     }
 }
 
-pub fn managedThread(comptime Context: type) type { // zwanzig-disable-line: unused-parameter
+// zwanzig-disable-next-line: identifier-style
+pub fn managedThread(comptime Context: type) type {
     return struct {
         thread: ?std.Thread = null,
         io: std.Io,

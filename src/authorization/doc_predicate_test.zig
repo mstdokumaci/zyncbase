@@ -208,7 +208,7 @@ test "buildDocPredicate resolves value RHS from incoming payload" {
     });
     defer table.deinit(allocator);
 
-    const visibility_idx = table.fieldIndex("visibility").?; // zwanzig-disable-line: optional-unwrap
+    const visibility_idx = table.fieldIndex("visibility") orelse return error.TestExpectedValue;
     var items = try allocator.alloc(msgpack.Payload, 2);
     items[0] = msgpack.Payload.uintToPayload(visibility_idx);
     items[1] = try msgpack.Payload.strToPayload("private", allocator);
@@ -529,7 +529,7 @@ test "authorizeWriteCondition denies create when $doc rule fails" {
     var condition = try makeDocCond(allocator, "status", .eq, .{ .literal = .{ .scalar = .{ .text = try allocator.dupe(u8, "draft") } } });
     defer condition.deinit(allocator);
 
-    const status_idx = table.fieldIndex("status").?; // zwanzig-disable-line: optional-unwrap
+    const status_idx = table.fieldIndex("status") orelse return error.TestExpectedValue;
     var items = try allocator.alloc(msgpack.Payload, 2);
     items[0] = msgpack.Payload.uintToPayload(status_idx);
     items[1] = try msgpack.Payload.strToPayload("published", allocator);

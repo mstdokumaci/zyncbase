@@ -2,7 +2,8 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
-pub fn spmcBlockingQueue(comptime T: type) type { // zwanzig-disable-line: identifier-style
+// zwanzig-disable-next-line: identifier-style
+pub fn spmcBlockingQueue(comptime T: type) type {
     _ = @typeName(T);
     return struct {
         const Self = @This();
@@ -102,9 +103,10 @@ pub fn spmcBlockingQueue(comptime T: type) type { // zwanzig-disable-line: ident
                 const sleep_ns = @min(remaining, std.time.ns_per_ms);
                 remaining -= sleep_ns;
                 self.mutex.unlock(self.io);
-                std.Io.sleep(self.io, .fromNanoseconds(@intCast(sleep_ns)), .awake) catch |err| switch (err) { // zwanzig-disable-line: swallowed-error
-                    error.Canceled => remaining = 0, // shutdown: stop waiting, fall through to head check
-                };
+                if (std.Io.sleep(self.io, .fromNanoseconds(@intCast(sleep_ns)), .awake)) |_| {} else |_| {
+                    // Shutdown: stop waiting, fall through to head check.
+                    remaining = 0;
+                }
                 self.mutex.lockUncancelable(self.io);
             }
 

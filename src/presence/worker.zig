@@ -8,7 +8,7 @@ const Delivery = @import("../connection/send_queue.zig").Delivery;
 const SendQueueType = @import("../connection/send_queue.zig").SendQueue;
 const ArenaHandle = @import("../memory/strategy.zig").ArenaHandle;
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
-const spscQueue = @import("../queues/spsc_queue.zig").spscQueue;
+const SpscQueue = @import("../queues/spsc_queue.zig").SpscQueue;
 const managedThread = @import("../threading/managed_thread.zig").managedThread;
 const Notifier = @import("../threading/notifier.zig").Notifier;
 const Namespace = @import("manager.zig").Namespace;
@@ -94,7 +94,7 @@ pub const PresenceOp = struct {
     }
 };
 
-pub const work_queue_type = spscQueue(PresenceOp, MemoryStrategy.AllocPool);
+pub const WorkQueueType = SpscQueue(PresenceOp, MemoryStrategy.AllocPool);
 
 pub const PresenceWorker = struct {
     allocator: Allocator,
@@ -103,8 +103,8 @@ pub const PresenceWorker = struct {
     send_queue: *SendQueueType,
     notifier: Notifier,
     thread: managedThread(PresenceWorker),
-    pool: MemoryStrategy.AllocPool(work_queue_type.Node),
-    work_queue: work_queue_type,
+    pool: MemoryStrategy.AllocPool(WorkQueueType.Node),
+    work_queue: WorkQueueType,
     batch_timeout_ns: u64,
     batch_max_updates: usize,
 
@@ -125,13 +125,13 @@ pub const PresenceWorker = struct {
             .send_queue = send_queue,
             .notifier = Notifier.init(notifier_fn, notifier_ctx),
             .thread = managedThread(PresenceWorker).init(presence_manager.io),
-            .pool = MemoryStrategy.AllocPool(work_queue_type.Node).init(allocator),
+            .pool = MemoryStrategy.AllocPool(WorkQueueType.Node).init(allocator),
             .batch_timeout_ns = @as(u64, batch.timeout_ms) * std.time.ns_per_ms,
             .batch_max_updates = batch.max_updates,
             // SAFETY: work_queue is initialized inline below via init()
             .work_queue = undefined,
         };
-        self.work_queue = try work_queue_type.init(&self.pool);
+        self.work_queue = try WorkQueueType.init(&self.pool);
     }
 
     pub fn deinit(self: *PresenceWorker) void {

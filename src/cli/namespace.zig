@@ -366,7 +366,6 @@ fn fileExists(io: std.Io, path: []const u8) !bool {
 }
 
 fn openFile(allocator: Allocator, path: []const u8) !sqlite.Db {
-    // zwanzig-disable-next-line: sentinel-alloc
     const path_z = try allocator.dupeSentinel(u8, path, 0);
     defer allocator.free(path_z);
     var db = try sqlite.Db.init(.{ .mode = .{ .File = path_z }, .open_flags = .{ .write = true, .create = false } });

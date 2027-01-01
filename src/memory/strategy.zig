@@ -136,7 +136,7 @@ pub const MemoryStrategy = struct {
 
     /// Fixed-size contiguous block pool using 64-bit array indices.
     /// Provides zero-allocation fast path with graceful heap-overflow fallback.
-    pub fn IndexPool(comptime T: type) type { // zwanzig-disable-line: unused-parameter identifier-style
+    pub fn IndexPool(comptime T: type) type {
         return struct {
             const Self = @This();
 
@@ -157,15 +157,15 @@ pub const MemoryStrategy = struct {
             initialized_count: std.atomic.Value(u32),
             active_count: std.atomic.Value(u32),
             allocator: Allocator,
-            deinitData: ?*const fn (*T, Allocator) void,
-            initData: ?*const fn (*T, Allocator) void,
+            deinit_data: ?*const fn (*T, Allocator) void,
+            init_data: ?*const fn (*T, Allocator) void,
 
             pub fn init(
                 self: *Self,
                 allocator: Allocator,
                 capacity: u32,
-                deinitData: ?*const fn (*T, Allocator) void,
-                initData: ?*const fn (*T, Allocator) void,
+                deinit_data: ?*const fn (*T, Allocator) void,
+                init_data: ?*const fn (*T, Allocator) void,
             ) !void {
                 const nodes = try allocator.alloc(Node, capacity);
                 const head = TaggedIndex{ .index = null_index, .tag = 0 };
@@ -175,8 +175,8 @@ pub const MemoryStrategy = struct {
                     .initialized_count = std.atomic.Value(u32).init(0),
                     .active_count = std.atomic.Value(u32).init(0),
                     .allocator = allocator,
-                    .deinitData = deinitData,
-                    .initData = initData,
+                    .deinit_data = deinit_data,
+                    .init_data = init_data,
                 };
             }
 
@@ -184,7 +184,7 @@ pub const MemoryStrategy = struct {
                 // Assert no active objects are leaked
                 std.debug.assert(self.active_count.load(.acquire) == 0);
 
-                if (self.deinitData) |deinit_fn| {
+                if (self.deinit_data) |deinit_fn| {
                     // Note: This only cleans up items currently in the pool.
                     // Active handles are expected to be released back to the pool before deinit.
                     const current = self.free_stack.load(.acquire);
@@ -202,8 +202,8 @@ pub const MemoryStrategy = struct {
             pub fn pushInitial(self: *Self) !void {
                 const idx = self.initialized_count.fetchAdd(1, .monotonic);
                 if (idx >= self.nodes.len) return error.OutOfMemory;
-                if (self.initData) |initData| {
-                    initData(&self.nodes[idx].data, self.allocator);
+                if (self.init_data) |init_data| {
+                    init_data(&self.nodes[idx].data, self.allocator);
                 } else {
                     if (comptime @typeInfo(T) != .pointer) {
                         @memset(std.mem.asBytes(&self.nodes[idx].data), 0);
@@ -249,8 +249,8 @@ pub const MemoryStrategy = struct {
                 if (idx < self.nodes.len) {
                     const node = &self.nodes[idx];
                     node.next_index = std.atomic.Value(u32).init(null_index);
-                    if (self.initData) |initData| {
-                        initData(&node.data, self.allocator);
+                    if (self.init_data) |init_data| {
+                        init_data(&node.data, self.allocator);
                     } else {
                         if (comptime @typeInfo(T) != .pointer) {
                             @memset(std.mem.asBytes(&node.data), 0);
@@ -263,8 +263,8 @@ pub const MemoryStrategy = struct {
                 // Actually overflow: real heap allocation because array is full
                 const node = try self.allocator.create(Node);
                 node.next_index = std.atomic.Value(u32).init(null_index);
-                if (self.initData) |initData| {
-                    initData(&node.data, self.allocator);
+                if (self.init_data) |init_data| {
+                    init_data(&node.data, self.allocator);
                 } else {
                     if (comptime @typeInfo(T) != .pointer) {
                         @memset(std.mem.asBytes(&node.data), 0);
@@ -298,7 +298,7 @@ pub const MemoryStrategy = struct {
                     }
                 } else {
                     // Overflow path: destroy heap-allocated node
-                    if (self.deinitData) |deinit_fn| {
+                    if (self.deinit_data) |deinit_fn| {
                         deinit_fn(data, self.allocator);
                     }
                     self.allocator.destroy(node);

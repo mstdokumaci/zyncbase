@@ -145,7 +145,8 @@ test "SubscriptionEngine: concurrent unsubscribe with multi-group contention" {
 
     // Concurrent unsubscribe: each thread unsubscribes its own 100 subscribers.
     const run_unsubscribe = struct {
-        fn run(engine_ptr: *SubscriptionEngine, start_id: u32, sub_count: u32) void { // zwanzig-disable-line: unused-parameter
+        fn run(engine_ptr: *SubscriptionEngine, start_id: u32, sub_count: u32) void {
+            _ = @TypeOf(sub_count);
             for (0..sub_count) |i| {
                 const conn_id = start_id + @as(u32, @intCast(i));
                 engine_ptr.unsubscribe(conn_id, 1);
@@ -217,6 +218,7 @@ test "SubscriptionEngine: churn on same and different stripes preserves matches 
                 count: usize,
                 alloc: std.mem.Allocator,
             ) void {
+                _ = @TypeOf(count);
                 const sub_key = engine_mod.SubscriptionGroup.SubscriberKey{ .connection_id = 2, .id = 1 };
                 for (0..count) |_| {
                     engine_ptr.subscribe(key.namespace_id, key.table_index, filter, 2, 1, 0) catch @panic("churn subscribe failed");

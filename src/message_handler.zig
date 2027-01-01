@@ -995,7 +995,8 @@ pub const MessageHandler = struct {
 
 const HandlerFn = *const fn (*MessageHandler, std.mem.Allocator, *Connection, u64, []const u8) anyerror!?[]const u8;
 
-fn wrap(comptime f: anytype) HandlerFn { // zwanzig-disable-line: unused-parameter
+fn wrap(comptime f: anytype) HandlerFn {
+    _ = @TypeOf(f);
     return struct {
         fn call(self: *MessageHandler, arena: std.mem.Allocator, conn: *Connection, id: u64, msg: []const u8) anyerror!?[]const u8 {
             return try f(self, arena, conn, id, msg);

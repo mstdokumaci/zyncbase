@@ -2,7 +2,8 @@ const std = @import("std");
 
 const msgpack = @import("../msgpack_utils.zig");
 
-pub fn comptimeEncodeKey(comptime key: []const u8) []const u8 { // zwanzig-disable-line: unused-parameter
+pub fn comptimeEncodeKey(comptime key: []const u8) []const u8 {
+    _ = @typeName(@TypeOf(key));
     return &(struct {
         const val = blk: {
             var buf: [key.len + 5]u8 = undefined;

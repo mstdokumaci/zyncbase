@@ -1099,7 +1099,7 @@ fn responseField(parsed: msgpack_helpers.Payload, key: []const u8, index: usize)
         if (index < parsed.arr.len) return parsed.arr[index];
         return null;
     }
-    return msgpack_helpers.getMapValue(parsed, key) catch null; // zwanzig-disable-line: swallowed-error
+    return if (msgpack_helpers.getMapValue(parsed, key)) |value| value else |_| null;
 }
 
 fn expectResponseType(allocator: std.mem.Allocator, response: []const u8, expected: MessageType) !void {
@@ -1134,7 +1134,8 @@ fn expectWriteCommitted(app: *AppTestContext, conn_id: u64, expected_ids: []cons
 
     var ids = std.ArrayList(u64).empty;
     defer ids.deinit(allocator);
-    while (app.test_context.send_queue.?.popFrom(0)) |entry| {
+    const send_queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    while (send_queue.popFrom(0)) |entry| {
         defer entry.deinit();
         if (entry.conn_id != conn_id) continue;
         try expectResponseType(allocator, entry.data, MessageType.write_committed);
@@ -1373,7 +1374,8 @@ test "message: concurrent routed requests release response allocations" {
     try app.storage_engine.flushPendingWrites();
     var outcomes = std.ArrayList(Outcome).empty;
     defer outcomes.deinit(allocator);
-    while (app.test_context.send_queue.?.popFrom(0)) |entry| {
+    const send_queue = &(app.test_context.send_queue orelse return error.TestExpectedValue);
+    while (send_queue.popFrom(0)) |entry| {
         defer entry.deinit();
         try expectResponseType(allocator, entry.data, MessageType.write_committed);
         const parsed = try decodeResponse(allocator, entry.data);
@@ -1667,7 +1669,8 @@ test "StoreSubscribe: a failed snapshot unregisters the subscription" {
     const title_idx = tasks.fieldIndex("title") orelse return error.TestExpectedValue;
     const columns = [_]sth.ColumnValue{.{ .index = title_idx, .value = .{ .scalar = .{ .text = "longer than sixteen bytes" } } }};
     try sth.flushUpsertsNow(&app.storage_engine, ns, &.{.{ .table_index = tasks.index, .id = 1, .columns = &columns }});
-    while (app.test_context.change_queue.?.shards[0].popTimed(0)) |job| {
+    const change_queue = &(app.test_context.change_queue orelse return error.TestExpectedValue);
+    while (change_queue.shards[0].popTimed(0)) |job| {
         var owned = job;
         owned.deinit(app.storage_engine.allocator);
     }
@@ -1776,7 +1779,7 @@ test "StoreSubscribe: non-namespaced collection registers under the global names
     try testing.expectEqual(@as(usize, 1), app.subscription_engine.subs_by_conn.get(sc.conn.id).?.items.len);
     var globals_query = (try app.subscription_engine.getSubscriptionQuery(allocator, .{
         .connection_id = sc.conn.id,
-        .id = app.subscription_engine.subs_by_conn.get(sc.conn.id).?.items[0],
+        .id = (app.subscription_engine.subs_by_conn.get(sc.conn.id) orelse return error.TestExpectedValue).items[0],
     })) orelse return error.TestExpectedValue;
     defer globals_query.deinit(allocator);
     try testing.expectEqual(schema_system.global_namespace_id, globals_query.namespace_id);
@@ -1792,7 +1795,7 @@ test "StoreSubscribe: non-namespaced collection registers under the global names
     try testing.expectEqual(@as(usize, 2), app.subscription_engine.subs_by_conn.get(sc.conn.id).?.items.len);
     var tasks_query = (try app.subscription_engine.getSubscriptionQuery(allocator, .{
         .connection_id = sc.conn.id,
-        .id = app.subscription_engine.subs_by_conn.get(sc.conn.id).?.items[1],
+        .id = (app.subscription_engine.subs_by_conn.get(sc.conn.id) orelse return error.TestExpectedValue).items[1],
     })) orelse return error.TestExpectedValue;
     defer tasks_query.deinit(allocator);
     try testing.expectEqual(session_namespace_id, tasks_query.namespace_id);
@@ -1899,7 +1902,8 @@ test "AuthRefresh: equal claims update in place and changed claims reconnect" {
         const code = (try msgpack_helpers.getMapValue(second, "code")) orelse return error.TestExpectedValue;
         try testing.expectEqualStrings("SESSION_CLAIMS_CHANGED", code.str.value());
 
-        const role = sc.conn.session.?.claims.get("role") orelse return error.TestExpectedValue;
+        const session = sc.conn.session orelse return error.TestExpectedValue;
+        const role = session.claims.get("role") orelse return error.TestExpectedValue;
         try testing.expectEqualStrings("admin", role.scalar.text);
     }
 }

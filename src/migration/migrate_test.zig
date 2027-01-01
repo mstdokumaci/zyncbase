@@ -742,7 +742,6 @@ test "migrate: a pre-migration snapshot is written only for developer migrations
     try backup.verify(std.testing.io, allocator, snapshot, true);
 
     // The snapshot holds the database as it was before the migration.
-    // zwanzig-disable-next-line: sentinel-alloc
     const snapshot_z = try allocator.dupeSentinel(u8, snapshot, 0);
     defer allocator.free(snapshot_z);
     var before = try sqlite.Db.init(.{ .mode = .{ .File = snapshot_z }, .open_flags = .{ .write = false } });

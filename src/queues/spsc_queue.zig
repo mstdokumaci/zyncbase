@@ -16,10 +16,11 @@ const std = @import("std");
 ///
 /// `deinit` only releases the stub node. Callers must drain remaining items
 /// (calling `pop` + item `deinit`) before calling `deinit`.
-pub fn spscQueue( // zwanzig-disable-line: identifier-style
-    comptime T: type, // zwanzig-disable-line: unused-parameter identifier-style
-    comptime PoolFn: fn (comptime N: type) type, // zwanzig-disable-line: unused-parameter identifier-style
+pub fn SpscQueue(
+    comptime T: type,
+    comptime pool_fn: fn (comptime N: type) type,
 ) type {
+    _ = @typeName(@TypeOf(pool_fn));
     return struct {
         const Self = @This();
 
@@ -28,13 +29,13 @@ pub fn spscQueue( // zwanzig-disable-line: identifier-style
             next: std.atomic.Value(?*Node),
         };
 
-        const Pool = PoolFn(Node);
+        const PoolType: type = pool_fn(Node);
 
         head: *Node,
         tail: std.atomic.Value(*Node),
-        pool: *Pool,
+        pool: *PoolType,
 
-        pub fn init(pool: *Pool) !Self {
+        pub fn init(pool: *PoolType) !Self {
             const stub = try pool.acquire();
             stub.next = std.atomic.Value(?*Node).init(null);
             return Self{

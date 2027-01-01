@@ -5,7 +5,7 @@ const latch_mod = @import("../threading/latch.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const sql = @import("sql.zig");
 const MemoryStrategy = @import("../memory/strategy.zig").MemoryStrategy;
-const spscQueue = @import("../queues/spsc_queue.zig").spscQueue;
+const SpscQueue = @import("../queues/spsc_queue.zig").SpscQueue;
 
 const Allocator = std.mem.Allocator;
 
@@ -34,8 +34,10 @@ pub const CheckpointStats = struct {
     wal_size_after: usize,
 };
 
-/// Latch for checkpoint ops that return stats.
-pub const CheckpointLatch = latch_mod.latch(CheckpointStats); // zwanzig-disable-line: identifier-style
+/// Latch for checkpoint ops that return stats. This constant is a type,
+/// so it uses the PascalCase type naming convention.
+// zwanzig-disable-next-line: identifier-style
+pub const CheckpointLatch = latch_mod.latch(CheckpointStats);
 
 /// Addressing target extracted from a write op's payload. Used by the flush
 /// and batch paths to build eviction keys without re-switching on the union.
@@ -156,4 +158,4 @@ pub const WriteOp = union(enum) {
     }
 };
 
-pub const write_queue_type = spscQueue(WriteOp, MemoryStrategy.IndexPool);
+pub const WriteQueueType = SpscQueue(WriteOp, MemoryStrategy.IndexPool);

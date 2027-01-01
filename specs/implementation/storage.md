@@ -11,7 +11,7 @@ The storage layer persists store data in SQLite with WAL mode. It owns schema-to
 | `src/storage_engine.zig` | Public storage facade and re-exports for storage submodules. |
 | `src/storage_engine/connection.zig` | SQLite configuration, WAL/checkpoint helpers, and reconnect behavior. |
 | `src/storage_engine/write_worker.zig` | `WriteWorker` type: dedicated writer OS thread, SPSC write queue, WaitGroup flush backpressure, Notifier, mutation methods, and committed change production. |
-| `src/storage_engine/write_queue.zig` | `WriteOp` union, `write_queue_type` alias (`spscQueue(WriteOp, IndexPool)`), `getOpTarget` helper, and checkpoint types. |
+| `src/storage_engine/write_queue.zig` | `WriteOp` union, `WriteQueueType` alias (`SpscQueue(WriteOp, IndexPool)`), `getOpTarget` helper, and checkpoint types. |
 | `src/storage_engine/reader.zig` | Select/query execution, record decoding, and query result ownership. |
 | `src/storage_engine/read_worker_pool.zig` | `ReadWorkerPool` and `ReadWorker`: dedicated reader OS threads using `managedThread` and `workerPool`. Consume `ReadRequest`, encode responses, push to the target send queue. |
 | `src/storage_engine/read_buffer.zig` | `ReadRequest` type and `read_request_queue` alias (`spmcBlockingQueue(ReadRequest)`). |
@@ -31,8 +31,8 @@ The storage layer persists store data in SQLite with WAL mode. It owns schema-to
 | Type | Dependencies | Responsibility |
 |------|--------------|----------------|
 | `StorageEngine` | SQLite, schema, memory strategy, write worker | Main persistence API for store service and server lifecycle. |
-| `WriteWorker` | `managedThread`, `spscQueue(WriteOp, IndexPool)`, `WaitGroup`, `Notifier`, SQLite writer connection, schema, caches | Sole writer thread; executes mutations, emits `ChangeBatch` entries to `ChangeQueue`, encodes write outcomes into an `OutcomeFence`. |
-| `write_queue_type` | `spscQueue(WriteOp, IndexPool)` | Type alias for the SPSC write op queue. `IndexPool` provides zero-allocation pooled nodes. |
+| `WriteWorker` | `managedThread`, `SpscQueue(WriteOp, IndexPool)`, `WaitGroup`, `Notifier`, SQLite writer connection, schema, caches | Sole writer thread; executes mutations, emits `ChangeBatch` entries to `ChangeQueue`, encodes write outcomes into an `OutcomeFence`. |
+| `WriteQueueType` | `SpscQueue(WriteOp, IndexPool)` | Type alias for the SPSC write op queue. `IndexPool` provides zero-allocation pooled nodes. |
 | `ReadWorkerPool` / `ReadWorker` | `workerPool`, `managedThread`, `read_request_queue`, per-loop send queue, `Notifier` | Pool of dedicated reader threads; each `ReadWorker` owns an exclusive `ReaderNode` (SQLite connection + statement cache). |
 | `ChangeBatch` | `[]const OwnedRecordChange`, `ArenaHandle`, `?*OutcomeFence` | Arena-backed slice of coalesced row changes sharing one arena reference and optional fence reference; `deinit` releases arena then fence without per-field freeing. |
 | `ColumnValue` | typed values | Represents values bound into SQLite statements. |

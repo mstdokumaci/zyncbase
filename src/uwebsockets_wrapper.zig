@@ -76,7 +76,6 @@ pub const WebSocketServer = struct {
     pub fn init(self: *WebSocketServer, allocator: Allocator, config: Config) Error!void {
         if (config.idle_timeout < 2 or config.idle_timeout > 239) return error.InvalidConfig;
 
-        // zwanzig-disable-next-line: sentinel-alloc
         const host_z = allocator.dupeSentinel(u8, config.host, 0) catch return error.OutOfMemory;
         errdefer allocator.free(host_z);
 
@@ -89,12 +88,12 @@ pub const WebSocketServer = struct {
         if (config.ssl) {
             const cert = config.ssl_cert_path orelse return error.InvalidConfig;
             const key = config.ssl_key_path orelse return error.InvalidConfig;
-            ssl_cert_path_z = allocator.dupeSentinel(u8, cert, 0) catch return error.OutOfMemory;
-            ssl_key_path_z = allocator.dupeSentinel(u8, key, 0) catch return error.OutOfMemory;
-            // zwanzig-disable-next-line: optional-unwrap
-            ssl_options.cert_file_name = ssl_cert_path_z.?.ptr;
-            // zwanzig-disable-next-line: optional-unwrap
-            ssl_options.key_file_name = ssl_key_path_z.?.ptr;
+            const cert_z = allocator.dupeSentinel(u8, cert, 0) catch return error.OutOfMemory;
+            ssl_cert_path_z = cert_z;
+            const key_z = allocator.dupeSentinel(u8, key, 0) catch return error.OutOfMemory;
+            ssl_key_path_z = key_z;
+            ssl_options.cert_file_name = cert_z.ptr;
+            ssl_options.key_file_name = key_z.ptr;
         }
 
         const app = c.uws_create_app(

@@ -285,7 +285,7 @@ fn resolveIncomingValueField(field: []const u8, ctx: EvalContext) ?ResolvedAuthV
 
         // Wire protocol: duplicate field index in one sparse field array → last-wins.
         const raw_value = findLastValue(sparse, field_index) orelse return .{ .borrowed = .nil };
-        const value = typed_codec.fromPayload(ctx.allocator, field_type, null, raw_value) catch return null; // zwanzig-disable-line: swallowed-error
+        const value = typed_codec.fromPayload(ctx.allocator, field_type, null, raw_value) catch return null;
         return .{ .owned = value };
     }
 
@@ -297,7 +297,7 @@ fn resolveIncomingValueField(field: []const u8, ctx: EvalContext) ?ResolvedAuthV
 
         // Wire protocol: duplicate field index in one sparse field array → last-wins.
         const raw_value = findLastValue(sparse, field_index) orelse return .{ .borrowed = .nil };
-        const value = typed_codec.fromPayload(ctx.allocator, field_meta.declared_type, field_meta.items_type, raw_value) catch return null; // zwanzig-disable-line: swallowed-error
+        const value = typed_codec.fromPayload(ctx.allocator, field_meta.declared_type, field_meta.items_type, raw_value) catch return null;
         return .{ .owned = value };
     }
 
@@ -308,7 +308,7 @@ fn resolveIncomingValueField(field: []const u8, ctx: EvalContext) ?ResolvedAuthV
 
     // Wire protocol: duplicate field index in one sparse field array → last-wins.
     const raw_value = findLastValue(sparse, field_index) orelse return .{ .borrowed = .nil };
-    const value = typed_codec.fromPayload(ctx.allocator, field_meta.storage_type, field_meta.items_type, raw_value) catch return null; // zwanzig-disable-line: swallowed-error
+    const value = typed_codec.fromPayload(ctx.allocator, field_meta.storage_type, field_meta.items_type, raw_value) catch return null;
     return .{ .owned = value };
 }
 

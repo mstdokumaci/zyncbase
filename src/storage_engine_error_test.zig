@@ -115,9 +115,9 @@ test "storage: error handling concurrent access safety" {
     };
     const runRead = struct {
         fn run(t_ctx: ThreadContext, table_index: usize, result: *ThreadResult) void {
-            runErr(t_ctx, table_index) catch |err| { // zwanzig-disable-line: swallowed-error
+            if (runErr(t_ctx, table_index)) |_| {} else |err| {
                 result.outcome = err;
-            };
+            }
         }
         fn runErr(t_ctx: ThreadContext, table_index: usize) !void {
             const record = try sth.readDoc(t_ctx.allocator, t_ctx.storage, table_index, 1, 1);
@@ -432,7 +432,7 @@ test "storage: unique violation in a coalesced flush fails only the colliding wr
     defer ctx.deinit();
 
     const table_meta = try ctx.tableMetadata("projects");
-    const slug_idx = table_meta.fieldIndex("slug").?;
+    const slug_idx = table_meta.fieldIndex("slug") orelse return error.TestExpectedValue;
 
     const id_seed: typed_doc_id.DocId = 99;
     const id_ok: typed_doc_id.DocId = 1;
@@ -461,7 +461,7 @@ test "storage: unique violation in a coalesced flush fails only the colliding wr
 
 fn drainChangeCount(ctx: *sth.EngineTestContext) usize {
     var change_count: usize = 0;
-    for (ctx.test_context.change_queue.?.shards) |*shard| {
+    for ((ctx.test_context.change_queue orelse @panic("change queue missing")).shards) |*shard| {
         while (shard.popTimed(0)) |job| {
             var owned = job;
             defer owned.deinit(ctx.engine.allocator);

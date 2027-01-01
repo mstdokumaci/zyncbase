@@ -561,7 +561,6 @@ test "migrate cli: apply rejects an unrelated explicit database without writing"
     defer h.deinit();
     const other_path = try std.fs.path.join(allocator, &.{ h.root, "other.db" });
     defer allocator.free(other_path);
-    // zwanzig-disable-next-line: sentinel-alloc
     const other_path_z = try allocator.dupeSentinel(u8, other_path, 0);
     defer allocator.free(other_path_z);
 
@@ -608,7 +607,6 @@ test "migrate cli: apply rejects pending recovery for another explicit database"
     defer h.deinit();
     const other_path = try std.fs.path.join(allocator, &.{ h.root, "other.db" });
     defer allocator.free(other_path);
-    // zwanzig-disable-next-line: sentinel-alloc
     const other_path_z = try allocator.dupeSentinel(u8, other_path, 0);
     defer allocator.free(other_path_z);
     {
