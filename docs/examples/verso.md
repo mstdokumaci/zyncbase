@@ -11,7 +11,7 @@ Verso is a Notion-style collaborative workspace where pages nest arbitrarily dee
 
 ## What It Proves
 
-Verso keeps page trees and titles in `pages`, profiles in `users`, and rich-text CRDT updates and snapshots in `page_changes` and `page_snapshots`. These collections share one transactional store, with `owner_id` linking rows to `users` and cascade deletes tying each page's Yjs history to its `pages` row:
+Verso stores page trees and titles in `pages`, profiles in `users`, and rich-text CRDT updates and snapshots in `page_changes` and `page_snapshots`. `owner_id` links rows to `users`. The Yjs collections reference `pages` with cascade deletes, so relational metadata and CRDT history share one transactional store:
 
 - **The title is last-write-wins; the body is a CRDT.** Renaming a page is a plain store write (`store.set(["pages", id, "title"], ...)`). Prose goes through Yjs so concurrent edits and offline changes merge automatically on reconnect.
 - **One-write cascade deletes:** `pages.parent_id` self-references `pages` with `onDelete: "cascade"`, and both Yjs chunk tables reference `pages` the same way. Deleting a folder removes the entire subtree, every update, and every snapshot in one `remove`.
