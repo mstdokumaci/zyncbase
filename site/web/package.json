@@ -14,8 +14,9 @@
 		"deploy": "bun run build && wrangler deploy"
 	},
 	"dependencies": {
-		"@fontsource-variable/inter": "^5.2.5",
 		"@fontsource-variable/jetbrains-mono": "^5.2.5",
+		"@fontsource/ibm-plex-sans": "^6.0.3",
+		"@fontsource/ibm-plex-sans-condensed": "^6.0.2",
 		"astro": "^7.5.1"
 	},
 	"devDependencies": {

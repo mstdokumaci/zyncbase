@@ -16,7 +16,13 @@ live core where they meet. Use the files in this folder as they are.
 | `icon.svg` | Avatars and app icons: the crystal on a rounded Ink tile. |
 | `icon-128.png` | The icon as a PNG, where a raster image is needed. Show it at 64 px. |
 | `social-preview.svg`, `social-preview.png` | 1280 × 640 link preview. Upload the PNG under the repository's Settings → Social preview. |
-| `stack-collapse-on-dark.svg`, `stack-collapse-on-light.svg`, `architecture-on-dark.svg`, `architecture-on-light.svg` | README stack-collapse and architecture diagrams in light and dark variants. |
+| `stack-collapse-on-dark.svg`, `stack-collapse-on-light.svg`, `architecture-on-dark.svg`, `architecture-on-light.svg` | README stack-collapse and architecture diagrams in light and dark variants. Transparent outer background so they sit on any page. |
+| `stack-collapse-on-dark.png`, `stack-collapse-on-light.png`, `architecture-on-dark.png`, `architecture-on-light.png` | 2× raster exports (`1840×640` and `1840×840`) on solid backgrounds for platforms that don't accept SVG (Notion, Medium, social posts). |
+
+After editing a diagram SVG or `social-preview.svg`, regenerate the PNGs from the
+repository root with `bun run render:brand-pngs`. It needs only a Chrome, Chromium,
+or Edge binary (override the path with `CHROME_BIN`), requires no package install,
+and renders with each SVG's system font fallbacks so PNGs match what SVG viewers show.
 
 Favicon markup for a website:
 
@@ -33,8 +39,12 @@ Favicon markup for a website:
 | Zinc | `#9DB0CC` | left facet, "base" | top facet |
 | Steel | `#52668A` | right facet | left facet, "base" |
 | Night | `#1B2436` | — | right facet, "zync" |
-| Ink | `#0E1422` | background | — |
+| Ink | `#0E1422` | background, logo tiles | — |
 | Spark | `#FF5C39` | live core | live core |
+
+Web surfaces (`#15181C` gunmetal chassis, `#1E2228` raised plate, `#ECEFF4` anodized
+light) are UI and diagram surroundings for the mark, not new logo colors. Logo
+facets and wordmark colors never change.
 
 ## Wordmark
 

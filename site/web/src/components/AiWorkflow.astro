@@ -97,108 +97,96 @@ const advantages = [
 </section>
 
 <style>
-	.ai-grid {
+.ai-grid {
 		display: grid;
 		grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-		gap: 2.5rem;
-		align-items: center;
-	}
-
-	.ai-grid > *,
-	.terminal-wrap {
-		min-width: 0;
-	}
-
-	.adv-list {
-		display: flex;
-		flex-direction: column;
-		gap: 1.05rem;
-		margin: 1.75rem 0 1.65rem;
-	}
-
-	.adv-item {
-		display: grid;
-		grid-template-columns: 28px 1fr;
-		gap: 0.7rem;
+		gap: 3rem;
 		align-items: start;
 	}
-
-	.adv-num {
-		padding-top: 0.14rem;
-		font-size: 0.72rem;
-		font-weight: 600;
-		color: var(--text-faint);
+	.adv-list {
+		margin-top: 2rem;
+		border-top: 1px solid var(--border-strong);
 	}
-
+	.adv-item {
+		display: grid;
+		grid-template-columns: 2.25rem minmax(0, 1fr);
+		gap: 0.75rem;
+		padding: 1.05rem 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.adv-num {
+		padding-top: 0.2rem;
+		font-size: 0.76rem;
+		font-weight: 600;
+		letter-spacing: 0.08em;
+		color: var(--spark-text);
+	}
 	.adv-title {
-		margin: 0 0 0.2rem;
-		font-size: 0.96rem;
-		font-weight: 650;
+		margin: 0 0 0.35rem;
+		font-family: var(--font-display);
+		font-size: 1.22rem;
+		font-weight: 700;
+		letter-spacing: -0.005em;
+		line-height: 1.2;
 		color: var(--text);
 	}
-
 	.adv-body {
 		margin: 0;
-		font-size: 0.87rem;
-		line-height: 1.55;
+		font-size: 0.9rem;
+		line-height: 1.6;
 		color: var(--text-muted);
 	}
-
 	.ai-links {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 1.1rem;
+		gap: 1rem;
+		margin-top: 1.75rem;
 	}
-
-	.term-tag {
-		font-size: 0.68rem;
-		color: var(--text-faint);
-	}
-
-	.term-caption {
-		margin: 0.75rem 0 0;
-		font-size: 0.8rem;
-		line-height: 1.5;
-		color: var(--text-faint);
-	}
-
-	.adv-item > div {
+	.terminal-wrap {
 		min-width: 0;
 	}
-
+	.terminal-wrap .code-shell {
+		border-color: var(--border-strong);
+	}
+	.term-tag {
+		font-size: 0.66rem;
+		letter-spacing: 0.05em;
+		color: var(--ok);
+		flex-shrink: 0;
+	}
 	.term-body {
 		margin: 0;
-		max-width: 100%;
-		padding: 1.15rem 1.25rem;
-		font-size: 0.79rem;
-		line-height: 1.62;
-		color: var(--text-secondary);
+		padding: 1.2rem 1.25rem;
+		background: var(--bg-screen);
+		font-size: 0.76rem;
+		line-height: 1.72;
+		color: var(--text);
 		overflow-x: auto;
 	}
-
 	.t-comment {
 		color: var(--text-faint);
 	}
-
 	.t-prompt {
-		color: var(--text-muted);
-		user-select: none;
+		color: var(--spark);
+		font-weight: 700;
 	}
-
 	.t-ok {
 		color: var(--ok);
 		font-weight: 600;
 	}
-
 	.t-dim {
+		color: var(--text-muted);
+	}
+	.term-caption {
+		margin: 0.7rem 0 0;
+		font-size: 0.69rem;
 		color: var(--text-faint);
 	}
-
-	@media (max-width: 960px) {
+	@media (max-width: 980px) {
 		.ai-grid {
 			grid-template-columns: minmax(0, 1fr);
-			gap: 2rem;
+			gap: 2.25rem;
 		}
 	}
 </style>

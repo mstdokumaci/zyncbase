@@ -135,63 +135,53 @@ CREATE UNIQUE INDEX "uidx__pages__constraint__0" ON "pages"("namespace_id", "slu
 </section>
 
 <style>
+.diagram-frame {
+		margin-bottom: 1.5rem;
+	}
 	.pillars-grid {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 1rem;
-		margin-top: 1.5rem;
+		gap: 1.25rem;
+		margin-bottom: 1.5rem;
 	}
-
-	.ddl-grid {
-		display: grid;
-		grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
-		gap: 1rem;
-		margin-top: 1rem;
-		align-items: stretch;
-	}
-
-	.ddl-grid .code-shell {
-		display: flex;
-		flex-direction: column;
-	}
-
-	.ddl-grid :global(.astro-code) {
-		flex: 1;
-	}
-
 	.pillar-card {
-		padding: 1.35rem;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
+		padding: 1.2rem 1.25rem;
+		border: 1px solid var(--border-strong);
+		border-top: 2px solid var(--border-accent);
+		border-radius: 0;
 		background: var(--bg-card);
 	}
-
 	.pillar-tag {
-		display: inline-block;
-		margin-bottom: 0.7rem;
-		font-size: 0.72rem;
+		margin-bottom: 0.55rem;
+		font-size: 0.66rem;
 		font-weight: 500;
-		color: var(--text-faint);
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+		color: var(--spark-text);
 	}
-
 	.pillar-title {
-		margin: 0 0 0.45rem;
-		font-size: 1.02rem;
-		font-weight: 650;
+		margin: 0 0 0.5rem;
+		font-family: var(--font-display);
+		font-size: 1.4rem;
+		font-weight: 700;
+		line-height: 1.15;
 		color: var(--text);
 	}
-
 	.pillar-body {
 		margin: 0;
 		font-size: 0.9rem;
 		line-height: 1.6;
 		color: var(--text-muted);
 	}
-
-	@media (max-width: 920px) {
+	.ddl-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 1.25rem;
+	}
+	@media (max-width: 980px) {
 		.pillars-grid,
 		.ddl-grid {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>

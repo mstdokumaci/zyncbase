@@ -17,6 +17,7 @@
 			"scripts/release-check.ts",
 			"scripts/bump-version.ts",
 			"scripts/version.ts",
+			"scripts/render-brand-pngs.ts",
 			"examples/shared/**",
 			"examples/annex/**",
 			"examples/quorum/**",

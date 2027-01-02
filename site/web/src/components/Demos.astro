@@ -135,124 +135,145 @@ const demos: DemoApp[] = [
 </section>
 
 <style>
-	.demos-grid {
+.demos-grid {
+		counter-reset: mod;
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 1.2rem;
+		gap: 1.25rem;
+		align-items: stretch;
 	}
-
 	.demo-card {
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-		background: var(--bg-card);
-		overflow: hidden;
-		box-shadow: var(--shadow-card);
-		transition: border-color 0.15s ease;
+		counter-increment: mod;
+		height: 100%;
+		padding: 1px;
+		background: var(--border-strong);
+		clip-path: polygon(
+			0 0,
+			calc(100% - 14px) 0,
+			100% 14px,
+			100% 100%,
+			0 100%
+		);
+		transition: background-color 0.15s ease;
 	}
-
 	.demo-card:hover {
-		border-color: var(--border-accent);
+		background: var(--border-accent);
 	}
-
 	.demo-body {
 		display: flex;
 		flex-direction: column;
-		flex: 1;
-		padding: 1.35rem;
+		height: 100%;
+		padding: 1.3rem 1.25rem 1.25rem;
+		background: var(--bg-card);
+		clip-path: polygon(
+			0 0,
+			calc(100% - 14px) 0,
+			100% 14px,
+			100% 100%,
+			0 100%
+		);
 	}
-
 	.demo-head {
 		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: 0.5rem;
-		margin-bottom: 0.7rem;
+		flex-direction: column;
+		gap: 0.6rem;
+		margin-bottom: 0.85rem;
 	}
-
 	.demo-cat {
-		font-size: 0.7rem;
-		color: var(--text-faint);
-		margin-bottom: 0.2rem;
-	}
-
-	.demo-title {
-		margin: 0;
-		font-size: 1.2rem;
-		font-weight: 700;
-		color: var(--text);
-	}
-
-	.demo-host {
-		font-size: 0.7rem;
-		color: var(--text-faint);
-		padding-top: 0.15rem;
-	}
-
-	.demo-desc {
-		margin: 0 0 1rem;
-		font-size: 0.88rem;
-		line-height: 1.58;
+		font-size: 0.68rem;
+		font-weight: 500;
+		letter-spacing: 0.07em;
+		text-transform: uppercase;
 		color: var(--text-muted);
 	}
-
-	.demo-contract {
-		margin-bottom: 1.1rem;
+	.demo-cat::before {
+		content: "M-0" counter(mod) " · ";
+		color: var(--spark-text);
+	}
+	.demo-title {
+		margin: 0;
+		font-family: var(--font-display);
+		font-size: 2.1rem;
+		font-weight: 700;
+		letter-spacing: -0.01em;
+		line-height: 1;
+		color: var(--text);
+	}
+	.demo-host {
+		display: inline-flex;
+		align-items: center;
+		align-self: flex-start;
+		gap: 0.4rem;
+		padding: 0.22rem 0.5rem;
 		border: 1px solid var(--border);
-		border-radius: var(--radius-sm);
+		border-radius: 0;
+		background: var(--bg-code);
+		font-size: 0.68rem;
+		color: var(--text-secondary);
+	}
+	.demo-host::before {
+		content: "";
+		width: 5px;
+		height: 5px;
+		border-radius: 50%;
+		background: var(--ok);
+	}
+	.demo-desc {
+		margin: 0 0 1.1rem;
+		font-size: 0.9rem;
+		line-height: 1.6;
+		color: var(--text-muted);
+	}
+	.demo-contract {
+		border: 1px solid var(--border-strong);
+		border-radius: 0;
 		background: var(--bg-code);
 		overflow: hidden;
 	}
-
 	.demo-contract-head {
-		padding: 0.38rem 0.65rem;
+		padding: 0.45rem 0.7rem;
 		border-bottom: 1px solid var(--border);
 		background: var(--bg-subtle);
-		font-size: 0.67rem;
-		font-weight: 600;
-		letter-spacing: 0.04em;
+		font-size: 0.65rem;
+		font-weight: 500;
+		letter-spacing: 0.08em;
 		text-transform: uppercase;
-		color: var(--text-faint);
+		color: var(--text-secondary);
 	}
-
 	.demo-contract-code {
 		margin: 0;
-		padding: 0.65rem;
-		font-size: 0.7rem;
-		line-height: 1.55;
-		color: var(--text-secondary);
-		overflow-x: auto;
+		padding: 0.7rem;
+		font-size: 0.68rem;
+		line-height: 1.65;
+		white-space: pre-wrap;
+		overflow-wrap: break-word;
+		color: var(--hex-text);
 	}
-
 	.demo-tags {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.35rem;
-		margin-top: auto;
-		margin-bottom: 1.1rem;
+		margin-top: 0.95rem;
 	}
-
 	.demo-tags span {
-		padding: 0.18rem 0.45rem;
+		padding: 0.16rem 0.42rem;
 		border: 1px solid var(--border);
-		border-radius: 4px;
+		border-radius: 0;
 		background: var(--bg-subtle);
+		font-size: 0.65rem;
 		color: var(--text-muted);
-		font-size: 0.68rem;
 	}
-
 	.demo-links {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.85rem;
+		gap: 0.65rem 1rem;
+		margin-top: auto;
+		padding-top: 1.25rem;
 	}
-
-	@media (max-width: 980px) {
+	@media (max-width: 1080px) {
 		.demos-grid {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>
