@@ -27,6 +27,7 @@
 	--sl-color-gray-5: #454e5b;
 	--sl-color-gray-6: #1a1e23;
 	--sl-color-black: #15181c;
+	--sl-color-bg-inline-code: #232932;
 }
 
 :root[data-theme="light"] {
@@ -43,6 +44,57 @@
 	--sl-color-gray-6: #e2e7ef;
 	--sl-color-gray-7: #f7f9fc;
 	--sl-color-black: #eceff4;
+	--sl-color-bg-inline-code: #e2e7ef;
+}
+
+/* Callouts: mineral tones tied to chassis surfaces (Starlight aside hooks). */
+
+.starlight-aside--note {
+	--sl-color-asides-border: #7a8ca8;
+	--sl-color-asides-text-accent: #c5d5ec;
+	background-color: #1b232e;
+}
+
+.starlight-aside--tip {
+	--sl-color-asides-border: #4fb896;
+	--sl-color-asides-text-accent: #7cdbb7;
+	background-color: #132a22;
+}
+
+.starlight-aside--caution {
+	--sl-color-asides-border: #c9a24b;
+	--sl-color-asides-text-accent: #f0d48a;
+	background-color: #262114;
+}
+
+.starlight-aside--danger {
+	--sl-color-asides-border: #ff5c39;
+	--sl-color-asides-text-accent: #ff9b85;
+	background-color: #2c1813;
+}
+
+:root[data-theme="light"] .starlight-aside--note {
+	--sl-color-asides-border: #52668a;
+	--sl-color-asides-text-accent: #3d547a;
+	background-color: #e3ebf6;
+}
+
+:root[data-theme="light"] .starlight-aside--tip {
+	--sl-color-asides-border: #1d7a5c;
+	--sl-color-asides-text-accent: #146148;
+	background-color: #e2f1eb;
+}
+
+:root[data-theme="light"] .starlight-aside--caution {
+	--sl-color-asides-border: #a9842e;
+	--sl-color-asides-text-accent: #735312;
+	background-color: #f8f1dc;
+}
+
+:root[data-theme="light"] .starlight-aside--danger {
+	--sl-color-asides-border: #c9331b;
+	--sl-color-asides-text-accent: #a82412;
+	background-color: #fce8e3;
 }
 
 h1#_top,
