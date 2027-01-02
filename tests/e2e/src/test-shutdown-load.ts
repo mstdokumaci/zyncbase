@@ -85,6 +85,11 @@ async function startServer(configPath: string, port: number): Promise<Spawned> {
 }
 
 async function stopServer(spawned: Spawned): Promise<void> {
+	if (spawned.log().includes("ThreadSanitizer")) {
+		throw new Error(
+			`ThreadSanitizer report during shutdown:\n${spawned.log()}`,
+		);
+	}
 	if (spawned.proc.exitCode === null && spawned.proc.signalCode === null) {
 		spawned.proc.kill("SIGTERM");
 	}

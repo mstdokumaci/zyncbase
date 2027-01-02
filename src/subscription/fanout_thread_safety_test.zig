@@ -6,6 +6,7 @@ const msgpack = @import("../msgpack_utils.zig");
 const query_ast = @import("../query/ast.zig");
 const qth = @import("../query/test_helpers.zig");
 const schema_helpers = @import("../schema/test_helpers.zig");
+const storage_mod = @import("../storage_engine.zig");
 const sth = @import("../storage_engine_test_helpers.zig");
 const typed_doc_id = @import("../typed/doc_id.zig");
 const tth = @import("../typed/test_helpers.zig");
@@ -258,6 +259,57 @@ fn writeUpsert(
     }
 }
 
+fn writeBatchTwo(
+    fixture: *Fixture,
+    doc_id: DocId,
+    val: i64,
+    k_val: i64,
+    loop_id: u8,
+    conn_id: u64,
+    msg_id: u64,
+) !void {
+    const allocator = fixture.app.allocator;
+    while (true) {
+        const entries = try allocator.alloc(storage_mod.WriteOp, 2);
+        var built: usize = 0;
+        errdefer {
+            for (entries[0..built]) |*e| e.deinit(allocator);
+            allocator.free(entries);
+        }
+        for (entries, 0..) |*entry, i| {
+            const row_k: i64 = if (i == 0) k_val else k_val + 100_000;
+            entry.* = .{ .upsert = .{
+                .table_index = fixture.table_index,
+                .id = doc_id + @as(DocId, @intCast(i * 100_000)),
+                .namespace_id = fixture.namespace_id,
+                .owner_doc_id = typed_doc_id.zero,
+                .columns = try allocator.dupe(sth.ColumnValue, &.{
+                    .{ .index = fixture.val_index, .value = tth.valInt(val) },
+                    .{ .index = fixture.key_index, .value = tth.valInt(row_k) },
+                }),
+                .timestamp = std.Io.Clock.real.now(testing.io).toMicroseconds(),
+                .ack = null,
+            } };
+            built += 1;
+        }
+        const op = storage_mod.WriteOp{ .batch = .{
+            .entries = entries,
+            .ack = .{ .conn_id = conn_id, .loop_id = loop_id, .msg_id = msg_id },
+        } };
+        fixture.app.storage_engine.enqueueWriteOp(op) catch |err| {
+            op.deinit(allocator);
+            switch (err) {
+                error.WriteQueueFull => {
+                    try std.Thread.yield();
+                    continue;
+                },
+                else => return err,
+            }
+        };
+        return;
+    }
+}
+
 // =========================================================================
 // Test 1: multi-loop fanout + close + reentrant close
 // =========================================================================
@@ -274,11 +326,17 @@ const ObsState = struct {
     needs_reopen: bool = false,
     decode_errors: usize = 0,
     deliveries: usize = 0,
+    commits_seen: usize = 0,
     saw_commit: bool = false,
 };
 
 fn observeChurnPayload(ctx: *ObsState, payload: msgpack.Payload) !void {
     ctx.deliveries += 1;
+    if (payload == .arr and payload.arr.len >= 2 and
+        payload.arr[0].uint == @backingInt(MessageType.write_committed))
+    {
+        ctx.commits_seen += 1;
+    }
     if (ctx.reentrant and !ctx.needs_reopen and payload == .arr and payload.arr.len > 0) {
         ctx.needs_reopen = true;
         // Exact reentrant-close pattern from manager_test.zig: onClose runs
@@ -392,6 +450,20 @@ test "thread safety: multi-loop fanout survives concurrent close and reentrant c
     const gpa = fixture.app.memory_strategy.generalAllocator();
     var slots = try gpa.alloc(ObsState, loop_count * slots_per_loop);
     defer gpa.free(slots);
+    for (slots) |*slot| slot.* = .{ .fixture = &fixture, .gpa = gpa };
+    defer {
+        for (slots) |*slot| {
+            if (slot.open) {
+                if (slot.ws) |ws| closeOnLoop(&fixture.app, ws, gpa);
+                slot.open = false;
+                slot.ws = null;
+            } else if (slot.ws) |ws| {
+                if (ws.session) |*s| s.deinit(gpa);
+                gpa.destroy(ws);
+                slot.ws = null;
+            }
+        }
+    }
     var origins: [loop_count]u64 = undefined;
     var next_sub_id = std.atomic.Value(u64).init(1);
 
@@ -399,8 +471,7 @@ test "thread safety: multi-loop fanout survives concurrent close and reentrant c
         for (0..slots_per_loop) |i| {
             const idx = l * slots_per_loop + i;
             const ws = openOnLoop(&fixture.app, @intCast(l), "tsan-origin", gpa) catch |err| {
-                for (0..idx) |prev| if (slots[prev].open) if (slots[prev].ws) |pws| closeOnLoop(&fixture.app, pws, gpa);
-                gpa.free(slots);
+                std.log.debug("setup open: {s}", .{@errorName(err)});
                 return err;
             };
             const conn_id = ws.getConnId();
@@ -416,13 +487,11 @@ test "thread safety: multi-loop fanout survives concurrent close and reentrant c
                 .open = true,
             };
             subscribeConn(&fixture.app, gpa, fixture.namespace_id, fixture.table_index, conn_id, sub_id, @intCast(l)) catch |err| {
-                for (0..idx + 1) |prev| if (slots[prev].open) if (slots[prev].ws) |pws| closeOnLoop(&fixture.app, pws, gpa);
-                gpa.free(slots);
+                std.log.debug("setup subscribe: {s}", .{@errorName(err)});
                 return err;
             };
             attachObserver(&fixture.app, conn_id, churnObserver, &slots[idx]) catch |err| {
-                for (0..idx + 1) |prev| if (slots[prev].open) if (slots[prev].ws) |pws| closeOnLoop(&fixture.app, pws, gpa);
-                gpa.free(slots);
+                std.log.debug("setup observer: {s}", .{@errorName(err)});
                 return err;
             };
             if (i == 0) origins[l] = conn_id;
@@ -440,17 +509,6 @@ test "thread safety: multi-loop fanout survives concurrent close and reentrant c
         stop_producers.store(true, .release);
         stop_drains.store(true, .release);
         for (loop_threads[0..spawned]) |t| t.join();
-        for (slots) |*slot| {
-            if (slot.open) {
-                if (slot.ws) |ws| closeOnLoop(&fixture.app, ws, gpa);
-                slot.open = false;
-                slot.ws = null;
-            } else if (slot.ws) |ws| {
-                if (ws.session) |*s| s.deinit(gpa);
-                gpa.destroy(ws);
-                slot.ws = null;
-            }
-        }
     }
 
     for (0..loop_count) |l| {
@@ -530,11 +588,14 @@ test "thread safety: multi-loop fanout survives concurrent close and reentrant c
     for (writer_ctxs) |w| writes += w.writes;
     var closes: usize = 0;
     var decode_errors: usize = 0;
+    var commits_seen: usize = 0;
     for (loop_ctxs) |lc| {
         closes += lc.closes_completed;
+        commits_seen += lc.slots[0].commits_seen;
         for (0..slots_per_loop) |i| decode_errors += lc.slots[i].decode_errors;
     }
     try testing.expect(writes >= 1_000);
+    try testing.expect(commits_seen >= 1_000);
     try testing.expect(closes >= 10);
     try testing.expectEqual(@as(usize, 0), decode_errors);
 }
@@ -674,14 +735,22 @@ fn orderLoopFn(ctx: *OrderLoopCtx) void {
                 .idle => {
                     slot.expected_val = (@as(i64, @intCast(slot.sub_id)) + 1) * 1_000_000 + @as(i64, @intCast(slot.cycles_done + 1));
                     slot.msg_id = slot.sub_id * 10_000_000 + @as(u64, slot.cycles_done + 1);
-                    slot.expected_deltas = 1;
+                    slot.expected_deltas = if (slot.cycles_done % 4 == 3) 2 else 1;
                     slot.deltas_for_write = 0;
                     const doc_id: DocId = @intCast(slot.sub_id);
-                    writeUpsert(ctx.fixture, doc_id, slot.expected_val, slot.k_val, ctx.loop_id, slot.conn_id, slot.msg_id) catch |err| {
-                        std.log.debug("order writer: {s}", .{@errorName(err)});
-                        slot.errors += 1;
-                        continue;
-                    };
+                    if (slot.expected_deltas == 1) {
+                        writeUpsert(ctx.fixture, doc_id, slot.expected_val, slot.k_val, ctx.loop_id, slot.conn_id, slot.msg_id) catch |err| {
+                            std.log.debug("order writer: {s}", .{@errorName(err)});
+                            slot.errors += 1;
+                            continue;
+                        };
+                    } else {
+                        writeBatchTwo(ctx.fixture, doc_id, slot.expected_val, slot.k_val, ctx.loop_id, slot.conn_id, slot.msg_id) catch |err| {
+                            std.log.debug("order batch: {s}", .{@errorName(err)});
+                            slot.errors += 1;
+                            continue;
+                        };
+                    }
                     slot.phase = .awaiting_write;
                 },
                 .awaiting_read_request => {
@@ -738,8 +807,7 @@ test "thread safety: deltas precede outcomes and get after outcome reads committ
         for (0..order_slots_per_loop) |i| {
             const idx = l * order_slots_per_loop + i;
             const ws = openOnLoop(&fixture.app, @intCast(l), "tsan-order", gpa) catch |err| {
-                for (0..idx) |prev| if (slots[prev].ws) |pws| closeOnLoop(&fixture.app, pws, gpa);
-                gpa.free(slots);
+                std.log.debug("order setup open: {s}", .{@errorName(err)});
                 return err;
             };
             const conn_id = ws.getConnId();
@@ -754,7 +822,9 @@ test "thread safety: deltas precede outcomes and get after outcome reads committ
                 .doc_id = @intCast(sub_id),
                 .k_val = @intCast(1000 + idx),
             };
-            var filter = try keyFilter(gpa, fixture.key_index, slots[idx].k_val);
+            // Subscribe to all rows so both ops of a 2-op batch produce an
+            // observable delta; read queries filter by `k` for exactly 1 row.
+            var filter = try qth.makeDefaultFilter(gpa);
             defer filter.deinit(gpa);
             try fixture.app.subscription_engine.subscribe(
                 fixture.namespace_id,

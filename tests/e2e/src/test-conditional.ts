@@ -170,6 +170,116 @@ async function testBatchTransfer(client: ZyncBaseClient): Promise<void> {
 	}
 }
 
+function assertPreconditionFailures(
+	label: string,
+	results: PromiseSettledResult<unknown>[],
+): number {
+	const failed = results.filter((r) => r.status === "rejected");
+	for (const result of failed) {
+		if (
+			result.status === "rejected" &&
+			errorCode(result.reason) !== "PRECONDITION_FAILED"
+		) {
+			throw new Error(
+				`${label}: unexpected rejection: ${String(result.reason)}`,
+			);
+		}
+	}
+	return results.length - failed.length;
+}
+
+async function openClients(
+	port: number,
+	count: number,
+): Promise<ZyncBaseClient[]> {
+	const clients: ZyncBaseClient[] = [];
+	for (let i = 0; i < count; i += 1) {
+		const client = createClient({ url: `ws://127.0.0.1:${port}` });
+		await client.connect();
+		await client.setStoreNamespace("public");
+		clients.push(client);
+	}
+	return clients;
+}
+
+async function testMultiConnectionCAS(port: number): Promise<void> {
+	const clients = await openClients(port, 8);
+	try {
+		await clients[0].store.set(
+			["accounts", "acct-mc"],
+			{ balance: 40 },
+			{ optimistic: false },
+		);
+		const results = await Promise.allSettled(
+			clients.flatMap((client) =>
+				Array.from({ length: 15 }, () =>
+					client.store.increment(["accounts", "acct-mc", "balance"], -1, {
+						if: { balance: { gte: 1 } },
+					}),
+				),
+			),
+		);
+		const succeeded = assertPreconditionFailures(
+			"multi-connection CAS",
+			results,
+		);
+		if (succeeded !== 40) {
+			throw new Error(
+				`Expected 40 CAS successes across 8 clients, got ${succeeded}`,
+			);
+		}
+		if ((await readBalance(clients[0], "acct-mc")) !== 0) {
+			throw new Error(
+				"Multi-connection CAS did not preserve balance invariant",
+			);
+		}
+	} finally {
+		for (const client of clients) client.disconnect();
+	}
+}
+
+async function testMultiConnectionBatchTransfers(port: number): Promise<void> {
+	const clients = await openClients(port, 4);
+	try {
+		await clients[0].store.batch(
+			[
+				{ op: "set", path: ["accounts", "mc-a"], value: { balance: 50 } },
+				{ op: "set", path: ["accounts", "mc-b"], value: { balance: 50 } },
+			],
+			{ optimistic: false },
+		);
+		const results = await Promise.allSettled(
+			clients.flatMap((client, idx) =>
+				Array.from({ length: 20 }, (_, attempt) => {
+					const from = (idx + attempt) % 2 === 0 ? "mc-a" : "mc-b";
+					const to = from === "mc-a" ? "mc-b" : "mc-a";
+					return client.store.batch(
+						[
+							{
+								op: "increment",
+								path: ["accounts", from, "balance"],
+								by: -5,
+								if: { balance: { gte: 5 } },
+							},
+							{ op: "increment", path: ["accounts", to, "balance"], by: 5 },
+						],
+						{ optimistic: false },
+					);
+				}),
+			),
+		);
+		assertPreconditionFailures("multi-connection batch", results);
+		const sum =
+			(await readBalance(clients[0], "mc-a")) +
+			(await readBalance(clients[0], "mc-b"));
+		if (sum !== 100) {
+			throw new Error(`Concurrent batches lost money: total balance ${sum}`);
+		}
+	} finally {
+		for (const client of clients) client.disconnect();
+	}
+}
+
 export async function run(port: number = 3000) {
 	const client = createClient({ url: `ws://127.0.0.1:${port}` });
 	try {
@@ -182,6 +292,8 @@ export async function run(port: number = 3000) {
 		await testConditionalSet(client);
 		await testMissingRows(client);
 		await testBatchTransfer(client);
+		await testMultiConnectionCAS(port);
+		await testMultiConnectionBatchTransfers(port);
 
 		console.log("Conditional write and increment tests passed!");
 	} finally {

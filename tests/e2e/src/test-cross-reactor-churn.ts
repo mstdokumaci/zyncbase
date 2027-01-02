@@ -55,7 +55,11 @@ function canonical(rows: readonly Row[]): string {
 	);
 }
 
-function makeClient(port: number, subject: string): ZyncBaseClient {
+function makeClient(
+	port: number,
+	subject: string,
+	unexpectedErrors: unknown[],
+): ZyncBaseClient {
 	const client = createClient({
 		url: `ws://127.0.0.1:${port}`,
 		auth: { token: createTestJwt(PRESENCE_E2E_JWT_SECRET, subject) },
@@ -63,18 +67,21 @@ function makeClient(port: number, subject: string): ZyncBaseClient {
 		reconnect: true,
 		reconnectDelay: 60,
 	});
-	client.on("error", () => {});
+	client.on("error", (err) => {
+		if (!isTransient(err)) unexpectedErrors.push(err);
+	});
 	return client;
 }
 
 async function createObservers(
 	port: number,
 	clients: ZyncBaseClient[],
+	unexpectedErrors: unknown[],
 ): Promise<Observer[]> {
 	const observers: Observer[] = [];
 	for (let ns = 0; ns < NAMESPACES.length; ns += 1) {
 		for (let i = 0; i < OBSERVERS_PER_NS; i += 1) {
-			const client = makeClient(port, `observer-${ns}-${i}`);
+			const client = makeClient(port, `observer-${ns}-${i}`, unexpectedErrors);
 			clients.push(client);
 			await client.connect();
 			await client.setStoreNamespace(NAMESPACES[ns]);
@@ -211,19 +218,19 @@ export async function run(port: number): Promise<void> {
 	let drops = 0;
 
 	try {
-		const observers = await createObservers(port, clients);
+		const observers = await createObservers(port, clients, unexpectedErrors);
 		const churnTasks: Promise<void>[] = [];
 		const writerTasks: Promise<void>[] = [];
 
 		for (let ns = 0; ns < NAMESPACES.length; ns += 1) {
 			for (let i = 0; i < CHURN_PER_NS; i += 1) {
-				const client = makeClient(port, `churn-${ns}-${i}`);
+				const client = makeClient(port, `churn-${ns}-${i}`, unexpectedErrors);
 				clients.push(client);
 				await client.connect();
 				churnTasks.push(runChurnTask(client, ns, i, active, unexpectedErrors));
 			}
 			for (let w = 0; w < WRITERS_PER_NS; w += 1) {
-				const client = makeClient(port, `writer-${ns}-${w}`);
+				const client = makeClient(port, `writer-${ns}-${w}`, unexpectedErrors);
 				clients.push(client);
 				await client.connect();
 				await client.setStoreNamespace(NAMESPACES[ns]);

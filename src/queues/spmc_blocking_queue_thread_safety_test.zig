@@ -68,49 +68,57 @@ test "SpmcBlockingQueue: multiple consumers process items fairly" {
     defer q.deinit();
 
     const consumer_count = 4;
-    const total_items = 1000;
+    const total_items = 4_000;
 
+    const Stats = struct {
+        consumed: std.atomic.Value(usize) = .init(0),
+        duplicates: std.atomic.Value(usize) = .init(0),
+        corrupt: std.atomic.Value(usize) = .init(0),
+        seen: []std.atomic.Value(u32),
+    };
     const ConsumerContext = struct {
         q: *spmcBlockingQueue(TestItem),
-        consumed: std.atomic.Value(usize),
+        stats: *Stats,
     };
 
     const consumer = struct {
         fn run(ctx: *ConsumerContext) void {
-            while (true) {
-                if (ctx.q.popTimed(std.time.ns_per_ms * 50)) |item| {
-                    _ = item;
-                    _ = ctx.consumed.fetchAdd(1, .monotonic);
-                } else {
-                    break;
+            // Production's ReadWorker / SubscriptionWorker use pop(), which
+            // drains remaining items even after shutdown() is requested.
+            while (ctx.q.pop()) |item| {
+                if (item.id >= ctx.stats.seen.len or item.value != item.id) {
+                    _ = ctx.stats.corrupt.fetchAdd(1, .monotonic);
+                    continue;
                 }
+                const prev = ctx.stats.seen[item.id].fetchAdd(1, .monotonic);
+                if (prev != 0) _ = ctx.stats.duplicates.fetchAdd(1, .monotonic);
+                _ = ctx.stats.consumed.fetchAdd(1, .monotonic);
             }
         }
     }.run;
 
-    var threads: [4]std.Thread = undefined;
-    var ctxs: [4]ConsumerContext = undefined;
+    const seen = try alloc.alloc(std.atomic.Value(u32), total_items);
+    defer alloc.free(seen);
+    for (seen) |*flag| flag.* = .init(0);
+
+    var stats = Stats{ .seen = seen };
+    var threads: [consumer_count]std.Thread = undefined;
+    var ctxs: [consumer_count]ConsumerContext = undefined;
 
     for (0..consumer_count) |i| {
-        ctxs[i] = .{ .q = &q, .consumed = std.atomic.Value(usize).init(0) };
+        ctxs[i] = .{ .q = &q, .stats = &stats };
         threads[i] = try std.Thread.spawn(.{}, consumer, .{&ctxs[i]});
     }
 
     for (0..total_items) |i| {
         try q.push(.{ .id = @intCast(i), .value = @intCast(i) });
     }
-
-    try std.testing.io.sleep(.fromNanoseconds(10 * std.time.ns_per_ms), .awake);
-
     q.shutdown();
 
-    for (0..consumer_count) |i| {
-        threads[i].join();
-    }
+    for (threads) |t| t.join();
 
-    var total_consumed: usize = 0;
-    for (&ctxs) |ctx| {
-        total_consumed += ctx.consumed.load(.monotonic);
-    }
-    try testing.expectEqual(total_items, total_consumed);
+    try testing.expectEqual(@as(usize, total_items), stats.consumed.load(.monotonic));
+    try testing.expectEqual(@as(usize, 0), stats.duplicates.load(.monotonic));
+    try testing.expectEqual(@as(usize, 0), stats.corrupt.load(.monotonic));
+    for (seen) |flag| try testing.expectEqual(@as(u32, 1), flag.load(.monotonic));
 }

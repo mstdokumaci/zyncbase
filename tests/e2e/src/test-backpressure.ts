@@ -1,6 +1,7 @@
 import net from "node:net";
 
 import { createClient, type ZyncBaseClient } from "@zyncbase/client";
+import { once } from "@zyncbase/testing";
 
 import {
 	createTestJwt,
@@ -45,9 +46,11 @@ async function startProxy(serverPort: number): Promise<Proxy> {
 		resolveClosed = resolve;
 	});
 	let upstreamPrimary: net.Socket | undefined;
+	let clientPrimary: net.Socket | undefined;
 
 	const server = net.createServer((clientSock) => {
 		sockets.add(clientSock);
+		if (!clientPrimary) clientPrimary = clientSock;
 		clientSock.on("error", () => {});
 		clientSock.on("close", () => sockets.delete(clientSock));
 
@@ -85,7 +88,13 @@ async function startProxy(serverPort: number): Promise<Proxy> {
 		},
 		resumeAndDrain: () => {
 			if (upstreamPrimary && !upstreamPrimary.destroyed) {
-				upstreamPrimary.on("data", () => {});
+				// Forward the server's ServerDisconnect / WS close frame so the
+				// client SDK can surface the exact BACKPRESSURE_LIMIT code.
+				upstreamPrimary.on("data", (chunk) => {
+					if (clientPrimary && !clientPrimary.destroyed) {
+						clientPrimary.write(chunk);
+					}
+				});
 				upstreamPrimary.resume();
 			}
 		},
@@ -129,6 +138,9 @@ export async function run(port: number): Promise<void> {
 		await slowClient.connect();
 		const slowSub = slowClient.store.subscribe("items", {}, () => {});
 		await slowSub.ready;
+		const slowDisconnected = once(slowClient, "disconnected", {
+			timeoutMs: SANITIZER_RUN ? 60_000 : 20_000,
+		});
 
 		const peers: { client: ZyncBaseClient; rows: () => readonly Row[] }[] = [];
 		for (let i = 0; i < 4; i += 1) {
@@ -196,6 +208,13 @@ export async function run(port: number): Promise<void> {
 		if (closedOutcome !== "closed" || !proxy.isClosed()) {
 			throw new Error(
 				`Slow consumer was not closed by backpressure after ${Math.round(sentPayloadBytes / (1024 * 1024))} MiB`,
+			);
+		}
+		const [detail] = await slowDisconnected;
+		const disconnectCode = (detail as { code?: string }).code;
+		if (disconnectCode !== "BACKPRESSURE_LIMIT") {
+			throw new Error(
+				`Expected BACKPRESSURE_LIMIT disconnect code, got ${String(disconnectCode)}`,
 			);
 		}
 

@@ -17,6 +17,7 @@ const loop_count = 4;
 const worker_count = 4;
 const callers_per_loop = 4;
 const target_calls = 100;
+const clean_round_calls = 10;
 
 const schema_json =
     \\{"version":"1.0.0","store":{},"actions":{
@@ -27,6 +28,13 @@ const schema_json =
     \\  }}
     \\}
 ;
+
+const allowed_error_codes = [_][]const u8{
+    "NO_ACTION_WORKER",
+    "WORKER_DISCONNECTED",
+    "ACTION_TIMEOUT",
+    "REQUEST_SUPERSEDED",
+};
 
 fn nowNs() u64 {
     return @intCast(std.Io.Clock.awake.now(testing.io).toNanoseconds());
@@ -135,31 +143,49 @@ fn encodeActionReplyFrame(
     return output.toOwnedSlice();
 }
 
-fn makeParams(allocator: Allocator) !msgpack.Payload {
+fn makeParams(allocator: Allocator, cart_id: []const u8) !msgpack.Payload {
     return .{ .arr = try allocator.dupe(msgpack.Payload, &.{
         msgpack.Payload.uintToPayload(0),
-        try msgpack.Payload.strToPayload("cart-1", allocator),
+        try msgpack.Payload.strToPayload(cart_id, allocator),
     }) };
 }
 
 fn freeParams(allocator: Allocator, params: *const msgpack.Payload) void {
-    allocator.free(params.arr);
+    var mutable = params.*;
+    mutable.free(allocator);
 }
+
+fn isAllowedErrorCode(code: []const u8) bool {
+    for (allowed_error_codes) |allowed| {
+        if (std.mem.eql(u8, code, allowed)) return true;
+    }
+    return false;
+}
+
+const ExecTask = struct {
+    exec_id: u64,
+    cart_id: []u8,
+};
 
 const WorkerObs = struct {
     app: *ath.AppTestContext,
     gpa: Allocator,
     conn_id: u64,
-    exec_ids: std.ArrayList(u64) = .empty,
+    exec_tasks: std.ArrayList(ExecTask) = .empty,
     decode_errors: usize = 0,
     forwarded: usize = 0,
 };
 
 fn observeWorkerPayload(ctx: *WorkerObs, payload: msgpack.Payload) !void {
-    if (payload == .arr and payload.arr.len >= 2 and
+    if (payload == .arr and payload.arr.len > 4 and
         payload.arr[0].uint == @backingInt(MessageType.action_forward))
     {
-        try ctx.exec_ids.append(ctx.gpa, try integer(payload.arr[1]));
+        const exec_id = try integer(payload.arr[1]);
+        const params = payload.arr[4];
+        if (params != .arr or params.arr.len < 2 or params.arr[1] != .str) return;
+        const cart_id = try ctx.gpa.dupe(u8, params.arr[1].str.value());
+        errdefer ctx.gpa.free(cart_id);
+        try ctx.exec_tasks.append(ctx.gpa, .{ .exec_id = exec_id, .cart_id = cart_id });
     }
 }
 
@@ -169,35 +195,68 @@ fn workerObserver(raw: ?*anyopaque, data: []const u8) void {
 }
 
 const WorkerSlot = struct {
-    ws: *WebSocket,
-    obs: *WorkerObs,
-    churn: bool,
+    ws: ?*WebSocket = null,
+    obs: ?*WorkerObs = null,
+    churn: bool = false,
 };
 
 const CallerObs = struct {
     gpa: Allocator,
+    outstanding: std.AutoHashMap(u64, void),
     responses: usize = 0,
     decode_errors: usize = 0,
+    match_errors: usize = 0,
+    unexpected_errors: usize = 0,
+    clean_round_active: bool = false,
+    clean_round_ok: usize = 0,
+    clean_round_bad: usize = 0,
 };
 
 fn observeCallerPayload(ctx: *CallerObs, payload: msgpack.Payload) !void {
-    switch (payload) {
-        .arr => |items| {
-            if (items.len > 0 and
-                (items[0].uint == @backingInt(MessageType.action_reply) or
-                    items[0].uint == @backingInt(MessageType.@"error")))
-            {
-                ctx.responses += 1;
+    if (payload != .map) return;
+    const tag_val = (try mpth.getMapValue(payload, "type")) orelse return;
+    const tag = try integer(tag_val);
+    if (tag != @backingInt(MessageType.ok) and tag != @backingInt(MessageType.@"error")) return;
+
+    const id_val = (try mpth.getMapValue(payload, "id")) orelse return;
+    const req_id = try integer(id_val);
+    if (!ctx.outstanding.remove(req_id)) {
+        ctx.unexpected_errors += 1;
+        return;
+    }
+    if (!ctx.clean_round_active) ctx.responses += 1;
+    if (ctx.clean_round_active) {
+        if (tag != @backingInt(MessageType.ok)) {
+            ctx.clean_round_bad += 1;
+            return;
+        }
+    }
+
+    if (tag == @backingInt(MessageType.@"error")) {
+        if (!ctx.clean_round_active) {
+            const code_val = (try mpth.getMapValue(payload, "code")) orelse {
+                ctx.unexpected_errors += 1;
+                return;
+            };
+            if (code_val != .str or !isAllowedErrorCode(code_val.str.value())) {
+                ctx.unexpected_errors += 1;
             }
-        },
-        .map => {
-            const tag_val = (try mpth.getMapValue(payload, "type")) orelse return;
-            const tag = try integer(tag_val);
-            if (tag == @backingInt(MessageType.ok) or tag == @backingInt(MessageType.@"error")) {
-                ctx.responses += 1;
-            }
-        },
-        else => {},
+        }
+        return;
+    }
+
+    const value_val = (try mpth.getMapValue(payload, "value")) orelse {
+        ctx.match_errors += 1;
+        return;
+    };
+    var expected_buf: [32]u8 = undefined;
+    const expected_cart = try std.fmt.bufPrint(&expected_buf, "cart-{d}", .{req_id});
+    const ok_echo = value_val == .arr and value_val.arr.len >= 2 and
+        value_val.arr[1] == .str and std.mem.eql(u8, value_val.arr[1].str.value(), expected_cart);
+    if (!ok_echo) {
+        ctx.match_errors += 1;
+    } else if (ctx.clean_round_active) {
+        ctx.clean_round_ok += 1;
     }
 }
 
@@ -211,6 +270,8 @@ const LoopCtx = struct {
     sq: *SendQueueType,
     loop_id: u8,
     stop: *const std.atomic.Value(bool),
+    stop_churn: ?*std.atomic.Value(bool) = null,
+    churn_settled: ?*std.atomic.Value(bool) = null,
     deadline_ns: u64,
     workers_ready: *std.atomic.Value(u32),
     scope_namespace_id: i64,
@@ -219,71 +280,96 @@ const LoopCtx = struct {
     call_errors: usize = 0,
     responses: usize = 0,
     decode_errors: usize = 0,
+    match_errors: usize = 0,
+    unexpected_errors: usize = 0,
+    clean_round_ok: usize = 0,
+    clean_round_bad: usize = 0,
 };
+
+fn tryCreateWorkerObs(gpa: Allocator, app: *ath.AppTestContext, conn_id: u64) !*WorkerObs {
+    const o = try gpa.create(WorkerObs);
+    o.* = .{ .app = app, .gpa = gpa, .conn_id = conn_id };
+    return o;
+}
+
+fn openWorkerSlot(ctx: *LoopCtx, gpa: Allocator, churn: bool) !WorkerSlot {
+    const app = ctx.app;
+    const ws = try openOnLoop(app, 0, "service:worker", gpa);
+    errdefer closeOnLoop(app, ws, gpa);
+    const conn_id = ws.getConnId();
+    const conn = try app.connection_manager.acquireConnection(conn_id);
+    defer if (conn.release()) app.releaseConnection(conn);
+    try ath.setStoreScopeForNamespace(conn, "public", ctx.scope_namespace_id, ctx.scope_user_doc_id);
+    const o = try tryCreateWorkerObs(gpa, app, conn_id);
+    errdefer {
+        o.exec_tasks.deinit(gpa);
+        gpa.destroy(o);
+    }
+    try attachObserver(app, conn_id, workerObserver, o);
+    try app.actions_service.register(requestCtx(conn, 0, "service:worker"), &.{0}, null);
+    return .{ .ws = ws, .obs = o, .churn = churn };
+}
+
+fn closeWorkerSlot(app: *ath.AppTestContext, slot: *WorkerSlot, gpa: Allocator) void {
+    if (slot.ws) |ws| closeOnLoop(app, ws, gpa);
+    slot.ws = null;
+    if (slot.obs) |o| {
+        for (o.exec_tasks.items) |task| gpa.free(task.cart_id);
+        o.exec_tasks.deinit(gpa);
+        gpa.destroy(o);
+    }
+    slot.obs = null;
+}
 
 fn workerLoopFn(ctx: *LoopCtx) void {
     const app = ctx.app;
     const gpa = app.memory_strategy.generalAllocator();
-    var slots: [worker_count]WorkerSlot = undefined;
-    var obs: [worker_count]*WorkerObs = undefined;
+    defer ctx.workers_ready.store(worker_count, .release);
+
+    var slots: [worker_count]WorkerSlot = @splat(.{});
+    defer for (&slots) |*slot| closeWorkerSlot(app, slot, gpa);
+
     for (0..worker_count) |i| {
-        const ws = openOnLoop(app, 0, "service:worker", gpa) catch return;
-        const conn_id = ws.getConnId();
-        const conn = app.connection_manager.acquireConnection(conn_id) catch {
-            closeOnLoop(app, ws, gpa);
-            return;
-        };
-        ath.setStoreScopeForNamespace(conn, "public", ctx.scope_namespace_id, ctx.scope_user_doc_id) catch {
-            if (conn.release()) app.releaseConnection(conn);
-            closeOnLoop(app, ws, gpa);
-            return;
-        };
-        const o = tryCreateObs(gpa, app, conn_id) catch {
-            if (conn.release()) app.releaseConnection(conn);
-            closeOnLoop(app, ws, gpa);
-            return;
-        };
-        obs[i] = o;
-        attachObserver(app, conn_id, workerObserver, o) catch {
-            if (conn.release()) app.releaseConnection(conn);
-            closeOnLoop(app, ws, gpa);
-            app.memory_strategy.generalAllocator().destroy(o);
-            return;
-        };
-        app.actions_service.register(requestCtx(conn, 0, "service:worker"), &.{0}, null) catch {
-            if (conn.release()) app.releaseConnection(conn);
-            closeOnLoop(app, ws, gpa);
-            app.memory_strategy.generalAllocator().destroy(o);
-            return;
-        };
-        slots[i] = .{ .ws = ws, .obs = o, .churn = i >= 2 };
-        if (conn.release()) app.releaseConnection(conn);
+        slots[i] = openWorkerSlot(ctx, gpa, i >= 2) catch return;
     }
     ctx.workers_ready.store(worker_count, .release);
 
     var iter: usize = 0;
+    var churn_ack = false;
     while (!ctx.stop.load(.acquire) and nowNs() < ctx.deadline_ns) : (iter += 1) {
+        const churn_stopped = if (ctx.stop_churn) |sc| sc.load(.acquire) else true;
+        if (churn_stopped and !churn_ack) {
+            var all_present = true;
+            for (slots) |slot| {
+                if (slot.obs == null) all_present = false;
+            }
+            if (all_present) {
+                if (ctx.churn_settled) |cs| cs.store(true, .release);
+                churn_ack = true;
+            }
+        }
         app.actions_service.flushOutbox();
         app.connection_manager.drainSendQueue(ctx.sq, 0);
 
-        for (0..worker_count) |i| {
-            const o = obs[i];
+        for (&slots) |*slot| {
+            const o = slot.obs orelse continue;
             var processed: usize = 0;
-            while (o.exec_ids.items.len > 0 and processed < 16) {
-                const exec_id = o.exec_ids.orderedRemove(0);
+            while (o.exec_tasks.items.len > 0 and processed < 16) {
+                const task = o.exec_tasks.orderedRemove(0);
+                defer gpa.free(task.cart_id);
                 processed += 1;
-                const payload = makeParams(gpa) catch |err| {
+                const payload = makeParams(gpa, task.cart_id) catch |err| {
                     std.log.debug("worker makeParams: {s}", .{@errorName(err)});
                     break;
                 };
                 defer freeParams(gpa, &payload);
-                const frame = encodeActionReplyFrame(gpa, exec_id, true, &payload) catch |err| {
+                const frame = encodeActionReplyFrame(gpa, task.exec_id, true, &payload) catch |err| {
                     std.log.debug("worker encodeReply: {s}", .{@errorName(err)});
                     break;
                 };
                 defer gpa.free(frame);
                 // Callers live on loops 1..3, so dispatches are always cross-loop.
-                app.actions_service.onWorkerReply(slots[i].obs.conn_id, exec_id, true, &payload, frame);
+                app.actions_service.onWorkerReply(o.conn_id, task.exec_id, true, &payload, frame);
                 o.forwarded += 1;
             }
             ctx.decode_errors += o.decode_errors;
@@ -291,60 +377,37 @@ fn workerLoopFn(ctx: *LoopCtx) void {
             o.forwarded = 0;
         }
 
-        // Periodically drop/re-register two workers to drive cross-loop
-        // `worker_disconnected` events while calls are in flight.
-        if (iter > 0 and iter % 80 == 0) {
-            for (0..worker_count) |i| {
-                if (!slots[i].churn) continue;
-                closeOnLoop(app, slots[i].ws, gpa);
-                gpa.destroy(slots[i].obs);
-                const ws = openOnLoop(app, 0, "service:worker", gpa) catch |err| {
-                    std.log.debug("worker reopen: {s}", .{@errorName(err)});
-                    continue;
-                };
-                const conn_id = ws.getConnId();
-                const conn = app.connection_manager.acquireConnection(conn_id) catch {
-                    closeOnLoop(app, ws, gpa);
-                    continue;
-                };
-                ath.setStoreScopeForNamespace(conn, "public", ctx.scope_namespace_id, ctx.scope_user_doc_id) catch {
-                    if (conn.release()) app.releaseConnection(conn);
-                    closeOnLoop(app, ws, gpa);
-                    continue;
-                };
-                const o = tryCreateObs(gpa, app, conn_id) catch {
-                    if (conn.release()) app.releaseConnection(conn);
-                    closeOnLoop(app, ws, gpa);
-                    continue;
-                };
-                attachObserver(app, conn_id, workerObserver, o) catch {
-                    if (conn.release()) app.releaseConnection(conn);
-                    closeOnLoop(app, ws, gpa);
-                    gpa.destroy(o);
-                    continue;
-                };
-                app.actions_service.register(requestCtx(conn, 0, "service:worker"), &.{0}, null) catch {
-                    if (conn.release()) app.releaseConnection(conn);
-                    closeOnLoop(app, ws, gpa);
-                    gpa.destroy(o);
-                    continue;
-                };
-                if (conn.release()) app.releaseConnection(conn);
-                obs[i] = o;
-                slots[i] = .{ .ws = ws, .obs = o, .churn = true };
+        // Churn workers only before the callers' final quiet round.
+        if (!churn_stopped and iter > 0 and iter % 80 == 0) {
+            for (&slots) |*slot| {
+                if (slot.churn) {
+                    closeWorkerSlot(app, slot, gpa);
+                    if (openWorkerSlot(ctx, gpa, true)) |replacement| {
+                        slot.* = replacement;
+                    } else |err| {
+                        std.log.debug("worker churn reopen: {s}", .{@errorName(err)});
+                    }
+                }
             }
         }
     }
-    for (0..worker_count) |i| {
-        closeOnLoop(app, slots[i].ws, gpa);
-        gpa.destroy(obs[i]);
-    }
 }
 
-fn tryCreateObs(gpa: Allocator, app: *ath.AppTestContext, conn_id: u64) !*WorkerObs {
-    const o = try gpa.create(WorkerObs);
-    o.* = .{ .app = app, .gpa = gpa, .conn_id = conn_id };
-    return o;
+fn collectCallerObs(ctx: *LoopCtx, caller_obs: []const *CallerObs) void {
+    for (caller_obs) |o| {
+        ctx.responses += o.responses;
+        ctx.decode_errors += o.decode_errors;
+        ctx.match_errors += o.match_errors;
+        ctx.unexpected_errors += o.unexpected_errors;
+        ctx.clean_round_ok += o.clean_round_ok;
+        ctx.clean_round_bad += o.clean_round_bad;
+        o.responses = 0;
+        o.decode_errors = 0;
+        o.match_errors = 0;
+        o.unexpected_errors = 0;
+        o.clean_round_ok = 0;
+        o.clean_round_bad = 0;
+    }
 }
 
 fn callerLoopFn(ctx: *LoopCtx) void {
@@ -357,6 +420,14 @@ fn callerLoopFn(ctx: *LoopCtx) void {
     var caller_obs: [callers_per_loop]*CallerObs = undefined;
     var caller_ws: [callers_per_loop]*WebSocket = undefined;
     var caller_ids: [callers_per_loop]u64 = undefined;
+    var opened: usize = 0;
+    defer {
+        for (0..opened) |i| {
+            closeOnLoop(app, caller_ws[i], gpa);
+            caller_obs[i].outstanding.deinit();
+            gpa.destroy(caller_obs[i]);
+        }
+    }
     for (0..callers_per_loop) |i| {
         const ws = openOnLoop(app, ctx.loop_id, "tsan-caller", gpa) catch return;
         const conn_id = ws.getConnId();
@@ -374,7 +445,7 @@ fn callerLoopFn(ctx: *LoopCtx) void {
             closeOnLoop(app, ws, gpa);
             return;
         };
-        o.* = .{ .gpa = gpa };
+        o.* = .{ .gpa = gpa, .outstanding = .init(gpa) };
         attachObserver(app, conn_id, callerObserver, o) catch {
             if (conn.release()) app.releaseConnection(conn);
             closeOnLoop(app, ws, gpa);
@@ -384,6 +455,7 @@ fn callerLoopFn(ctx: *LoopCtx) void {
         caller_obs[i] = o;
         caller_ws[i] = ws;
         caller_ids[i] = conn_id;
+        opened += 1;
         if (conn.release()) app.releaseConnection(conn);
     }
 
@@ -397,14 +469,24 @@ fn callerLoopFn(ctx: *LoopCtx) void {
                 continue;
             };
             defer if (conn.release()) app.releaseConnection(conn);
-            var params = makeParams(gpa) catch |err| {
+            req_id += 1;
+            var cart_buf: [32]u8 = undefined;
+            const cart_id = std.fmt.bufPrint(&cart_buf, "cart-{d}", .{req_id}) catch |err| {
+                std.log.debug("cart format: {s}", .{@errorName(err)});
+                continue;
+            };
+            var params = makeParams(gpa, cart_id) catch |err| {
                 std.log.debug("caller makeParams: {s}", .{@errorName(err)});
                 continue;
             };
             defer freeParams(gpa, &params);
-            req_id += 1;
             _ = app.actions_service.call(requestCtx(conn, ctx.loop_id, null), req_id, 0, &params, null) catch |err| {
                 std.log.debug("action call: {s}", .{@errorName(err)});
+                ctx.call_errors += 1;
+                continue;
+            };
+            caller_obs[i].outstanding.put(req_id, {}) catch |err| {
+                std.log.debug("outstanding put: {s}", .{@errorName(err)});
                 ctx.call_errors += 1;
                 continue;
             };
@@ -414,35 +496,63 @@ fn callerLoopFn(ctx: *LoopCtx) void {
                 app.actions_service.invalidateScope(caller_ids[i], .store);
             }
         }
-        for (caller_obs) |o| {
-            ctx.responses += o.responses;
-            ctx.decode_errors += o.decode_errors;
-            o.responses = 0;
-            o.decode_errors = 0;
-        }
+        collectCallerObs(ctx, caller_obs[0..]);
     }
-    for (caller_obs) |o| {
-        ctx.responses += o.responses;
-        ctx.decode_errors += o.decode_errors;
-        o.responses = 0;
-        o.decode_errors = 0;
-    }
-    // Bounded settle: worker replies and scope-invalidation errors can still be
-    // in flight on other loops when the last call is issued.
+    collectCallerObs(ctx, caller_obs[0..]);
+
+    // Bounded settle for in-flight replies/error frames from other loops.
     const settle_deadline = nowNs() + msToNs(5_000);
     while (ctx.responses < target_calls and !ctx.stop.load(.acquire) and nowNs() < settle_deadline) {
         app.connection_manager.drainSendQueue(ctx.sq, ctx.loop_id);
-        for (caller_obs) |o| {
-            ctx.responses += o.responses;
-            ctx.decode_errors += o.decode_errors;
-            o.responses = 0;
-            o.decode_errors = 0;
+        collectCallerObs(ctx, caller_obs[0..]);
+    }
+
+    // Quiet final round: no worker churn and no scope invalidation.
+    // Every call must succeed with the exact echoed cart_id.
+    const clean_deadline = nowNs() + msToNs(10_000);
+    if (ctx.stop_churn) |sc| sc.store(true, .release);
+    while (ctx.churn_settled) |cs| {
+        if (cs.load(.acquire) or ctx.stop.load(.acquire) or nowNs() >= clean_deadline) break;
+        std.Thread.yield() catch |err| std.debug.assert(err == error.SystemCannotYield);
+    }
+    for (caller_obs) |o| o.clean_round_active = true;
+    var clean_sent: usize = 0;
+    for (0..clean_round_calls) |_| {
+        for (0..callers_per_loop) |i| {
+            const conn = app.connection_manager.acquireConnection(caller_ids[i]) catch |err| {
+                std.log.debug("clean round acquire: {s}", .{@errorName(err)});
+                continue;
+            };
+            defer if (conn.release()) app.releaseConnection(conn);
+            req_id += 1;
+            var cart_buf: [32]u8 = undefined;
+            const cart_id = std.fmt.bufPrint(&cart_buf, "cart-{d}", .{req_id}) catch |err| {
+                std.log.debug("cart format: {s}", .{@errorName(err)});
+                continue;
+            };
+            var params = makeParams(gpa, cart_id) catch |err| {
+                std.log.debug("clean round makeParams: {s}", .{@errorName(err)});
+                continue;
+            };
+            defer freeParams(gpa, &params);
+            _ = app.actions_service.call(requestCtx(conn, ctx.loop_id, null), req_id, 0, &params, null) catch |err| {
+                std.log.debug("clean round call: {s}", .{@errorName(err)});
+                ctx.call_errors += 1;
+                continue;
+            };
+            caller_obs[i].outstanding.put(req_id, {}) catch |err| {
+                std.log.debug("clean round outstanding: {s}", .{@errorName(err)});
+                ctx.call_errors += 1;
+                continue;
+            };
+            clean_sent += 1;
         }
     }
-    for (0..callers_per_loop) |i| {
-        closeOnLoop(app, caller_ws[i], gpa);
-        gpa.destroy(caller_obs[i]);
+    while (ctx.clean_round_ok < clean_sent and nowNs() < clean_deadline) {
+        app.connection_manager.drainSendQueue(ctx.sq, ctx.loop_id);
+        collectCallerObs(ctx, caller_obs[0..]);
     }
+    for (caller_obs[0..]) |o| o.clean_round_active = false;
 }
 
 test "thread safety: cross-loop action events and scope invalidation settle at most once" {
@@ -459,9 +569,10 @@ test "thread safety: cross-loop action events and scope invalidation settle at m
 
     const scope = try app.resolveStoreScopeForTest("public", "tsan-actions-seed");
     const sq = if (app.test_context.send_queue) |*q| q else return error.TestExpectedValue;
-    const gpa = app.memory_strategy.generalAllocator();
 
     var stop = std.atomic.Value(bool).init(false);
+    var stop_churn = std.atomic.Value(bool).init(false);
+    var churn_settled = std.atomic.Value(bool).init(false);
     var workers_ready = std.atomic.Value(u32).init(0);
     const deadline_ns = nowNs() + msToNs(60_000);
     var ctxs: [loop_count]LoopCtx = undefined;
@@ -477,6 +588,8 @@ test "thread safety: cross-loop action events and scope invalidation settle at m
         .sq = sq,
         .loop_id = 0,
         .stop = &stop,
+        .stop_churn = &stop_churn,
+        .churn_settled = &churn_settled,
         .deadline_ns = deadline_ns,
         .workers_ready = &workers_ready,
         .scope_namespace_id = scope.namespace_id,
@@ -505,15 +618,30 @@ test "thread safety: cross-loop action events and scope invalidation settle at m
 
     var calls: usize = 0;
     var responses: usize = 0;
-    var errors: usize = 0;
-    for (ctxs) |c| {
+    var clean_ok: usize = 0;
+    var call_errors: usize = 0;
+    var decode_errors: usize = 0;
+    var match_errors: usize = 0;
+    var unexpected_errors: usize = 0;
+    var clean_round_bad: usize = 0;
+    for (ctxs[1..]) |c| {
         calls += c.calls_started;
         responses += c.responses;
-        errors += c.call_errors + c.decode_errors;
+        clean_ok += c.clean_round_ok;
+        call_errors += c.call_errors;
+        decode_errors += c.decode_errors;
+        match_errors += c.match_errors;
+        unexpected_errors += c.unexpected_errors;
+        clean_round_bad += c.clean_round_bad;
     }
     try testing.expect(calls >= 200);
     try testing.expectEqual(calls, responses);
-    try testing.expectEqual(@as(usize, 0), errors);
+    try testing.expectEqual(@as(usize, 0), decode_errors);
+    try testing.expectEqual(@as(usize, 0), call_errors);
+    try testing.expectEqual(@as(usize, 0), match_errors);
+    try testing.expectEqual(@as(usize, 0), unexpected_errors);
+    try testing.expectEqual(@as(usize, 0), clean_round_bad);
+    try testing.expectEqual(@as(usize, (loop_count - 1) * callers_per_loop * clean_round_calls), clean_ok);
 
     // After all loop threads are joined, caller pending tables must be empty.
     for (1..loop_count) |l| {
@@ -522,5 +650,4 @@ test "thread safety: cross-loop action events and scope invalidation settle at m
             try testing.expectEqual(@as(usize, 0), entry.value_ptr.*);
         }
     }
-    _ = gpa;
 }
