@@ -1,3 +1,4 @@
+import { test as bunTest } from "bun:test";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
@@ -15,6 +16,7 @@ const CAPTURE_LOGS =
 	!VERBOSE &&
 	(process.argv.includes("--capture-logs") ||
 		process.env.ZYNCBASE_TEST_CAPTURE_LOGS === "1");
+export const SANITIZER_RUN = process.env.ZYNCBASE_TEST_SANITIZER === "1";
 const MAX_CAPTURED_LOG_LINES = 1000;
 const originalConsoleLog = console.log.bind(console);
 const capturedConsoleLogs: string[] = [];
@@ -159,7 +161,7 @@ async function readStream(
 }
 
 async function collectServerLogs(server: RunningServer) {
-	if (VERBOSE || !CAPTURE_LOGS) return;
+	if (VERBOSE || (!CAPTURE_LOGS && !SANITIZER_RUN)) return;
 	const [stdout, stderr] = await Promise.all([
 		server.stdoutText,
 		server.stderrText,
@@ -197,7 +199,8 @@ function printCapturedLogs() {
 	if (
 		capturedConsoleLogs.length === 0 &&
 		capturedServerLogs.length === 0 &&
-		!CAPTURE_LOGS
+		!CAPTURE_LOGS &&
+		!SANITIZER_RUN
 	) {
 		status(
 			"Suppressed logs were discarded. Re-run with ZYNCBASE_TEST_VERBOSE=1 or ZYNCBASE_TEST_CAPTURE_LOGS=1 to see them.",
@@ -211,12 +214,18 @@ function withConsoleCapture<T>(callback: () => Promise<T>): Promise<T> {
 	const previousLog = console.log;
 	const previousWarn = console.warn;
 	console.log = (...args: unknown[]) => {
-		if (CAPTURE_LOGS && capturedConsoleLogs.length <= MAX_CAPTURED_LOG_LINES) {
+		if (
+			(CAPTURE_LOGS || SANITIZER_RUN) &&
+			capturedConsoleLogs.length <= MAX_CAPTURED_LOG_LINES
+		) {
 			captureLines(capturedConsoleLogs, format(...args));
 		}
 	};
 	console.warn = (...args: unknown[]) => {
-		if (CAPTURE_LOGS && capturedConsoleLogs.length <= MAX_CAPTURED_LOG_LINES) {
+		if (
+			(CAPTURE_LOGS || SANITIZER_RUN) &&
+			capturedConsoleLogs.length <= MAX_CAPTURED_LOG_LINES
+		) {
 			captureLines(capturedConsoleLogs, format(...args));
 		}
 	};
@@ -331,7 +340,10 @@ async function getFreePort(): Promise<number> {
 	});
 }
 
-async function waitForPort(port: number, retries = 50): Promise<void> {
+async function waitForPort(
+	port: number,
+	retries = SANITIZER_RUN ? 300 : 50,
+): Promise<void> {
 	for (let i = 0; i < retries; i++) {
 		try {
 			await new Promise<void>((resolve, reject) => {
@@ -370,11 +382,11 @@ async function startServer(
 	configPath: string,
 	port: number,
 ): Promise<RunningServer> {
-	const captureOutput = VERBOSE || CAPTURE_LOGS;
+	const captureOutput = VERBOSE || CAPTURE_LOGS || SANITIZER_RUN;
 	const serverProcess = Bun.spawn([SERVER_BIN, "--config", configPath], {
 		stdio: VERBOSE
 			? ["inherit", "inherit", "inherit"]
-			: CAPTURE_LOGS
+			: captureOutput
 				? ["ignore", "pipe", "pipe"]
 				: ["ignore", "ignore", "ignore"],
 		cwd: process.cwd(),
@@ -404,9 +416,18 @@ async function stopServer(server: RunningServer) {
 	server.process.kill();
 	await server.process.exited.catch(() => {});
 	await collectServerLogs(server);
+	if (SANITIZER_RUN) {
+		const stderr = await server.stderrText;
+		if (stderr.includes("ThreadSanitizer") || server.process.exitCode === 66) {
+			throw new Error(
+				`ThreadSanitizer failure in server (${server.configPath}, exit=${server.process.exitCode}):\n${stderr}`,
+			);
+		}
+	}
 }
 
 export function buildServerIfNeeded() {
+	if (SANITIZER_RUN || process.env.ZYNCBASE_TEST_SERVER_BIN) return;
 	if (!shouldBuildServer()) {
 		log("Server binary up to date, skipping build.");
 		return;
@@ -457,6 +478,30 @@ export async function createE2ETestContext(
 		dataPath: (...parts: string[]) => path.join(dataDir, ...parts),
 		schemaPath: (fileName: string) => path.resolve("tests/e2e", fileName),
 	};
+}
+
+/** Curated scenarios exercised under ThreadSanitizer; stress and slow tests excluded. */
+const SANITIZER_E2E_TESTS = new Set([
+	"bi-directional sync, batch operations, and error reporting",
+	"conditional writes and atomic increments",
+	"persistence survives server restart",
+	"filtered subscriptions stay consistent",
+	"subscribing to a non-namespaced collection sees changes from other namespaces",
+	"actions: service workers, dispatchers, draining stop, errors, and authorization",
+	"auth refresh with changed claims reconnects and re-authorizes",
+	"Yjs provider syncs, chunks, snapshots, and cascades",
+	"backup, verify, and restore",
+	"schema migrations: refuse, scaffold, check, and apply at startup",
+	"committed writes survive SIGKILL",
+]);
+
+/** Wraps bun:test's `test` to skip scenarios outside the sanitizer allowlist. */
+export function test(name: string, fn: () => Promise<void>) {
+	if (SANITIZER_RUN && !SANITIZER_E2E_TESTS.has(name)) {
+		bunTest.skip(name, fn);
+		return;
+	}
+	bunTest(name, fn);
 }
 
 export async function runE2ETest(

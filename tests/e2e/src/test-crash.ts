@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 
 import { createClient } from "@zyncbase/client";
-import { type E2ETestContext, SERVER_BIN } from "./harness";
+import { type E2ETestContext, SANITIZER_RUN, SERVER_BIN } from "./harness";
 
 const READY_MARKER = "Server started successfully";
-const READY_TIMEOUT_MS = 15_000;
+const READY_TIMEOUT_MS = SANITIZER_RUN ? 60_000 : 15_000;
 
 type RunningServer = {
 	process: Bun.Subprocess;
@@ -34,7 +34,11 @@ async function startServer(configPath: string): Promise<RunningServer> {
 	void (async () => {
 		for (;;) {
 			const { value, done } = await reader.read();
-			if (done) return;
+			if (done) {
+				clearTimeout(timer);
+				rejectReady(new Error(`server exited before ready\n${log}`));
+				return;
+			}
 			log += decoder.decode(value, { stream: true });
 			if (log.includes(READY_MARKER)) {
 				clearTimeout(timer);
@@ -92,6 +96,9 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 		await first.process.exited.catch(() => {});
 	}
 
+	if (first.log().includes("ThreadSanitizer")) {
+		throw new Error(`ThreadSanitizer report in server log:\n${first.log()}`);
+	}
 	if (first.process.signalCode !== "SIGKILL") {
 		throw new Error(
 			`server did not die by SIGKILL: exit=${first.process.exitCode} signal=${first.process.signalCode}\n${first.log()}`,
@@ -121,5 +128,10 @@ export async function run(ctx: E2ETestContext): Promise<void> {
 	} finally {
 		second.process.kill("SIGTERM");
 		await second.process.exited.catch(() => {});
+	}
+	if (second.log().includes("ThreadSanitizer")) {
+		throw new Error(
+			`ThreadSanitizer report in restarted server log:\n${second.log()}`,
+		);
 	}
 }

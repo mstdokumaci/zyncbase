@@ -1,17 +1,13 @@
-import {
-	afterAll,
-	beforeAll,
-	describe,
-	setDefaultTimeout,
-	test,
-} from "bun:test";
+import { afterAll, beforeAll, describe, setDefaultTimeout } from "bun:test";
 import {
 	buildServerIfNeeded,
 	cleanupE2EArtifacts,
 	PRESENCE_E2E_JWT_SECRET,
 	resetE2ERoots,
 	runE2ETest,
+	SANITIZER_RUN,
 	SERVER_BIN,
+	test,
 	withServer,
 } from "./harness";
 import { run as runActions } from "./test-actions";
@@ -54,7 +50,7 @@ import { run as runSubjectLimit } from "./test-subject-limit";
 import { run as runSync } from "./test-sync";
 import { run as runYjs } from "./test-yjs";
 
-setDefaultTimeout(90_000);
+setDefaultTimeout(SANITIZER_RUN ? 300_000 : 90_000);
 
 beforeAll(
 	() => {
