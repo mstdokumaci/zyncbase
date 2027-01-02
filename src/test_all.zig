@@ -35,6 +35,7 @@ test {
     _ = @import("authorization/actions_test.zig");
     _ = @import("authorization/write_consistency_test.zig");
     _ = @import("actions/service_test.zig");
+    _ = @import("actions/service_thread_safety_test.zig");
     _ = @import("actions/service_perf_test.zig");
     _ = @import("authorization/doc_predicate_test.zig");
     _ = @import("queues/mpsc_queue_test.zig");
@@ -74,6 +75,7 @@ test {
     _ = @import("subscription/message_cache_test.zig");
     _ = @import("subscription/predicate_trie_test.zig");
     _ = @import("subscription/engine_thread_safety_test.zig");
+    _ = @import("subscription/fanout_thread_safety_test.zig");
     _ = @import("subscription/change_queue_test.zig");
     _ = @import("subscription/worker_pool_test.zig");
     _ = @import("subscription/outcome_ordering_test.zig");

@@ -493,6 +493,9 @@ const SANITIZER_E2E_TESTS = new Set([
 	"backup, verify, and restore",
 	"schema migrations: refuse, scaffold, check, and apply at startup",
 	"committed writes survive SIGKILL",
+	"cross-reactor subscription churn converges under concurrent writes",
+	"SIGTERM under active load drains and preserves committed writes",
+	"slow consumer backpressure closes only the slow subscriber",
 ]);
 
 /** Wraps bun:test's `test` to skip scenarios outside the sanitizer allowlist. */
