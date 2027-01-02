@@ -109,6 +109,30 @@ jobs:
           # LLVM's symbolizer can parse Zig 0.17 DWARF; binutils addr2line cannot.
           TSAN_OPTIONS: second_deadlock_stack=1:history_size=7:external_symbolizer_path=/usr/lib/llvm-18/bin/llvm-symbolizer
 
+  test-e2e-tsan:
+    name: E2E with ThreadSanitizer
+    needs: prefetch
+    # Pinned to ubuntu-24.04 to match test-sanitized's llvm-18 symbolizer path.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup project
+        uses: ./.github/actions/setup-project
+        with:
+          cache-key: tsan-e2e
+
+      - name: Install LLVM symbolizer
+        run: sudo apt-get update && sudo apt-get install -y llvm
+
+      - name: Install Bun dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run E2E tests with ThreadSanitizer
+        run: bun run test:e2e:tsan
+
   build:
     name: Build (${{ matrix.target }})
     needs: prefetch

@@ -1,7 +1,9 @@
 import { createClient } from "@zyncbase/client";
 import { subscribeRows } from "@zyncbase/testing";
 
-const BATCH_PROPAGATION_TIMEOUT_MS = 5000;
+import { SANITIZER_RUN } from "./harness";
+
+const BATCH_PROPAGATION_TIMEOUT_MS = SANITIZER_RUN ? 20_000 : 5000;
 
 function hasTask(
 	rows: readonly Record<string, unknown>[],
