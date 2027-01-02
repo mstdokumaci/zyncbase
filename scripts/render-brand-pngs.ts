@@ -6,7 +6,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -102,31 +102,40 @@ const profileDir = mkdtempSync(path.join(tmpdir(), "zb-brand-render-"));
 try {
 	for (const shot of SHOTS) {
 		const outPath = path.join(BRAND_DIR, shot.out);
+		const tmpOut = `${outPath}.${process.pid}.tmp.png`;
 		const svgPath = path.join(BRAND_DIR, shot.svg);
-		const res = spawnSync(
-			browser,
-			[
-				"--headless",
-				"--disable-gpu",
-				"--no-first-run",
-				"--hide-scrollbars",
-				`--user-data-dir=${profileDir}`,
-				`--window-size=${shot.width},${shot.height}`,
-				`--force-device-scale-factor=${shot.scale}`,
-				`--default-background-color=${shot.background}FF`,
-				"--virtual-time-budget=2000",
-				`--screenshot=${outPath}`,
-				pathToFileURL(svgPath).href,
-			],
-			{
-				timeout: TIMEOUT_MS,
-				killSignal: "SIGKILL",
-				stdio: "ignore",
-			},
-		);
-		if (res.error) throw res.error;
-		if (res.status !== 0) {
-			throw new Error(`Render failed for ${shot.svg} (exit ${res.status})`);
+		try {
+			const res = spawnSync(
+				browser,
+				[
+					"--headless",
+					"--disable-gpu",
+					"--no-first-run",
+					"--hide-scrollbars",
+					`--user-data-dir=${profileDir}`,
+					`--window-size=${shot.width},${shot.height}`,
+					`--force-device-scale-factor=${shot.scale}`,
+					`--default-background-color=${shot.background}FF`,
+					"--virtual-time-budget=2000",
+					`--screenshot=${tmpOut}`,
+					pathToFileURL(svgPath).href,
+				],
+				{
+					timeout: TIMEOUT_MS,
+					killSignal: "SIGKILL",
+					stdio: "ignore",
+				},
+			);
+			if (res.error) throw res.error;
+			if (res.status !== 0) {
+				throw new Error(`Render failed for ${shot.svg} (exit ${res.status})`);
+			}
+			if (!existsSync(tmpOut) || statSync(tmpOut).size === 0) {
+				throw new Error(`Render produced no PNG for ${shot.svg}`);
+			}
+			renameSync(tmpOut, outPath);
+		} finally {
+			rmSync(tmpOut, { force: true });
 		}
 		console.log(`Rendered ${shot.out}`);
 	}
