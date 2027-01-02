@@ -109,79 +109,76 @@ const version = siteMeta.softwareVersion;
 </footer>
 
 <style>
-	.site-footer {
-		border-top: 1px solid var(--border);
-		background: var(--bg-subtle);
-		padding: 3.25rem 0 2rem;
+.site-footer {
+		border-top: 2px solid var(--border-strong);
+		background: var(--bg-footer);
+		padding-top: 3.25rem;
 	}
-
 	.footer-inner {
 		display: grid;
-		grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr);
+		grid-template-columns: minmax(0, 1.1fr) minmax(0, 2fr);
 		gap: 2.5rem;
+		padding-bottom: 2.75rem;
 	}
-
 	.footer-logo {
-		height: 24px;
-		width: auto;
+		width: 142px;
+		height: auto;
 	}
-
 	.footer-tag {
-		margin: 0.7rem 0 0.25rem;
-		font-size: 0.9rem;
-		color: var(--text-secondary);
+		margin: 0.9rem 0 0.45rem;
+		max-width: 22rem;
+		font-size: 0.88rem;
+		line-height: 1.55;
+		color: var(--text-muted);
 	}
-
 	.footer-ver {
 		margin: 0;
-		font-size: 0.74rem;
+		font-size: 0.71rem;
 		color: var(--text-faint);
 	}
-
 	.footer-cols {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 1.5rem;
+		gap: 2rem;
 	}
-
 	.footer-col {
 		display: flex;
 		flex-direction: column;
+		align-items: flex-start;
 		gap: 0.45rem;
 	}
-
 	.footer-heading {
-		margin: 0 0 0.3rem;
-		font-size: 0.76rem;
-		font-weight: 650;
+		margin: 0 0 0.5rem;
+		font-family: var(--font-mono);
+		font-size: 0.68rem;
+		font-weight: 500;
+		letter-spacing: 0.1em;
 		text-transform: uppercase;
-		letter-spacing: 0.05em;
 		color: var(--text-faint);
 	}
-
 	.footer-col a {
 		font-size: 0.86rem;
-		color: var(--text-muted);
-		transition: color 0.15s ease;
+		color: var(--text-secondary);
+		padding: 0.1rem 0;
 	}
-
 	.footer-col a:hover {
-		color: var(--text);
+		color: var(--spark);
 	}
-
 	.footer-bottom {
-		margin-top: 2.5rem;
-		padding-top: 1.25rem;
+		padding-top: 1.2rem;
+		padding-bottom: 1.4rem;
 		border-top: 1px solid var(--border);
-		font-size: 0.78rem;
+		font-family: var(--font-mono);
+		font-size: 0.7rem;
+		line-height: 1.6;
 		color: var(--text-faint);
 	}
-
-	@media (max-width: 760px) {
+	@media (max-width: 860px) {
 		.footer-inner {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 		}
-
+	}
+	@media (max-width: 560px) {
 		.footer-cols {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}

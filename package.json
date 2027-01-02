@@ -52,6 +52,7 @@
 		"typecheck:benchmark": "tsc -p benchmark/tsconfig.json",
 		"lint": "zsort check . --ban-prefix ./ --ban-prefix src/ --remove-unused && zig fmt --check src build.zig build.zig.zon && zlint --deny-warnings && zwanzig --format text src && zig build check --summary all",
 		"lint:fix": "zsort fix . --ban-prefix ./ --ban-prefix src/ --remove-unused && zig fmt src build.zig build.zig.zon",
+		"render:brand-pngs": "bun scripts/render-brand-pngs.ts",
 		"bench:capture": "bun benchmark/capture/run.ts",
 		"bench:corpus": "bun benchmark/capture/build-corpus.ts",
 		"bench:combo": "bun benchmark/load/combo.ts",

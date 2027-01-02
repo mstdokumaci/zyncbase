@@ -68,10 +68,10 @@ kbd,
 	left: 1rem;
 	z-index: 100;
 	padding: 0.55rem 0.9rem;
-	border-radius: var(--radius-sm);
 	background: var(--btn-primary-bg);
 	color: var(--btn-primary-fg);
-	font-size: 0.875rem;
+	font-family: var(--font-mono);
+	font-size: 0.8rem;
 	font-weight: 600;
 }
 
@@ -87,8 +87,9 @@ kbd,
 }
 
 .section {
+	position: relative;
 	padding: 5.5rem 0;
-	border-top: 1px solid var(--border);
+	border-top: 1px solid var(--border-strong);
 	scroll-margin-top: calc(var(--header-h) + 8px);
 }
 
@@ -97,7 +98,7 @@ kbd,
 }
 
 .section-header {
-	max-width: 44rem;
+	max-width: 48rem;
 	margin-bottom: 2.5rem;
 }
 
@@ -106,22 +107,24 @@ kbd,
 	align-items: center;
 	gap: 0.5rem;
 	margin-bottom: 1rem;
-	padding: 0.3rem 0.7rem;
-	border: 1px solid var(--border);
-	border-radius: 999px;
-	background: var(--bg-subtle);
-	color: var(--text-muted);
+	padding: 0.3rem 0.6rem;
+	border: 1px solid var(--border-strong);
+	border-radius: 0;
+	background: var(--bg-code);
+	color: var(--text-secondary);
 	font-family: var(--font-mono);
-	font-size: 0.75rem;
+	font-size: 0.72rem;
 	font-weight: 500;
-	letter-spacing: 0.02em;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
 }
 
 .spark-dot {
-	width: 5px;
-	height: 5px;
-	border-radius: 999px;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
 	background: var(--spark);
+	box-shadow: 0 0 6px rgba(255, 92, 57, 0.55);
 	flex-shrink: 0;
 }
 
@@ -133,20 +136,19 @@ kbd,
 	0%,
 	100% {
 		opacity: 1;
-		transform: scale(1);
 	}
 	50% {
-		opacity: 0.45;
-		transform: scale(0.85);
+		opacity: 0.4;
 	}
 }
 
 .section-title {
-	margin: 0 0 0.75rem;
-	font-size: clamp(1.75rem, 3vw, 2.35rem);
+	margin: 0 0 0.85rem;
+	font-family: var(--font-display);
+	font-size: clamp(1.85rem, 3.1vw, 2.6rem);
 	font-weight: 700;
-	letter-spacing: -0.025em;
-	line-height: 1.15;
+	letter-spacing: -0.015em;
+	line-height: 1.08;
 	color: var(--text);
 }
 
@@ -161,40 +163,51 @@ kbd,
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 0.45rem;
-	height: 2.6rem;
-	padding: 0 1.15rem;
-	border-radius: var(--radius-sm);
-	border: 1px solid transparent;
-	font-size: 0.9rem;
-	font-weight: 600;
+	gap: 0.5rem;
+	height: 2.7rem;
+	padding: 0 1.2rem;
+	border: 1px solid var(--border-strong);
+	border-radius: 0;
+	font-family: var(--font-mono);
+	font-size: 0.78rem;
+	font-weight: 500;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
 	line-height: 1;
 	cursor: pointer;
 	transition:
-		background-color 0.15s ease,
-		border-color 0.15s ease,
-		color 0.15s ease,
-		transform 0.12s ease;
+		background-color 0.12s ease,
+		border-color 0.12s ease,
+		color 0.12s ease,
+		box-shadow 0.08s ease,
+		transform 0.08s ease;
 	white-space: nowrap;
-}
-
-.btn:active {
-	transform: translateY(1px);
 }
 
 .btn-primary {
 	background: var(--btn-primary-bg);
 	color: var(--btn-primary-fg);
+	border-color: var(--btn-primary-bg);
+	box-shadow: 0 3px 0 var(--btn-primary-edge);
 }
 
 .btn-primary:hover {
 	background: var(--btn-primary-bg-hover);
+	border-color: var(--btn-primary-bg-hover);
+}
+
+.btn-primary:active {
+	transform: translateY(2px);
+	box-shadow: 0 1px 0 var(--btn-primary-edge);
 }
 
 .btn-secondary {
 	background: var(--btn-secondary-bg);
 	border-color: var(--border-strong);
 	color: var(--btn-secondary-fg);
+	box-shadow:
+		0 3px 0 var(--btn-secondary-edge),
+		inset 0 1px 0 var(--btn-secondary-inset);
 }
 
 .btn-secondary:hover {
@@ -202,10 +215,15 @@ kbd,
 	border-color: var(--border-accent);
 }
 
+.btn-secondary:active {
+	transform: translateY(2px);
+	box-shadow: 0 1px 0 var(--btn-secondary-edge);
+}
+
 .btn-sm {
-	height: 2.15rem;
+	height: 2.25rem;
 	padding: 0 0.85rem;
-	font-size: 0.82rem;
+	font-size: 0.72rem;
 }
 
 .text-link {
@@ -213,15 +231,19 @@ kbd,
 	align-items: center;
 	gap: 0.3rem;
 	color: var(--text-secondary);
-	font-size: 0.875rem;
+	font-size: 0.85rem;
 	font-weight: 500;
 	transition: color 0.15s ease;
 }
 
 .text-link:hover {
-	color: var(--text);
-	text-decoration: underline;
-	text-underline-offset: 3px;
+	color: var(--spark);
+	text-decoration: none;
+}
+
+.text-link.mono {
+	font-size: 0.78rem;
+	letter-spacing: 0.03em;
 }
 
 .tabular {
@@ -241,7 +263,17 @@ kbd,
 	display: block;
 }
 
-/* Dual-theme Shiki code blocks rendered via Astro <Code /> */
+/* Dual-theme Shiki code blocks rendered inside instrument wells */
+.code-shell {
+	max-width: 100%;
+	min-width: 0;
+	border: 1px solid var(--border-strong);
+	border-radius: 0;
+	background: var(--bg-code);
+	overflow: hidden;
+	box-shadow: var(--shadow-card);
+}
+
 .code-shell .astro-code {
 	margin: 0;
 	padding: 1.1rem 1.25rem;
@@ -252,7 +284,7 @@ kbd,
 	line-height: 1.6;
 	overflow-x: auto;
 	tab-size: 2;
-	border-radius: 0 0 var(--radius-md) var(--radius-md);
+	border-radius: 0;
 }
 
 .code-shell .astro-code span {
@@ -269,57 +301,58 @@ kbd,
 	background-color: transparent;
 }
 
-.code-shell {
-	max-width: 100%;
-	min-width: 0;
-	border: 1px solid var(--border);
-	border-radius: var(--radius-md);
-	background: var(--bg-code);
-	overflow: hidden;
-	box-shadow: var(--shadow-card);
-}
-
 .code-shell-head {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.75rem;
-	padding: 0.55rem 0.9rem;
-	border-bottom: 1px solid var(--border);
-	background: var(--bg-card);
+	padding: 0.6rem 0.85rem;
+	border-bottom: 1px solid var(--border-strong);
+	background: var(--bg-subtle);
 	font-family: var(--font-mono);
-	font-size: 0.74rem;
-	color: var(--text-muted);
+	font-size: 0.72rem;
+	color: var(--text-secondary);
 }
 
 .code-shell-title {
 	display: flex;
 	align-items: center;
-	gap: 0.5rem;
+	gap: 0.55rem;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
+.code-shell-title::before {
+	content: "";
+	width: 6px;
+	height: 6px;
+	background: var(--spark);
+	flex-shrink: 0;
+}
+
 .copy-btn {
 	display: inline-flex;
 	align-items: center;
+	justify-content: center;
 	gap: 0.35rem;
-	height: 1.65rem;
-	padding: 0 0.55rem;
+	height: 1.75rem;
+	padding: 0 0.6rem;
 	border: 1px solid var(--border-strong);
-	border-radius: 5px;
-	background: var(--bg-subtle);
+	border-radius: 0;
+	background: var(--bg-card);
 	color: var(--text-secondary);
 	font-family: var(--font-mono);
-	font-size: 0.72rem;
+	font-size: 0.7rem;
 	font-weight: 500;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
 	cursor: pointer;
 	transition:
-		background-color 0.15s ease,
-		color 0.15s ease,
-		border-color 0.15s ease;
+		background-color 0.12s ease,
+		color 0.12s ease,
+		border-color 0.12s ease;
 	flex-shrink: 0;
 }
 
@@ -334,18 +367,19 @@ kbd,
 	color: var(--ok);
 }
 
+/* Hairline technical plate around schematic SVGs */
 .diagram-frame {
-	padding: 0.85rem;
+	position: relative;
+	padding: 0.5rem;
 	border: 1px solid var(--border);
-	border-radius: var(--radius-lg);
-	background: var(--bg-card);
-	box-shadow: var(--shadow-card);
+	border-radius: 0;
+	background: transparent;
 }
 
 .diagram-frame img {
 	width: 100%;
 	height: auto;
-	border-radius: var(--radius-sm);
+	border-radius: 0;
 }
 
 @media (max-width: 767px) {

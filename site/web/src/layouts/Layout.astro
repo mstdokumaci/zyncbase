@@ -1,5 +1,9 @@
 ---
-import "@fontsource-variable/inter";
+import "@fontsource/ibm-plex-sans/400.css";
+import "@fontsource/ibm-plex-sans/500.css";
+import "@fontsource/ibm-plex-sans/600.css";
+import "@fontsource/ibm-plex-sans-condensed/600.css";
+import "@fontsource/ibm-plex-sans-condensed/700.css";
 import "@fontsource-variable/jetbrains-mono";
 import "../styles/tokens.css";
 import "../styles/global.css";
@@ -101,7 +105,7 @@ const jsonLd = {
 		<meta name="description" content={description} />
 		<link rel="icon" href="/favicon.ico" sizes="any" />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-		<meta name="theme-color" content="#0e1422" />
+		<meta name="theme-color" content="#15181c" />
 
 		{is404 ? (
 			<meta name="robots" content="noindex, nofollow" />
@@ -153,7 +157,7 @@ const jsonLd = {
 					if (localStorage.getItem("zb-theme") === "light") {
 						document.documentElement.dataset.theme = "light";
 						const meta = document.querySelector('meta[name="theme-color"]');
-						if (meta) meta.setAttribute("content", "#ffffff");
+						if (meta) meta.setAttribute("content", "#eceff4");
 					}
 				} catch {
 					// Ignore storage errors in restricted contexts.

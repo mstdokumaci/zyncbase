@@ -12,7 +12,7 @@ function setTheme(theme: "dark" | "light"): void {
 	if (themeMeta) {
 		themeMeta.setAttribute(
 			"content",
-			theme === "light" ? "#ffffff" : "#0e1422",
+			theme === "light" ? "#eceff4" : "#15181c",
 		);
 	}
 
