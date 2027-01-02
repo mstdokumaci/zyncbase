@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-30.71 -117.34 1035.39 179.86" width="1035.39" height="179.86" role="img">
   <title>@zyncbase/client</title>
-  <rect x="-30.71" y="-117.34" width="1035.39" height="179.86" rx="30.87" fill="#0E1422"/>
+  <rect x="-30.71" y="-117.34" width="1035.39" height="179.86" rx="0" fill="#15181C"/>
   <g transform="translate(0,-77.43) scale(1.03)">
   <path fill="#E6EDF7" d="M41.38,43.17 L11.76,26.08 L50,4 L88.24,26.08 L58.62,43.17 A11,11 0 0 0 41.38,43.17 Z"/>
   <path fill="#9DB0CC" d="M48.4,60.88 L48.4,95.08 L10.16,73 L10.16,28.85 L39.78,45.94 A11,11 0 0 0 48.4,60.88 Z"/>
