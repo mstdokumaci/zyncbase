@@ -237,7 +237,7 @@ kbd,
 }
 
 .text-link:hover {
-	color: var(--spark);
+	color: var(--spark-text);
 	text-decoration: none;
 }
 

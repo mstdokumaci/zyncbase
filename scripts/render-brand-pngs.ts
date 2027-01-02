@@ -143,7 +143,10 @@ interface CdpReply {
 
 class CdpClient {
 	private nextId = 0;
-	private pending = new Map<number, (r: CdpReply) => void>();
+	private pending = new Map<
+		number,
+		{ resolve: (r: CdpReply) => void; reject: (e: Error) => void }
+	>();
 	readonly ws: WebSocket;
 
 	constructor(url: string) {
@@ -151,27 +154,61 @@ class CdpClient {
 		this.ws.addEventListener("message", (ev) => {
 			const msg = JSON.parse(String(ev.data)) as CdpReply;
 			if (msg.id && this.pending.has(msg.id)) {
-				this.pending.get(msg.id)?.(msg);
+				const entry = this.pending.get(msg.id);
 				this.pending.delete(msg.id);
+				entry?.resolve(msg);
 			}
+		});
+		const onDisconnect = (): void => {
+			this.failPending("CDP socket closed");
+		};
+		this.ws.addEventListener("close", onDisconnect);
+		this.ws.addEventListener("error", () => {
+			this.failPending("CDP socket error");
 		});
 	}
 
+	private failPending(message: string): void {
+		const err = new Error(message);
+		for (const entry of this.pending.values()) entry.reject(err);
+		this.pending.clear();
+	}
+
 	ready(): Promise<void> {
+		if (this.ws.readyState === WebSocket.OPEN) return Promise.resolve();
 		return new Promise((resolve, reject) => {
-			this.ws.addEventListener("open", () => resolve());
-			this.ws.addEventListener("error", () =>
-				reject(new Error("CDP socket error")),
-			);
+			const cleanup = (): void => {
+				this.ws.removeEventListener("open", onOpen);
+				this.ws.removeEventListener("error", onError);
+				this.ws.removeEventListener("close", onClose);
+			};
+			const onOpen = (): void => {
+				cleanup();
+				resolve();
+			};
+			const onError = (): void => {
+				cleanup();
+				reject(new Error("CDP socket error"));
+			};
+			const onClose = (): void => {
+				cleanup();
+				reject(new Error("CDP socket closed before open"));
+			};
+			this.ws.addEventListener("open", onOpen);
+			this.ws.addEventListener("error", onError);
+			this.ws.addEventListener("close", onClose);
 		});
 	}
 
 	send<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
 		const id = ++this.nextId;
 		return new Promise((resolve, reject) => {
-			this.pending.set(id, (r) => {
-				if (r.error) reject(new Error(r.error.message));
-				else resolve(r.result as T);
+			this.pending.set(id, {
+				resolve: (r) => {
+					if (r.error) reject(new Error(r.error.message));
+					else resolve(r.result as T);
+				},
+				reject,
 			});
 			this.ws.send(JSON.stringify({ id, method, params }));
 		});
@@ -183,6 +220,59 @@ class CdpClient {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function readDevtoolsPort(
+	stream: ReadableStream<Uint8Array>,
+): Promise<number> {
+	const reader = stream.getReader();
+	const deadline = Date.now() + 15000;
+	const decoder = new TextDecoder();
+	try {
+		let buffered = "";
+		while (Date.now() < deadline) {
+			const remaining = Math.max(1, deadline - Date.now());
+			const chunk = await Promise.race([
+				reader.read(),
+				sleep(remaining).then(() => "timeout" as const),
+			]);
+			if (chunk === "timeout") break;
+			if (chunk.done) break;
+			buffered += decoder.decode(chunk.value, { stream: true });
+			const m = buffered.match(
+				/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//,
+			);
+			if (m) return Number(m[1]);
+		}
+		return 0;
+	} finally {
+		try {
+			await reader.cancel();
+		} catch {
+			// Stream may already be closed.
+		}
+		reader.releaseLock();
+	}
+}
+
+async function findPageWsUrl(port: number): Promise<string> {
+	for (let i = 0; i < 50; i++) {
+		try {
+			const list = (await (
+				await fetch(`http://127.0.0.1:${port}/json`)
+			).json()) as Array<{
+				type: string;
+				webSocketDebuggerUrl: string;
+			}>;
+			const found =
+				list.find((t) => t.type === "page")?.webSocketDebuggerUrl ?? "";
+			if (found) return found;
+		} catch {
+			// Retry until HTTP endpoint is ready.
+		}
+		await sleep(150);
+	}
+	throw new Error("Could not reach page CDP endpoint");
+}
 
 async function launchBrowser(): Promise<{
 	client: CdpClient;
@@ -204,56 +294,44 @@ async function launchBrowser(): Promise<{
 		{ stdout: "ignore", stderr: "pipe" },
 	);
 
-	let port = 0;
-	const decoder = new TextDecoder();
-	const reader = proc.stderr.getReader();
-	const deadline = Date.now() + 15000;
-	let buffered = "";
-	while (Date.now() < deadline && port === 0) {
-		const { value, done } = await reader.read();
-		if (done) break;
-		buffered += decoder.decode(value, { stream: true });
-		const m = buffered.match(
-			/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//,
-		);
-		if (m) port = Number(m[1]);
-	}
-	reader.releaseLock();
-	if (!port) {
-		proc.kill();
-		throw new Error("Timed out waiting for browser DevTools port");
-	}
-
-	let pageWs = "";
-	for (let i = 0; i < 50 && !pageWs; i++) {
+	let cleaned = false;
+	const killAndRemove = (): void => {
+		if (cleaned) return;
+		cleaned = true;
 		try {
-			const list = (await (
-				await fetch(`http://127.0.0.1:${port}/json`)
-			).json()) as Array<{
-				type: string;
-				webSocketDebuggerUrl: string;
-			}>;
-			pageWs = list.find((t) => t.type === "page")?.webSocketDebuggerUrl ?? "";
+			proc.kill(9);
 		} catch {
-			// Retry until HTTP endpoint is ready.
+			// Process may have already exited.
 		}
-		if (!pageWs) await sleep(150);
-	}
-	if (!pageWs) {
-		proc.kill();
-		throw new Error("Could not reach page CDP endpoint");
-	}
-
-	const client = new CdpClient(pageWs);
-	await client.ready();
-	const stop = (): void => {
 		try {
-			proc.kill();
-		} finally {
 			rmSync(profileDir, { recursive: true, force: true });
+		} catch {
+			// Best-effort profile cleanup.
 		}
 	};
-	return { client, stop };
+
+	let client: CdpClient | undefined;
+	try {
+		const port = await readDevtoolsPort(proc.stderr);
+		if (!port) throw new Error("Timed out waiting for browser DevTools port");
+
+		const pageWs = await findPageWsUrl(port);
+		client = new CdpClient(pageWs);
+		await client.ready();
+
+		const connected = client;
+		return {
+			client: connected,
+			stop: () => {
+				connected.close();
+				killAndRemove();
+			},
+		};
+	} catch (err) {
+		client?.close();
+		killAndRemove();
+		throw err;
+	}
 }
 
 async function main(): Promise<void> {
@@ -333,7 +411,6 @@ async function main(): Promise<void> {
 			);
 		}
 	} finally {
-		client.close();
 		stop();
 	}
 }

@@ -20,9 +20,12 @@ live core where they meet. Use the files in this folder as they are.
 | `stack-collapse-on-dark.png`, `stack-collapse-on-light.png`, `architecture-on-dark.png`, `architecture-on-light.png` | 2× raster exports (`1840×640` and `1840×840`) on solid backgrounds for platforms that don't accept SVG (Notion, Medium, social posts). |
 
 After editing a diagram SVG or `social-preview.svg`, regenerate the PNGs (renders with
-bundled IBM Plex and JetBrains Mono fonts and checks for label overflow):
+bundled IBM Plex and JetBrains Mono fonts and checks for label overflow). Run both
+commands from the repository root: the first changes into `site/web` in a subshell to
+install the web package's font dependencies, and the second runs at the root.
 
 ```sh
+(cd site/web && bun install)
 bun run render:brand-pngs
 ```
 

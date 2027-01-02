@@ -74,6 +74,12 @@ function initMobileMenu(): void {
 	for (const link of nav.querySelectorAll("a")) {
 		link.addEventListener("click", closeMenu);
 	}
+
+	window
+		.matchMedia("(min-width: 981px)")
+		.addEventListener("change", (event) => {
+			if (event.matches) closeMenu();
+		});
 }
 
 function initCliBar(): void {

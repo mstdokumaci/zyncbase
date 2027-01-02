@@ -38,6 +38,7 @@
 	--night: #1b2436;
 	--ink: #0e1422;
 	--spark: #ff5c39;
+	--spark-text: #ff5c39;
 
 	--btn-primary-bg: #e6edf7;
 	--btn-primary-bg-hover: #f7faff;
@@ -72,6 +73,8 @@
 
 :root[data-theme="light"] {
 	color-scheme: light;
+
+	--spark-text: #c42b14;
 
 	--bg: #eceff4;
 	--bg-subtle: #e2e7ef;
