@@ -14,6 +14,8 @@ ZyncBase uses runtime sanitizers to enforce concurrency safety, prevent data rac
 | `src/memory/strategy_test.zig` | Isolated-GPA leak probing for the arena/connection pools (capacity reuse, concurrent access). |
 | `src/queues/mpsc_queue_thread_safety_test.zig` | Stresses cross-thread MPSC send-queue behavior under TSan. |
 | `src/queues/spmc_blocking_queue_thread_safety_test.zig` | Stresses blocking fanout queues under TSan. |
+| `src/subscription/fanout_thread_safety_test.zig` | Stresses multi-loop fanout arenas, close/reentrant close, delta-before-outcome and read-after-write under TSan. |
+| `src/actions/service_thread_safety_test.zig` | Stresses cross-loop action events, worker disconnects, and caller scope invalidation under TSan. |
 
 ---
 

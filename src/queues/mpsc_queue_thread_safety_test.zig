@@ -109,6 +109,10 @@ test "MpscQueue: concurrent producers racing a live consumer" {
     defer alloc.free(contexts);
     var threads = try alloc.alloc(std.Thread, producer_count + 1);
     defer alloc.free(threads);
+    var spawned: usize = 0;
+    errdefer {
+        for (threads[0..spawned]) |t| t.join();
+    }
 
     for (0..producer_count) |i| {
         contexts[i] = .{
@@ -117,30 +121,64 @@ test "MpscQueue: concurrent producers racing a live consumer" {
             .thread_id = @intCast(i),
             .count = items_per_producer,
         };
-        threads[i] = try std.Thread.spawn(.{}, produce, .{&contexts[i]});
+        threads[spawned] = try std.Thread.spawn(.{}, produce, .{&contexts[i]});
+        spawned += 1;
     }
 
     var consumed = std.atomic.Value(usize).init(0);
-    threads[producer_count] = try std.Thread.spawn(.{}, struct {
-        fn run(queue: *queue_type, counter: *std.atomic.Value(usize), expected: usize) void {
-            while (counter.load(.acquire) < expected) {
-                if (queue.pop()) |entry| {
-                    entry.arena.release();
-                    _ = counter.fetchAdd(1, .acq_rel);
-                } else {
-                    std.atomic.spinLoopHint();
-                }
-            }
-        }
-    }.run, .{ &q, &consumed, total_expected });
+    var consumer = LiveConsumer{
+        .queue = &q,
+        .counter = &consumed,
+        .expected = total_expected,
+        .next_expected = @splat(0),
+    };
+    threads[spawned] = try std.Thread.spawn(.{}, LiveConsumer.run, .{&consumer});
+    spawned += 1;
 
     for (threads) |t| t.join();
 
+    try testing.expectEqual(@as(usize, 0), consumer.mismatches);
     try testing.expectEqual(total_expected, consumed.load(.acquire));
     try testing.expect(q.pop() == null);
     q.deinit();
     try testing.expectEqual(@as(u32, 0), ms.arena_pool.active_count.load(.acquire));
 }
+
+const LiveConsumer = struct {
+    queue: *queue_type,
+    counter: *std.atomic.Value(usize),
+    expected: usize,
+    next_expected: [3]u64,
+    mismatches: usize = 0,
+
+    fn run(self: *LiveConsumer) void {
+        while (self.counter.load(.acquire) < self.expected) {
+            const entry = self.queue.pop() orelse {
+                std.atomic.spinLoopHint();
+                continue;
+            };
+            const producer = entry.id / 10000;
+            const seq = entry.id % 10000;
+            var expected_msg_buf: [32]u8 = undefined;
+            const expected_msg = std.fmt.bufPrint(&expected_msg_buf, "msg-{d}-{d}", .{ producer, seq }) catch {
+                self.mismatches += 1;
+                entry.arena.release();
+                _ = self.counter.fetchAdd(1, .acq_rel);
+                continue;
+            };
+            if (producer >= self.next_expected.len or
+                seq != self.next_expected[producer] or
+                !std.mem.eql(u8, entry.msg, expected_msg))
+            {
+                self.mismatches += 1;
+            } else {
+                self.next_expected[producer] += 1;
+            }
+            entry.arena.release();
+            _ = self.counter.fetchAdd(1, .acq_rel);
+        }
+    }
+};
 
 test "MpscQueue: push during drain" {
     const alloc = std.testing.allocator;

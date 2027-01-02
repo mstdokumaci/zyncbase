@@ -295,6 +295,10 @@ pub const TestContext = struct {
     }
 
     pub fn deinit(self: *TestContext) void {
+        // Drain change_queue first: releasing its ChangeBatch fences can push
+        // outcomes into send_queue, which must still be alive then.
+        if (self.change_queue) |*cq| cq.deinit();
+        self.change_queue = null;
         if (self.send_queue) |*sq| {
             for (0..sq.queues.len) |loop_index| {
                 while (sq.popFrom(loop_index)) |entry| entry.deinit();
@@ -302,8 +306,6 @@ pub const TestContext = struct {
             sq.deinit();
             self.send_queue = null;
         }
-        if (self.change_queue) |*cq| cq.deinit();
-        self.change_queue = null;
         if (self.test_dir.len > 0 and self.owns_dir) {
             std.Io.Dir.cwd().deleteTree(std.testing.io, self.test_dir) catch |err| {
                 // Log failure to delete test artifacts directory

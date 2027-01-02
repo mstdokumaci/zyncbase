@@ -17,12 +17,14 @@ import {
 	run as runAuthTicket,
 	WILDCARD_ORIGIN,
 } from "./test-auth-ticket";
+import { run as runBackpressure } from "./test-backpressure";
 import { run as runBackup } from "./test-backup";
 import { run as runBatch } from "./test-batch";
 import { run as runComboStress } from "./test-combo-stress";
 import { run as runConditional } from "./test-conditional";
 import { run as runConnectionLimit } from "./test-connection-limit";
 import { run as runCrash } from "./test-crash";
+import { run as runCrossReactorChurn } from "./test-cross-reactor-churn";
 import { run as runErrors } from "./test-errors";
 import { run as runFilterConformance } from "./test-filter-conformance";
 import { run as runFilters } from "./test-filters";
@@ -43,6 +45,7 @@ import { run as runPresenceStress } from "./test-presence-stress";
 import { run as runResponseLimit } from "./test-response-limit";
 import { run as runServiceAuth } from "./test-service-auth";
 import { run as runShutdown } from "./test-shutdown";
+import { run as runShutdownLoad } from "./test-shutdown-load";
 import { run as runSorting } from "./test-sorting";
 import { run as runStartupErrors } from "./test-startup-errors";
 import { run as runStoreOnly } from "./test-store-only";
@@ -484,6 +487,50 @@ describe("ZyncBase E2E", () => {
 	test("committed writes survive SIGKILL", async () => {
 		await runE2ETest("Crash recovery", async (ctx) => {
 			await runCrash(ctx);
+		});
+	});
+
+	test("cross-reactor subscription churn converges under concurrent writes", async () => {
+		await runE2ETest("Cross-reactor churn", async (ctx) => {
+			await withServer(
+				ctx,
+				{
+					schemaPath: ctx.schemaPath("schema-tsan.json"),
+					dataDir: ctx.dataPath("cross-reactor-churn"),
+					configName: "zyncbase-config-cross-reactor-churn.json",
+					authPath: ctx.schemaPath("auth-allow-all.json"),
+					jwtSecret: PRESENCE_E2E_JWT_SECRET,
+					performance: { batchTimeout: 30 },
+				},
+				async ({ port }) => {
+					await runCrossReactorChurn(port);
+				},
+			);
+		});
+	});
+
+	test("SIGTERM under active load drains and preserves committed writes", async () => {
+		await runE2ETest("Shutdown under load", async (ctx) => {
+			await runShutdownLoad(ctx);
+		});
+	});
+
+	test("slow consumer backpressure closes only the slow subscriber", async () => {
+		await runE2ETest("Backpressure slow consumer", async (ctx) => {
+			await withServer(
+				ctx,
+				{
+					schemaPath: ctx.schemaPath("schema-tsan.json"),
+					dataDir: ctx.dataPath("backpressure"),
+					configName: "zyncbase-config-backpressure.json",
+					authPath: ctx.schemaPath("auth-allow-all.json"),
+					jwtSecret: PRESENCE_E2E_JWT_SECRET,
+					performance: { batchTimeout: 10 },
+				},
+				async ({ port }) => {
+					await runBackpressure(port);
+				},
+			);
 		});
 	});
 });

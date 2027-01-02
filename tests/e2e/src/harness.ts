@@ -412,17 +412,28 @@ async function startServer(
 	}
 }
 
+function assertNoSanitizerOutput(
+	code: number | null,
+	stderr: string,
+	label: string,
+): void {
+	if (stderr.includes("ThreadSanitizer") || code === 66) {
+		throw new Error(
+			`${label}: ThreadSanitizer failure (exit=${code}):\n${stderr}`,
+		);
+	}
+}
+
 async function stopServer(server: RunningServer) {
 	server.process.kill();
 	await server.process.exited.catch(() => {});
 	await collectServerLogs(server);
 	if (SANITIZER_RUN) {
-		const stderr = await server.stderrText;
-		if (stderr.includes("ThreadSanitizer") || server.process.exitCode === 66) {
-			throw new Error(
-				`ThreadSanitizer failure in server (${server.configPath}, exit=${server.process.exitCode}):\n${stderr}`,
-			);
-		}
+		assertNoSanitizerOutput(
+			server.process.exitCode,
+			await server.stderrText,
+			`server ${server.configPath}`,
+		);
 	}
 }
 
@@ -493,6 +504,9 @@ const SANITIZER_E2E_TESTS = new Set([
 	"backup, verify, and restore",
 	"schema migrations: refuse, scaffold, check, and apply at startup",
 	"committed writes survive SIGKILL",
+	"cross-reactor subscription churn converges under concurrent writes",
+	"SIGTERM under active load drains and preserves committed writes",
+	"slow consumer backpressure closes only the slow subscriber",
 ]);
 
 /** Wraps bun:test's `test` to skip scenarios outside the sanitizer allowlist. */
@@ -526,7 +540,7 @@ export type CliResult = {
 	stderr: string;
 };
 
-const CLI_TIMEOUT_MS = 30_000;
+const CLI_TIMEOUT_MS = SANITIZER_RUN ? 120_000 : 30_000;
 
 /** Runs a `zyncbase <command>` CLI invocation to completion. */
 export function runCli(args: string[]): CliResult {
@@ -534,10 +548,14 @@ export function runCli(args: string[]): CliResult {
 		cwd: process.cwd(),
 		timeout: CLI_TIMEOUT_MS,
 	});
+	const stderr = result.stderr.toString();
+	if (SANITIZER_RUN) {
+		assertNoSanitizerOutput(result.exitCode, stderr, `CLI ${args.join(" ")}`);
+	}
 	return {
 		code: result.exitCode ?? -1,
 		stdout: result.stdout.toString(),
-		stderr: result.stderr.toString(),
+		stderr,
 	};
 }
 
@@ -549,7 +567,7 @@ export function expectOk(result: CliResult, label: string): void {
 	}
 }
 
-const STARTUP_FAILURE_TIMEOUT_MS = 30_000;
+const STARTUP_FAILURE_TIMEOUT_MS = SANITIZER_RUN ? 60_000 : 30_000;
 
 /**
  * Starts the server and expects it to exit with an error before serving,
@@ -573,6 +591,13 @@ export async function startServerExpectFailure(
 	);
 	const code = await serverProcess.exited.finally(() => clearTimeout(timeout));
 	const result = { code, stdout: await stdoutText, stderr: await stderrText };
+	if (SANITIZER_RUN) {
+		assertNoSanitizerOutput(
+			code,
+			result.stderr,
+			"expected-startup-failure server",
+		);
+	}
 	if (code === 0 || serverProcess.signalCode !== null) {
 		throw new Error(
 			`server did not refuse to start (exit ${code}, signal ${serverProcess.signalCode})\n${result.stderr}`,

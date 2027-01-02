@@ -1,0 +1,33 @@
+{
+	"version": "1.0.0",
+	"store": {
+		"items": {
+			"fields": {
+				"title": { "type": "string", "maxLength": 64 },
+				"status": { "type": "string", "enum": ["open", "closed"] },
+				"seq": { "type": "integer", "minimum": 0 },
+				"payload": { "type": "string", "maxLength": 20000 }
+			}
+		}
+	},
+	"presence": {
+		"user": {
+			"cursor": {
+				"type": "object",
+				"fields": {
+					"x": { "type": "number" },
+					"y": { "type": "number" }
+				}
+			},
+			"status": {
+				"type": "string",
+				"enum": ["active", "idle", "away"]
+			},
+			"name": { "type": "string" }
+		},
+		"shared": {
+			"slide": { "type": "integer" },
+			"playing": { "type": "boolean" }
+		}
+	}
+}

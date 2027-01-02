@@ -17,82 +17,126 @@ test "SubscriptionEngine: concurrent subscribe and handleRecordChange" {
     var engine = SubscriptionEngine.init(testing.io, allocator);
     defer engine.deinit();
 
-    const thread_count: usize = 4;
-    const subs_per_thread: usize = 100;
-    const total_subs = thread_count * subs_per_thread;
+    const anchor_thread_count: usize = 4;
+    const anchors_per_thread: usize = 50;
+    const anchor_count: u32 = anchor_thread_count * anchors_per_thread;
+    const churn_thread_count: usize = 2;
+    const match_thread_count: usize = 2;
+    const iterations: usize = if (builtin.sanitize_thread) 100 else 500;
 
-    var threads = try allocator.alloc(std.Thread, thread_count);
+    var threads = try allocator.alloc(std.Thread, anchor_thread_count + churn_thread_count + match_thread_count);
     defer allocator.free(threads);
-
-    const run_subscribe = struct {
-        fn run(engine_ptr: *SubscriptionEngine, start_id: u32, sub_count: u32, alloc: std.mem.Allocator) void {
-            var filter = qth.makeFilterWithConditions(alloc, &[_]query_ast.Condition{
-                .{ .field_index = 3, .op = .eq, .value = tth.valBool(true), .field_type = .boolean, .items_type = null },
-            }) catch @panic("OOM");
-            defer filter.deinit(alloc);
-
-            var i: u32 = 0;
-            while (i < sub_count) : (i += 1) {
-                const conn_id = start_id + i;
-                _ = engine_ptr.subscribe(1, 0, filter, conn_id, 1, 0) catch @panic("subscribe failed");
-            }
-        }
-    }.run;
-
-    for (0..thread_count) |i| {
-        threads[i] = try std.Thread.spawn(.{}, run_subscribe, .{
-            &engine,
-            @as(u32, @intCast(i * subs_per_thread)),
-            @as(u32, @intCast(subs_per_thread)),
-            allocator,
-        });
+    var spawned: usize = 0;
+    errdefer {
+        for (threads[0..spawned]) |t| t.join();
     }
 
-    for (threads) |t| t.join();
+    // Anchor subscribers match val_bool(true); churn subscribers use the
+    // non-matching val_bool(false) on the same collection, so concurrent
+    // group creation/teardown cannot change the exact expected match count.
+    var anchor_filter = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valBool(true), .field_type = .boolean, .items_type = null },
+    });
+    defer anchor_filter.deinit(allocator);
+    var churn_filter = try qth.makeFilterWithConditions(allocator, &[_]query_ast.Condition{
+        .{ .field_index = 3, .op = .eq, .value = tth.valBool(false), .field_type = .boolean, .items_type = null },
+    });
+    defer churn_filter.deinit(allocator);
+
+    const RunAnchors = struct {
+        fn run(engine_ptr: *SubscriptionEngine, start_id: u32, filter: query_ast.QueryFilter) void {
+            var i: u32 = 0;
+            while (i < anchors_per_thread) : (i += 1) {
+                engine_ptr.subscribe(1, 0, filter, start_id + i, 1, 0) catch @panic("anchor subscribe failed");
+            }
+        }
+    };
+    for (0..anchor_thread_count) |i| {
+        threads[spawned] = try std.Thread.spawn(.{}, RunAnchors.run, .{
+            &engine,
+            @as(u32, @intCast(i * anchors_per_thread)),
+            anchor_filter,
+        });
+        spawned += 1;
+    }
+    for (threads[0..spawned]) |t| t.join();
+    spawned = 0;
 
     try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
-    try testing.expectEqual(@as(u32, total_subs), engine.active_subs.count());
+    try testing.expectEqual(anchor_count, engine.active_subs.count());
 
-    // Concurrent handleRecordChange with match count verification
-    const ThreadResult = struct {
-        count: u64,
+    const ChurnCtx = struct {
+        engine_ptr: *SubscriptionEngine,
+        filter: query_ast.QueryFilter,
+        conn_id: u64,
+        alloc: std.mem.Allocator,
+        count: usize,
     };
-    var results: [thread_count]ThreadResult = @splat(.{ .count = 0 });
-
-    const run_handle = struct {
-        fn run(engine_ptr: *SubscriptionEngine, alloc: std.mem.Allocator, result: *ThreadResult) void {
-            var r = tth.recordFromValues(alloc, &.{tth.valBool(true)}) catch @panic("recordFromValues failed");
-            defer r.deinit(alloc);
-
-            const change = RecordChange{
-                .namespace_id = 1,
-                .table_index = 0,
-                .new_record = r,
-                .old_record = null,
-            };
-
-            var local_count: u64 = 0;
-            for (0..100) |_| {
-                const matches = engine_ptr.handleRecordChange(change, alloc) catch @panic("handleRecordChange failed");
-                local_count += matches.len;
-                alloc.free(matches);
+    const RunChurn = struct {
+        fn run(ctx: *ChurnCtx) void {
+            const key = engine_mod.SubscriptionGroup.SubscriberKey{ .connection_id = ctx.conn_id, .id = 1 };
+            for (0..ctx.count) |_| {
+                ctx.engine_ptr.subscribe(1, 0, ctx.filter, ctx.conn_id, 1, 0) catch @panic("churn subscribe failed");
+                var query = ctx.engine_ptr.getSubscriptionQuery(ctx.alloc, key) catch @panic("getSubscriptionQuery failed");
+                if (query) |*owned| owned.deinit(ctx.alloc) else @panic("churn query missing");
+                ctx.engine_ptr.unsubscribe(ctx.conn_id, 1);
             }
-            result.count = local_count;
         }
-    }.run;
-
-    for (0..thread_count) |i| {
-        threads[i] = try std.Thread.spawn(.{}, run_handle, .{ &engine, allocator, &results[i] });
+    };
+    var churn_ctxs: [churn_thread_count]ChurnCtx = undefined;
+    for (0..churn_thread_count) |i| {
+        churn_ctxs[i] = .{
+            .engine_ptr = &engine,
+            .filter = churn_filter,
+            .conn_id = 10_000 + i,
+            .alloc = allocator,
+            .count = iterations,
+        };
+        threads[spawned] = try std.Thread.spawn(.{}, RunChurn.run, .{&churn_ctxs[i]});
+        spawned += 1;
     }
 
-    for (threads) |t| t.join();
+    var record = try tth.recordFromValues(allocator, &.{tth.valBool(true)});
+    defer record.deinit(allocator);
+    const change = RecordChange{
+        .namespace_id = 1,
+        .table_index = 0,
+        .new_record = record,
+        .old_record = null,
+    };
+    const MatchResult = struct { mismatches: usize = 0 };
+    var match_results: [match_thread_count]MatchResult = @splat(.{});
+    const RunMatch = struct {
+        fn run(engine_ptr: *SubscriptionEngine, chg: RecordChange, alloc: std.mem.Allocator, expected: u32, result: *MatchResult) void {
+            for (0..iterations) |_| {
+                const matches = engine_ptr.handleRecordChange(chg, alloc) catch @panic("handleRecordChange failed");
+                if (matches.len != expected) result.mismatches += 1;
+                for (matches) |m| {
+                    if (m.connection_id >= expected) result.mismatches += 1;
+                }
+                alloc.free(matches);
+            }
+        }
+    };
+    for (0..match_thread_count) |i| {
+        threads[spawned] = try std.Thread.spawn(.{}, RunMatch.run, .{
+            &engine,
+            change,
+            allocator,
+            anchor_count,
+            &match_results[i],
+        });
+        spawned += 1;
+    }
 
-    // Each of 400 subscribers is matched 100 times per call = 40,000 matches per thread
-    // 4 threads = 160,000 total matches
-    var total: u64 = 0;
-    for (results) |r| total += r.count;
-    const expected: u64 = total_subs * 100 * thread_count;
-    try testing.expectEqual(expected, total);
+    for (threads[0..spawned]) |t| t.join();
+
+    for (match_results) |r| try testing.expectEqual(@as(usize, 0), r.mismatches);
+    try testing.expectEqual(anchor_count, engine.active_subs.count());
+    try testing.expectEqual(@as(u32, 1), engine_test_helpers.groupCount(&engine));
+    const final_matches = try engine.handleRecordChange(change, allocator);
+    defer allocator.free(final_matches);
+    try testing.expectEqual(@as(usize, anchor_count), final_matches.len);
 }
 
 test "SubscriptionEngine: concurrent unsubscribe with multi-group contention" {
@@ -143,26 +187,53 @@ test "SubscriptionEngine: concurrent unsubscribe with multi-group contention" {
     const coll_key = CollectionKey{ .namespace_id = 1, .table_index = 0 };
     try testing.expect(engine_test_helpers.trieFor(&engine, coll_key) != null);
 
-    // Concurrent unsubscribe: each thread unsubscribes its own 100 subscribers.
-    const run_unsubscribe = struct {
-        fn run(engine_ptr: *SubscriptionEngine, start_id: u32, sub_count: u32) void {
-            _ = @TypeOf(sub_count);
-            for (0..sub_count) |i| {
+    // Concurrent unsubscribe: each thread unsubscribes its own 100 subscribers
+    // while live handleRecordChange readers race trie/group teardown.
+    const RunUnsubscribe = struct {
+        fn run(engine_ptr: *SubscriptionEngine, start_id: u32) void {
+            for (0..subs_per_thread) |i| {
                 const conn_id = start_id + @as(u32, @intCast(i));
                 engine_ptr.unsubscribe(conn_id, 1);
             }
         }
-    }.run;
-
+    };
     for (0..thread_count) |i| {
-        threads[i] = try std.Thread.spawn(.{}, run_unsubscribe, .{
+        threads[i] = try std.Thread.spawn(.{}, RunUnsubscribe.run, .{
             &engine,
             @as(u32, @intCast(i * subs_per_thread)),
-            @as(u32, @intCast(subs_per_thread)),
         });
     }
 
+    var record = try tth.recordFromValues(allocator, &.{tth.valInt(1)});
+    defer record.deinit(allocator);
+    const change = RecordChange{
+        .namespace_id = 1,
+        .table_index = 0,
+        .new_record = record,
+        .old_record = null,
+    };
+    const MatchResult = struct { violations: usize = 0 };
+    var results: [2]MatchResult = @splat(.{});
+    const RunMatch = struct {
+        fn run(engine_ptr: *SubscriptionEngine, chg: RecordChange, alloc: std.mem.Allocator, result: *MatchResult) void {
+            for (0..500) |_| {
+                const matches = engine_ptr.handleRecordChange(chg, alloc) catch @panic("handleRecordChange failed");
+                if (matches.len > subs_per_thread) result.violations += 1;
+                for (matches) |m| {
+                    if (m.connection_id >= subs_per_thread) result.violations += 1;
+                }
+                alloc.free(matches);
+            }
+        }
+    };
+    var match_threads: [2]std.Thread = undefined;
+    for (0..2) |i| {
+        match_threads[i] = try std.Thread.spawn(.{}, RunMatch.run, .{ &engine, change, allocator, &results[i] });
+    }
+
     for (threads) |t| t.join();
+    for (match_threads) |t| t.join();
+    for (results) |r| try testing.expectEqual(@as(usize, 0), r.violations);
 
     // All groups torn down: every subscriber was the last in its group,
     // so each unsubscribe removed its group from all indexes.
