@@ -8,12 +8,12 @@ live core where they meet. Use the files in this folder as they are.
 | File | Use it for |
 |---|---|
 | `lockup-on-dark.svg`, `lockup-on-light.svg` | The primary logo: README headers, site navigation, slides. |
-| `lockup-card.svg`, `lockup-client-card.svg`, `lockup-backend-card.svg`, `lockup-testing-card.svg` | The logo, and the crystal with "@zyncbase/client", "@zyncbase/backend", or "@zyncbase/testing", on an Ink card. They head the npm READMEs: npm has a light and a dark theme, and a README image can't tell which one is active. |
+| `lockup-card.svg`, `lockup-client-card.svg`, `lockup-backend-card.svg`, `lockup-testing-card.svg` | The logo, and the crystal with "@zyncbase/client", "@zyncbase/backend", or "@zyncbase/testing", on a gunmetal (`#15181C`) card. They head the npm READMEs: npm has a light and a dark theme, and a README image can't tell which one is active. |
 | `mark-on-dark.svg`, `mark-on-light.svg` | The crystal alone, where the name is already visible. 24 px and up. |
 | `mark-mono-white.svg`, `mark-mono-ink.svg` | One-colour use: print, photos, coloured backgrounds. |
 | `favicon.svg` | Browser tabs. Follows the system light/dark setting. |
 | `favicon.ico`, `favicon-32.png` | Fallback favicons (16, 32, 48 px). |
-| `icon.svg` | Avatars and app icons: the crystal on a rounded Ink tile. |
+| `icon.svg` | Avatars and app icons: the crystal on a rounded gunmetal (`#15181C`) tile. |
 | `icon-128.png` | The icon as a PNG, where a raster image is needed. Show it at 64 px. |
 | `social-preview.svg`, `social-preview.png` | 1280 × 640 link preview. Upload the PNG under the repository's Settings → Social preview. |
 | `stack-collapse-on-dark.svg`, `stack-collapse-on-light.svg`, `architecture-on-dark.svg`, `architecture-on-light.svg` | README stack-collapse and architecture diagrams in light and dark variants. Transparent outer background so they sit on any page. |
@@ -39,12 +39,13 @@ Favicon markup for a website:
 | Zinc | `#9DB0CC` | left facet, "base" | top facet |
 | Steel | `#52668A` | right facet | left facet, "base" |
 | Night | `#1B2436` | — | right facet, "zync" |
-| Ink | `#0E1422` | background, logo tiles | — |
+| Ink | `#0E1422` | fallback tab-icon tile | text, monochrome mark |
 | Spark | `#FF5C39` | live core | live core |
 
 Web surfaces (`#15181C` gunmetal chassis, `#1E2228` raised plate, `#ECEFF4` anodized
-light) are UI and diagram surroundings for the mark, not new logo colors. Logo
-facets and wordmark colors never change.
+light) are UI, card (`lockup-*-card.svg`), and icon (`icon.svg`) backgrounds, not
+logo colors. Ink (`#0E1422`) stays for `mark-mono-ink.svg` and fallback tab icons
+(`favicon.ico`, `favicon-32.png`). Logo facets and wordmark colors never change.
 
 ## Wordmark
 
@@ -62,7 +63,7 @@ running text, write the name as **ZyncBase**.
 - **Backgrounds:** use the on-dark files on dark backgrounds and the on-light
   files on light ones. On photos or other colours, use a one-colour file. Where
   the page can switch between light and dark and the image can't follow it,
-  such as npm READMEs, use a card file: it carries its own Ink background.
+  such as npm READMEs, use a card file: it carries its own gunmetal background.
 - **Spark belongs to the core.** Don't use it for backgrounds, text, or large
   areas.
 
