@@ -63,7 +63,7 @@ running text, write the name as **ZyncBase**.
 - **Backgrounds:** use the on-dark files on dark backgrounds and the on-light
   files on light ones. On photos or other colours, use a one-colour file. Where
   the page can switch between light and dark and the image can't follow it,
-  such as npm READMEs, use a card file: it carries its own Ink background.
+  such as npm READMEs, use a card file: it carries its own gunmetal background.
 - **Spark belongs to the core.** Don't use it for backgrounds, text, or large
   areas.
 
